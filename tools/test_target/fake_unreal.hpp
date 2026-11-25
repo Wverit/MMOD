@@ -9,6 +9,11 @@ struct FakeUnreal {
     void* name_pool = nullptr;    // static, in the EXE
     void* object_array = nullptr; // static, in the EXE
     void* gworld = nullptr;       // static, in the EXE
+    // A Blueprint-style object whose Thirst is changed by "script": BP_Survival_C_0, its Thirst
+    // (DoubleProperty at 0x30) and the UFunction BP_Survival_C.UpdateThirst.
+    void* survival = nullptr;
+    double* thirst = nullptr;
+    void* update_thirst = nullptr;
 };
 
 const FakeUnreal& build_fake_unreal();

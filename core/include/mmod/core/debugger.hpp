@@ -3,6 +3,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -39,7 +40,13 @@ struct AccessHit {
     std::vector<Address> stack;
     // Where it was called from each time (the nearest probable return address), most frequent first.
     std::vector<std::pair<Address, std::uint64_t>> callers;
+    // What the annotator said each time (e.g. the Blueprint function running), most frequent first.
+    std::vector<std::pair<std::string, std::uint64_t>> notes;
 };
+
+// Called on every hit while the thread is paused, with the game and the thread's stack pointer;
+// returns a short description of what was running (or ""). Runs on the watcher's thread.
+using HitAnnotator = std::function<std::string(const Process& process, Address stack_pointer)>;
 
 // "What writes / accesses this address": attaches to the game as a debugger and uses a CPU
 // hardware breakpoint (debug register DR0) on every thread to catch the instructions that touch
@@ -53,7 +60,7 @@ public:
 
     // size: 1, 2, 4 or 8 bytes (an unaligned address is watched as 1 byte). 64-bit games only.
     static std::unique_ptr<AccessWatcher> start(std::uint32_t pid, Address address, std::size_t size,
-                                                WatchKind kind, std::string* error);
+                                                WatchKind kind, std::string* error, HitAnnotator annotate = {});
     ~AccessWatcher();
     AccessWatcher(const AccessWatcher&) = delete;
     AccessWatcher& operator=(const AccessWatcher&) = delete;
@@ -77,6 +84,7 @@ private:
 
     Process process_;
     ModuleMap modules_;  // snapshot at start, for finding callers
+    HitAnnotator annotate_;
     Address address_ = 0;
     std::size_t size_ = 1;
     WatchKind kind_ = WatchKind::Writes;

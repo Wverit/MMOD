@@ -141,6 +141,15 @@ public:
     // The name of an enum value, e.g. "Sprinting": a Blueprint enum's display name, or the C++
     // name without its "EnumName::" prefix. Empty if the value isn't in the enum.
     std::string enum_name(Address uenum, std::int64_t value) const;
+    // The Blueprint (script) functions running on a thread, innermost first, found from its stack
+    // pointer: the engine's script interpreter keeps an FFrame on the stack for each Blueprint
+    // function it runs ({vtable, flags, UFunction* Node, UObject* Object, ...}). Each entry is
+    // "Class.Function" (e.g. "BP_PlayerInventory_C.ExecuteUbergraph_BP_PlayerInventory").
+    // Empty if the thread isn't running Blueprint code. Safe to call while the thread is paused.
+    std::vector<std::string> script_frames(Address stack_pointer, std::size_t max_frames = 3,
+                                           std::size_t stack_bytes = 0x8000) const;
+    // script_frames() as one line, innermost first: "A.Inner <- B.Outer" ("" if none).
+    std::string script_frames_text(Address stack_pointer) const;
     // An FString at `at`, as UTF-8 (nullopt if it doesn't look like one).
     std::optional<std::string> string_value(Address at) const;
     // Including inherited ones, sorted by offset.

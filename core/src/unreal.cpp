@@ -601,4 +601,55 @@ std::string Reader::enum_name(Address uenum, std::int64_t value) const {
     return {};
 }
 
+std::string Reader::script_frames_text(Address sp) const {
+    std::string out;
+    for (const auto& f : script_frames(sp, 2)) out += (out.empty() ? "" : " <- ") + f;
+    return out;
+}
+
+std::vector<std::string> Reader::script_frames(Address sp, std::size_t max_frames, std::size_t stack_bytes) const {
+    std::vector<std::string> out;
+    // Read the stack page by page (it ends somewhere above sp).
+    std::vector<Address> words(stack_bytes / 8);
+    std::size_t offset = 0;
+    while (offset < stack_bytes) {
+        const Address at = sp + offset;
+        const std::size_t chunk = std::min<std::size_t>(0x1000 - static_cast<std::size_t>(at & 0xFFF), stack_bytes - offset);
+        if (process_->read(at, reinterpret_cast<std::uint8_t*>(words.data()) + offset, chunk) != chunk) break;
+        offset += chunk;
+    }
+    const std::size_t got = offset / 8;
+    auto plausible = [](Address p) { return p > 0x10000 && p < 0x7FFFFFFFFFFFull && p % 8 == 0; };
+    std::unordered_map<Address, bool> isFunction, isObject;
+    auto function = [&](Address p) {
+        auto [it, added] = isFunction.try_emplace(p, false);
+        if (added && is_object(p)) {
+            const std::string c = class_name(p);
+            it->second = c == "Function" || c == "DelegateFunction" || c == "SparseDelegateFunction";
+        }
+        return it->second;
+    };
+    auto object = [&](Address p) {
+        auto [it, added] = isObject.try_emplace(p, false);
+        if (added) it->second = is_object(p);
+        return it->second;
+    };
+    std::vector<std::pair<Address, Address>> seen;
+    for (std::size_t k = 0; k + 3 < got && out.size() < max_frames; ++k) {
+        const Address node = words[k + 2];
+        const Address obj = words[k + 3];
+        if (!plausible(node) || !plausible(obj) || node == obj) continue;
+        if (!function(node) || !object(obj)) continue;
+        // The function must belong to the object's class (or a parent class).
+        const Address owner = outer_of(node);
+        bool belongs = false;
+        for (Address c = class_of(obj); c && !belongs; c = super_of(c)) belongs = c == owner;
+        if (!belongs) continue;
+        if (std::find(seen.begin(), seen.end(), std::pair{node, obj}) != seen.end()) continue;
+        seen.emplace_back(node, obj);
+        out.push_back(object_name(owner) + "." + object_name(node));
+    }
+    return out;
+}
+
 }  // namespace mmod::unreal

@@ -39,6 +39,12 @@ an address, 8: pointer scanner, 9: data dissector, 10: assembler and Auto Assemb
   keeps running, and stopping detaches cleanly. A watch on something touched more than 10,000
   times a second stops by itself, so the game doesn't bog down.
   Code shared by the whole game (Windows and C runtime DLLs such as memcpy) can't be disabled.
+  In Unreal games each instruction also shows the **Blueprint function** that was running when
+  it fired (found from the script interpreter's FFrame on the thread's stack), so a value that
+  Blueprint script changes through engine code is traced to e.g. `BP_PlayerInventory_C.UpdateHunger`.
+- **Game speed (Unreal games):** the toolbar's Game speed box sets the world's time dilation,
+  like Unreal's `slomo` command: 2x runs everything twice as fast, 0.5x at half speed. It resets
+  when a new map loads. Agents get `set_game_speed`.
   Agents get the same through `read_memory`, `disassemble`, `watch_access` and
   `disable_instruction`.
 

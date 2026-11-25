@@ -7,6 +7,7 @@
 #include <vector>
 
 #include <mmod/core/debugger.hpp>
+#include <mmod/core/unreal.hpp>
 
 class QLabel;
 class QPlainTextEdit;
@@ -23,8 +24,10 @@ class AccessWatchDialog final : public QDialog {
     Q_OBJECT
 
 public:
+    // With an Unreal `reader`, each hit also records the Blueprint function that was running.
     AccessWatchDialog(std::uint32_t pid, const mmod::ModuleMap& modules, mmod::Address address, int size,
-                      mmod::WatchKind kind, QWidget* parent = nullptr);
+                      mmod::WatchKind kind, std::shared_ptr<mmod::unreal::Reader> reader = nullptr,
+                      QWidget* parent = nullptr);
     ~AccessWatchDialog() override;
 
     bool started() const { return watcher_ != nullptr; }

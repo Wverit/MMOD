@@ -132,6 +132,13 @@ void CliTest::stopHungerDraining() {
     QVERIFY2(r.exit == 0 && r.out.contains("Pin hunger"), qPrintable(r.out + r.err));
     QVERIFY(drains());
 
+    // A value changed by Blueprint script: watch_access names the Blueprint function.
+    r = cli({"unreal_find_objects", "BP_Survival_C_0"});
+    const auto object = QRegularExpression(QStringLiteral(R"((object:\d+)\s+\S*BP_Survival_C_0)")).match(r.out);
+    QVERIFY2(object.hasMatch(), qPrintable(r.out + r.err));
+    r = cli({"watch_access", object.captured(1) + ".Thirst", "seconds=1"});
+    QVERIFY2(r.exit == 0 && r.out.contains("Blueprint: BP_Survival_C.UpdateThirst"), qPrintable(r.out + r.err));
+
     // Game speed (Unreal time dilation): set, shown in the context, undone.
     r = cli({"set_game_speed", "2", "Testing the speed"});
     QVERIFY2(r.exit == 0, qPrintable(r.out + r.err));

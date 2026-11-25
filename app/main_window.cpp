@@ -1058,7 +1058,8 @@ AccessWatchDialog* MainWindow::startAccessWatch(quint64 address, int size, mmod:
     if (!process_) return nullptr;
     // Windows allows one debugger per game, so one watch at a time.
     if (watchDialog_) watchDialog_->close();
-    auto* dialog = new AccessWatchDialog(process_->pid(), mmod::ModuleMap(process_->modules()), address, size, kind, this);
+    auto* dialog = new AccessWatchDialog(process_->pid(), mmod::ModuleMap(process_->modules()), address, size, kind,
+                                         unrealPanel_->reader(), this);
     connect(dialog, &AccessWatchDialog::logMessage, this, &MainWindow::log);
     connect(dialog, &AccessWatchDialog::showCodeRequested, this, [this](mmod::Address at) {
         memoryPanel_->showCode(at);

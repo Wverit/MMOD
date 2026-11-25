@@ -203,6 +203,17 @@ const FakeUnreal& build_fake_unreal() {
     add_property(stats_struct, "Level", "IntProperty", 0x0, 4);
     add_property(stats_struct, "XP", "FloatProperty", 0x4, 4);
 
+    // Blueprint script: a class with a function, run by the "script interpreter" in main.cpp.
+    std::uint8_t* function_class = make_class("Function", object_class, 0xE0);
+    std::uint8_t* survival_class = make_class("BP_Survival_C", object_class, 0x40);
+    add_property(survival_class, "Thirst", "DoubleProperty", 0x30, 8);
+    std::uint8_t* update_thirst = object("UpdateThirst", function_class, survival_class, 0xE0);
+    std::uint8_t* survival = object("BP_Survival_C_0", survival_class, g_package, 0x40);
+    put<double>(survival, 0x30, 100.0);
+    g_fake.survival = survival;
+    g_fake.thirst = reinterpret_cast<double*>(survival + 0x30);
+    g_fake.update_thirst = update_thirst;
+
     std::uint8_t* character = make_class("BP_TestCharacter_C", pawn_class, 0x500);
     add_property(character, "Health", "FloatProperty", 0x400, 4);
     add_property(character, "Stamina", "DoubleProperty", 0x408, 8);

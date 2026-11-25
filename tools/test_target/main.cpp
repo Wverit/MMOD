@@ -44,6 +44,38 @@ void start_hunger_thread() {
     }, nullptr, 0, nullptr);
 }
 
+// A tiny stand-in for Unreal's Blueprint interpreter: it keeps an FFrame on the stack for the
+// function it runs ({vtable, flags, UFunction* Node, UObject* Object, ...}) and changes Thirst
+// through a separate helper, like the real one does through memcpy.
+struct FakeFrame {
+    void* vtable;
+    std::uint64_t flags;
+    void* node;
+    void* object;
+    void* code;
+    void* locals;
+};
+
+__declspec(noinline) void script_write_double(volatile double* to, double value) {
+    *to = value;
+}
+
+__declspec(noinline) void run_script_function(FakeFrame* frame, volatile double* thirst) {
+    // The frame's address escapes here, so it really is on this thread's stack.
+    if (frame->node) script_write_double(thirst, *thirst - 0.25);
+}
+
+void start_blueprint_thread() {
+    CreateThread(nullptr, 0, [](void*) -> DWORD {
+        const FakeUnreal& ue = build_fake_unreal();
+        for (;;) {
+            FakeFrame frame{nullptr, 0, ue.update_thirst, ue.survival, nullptr, nullptr};
+            run_script_function(&frame, ue.thirst);
+            Sleep(20);
+        }
+    }, nullptr, 0, nullptr);
+}
+
 void print() {
     const Player& p = *g_player;
     std::printf("\n  MMOD test target   PID %lu\n", GetCurrentProcessId());
@@ -59,6 +91,8 @@ void print() {
     std::printf("  hunger  (int32)   %-14d  at 0x%p  (drained 50x/s by code at 0x%p)\n",
                 static_cast<int>(g_survival->hunger), static_cast<const void*>(const_cast<std::int32_t*>(&g_survival->hunger)),
                 reinterpret_cast<const void*>(&drain_hunger));
+    std::printf("  thirst  (double)  %-14.2f  at 0x%p  (changed by Blueprint BP_Survival_C.UpdateThirst)\n",
+                *ue.thirst, static_cast<const void*>(ue.thirst));
     std::printf("  ------------------------------------------------------------\n");
     std::printf("  [d] take 7 damage  [h] heal 5  [s] use 2.25 stamina  [g] +100 gold\n");
     std::printf("  [x] +1 xp  [u] unreal health -10  [r] show values  [q] quit\n");
@@ -71,6 +105,7 @@ int main() {
     SetConsoleTitleW(L"MMOD test target");
     start_hunger_thread();
     print();
+    start_blueprint_thread();
     for (;;) {
         // Poll instead of blocking, so it idles quietly when started without a console.
         if (!_kbhit()) {

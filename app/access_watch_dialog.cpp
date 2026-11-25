@@ -17,7 +17,7 @@
 namespace mmod::app {
 namespace {
 
-enum Column { CountColumn, AddressColumn, InstructionColumn };
+enum Column { CountColumn, AddressColumn, InstructionColumn, BlueprintColumn };
 constexpr int kAddressRole = Qt::UserRole + 1;
 
 QString kindText(mmod::WatchKind kind) {
@@ -32,7 +32,7 @@ QString kindText(mmod::WatchKind kind) {
 }  // namespace
 
 AccessWatchDialog::AccessWatchDialog(std::uint32_t pid, const mmod::ModuleMap& modules, mmod::Address address, int size,
-                                     mmod::WatchKind kind, QWidget* parent)
+                                     mmod::WatchKind kind, std::shared_ptr<mmod::unreal::Reader> reader, QWidget* parent)
     : QDialog(parent), modules_(modules), address_(address), kind_(kind) {
     setObjectName(QStringLiteral("accessWatchDialog"));
     setAttribute(Qt::WA_DeleteOnClose);
@@ -47,9 +47,10 @@ AccessWatchDialog::AccessWatchDialog(std::uint32_t pid, const mmod::ModuleMap& m
     layout->addWidget(status_);
 
     auto* splitter = new QSplitter(Qt::Vertical, this);
-    table_ = new QTableWidget(0, 3, this);
+    table_ = new QTableWidget(0, 4, this);
     table_->setObjectName(QStringLiteral("accessWatchTable"));
-    table_->setHorizontalHeaderLabels({tr("Count"), tr("Instruction address"), tr("Instruction")});
+    table_->setHorizontalHeaderLabels({tr("Count"), tr("Instruction address"), tr("Instruction"), tr("Blueprint function")});
+    table_->setColumnWidth(InstructionColumn, 300);
     table_->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     table_->setSelectionBehavior(QAbstractItemView::SelectRows);
     table_->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -102,7 +103,11 @@ AccessWatchDialog::AccessWatchDialog(std::uint32_t pid, const mmod::ModuleMap& m
     connect(close, &QPushButton::clicked, this, &QDialog::close);
 
     std::string problem;
-    watcher_ = mmod::AccessWatcher::start(pid, address, static_cast<std::size_t>(size), kind, &problem);
+    mmod::HitAnnotator blueprint;
+    if (reader) {
+        blueprint = [reader](const mmod::Process&, mmod::Address sp) { return reader->script_frames_text(sp); };
+    }
+    watcher_ = mmod::AccessWatcher::start(pid, address, static_cast<std::size_t>(size), kind, &problem, blueprint);
     if (!watcher_) {
         error_ = QString::fromStdString(problem);
         status_->setText(tr("Couldn't start watching: %1").arg(error_));
@@ -193,6 +198,9 @@ void AccessWatchDialog::refresh() {
         table_->setItem(row, CountColumn, count);
         table_->setItem(row, AddressColumn, address);
         table_->setItem(row, InstructionColumn, new QTableWidgetItem(QString::fromStdString(hit.text)));
+        QString blueprint = hit.notes.empty() ? QString() : QString::fromStdString(hit.notes.front().first);
+        if (hit.notes.size() > 1) blueprint += tr("  (+%n more)", nullptr, static_cast<int>(hit.notes.size() - 1));
+        table_->setItem(row, BlueprintColumn, new QTableWidgetItem(blueprint));
         if (selected && *selected == hit.instruction) selectRow = row;
     }
     if (selectRow < 0 && !hits_.empty() && !selected) selectRow = 0;
@@ -226,6 +234,10 @@ void AccessWatchDialog::showRegisters() {
             text += tr("Shared code in %1 that the whole game uses (it can't be disabled). The callers below show "
                        "which game code used it.\n")
                         .arg(QString::fromStdWString(module->name));
+        }
+        if (!hit.notes.empty()) {
+            text += tr("\nBlueprint functions running (most frequent first):\n");
+            for (const auto& [note, count] : hit.notes) text += QStringLiteral("  %1  %2x\n").arg(QString::fromStdString(note)).arg(count);
         }
         if (!hit.callers.empty()) {
             text += tr("\nCalled from (most frequent first):\n");

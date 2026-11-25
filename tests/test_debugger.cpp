@@ -5,8 +5,10 @@
 
 #include <mmod/core/debugger.hpp>
 #include <mmod/core/disasm.hpp>
+#include <mmod/core/unreal.hpp>
 
 #include <chrono>
+#include <memory>
 #include <filesystem>
 #include <cstdint>
 #include <string>
@@ -226,4 +228,43 @@ TEST_CASE("shared system code is recognised so it's never disabled") {
     CHECK(sawKernel);
     CHECK(mmod::is_shared_system_module({L"VCRUNTIME140.dll", L"D:/Games/X/VCRUNTIME140.dll", 0, 0}));
     CHECK_FALSE(mmod::is_shared_system_module({L"Game-Win64-Shipping.exe", L"D:/Games/X/Game-Win64-Shipping.exe", 0, 0}));
+}
+
+TEST_CASE("watching a value changed by Blueprint script names the Blueprint function") {
+    TestTarget target;
+    const Address thirst = target.address("thirst");
+    const Address hunger = target.address("hunger");
+    REQUIRE(thirst != 0);
+    auto process = mmod::Process::open(target.pid());
+    const mmod::ModuleMap modules(process.modules());
+    std::unique_ptr<mmod::unreal::Reader> reader;
+    for (int i = 0; i < 50 && !reader; ++i) {
+        std::string error;
+        reader = mmod::unreal::Reader::attach(process, modules, &error);
+        if (!reader) std::this_thread::sleep_for(100ms);
+    }
+    REQUIRE(reader);
+    const mmod::HitAnnotator blueprint = [&](const mmod::Process&, Address sp) { return reader->script_frames_text(sp); };
+
+    std::string error;
+    auto watcher = mmod::AccessWatcher::start(target.pid(), thirst, 8, mmod::WatchKind::Writes, &error, blueprint);
+    INFO(error);
+    REQUIRE(watcher);
+    const auto deadline = std::chrono::steady_clock::now() + 5s;
+    while (watcher->total() < 5 && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(20ms);
+    watcher->stop();
+    const auto hits = watcher->hits();
+    REQUIRE(hits.size() == 1);
+    REQUIRE_FALSE(hits[0].notes.empty());
+    CHECK(hits[0].notes[0].first == "BP_Survival_C.UpdateThirst");
+    CHECK(hits[0].notes[0].second == hits[0].count);
+
+    // Plain C++ code (hunger) has no Blueprint frame on its stack.
+    watcher = mmod::AccessWatcher::start(target.pid(), hunger, 4, mmod::WatchKind::Writes, &error, blueprint);
+    REQUIRE(watcher);
+    const auto until = std::chrono::steady_clock::now() + 5s;
+    while (watcher->total() < 5 && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(20ms);
+    watcher->stop();
+    REQUIRE_FALSE(watcher->hits().empty());
+    CHECK(watcher->hits()[0].notes.empty());
 }

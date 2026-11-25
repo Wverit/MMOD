@@ -203,7 +203,8 @@ QJsonArray Toolbox::definitions() {
                       "user to make the value change in the game during the watch (for hunger, just wait). Only one "
                       "watch per game at a time. Each instruction comes with where it was called from; when the "
                       "instruction is shared code (memcpy in a runtime DLL, common in Unreal Blueprint games) the "
-                      "callers are the interesting part, and freeze_value is usually the better fix. " + kTargetHelp,
+                      "callers are the interesting part, and freeze_value is usually the better fix. In Unreal games each "
+                      "instruction also lists the Blueprint functions that were running (e.g. BP_PlayerInventory_C.UpdateHunger). " + kTargetHelp,
                       schema({{"target", stringProp("The value (or, for executes, the code address)")},
                               {"kind", enumProp({"writes", "accesses", "executes"}, "Default writes")},
                               {"seconds", intProp("How long to watch; default 5, 1 to 30")},
@@ -716,7 +717,11 @@ ToolResult Toolbox::watchAccess(const QJsonObject& input) {
     const int seconds = std::clamp(input.value("seconds").toInt(5), 1, 30);
 
     std::string problem;
-    auto watcher = mmod::AccessWatcher::start(process_->pid(), *at, size, kind, &problem);
+    mmod::HitAnnotator blueprint;
+    if (reader_) {
+        blueprint = [reader = reader_](const mmod::Process&, mmod::Address sp) { return reader->script_frames_text(sp); };
+    }
+    auto watcher = mmod::AccessWatcher::start(process_->pid(), *at, size, kind, &problem, blueprint);
     if (!watcher) return {QString::fromStdString(problem), true};
     scanProgress_.cancel = false;
     const auto started = std::chrono::steady_clock::now();
@@ -740,6 +745,10 @@ ToolResult Toolbox::watchAccess(const QJsonObject& input) {
     text += QStringLiteral(" from %1 instruction(s):").arg(hits.size());
     for (const auto& h : hits) {
         text += QStringLiteral("\n  %1  %2x  %3").arg(where(h.instruction)).arg(h.count).arg(QString::fromStdString(h.text));
+        // Blueprint (script) functions that were running: the useful answer in Unreal games.
+        for (std::size_t n = 0; n < h.notes.size() && n < 4; ++n) {
+            text += QStringLiteral("\n    Blueprint: %1  %2x").arg(QString::fromStdString(h.notes[n].first)).arg(h.notes[n].second);
+        }
         const auto* module = modules_.find(h.instruction);
         if (module && mmod::is_shared_system_module(*module)) {
             text += QStringLiteral("\n    shared code in %1 used by the whole game: don't disable it. Called from:")

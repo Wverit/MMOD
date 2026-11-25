@@ -49,7 +49,7 @@ std::string_view to_string(WatchKind kind) noexcept {
 }
 
 std::unique_ptr<AccessWatcher> AccessWatcher::start(std::uint32_t pid, Address address, std::size_t size,
-                                                    WatchKind kind, std::string* error) {
+                                                    WatchKind kind, std::string* error, HitAnnotator annotate) {
     std::unique_ptr<AccessWatcher> w(new AccessWatcher());
     try {
         w->process_ = Process::open(pid);
@@ -71,6 +71,7 @@ std::unique_ptr<AccessWatcher> AccessWatcher::start(std::uint32_t pid, Address a
     if (size != 1 && size != 2 && size != 4 && size != 8) size = 4;
     if (kind == WatchKind::Executes || address % size != 0) size = 1;  // hardware needs aligned ranges
     w->modules_ = ModuleMap(w->process_.modules());
+    w->annotate_ = std::move(annotate);
     w->address_ = address;
     w->size_ = size;
     w->kind_ = kind;
@@ -126,6 +127,7 @@ std::vector<AccessHit> AccessWatcher::hits() const {
     }
     for (auto& hit : out) {
         std::sort(hit.callers.begin(), hit.callers.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+        std::sort(hit.notes.begin(), hit.notes.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
     }
     std::sort(out.begin(), out.end(), [](const AccessHit& a, const AccessHit& b) {
         return a.count != b.count ? a.count > b.count : a.instruction < b.instruction;
@@ -175,6 +177,7 @@ void AccessWatcher::record(void* thread) {
         first = !hits_.contains(at);
     }
     const auto stack = probable_callers(process_, modules_, context.Rsp, first ? 8 : 1, first ? 4096 : 1024);
+    const std::string note = annotate_ ? annotate_(process_, context.Rsp) : std::string();
     {
         std::lock_guard lock(mutex_);
         auto [it, added] = hits_.try_emplace(at);
@@ -188,6 +191,14 @@ void AccessWatcher::record(void* thread) {
             hit.stack = stack;
         }
         ++hit.count;
+        if (!note.empty()) {
+            auto n = std::find_if(hit.notes.begin(), hit.notes.end(), [&](const auto& x) { return x.first == note; });
+            if (n != hit.notes.end()) {
+                ++n->second;
+            } else if (hit.notes.size() < 32) {
+                hit.notes.emplace_back(note, 1);
+            }
+        }
         if (!stack.empty()) {
             auto caller = std::find_if(hit.callers.begin(), hit.callers.end(),
                                        [&](const auto& c) { return c.first == stack.front(); });
