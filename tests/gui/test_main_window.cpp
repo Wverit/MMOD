@@ -19,10 +19,16 @@
 
 #include <cstdint>
 
+#include <QFile>
+#include <QTemporaryDir>
+
 #include <mmod/core/process.hpp>
 #include <mmod/core/scanner.hpp>
 
+#include "address_list.hpp"
+#include "format.hpp"
 #include "main_window.hpp"
+#include "theme.hpp"
 
 class MainWindowTest : public QObject {
     Q_OBJECT
@@ -30,6 +36,7 @@ class MainWindowTest : public QObject {
 private slots:
     void initTestCase();
     void attachScanAndDetectExit();
+    void addressText();
     void cleanupTestCase();
 
 private:
@@ -201,6 +208,89 @@ void MainWindowTest::attachScanAndDetectExit() {
     QCOMPARE(results->item(row, 2)->text(), QStringLiteral("93"));
     screenshot(&window, QStringLiteral("3-narrowed"));
 
+    // ---- Address list ----
+    using Model = mmod::app::AddressListModel;
+    auto* addressView = window.findChild<QTableView*>(QStringLiteral("addressListView"));
+    QVERIFY(addressView);
+    auto* addresses = qobject_cast<Model*>(addressView->model());
+    auto* addToList = window.findChild<QPushButton*>(QStringLiteral("addToListButton"));
+    QVERIFY(addresses && addToList);
+    auto cellText = [&](int r, int column) { return addresses->index(r, column).data().toString(); };
+
+    results->clearSelection();
+    QVERIFY(!addToList->isEnabled());
+    results->selectRow(row);
+    QVERIFY(addToList->isEnabled());
+    addToList->click();
+    QCOMPARE(addresses->rowCount(), 1);
+    QCOMPARE(cellText(0, Model::AddressColumn), mmod::app::formatAddress(healthAt_));  // heap: absolute
+    QCOMPARE(cellText(0, Model::TypeColumn), QStringLiteral("4 Bytes"));
+    QTRY_COMPARE_WITH_TIMEOUT(cellText(0, Model::ValueColumn), QStringLiteral("50"), 2000);
+    QVERIFY(window.windowTitle().endsWith(QLatin1Char('*')));  // unsaved changes
+
+    // Label it and change the value from the list.
+    QVERIFY(addresses->setData(addresses->index(0, Model::DescriptionColumn), QStringLiteral("Health"), Qt::EditRole));
+    QVERIFY(addresses->setData(addresses->index(0, Model::ValueColumn), QStringLiteral("77"), Qt::EditRole));
+    QCOMPARE(process.read<std::int32_t>(healthAt_).value_or(-1), 77);
+
+    // Freeze: the game "takes damage" but the value snaps back to 77.
+    QVERIFY(addresses->setData(addresses->index(0, Model::FreezeColumn), Qt::Checked, Qt::CheckStateRole));
+    QVERIFY(process.write<std::int32_t>(healthAt_, 5));
+    QTRY_COMPARE_WITH_TIMEOUT(process.read<std::int32_t>(healthAt_).value_or(-1), 77, 2000);
+
+    // A module-relative address: offset 0 of the target's EXE is the "MZ" header.
+    mmod::app::AddressEntry header;
+    header.description = QStringLiteral("EXE header");
+    header.module = QStringLiteral("MMOD-TestTarget.exe");
+    header.offset = 0;
+    header.type = mmod::ValueType::Bytes;
+    header.length = 2;
+    addresses->addEntry(header);
+    QCOMPARE(cellText(1, Model::AddressColumn), QStringLiteral("MMOD-TestTarget.exe+0x0"));
+    QTRY_COMPARE_WITH_TIMEOUT(cellText(1, Model::ValueColumn), QStringLiteral("4D 5A"), 2000);
+    QCOMPARE(cellText(1, Model::TypeColumn), QStringLiteral("Bytes[2]"));
+    screenshot(&window, QStringLiteral("4-address-list"));
+
+    // ---- Project files: save, clear, reopen ----
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString projectFile = dir.filePath(QStringLiteral("test.mmod"));
+    QVERIFY(window.saveProject(projectFile));
+    QVERIFY(!window.windowTitle().endsWith(QLatin1Char('*')));
+    QVERIFY(window.windowTitle().contains(QStringLiteral("test.mmod")));
+    {
+        QFile saved(projectFile);
+        QVERIFY(saved.open(QIODevice::ReadOnly));
+        const QByteArray json = saved.readAll();
+        QVERIFY(json.contains("\"Health\""));
+        QVERIFY(json.contains("MMOD-TestTarget.exe+0x0"));
+        QVERIFY(json.contains("\"process\": \"MMOD-TestTarget.exe\""));
+    }
+    window.newProject();
+    QCOMPARE(addresses->rowCount(), 0);
+    QVERIFY(window.openProject(projectFile));
+    QCOMPARE(addresses->rowCount(), 2);
+    QCOMPARE(cellText(0, Model::DescriptionColumn), QStringLiteral("Health"));
+    QCOMPARE(addresses->index(0, Model::FreezeColumn).data(Qt::CheckStateRole).toInt(), int(Qt::Checked));
+    QVERIFY(process.write<std::int32_t>(healthAt_, 3));  // still frozen after reopening
+    QTRY_COMPARE_WITH_TIMEOUT(process.read<std::int32_t>(healthAt_).value_or(-1), 77, 2000);
+    QVERIFY(!window.openProject(dir.filePath(QStringLiteral("missing.mmod"))));
+    QCOMPARE(addresses->rowCount(), 2);  // a failed open leaves the list alone
+
+    // Unfreeze: the game can change it again.
+    QVERIFY(addresses->setData(addresses->index(0, Model::FreezeColumn), Qt::Unchecked, Qt::CheckStateRole));
+    QVERIFY(process.write<std::int32_t>(healthAt_, 12));
+    QTest::qWait(300);
+    QCOMPARE(process.read<std::int32_t>(healthAt_).value_or(-1), 12);
+
+    // ---- Themes: each applies cleanly (and gets a screenshot when asked) ----
+    for (const auto& theme : mmod::app::themes()) {
+        mmod::app::applyTheme(theme.id);
+        QTest::qWait(50);
+        screenshot(&window, QStringLiteral("theme-") + theme.id);
+    }
+    mmod::app::applyTheme(mmod::app::defaultThemeId());
+
     // Bad input shows a message instead of scanning.
     valueEdit->setText(QStringLiteral("lots"));
     nextScan->click();
@@ -217,14 +307,44 @@ void MainWindowTest::attachScanAndDetectExit() {
     // ---- When the target exits, MMOD notices within about a second ----
     target_.kill();
     QVERIFY(target_.waitForFinished(5000));
-    QTRY_COMPARE_WITH_TIMEOUT(window.windowTitle(), QStringLiteral("MMOD"), 5000);
+    QTRY_VERIFY_WITH_TIMEOUT(!window.windowTitle().contains(QStringLiteral("MMOD-TestTarget.exe")), 5000);
     QCOMPARE(name->text(), QStringLiteral("—"));
+    QCOMPARE(addresses->rowCount(), 2);  // the list stays; values show as not attached
+    QCOMPARE(cellText(0, Model::ValueColumn), QStringLiteral("—"));
     QCOMPARE(modules->model()->rowCount(), 0);
     QVERIFY(!detach->isEnabled());
     QVERIFY(!firstScan->isEnabled());
     QVERIFY(hint->isVisible());
     QVERIFY(log->toPlainText().contains(QStringLiteral("has exited")));
-    screenshot(&window, QStringLiteral("4-target-exited"));
+    screenshot(&window, QStringLiteral("5-target-exited"));
+}
+
+void MainWindowTest::addressText() {
+    using mmod::app::parseAddressText;
+    QString module;
+    quint64 offset = 0;
+    QVERIFY(parseAddressText(QStringLiteral("Game.exe+1A2B0"), &module, &offset));
+    QCOMPARE(module, QStringLiteral("Game.exe"));
+    QCOMPARE(offset, quint64(0x1A2B0));
+    QVERIFY(parseAddressText(QStringLiteral(" Game-Win64-Shipping.exe + 0x10 "), &module, &offset));
+    QCOMPARE(module, QStringLiteral("Game-Win64-Shipping.exe"));
+    QCOMPARE(offset, quint64(0x10));
+    QVERIFY(parseAddressText(QStringLiteral("0x000001F2A3B4C5D0"), &module, &offset));
+    QVERIFY(module.isEmpty());
+    QCOMPARE(offset, quint64(0x1F2A3B4C5D0));
+    QVERIFY(parseAddressText(QStringLiteral("1f2a"), &module, &offset));
+    QCOMPARE(offset, quint64(0x1F2A));
+    QVERIFY(!parseAddressText(QStringLiteral("+10"), &module, &offset));
+    QVERIFY(!parseAddressText(QStringLiteral("Game.exe+"), &module, &offset));
+    QVERIFY(!parseAddressText(QStringLiteral("health"), &module, &offset));
+    QVERIFY(!parseAddressText(QString(), &module, &offset));
+
+    mmod::app::AddressEntry e;
+    e.module = QStringLiteral("Game.exe");
+    e.offset = 0x1A2B0;
+    QCOMPARE(mmod::app::addressText(e), QStringLiteral("Game.exe+0x1A2B0"));
+    e.module.clear();
+    QCOMPARE(mmod::app::addressText(e), QStringLiteral("0x000000000001A2B0"));
 }
 
 void MainWindowTest::cleanupTestCase() {

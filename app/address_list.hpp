@@ -1,0 +1,127 @@
+#pragma once
+
+#include <QAbstractTableModel>
+#include <QByteArray>
+#include <QJsonArray>
+#include <QList>
+#include <QString>
+#include <QWidget>
+
+#include <optional>
+
+#include <mmod/core/process.hpp>
+#include <mmod/core/value.hpp>
+
+class QTableView;
+class QTimer;
+
+namespace mmod::app {
+
+// One saved address. Addresses inside a module are stored as module + offset, so they keep
+// working after the game restarts; others are stored as absolute addresses.
+struct AddressEntry {
+    QString description;
+    QString module;      // empty: `offset` is an absolute address
+    quint64 offset = 0;  // from the module's base, or the absolute address
+    mmod::ValueType type = mmod::ValueType::Int32;
+    int length = 4;      // bytes to read and write
+    bool frozen = false;
+    QByteArray frozenBytes;  // written back every 100 ms while frozen
+};
+
+// "Module.exe+0x1A2B0" or "0x000001F2A3B4C5D0"
+QString addressText(const AddressEntry& entry);
+
+// Parses "Module.exe+1A2B0", "Module.exe+0x1A2B0", "0x1F2A3B4C5D0" or "1F2A3B4C5D0".
+// Returns false if the text isn't an address.
+bool parseAddressText(const QString& text, QString* module, quint64* offset);
+
+// Display name of a value type, e.g. "4 Bytes", "Text[12]".
+QString typeLabel(mmod::ValueType type, int length);
+
+class AddressListModel final : public QAbstractTableModel {
+    Q_OBJECT
+
+public:
+    enum Column { FreezeColumn, DescriptionColumn, AddressColumn, TypeColumn, ValueColumn, ColumnCount };
+
+    explicit AddressListModel(QObject* parent = nullptr);
+
+    // The attached process and its modules, or nullptr when detached.
+    void setProcess(mmod::Process* process, const mmod::ModuleMap& modules);
+
+    int rowCount(const QModelIndex& parent = {}) const override;
+    int columnCount(const QModelIndex& parent = {}) const override;
+    QVariant data(const QModelIndex& index, int role) const override;
+    QVariant headerData(int section, Qt::Orientation orientation, int role) const override;
+    Qt::ItemFlags flags(const QModelIndex& index) const override;
+    bool setData(const QModelIndex& index, const QVariant& value, int role) override;
+    bool removeRows(int row, int count, const QModelIndex& parent = {}) override;
+
+    void addEntry(const AddressEntry& entry);
+    const AddressEntry& entry(int row) const { return entries_.at(row); }
+    const QList<AddressEntry>& entries() const { return entries_; }
+    void setEntries(const QList<AddressEntry>& entries);
+    void setType(int row, mmod::ValueType type, int length);
+
+    // Where an entry is in the attached process right now, if it can be resolved.
+    std::optional<mmod::Address> resolve(const AddressEntry& entry) const;
+
+    // Reads every entry's current value; called on a timer.
+    void refresh();
+    // Writes frozen values back; called on a timer.
+    void applyFreezes();
+
+    bool isModified() const { return modified_; }
+    void setModified(bool modified);
+
+    QJsonArray toJson() const;
+    // Replaces the entries. Returns false and sets *error if the JSON is unusable.
+    bool fromJson(const QJsonArray& array, QString* error);
+
+signals:
+    void modifiedChanged(bool modified);
+    void errorMessage(const QString& message);
+    void logMessage(const QString& message);
+
+private:
+    void changed();
+
+    QList<AddressEntry> entries_;
+    QList<QByteArray> current_;  // last value read per entry; empty = unreadable
+    mmod::Process* process_ = nullptr;
+    mmod::ModuleMap modules_;
+    bool modified_ = false;
+};
+
+// The Address List panel: the table plus buttons, a context menu and the refresh/freeze timers.
+class AddressListPanel final : public QWidget {
+    Q_OBJECT
+
+public:
+    explicit AddressListPanel(QWidget* parent = nullptr);
+
+    AddressListModel* model() const { return model_; }
+    void setProcess(mmod::Process* process, const mmod::ModuleMap& modules);
+
+    // Adds scan results. Addresses inside a module are stored module-relative.
+    void addFromScan(const QList<quint64>& addresses, mmod::ValueType type, int length);
+
+signals:
+    void logMessage(const QString& message);
+
+private:
+    void addManually();
+    void deleteSelected();
+    void changeValue(int row);
+    void showContextMenu(const QPoint& position);
+    QList<int> selectedRows() const;
+
+    AddressListModel* model_ = nullptr;
+    QTableView* view_ = nullptr;
+    mmod::ModuleMap modules_;
+    QTimer* refreshTimer_ = nullptr;
+    QTimer* freezeTimer_ = nullptr;
+};
+
+}  // namespace mmod::app

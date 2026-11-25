@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <tlhelp32.h>
 
+#include <algorithm>
 #include <cwctype>
 #include <memory>
 #include <system_error>
@@ -79,6 +80,30 @@ bool MemoryRegion::writable() const noexcept {
 
 bool MemoryRegion::executable() const noexcept {
     return (protect & kExecuteFlags) != 0;
+}
+
+// ---- ModuleMap --------------------------------------------------------------------------
+
+ModuleMap::ModuleMap(std::vector<ModuleInfo> modules) : modules_(std::move(modules)) {
+    std::sort(modules_.begin(), modules_.end(),
+              [](const ModuleInfo& a, const ModuleInfo& b) { return a.base < b.base; });
+}
+
+const ModuleInfo* ModuleMap::find(Address address) const noexcept {
+    // The last module starting at or before the address.
+    auto it = std::upper_bound(modules_.begin(), modules_.end(), address,
+                               [](Address a, const ModuleInfo& m) { return a < m.base; });
+    if (it == modules_.begin()) return nullptr;
+    --it;
+    return address < it->base + it->size ? &*it : nullptr;
+}
+
+std::optional<Address> ModuleMap::base_of(std::wstring_view name) const {
+    const std::wstring wanted = lower(std::wstring(name));
+    for (const auto& m : modules_) {
+        if (lower(m.name) == wanted) return m.base;
+    }
+    return std::nullopt;
 }
 
 // ---- Free functions ---------------------------------------------------------------------

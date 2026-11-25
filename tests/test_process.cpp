@@ -118,6 +118,30 @@ TEST_CASE("modules list the executable first and include kernel32") {
     }
 }
 
+namespace {
+std::int32_t g_static_value = 77;  // lives in this executable's data section
+}
+
+TEST_CASE("ModuleMap finds the module of an address and a module's base") {
+    const auto p = open_self();
+    const mmod::ModuleMap map(p.modules());
+    REQUIRE_FALSE(map.empty());
+
+    const auto* exe = map.find(reinterpret_cast<Address>(&g_static_value));
+    REQUIRE(exe != nullptr);
+    REQUIRE(lower(exe->name).find(L"mmod_core_tests") != std::wstring::npos);
+    REQUIRE(map.base_of(exe->name) == exe->base);
+
+    const auto kernel32 = map.base_of(L"KERNEL32.dll");  // case doesn't matter
+    REQUIRE(kernel32.has_value());
+    REQUIRE(*kernel32 == reinterpret_cast<Address>(GetModuleHandleW(L"kernel32.dll")));
+
+    int on_stack = 0;
+    REQUIRE(map.find(reinterpret_cast<Address>(&on_stack)) == nullptr);
+    REQUIRE(map.find(0) == nullptr);
+    REQUIRE_FALSE(map.base_of(L"not_loaded.dll").has_value());
+}
+
 TEST_CASE("a moved-from process is closed") {
     auto a = open_self();
     Process b = std::move(a);

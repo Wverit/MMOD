@@ -1,0 +1,609 @@
+#include "address_list.hpp"
+
+#include <QApplication>
+#include <QClipboard>
+#include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
+#include <QFormLayout>
+#include <QHBoxLayout>
+#include <QHeaderView>
+#include <QInputDialog>
+#include <QJsonObject>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMenu>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QSpinBox>
+#include <QTableView>
+#include <QTimer>
+#include <QVBoxLayout>
+
+#include <algorithm>
+#include <stdexcept>
+#include <vector>
+
+#include "format.hpp"
+#include "theme.hpp"
+
+namespace mmod::app {
+namespace {
+
+const mmod::ValueType kAllTypes[] = {
+    mmod::ValueType::Int8,  mmod::ValueType::Int16, mmod::ValueType::Int32,
+    mmod::ValueType::Int64, mmod::ValueType::Float, mmod::ValueType::Double,
+    mmod::ValueType::Text,  mmod::ValueType::Text16, mmod::ValueType::Bytes,
+};
+
+QByteArray toByteArray(const std::vector<std::byte>& bytes) {
+    return QByteArray(reinterpret_cast<const char*>(bytes.data()), static_cast<qsizetype>(bytes.size()));
+}
+
+std::vector<std::byte> toBytes(const QByteArray& array) {
+    const auto* p = reinterpret_cast<const std::byte*>(array.constData());
+    return {p, p + array.size()};
+}
+
+// Default length when switching an entry to text or bytes.
+int defaultLength(mmod::ValueType type, int previous) {
+    if (const auto size = mmod::fixed_size(type)) return static_cast<int>(size);
+    return previous > 8 ? previous : 16;
+}
+
+}  // namespace
+
+// ---- Helpers ----------------------------------------------------------------------------
+
+QString addressText(const AddressEntry& entry) {
+    if (entry.module.isEmpty()) return formatAddress(entry.offset);
+    return formatModuleOffset(entry.module, entry.offset);
+}
+
+bool parseAddressText(const QString& text, QString* module, quint64* offset) {
+    const QString trimmed = text.trimmed();
+    QString mod;
+    QString number = trimmed;
+    if (const int plus = trimmed.lastIndexOf(QLatin1Char('+')); plus >= 0) {
+        mod = trimmed.left(plus).trimmed();
+        number = trimmed.mid(plus + 1).trimmed();
+        if (mod.isEmpty()) return false;
+    }
+    if (number.startsWith(QLatin1String("0x"), Qt::CaseInsensitive)) number = number.mid(2);
+    bool ok = false;
+    const quint64 value = number.toULongLong(&ok, 16);
+    if (!ok || number.isEmpty()) return false;
+    *module = mod;
+    *offset = value;
+    return true;
+}
+
+QString typeLabel(mmod::ValueType type, int length) {
+    switch (type) {
+        case mmod::ValueType::Int8: return QObject::tr("Byte");
+        case mmod::ValueType::Int16: return QObject::tr("2 Bytes");
+        case mmod::ValueType::Int32: return QObject::tr("4 Bytes");
+        case mmod::ValueType::Int64: return QObject::tr("8 Bytes");
+        case mmod::ValueType::Float: return QObject::tr("Float");
+        case mmod::ValueType::Double: return QObject::tr("Double");
+        case mmod::ValueType::Text: return QObject::tr("Text[%1]").arg(length);
+        case mmod::ValueType::Text16: return QObject::tr("Text16[%1]").arg(length / 2);
+        case mmod::ValueType::Bytes: return QObject::tr("Bytes[%1]").arg(length);
+    }
+    return {};
+}
+
+// ---- AddressListModel -------------------------------------------------------------------
+
+AddressListModel::AddressListModel(QObject* parent) : QAbstractTableModel(parent) {}
+
+void AddressListModel::setProcess(mmod::Process* process, const mmod::ModuleMap& modules) {
+    process_ = process;
+    modules_ = modules;
+    for (auto& value : current_) value.clear();
+    refresh();
+    if (!entries_.isEmpty()) {
+        emit dataChanged(index(0, 0), index(rowCount() - 1, ColumnCount - 1));
+    }
+}
+
+int AddressListModel::rowCount(const QModelIndex& parent) const {
+    return parent.isValid() ? 0 : static_cast<int>(entries_.size());
+}
+
+int AddressListModel::columnCount(const QModelIndex& parent) const {
+    return parent.isValid() ? 0 : ColumnCount;
+}
+
+QVariant AddressListModel::headerData(int section, Qt::Orientation orientation, int role) const {
+    if (orientation != Qt::Horizontal || role != Qt::DisplayRole) return {};
+    switch (section) {
+        case FreezeColumn: return tr("Freeze");
+        case DescriptionColumn: return tr("Description");
+        case AddressColumn: return tr("Address");
+        case TypeColumn: return tr("Type");
+        case ValueColumn: return tr("Value");
+        default: return {};
+    }
+}
+
+QVariant AddressListModel::data(const QModelIndex& index, int role) const {
+    if (!index.isValid() || index.row() >= entries_.size()) return {};
+    const AddressEntry& e = entries_.at(index.row());
+    const QByteArray& current = current_.at(index.row());
+
+    switch (index.column()) {
+        case FreezeColumn:
+            if (role == Qt::CheckStateRole) return e.frozen ? Qt::Checked : Qt::Unchecked;
+            if (role == Qt::ToolTipRole) return tr("Freeze: keep writing this value back");
+            break;
+        case DescriptionColumn:
+            if (role == Qt::DisplayRole || role == Qt::EditRole) return e.description;
+            break;
+        case AddressColumn:
+            if (role == Qt::DisplayRole || role == Qt::EditRole) return addressText(e);
+            if (role == Qt::ForegroundRole && !e.module.isEmpty()) {
+                return staticAddressColor(QApplication::palette());
+            }
+            if (role == Qt::ToolTipRole) {
+                const auto at = resolve(e);
+                if (!e.module.isEmpty()) {
+                    return at ? tr("%1 is loaded here: %2").arg(e.module, formatAddress(*at))
+                              : tr("%1 isn't loaded").arg(e.module);
+                }
+            }
+            break;
+        case TypeColumn:
+            if (role == Qt::DisplayRole) return typeLabel(e.type, e.length);
+            break;
+        case ValueColumn:
+            if (role == Qt::DisplayRole || role == Qt::EditRole) {
+                if (!process_) return QStringLiteral("—");
+                if (current.isEmpty()) return QStringLiteral("??");
+                return QString::fromStdString(mmod::format_value(e.type, toBytes(current)));
+            }
+            if (role == Qt::ToolTipRole) return tr("Double-click to change the value");
+            break;
+        default: break;
+    }
+    return {};
+}
+
+Qt::ItemFlags AddressListModel::flags(const QModelIndex& index) const {
+    if (!index.isValid()) return Qt::NoItemFlags;
+    Qt::ItemFlags f = Qt::ItemIsSelectable | Qt::ItemIsEnabled;
+    switch (index.column()) {
+        case FreezeColumn: return f | Qt::ItemIsUserCheckable;
+        case DescriptionColumn:
+        case AddressColumn:
+        case ValueColumn: return f | Qt::ItemIsEditable;
+        default: return f;
+    }
+}
+
+bool AddressListModel::setData(const QModelIndex& index, const QVariant& value, int role) {
+    if (!index.isValid() || index.row() >= entries_.size()) return false;
+    const int row = index.row();
+    AddressEntry& e = entries_[row];
+
+    if (index.column() == FreezeColumn && role == Qt::CheckStateRole) {
+        const bool freeze = value.toInt() == Qt::Checked;
+        if (freeze) {
+            if (current_.at(row).isEmpty()) {
+                emit errorMessage(tr("Can't freeze %1: its value can't be read right now.")
+                                      .arg(addressText(e)));
+                return false;
+            }
+            e.frozenBytes = current_.at(row);
+        }
+        e.frozen = freeze;
+        emit logMessage(freeze ? tr("Froze %1 at %2.").arg(addressText(e), data(this->index(row, ValueColumn), Qt::DisplayRole).toString())
+                               : tr("Unfroze %1.").arg(addressText(e)));
+        emit dataChanged(index, index, {Qt::CheckStateRole});
+        changed();
+        return true;
+    }
+    if (role != Qt::EditRole) return false;
+
+    switch (index.column()) {
+        case DescriptionColumn:
+            e.description = value.toString();
+            break;
+        case AddressColumn: {
+            QString module;
+            quint64 offset = 0;
+            if (!parseAddressText(value.toString(), &module, &offset)) {
+                emit errorMessage(tr("'%1' isn't an address. Use hex like 1F2A3B4C or Module.exe+1A2B.")
+                                      .arg(value.toString()));
+                return false;
+            }
+            e.module = module;
+            e.offset = offset;
+            current_[row].clear();
+            refresh();
+            break;
+        }
+        case ValueColumn: {
+            if (!process_) {
+                emit errorMessage(tr("Attach to the game first."));
+                return false;
+            }
+            const auto at = resolve(e);
+            if (!at) {
+                emit errorMessage(tr("%1 isn't loaded, so there's nothing to write to.").arg(e.module));
+                return false;
+            }
+            mmod::ParsedValue parsed;
+            try {
+                parsed = mmod::parse_value(e.type, value.toString().toStdString());
+            } catch (const std::invalid_argument& error) {
+                emit errorMessage(QString::fromUtf8(error.what()));
+                return false;
+            }
+            if (parsed.has_wildcards()) {
+                emit errorMessage(tr("Wildcards (??) can't be written."));
+                return false;
+            }
+            if (!process_->write(*at, parsed.bytes.data(), parsed.bytes.size())) {
+                emit errorMessage(tr("Could not write to %1.").arg(formatAddress(*at)));
+                return false;
+            }
+            const int oldLength = e.length;
+            e.length = static_cast<int>(parsed.bytes.size());
+            if (e.frozen) e.frozenBytes = toByteArray(parsed.bytes);
+            emit logMessage(tr("Wrote %1 to %2.").arg(value.toString(), addressText(e)));
+            refresh();
+            if (oldLength != e.length) {
+                emit dataChanged(this->index(row, TypeColumn), this->index(row, TypeColumn));
+                changed();
+            }
+            return true;  // writing a value doesn't change the project itself
+        }
+        default: return false;
+    }
+    emit dataChanged(index, index);
+    changed();
+    return true;
+}
+
+bool AddressListModel::removeRows(int row, int count, const QModelIndex& parent) {
+    if (parent.isValid() || row < 0 || count <= 0 || row + count > entries_.size()) return false;
+    beginRemoveRows(parent, row, row + count - 1);
+    entries_.remove(row, count);
+    current_.remove(row, count);
+    endRemoveRows();
+    changed();
+    return true;
+}
+
+void AddressListModel::addEntry(const AddressEntry& entry) {
+    const int row = static_cast<int>(entries_.size());
+    beginInsertRows({}, row, row);
+    entries_.append(entry);
+    current_.append(QByteArray());
+    endInsertRows();
+    refresh();
+    changed();
+}
+
+void AddressListModel::setEntries(const QList<AddressEntry>& entries) {
+    beginResetModel();
+    entries_ = entries;
+    current_ = QList<QByteArray>(entries.size());
+    endResetModel();
+    refresh();
+}
+
+void AddressListModel::setType(int row, mmod::ValueType type, int length) {
+    if (row < 0 || row >= entries_.size()) return;
+    AddressEntry& e = entries_[row];
+    e.type = type;
+    e.length = length;
+    e.frozen = false;  // the frozen bytes were for the old type
+    e.frozenBytes.clear();
+    current_[row].clear();
+    refresh();
+    emit dataChanged(index(row, 0), index(row, ColumnCount - 1));
+    changed();
+}
+
+std::optional<mmod::Address> AddressListModel::resolve(const AddressEntry& entry) const {
+    if (!process_) return std::nullopt;
+    if (entry.module.isEmpty()) return static_cast<mmod::Address>(entry.offset);
+    const auto base = modules_.base_of(entry.module.toStdWString());
+    if (!base) return std::nullopt;
+    return *base + static_cast<mmod::Address>(entry.offset);
+}
+
+void AddressListModel::refresh() {
+    for (int row = 0; row < entries_.size(); ++row) {
+        const AddressEntry& e = entries_.at(row);
+        QByteArray value;
+        if (const auto at = resolve(e); at && e.length > 0) {
+            std::vector<std::byte> bytes(static_cast<std::size_t>(e.length));
+            if (process_->read(*at, bytes.data(), bytes.size()) == bytes.size()) value = toByteArray(bytes);
+        }
+        if (value != current_.at(row)) {
+            current_[row] = value;
+            emit dataChanged(index(row, ValueColumn), index(row, ValueColumn), {Qt::DisplayRole});
+        }
+    }
+}
+
+void AddressListModel::applyFreezes() {
+    if (!process_) return;
+    for (const AddressEntry& e : entries_) {
+        if (!e.frozen || e.frozenBytes.isEmpty()) continue;
+        if (const auto at = resolve(e)) process_->write(*at, e.frozenBytes.constData(), e.frozenBytes.size());
+    }
+}
+
+void AddressListModel::setModified(bool modified) {
+    if (modified_ == modified) return;
+    modified_ = modified;
+    emit modifiedChanged(modified_);
+}
+
+void AddressListModel::changed() {
+    setModified(true);
+}
+
+QJsonArray AddressListModel::toJson() const {
+    QJsonArray array;
+    for (const AddressEntry& e : entries_) {
+        QJsonObject o;
+        o[QStringLiteral("description")] = e.description;
+        o[QStringLiteral("address")] = addressText(e);
+        o[QStringLiteral("type")] = QString::fromUtf8(mmod::to_string(e.type).data());
+        o[QStringLiteral("length")] = e.length;
+        o[QStringLiteral("frozen")] = e.frozen;
+        if (e.frozen) o[QStringLiteral("frozenValue")] = QString::fromLatin1(e.frozenBytes.toHex(' '));
+        array.append(o);
+    }
+    return array;
+}
+
+bool AddressListModel::fromJson(const QJsonArray& array, QString* error) {
+    QList<AddressEntry> entries;
+    for (int i = 0; i < array.size(); ++i) {
+        const QJsonObject o = array.at(i).toObject();
+        AddressEntry e;
+        e.description = o.value(QStringLiteral("description")).toString();
+        if (!parseAddressText(o.value(QStringLiteral("address")).toString(), &e.module, &e.offset)) {
+            *error = tr("Entry %1 has an unreadable address.").arg(i + 1);
+            return false;
+        }
+        const auto type = mmod::value_type_from_string(
+            o.value(QStringLiteral("type")).toString().toStdString());
+        if (!type) {
+            *error = tr("Entry %1 has an unknown type.").arg(i + 1);
+            return false;
+        }
+        e.type = *type;
+        e.length = o.value(QStringLiteral("length")).toInt(defaultLength(e.type, 16));
+        if (const auto size = mmod::fixed_size(e.type)) e.length = static_cast<int>(size);
+        if (e.length <= 0 || e.length > 4096) {
+            *error = tr("Entry %1 has an unusable length.").arg(i + 1);
+            return false;
+        }
+        e.frozenBytes = QByteArray::fromHex(o.value(QStringLiteral("frozenValue")).toString().toLatin1());
+        e.frozen = o.value(QStringLiteral("frozen")).toBool() && e.frozenBytes.size() == e.length;
+        entries.append(e);
+    }
+    setEntries(entries);
+    return true;
+}
+
+// ---- Manual add dialog ------------------------------------------------------------------
+
+namespace {
+
+class AddAddressDialog final : public QDialog {
+public:
+    explicit AddAddressDialog(QWidget* parent) : QDialog(parent) {
+        setWindowTitle(tr("Add address"));
+        auto* form = new QFormLayout(this);
+        address_ = new QLineEdit;
+        address_->setPlaceholderText(tr("e.g. 1F2A3B4C5D0 or Game.exe+1A2B0"));
+        description_ = new QLineEdit;
+        description_->setPlaceholderText(tr("e.g. Health"));
+        type_ = new QComboBox;
+        for (const auto t : kAllTypes) type_->addItem(typeLabel(t, 0).section('[', 0, 0), static_cast<int>(t));
+        type_->setCurrentIndex(type_->findData(static_cast<int>(mmod::ValueType::Int32)));
+        length_ = new QSpinBox;
+        length_->setRange(1, 4096);
+        length_->setValue(16);
+        form->addRow(tr("Address:"), address_);
+        form->addRow(tr("Description:"), description_);
+        form->addRow(tr("Type:"), type_);
+        form->addRow(tr("Length (bytes):"), length_);
+        auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+        form->addRow(buttons);
+        connect(buttons, &QDialogButtonBox::accepted, this, &AddAddressDialog::tryAccept);
+        connect(buttons, &QDialogButtonBox::rejected, this, &QDialog::reject);
+        connect(type_, &QComboBox::currentIndexChanged, this, [this] {
+            length_->setEnabled(mmod::fixed_size(selectedType()) == 0);
+        });
+        length_->setEnabled(false);
+    }
+
+    AddressEntry entry() const { return entry_; }
+
+private:
+    mmod::ValueType selectedType() const {
+        return static_cast<mmod::ValueType>(type_->currentData().toInt());
+    }
+
+    void tryAccept() {
+        if (!parseAddressText(address_->text(), &entry_.module, &entry_.offset)) {
+            QMessageBox::warning(this, windowTitle(),
+                                 tr("Enter an address in hex, like 1F2A3B4C5D0 or Game.exe+1A2B0."));
+            return;
+        }
+        entry_.description = description_->text().trimmed();
+        entry_.type = selectedType();
+        const auto size = mmod::fixed_size(entry_.type);
+        entry_.length = size ? static_cast<int>(size) : length_->value();
+        accept();
+    }
+
+    QLineEdit* address_;
+    QLineEdit* description_;
+    QComboBox* type_;
+    QSpinBox* length_;
+    AddressEntry entry_;
+};
+
+}  // namespace
+
+// ---- AddressListPanel -------------------------------------------------------------------
+
+AddressListPanel::AddressListPanel(QWidget* parent) : QWidget(parent) {
+    model_ = new AddressListModel(this);
+
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(4, 4, 4, 4);
+    auto* buttons = new QHBoxLayout;
+    auto* addButton = new QPushButton(tr("Add address…"));
+    addButton->setObjectName(QStringLiteral("addAddressButton"));
+    auto* deleteButton = new QPushButton(tr("Delete"));
+    deleteButton->setObjectName(QStringLiteral("deleteAddressButton"));
+    auto* hint = new QLabel(tr("Double-click a cell to edit it. Tick Freeze to hold a value."));
+    hint->setForegroundRole(QPalette::PlaceholderText);
+    buttons->addWidget(addButton);
+    buttons->addWidget(deleteButton);
+    buttons->addSpacing(12);
+    buttons->addWidget(hint, 1);
+    layout->addLayout(buttons);
+
+    view_ = new QTableView(this);
+    view_->setObjectName(QStringLiteral("addressListView"));
+    view_->setModel(model_);
+    view_->setSelectionBehavior(QAbstractItemView::SelectRows);
+    view_->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    view_->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed);
+    view_->setAlternatingRowColors(true);
+    view_->setWordWrap(false);
+    view_->setContextMenuPolicy(Qt::CustomContextMenu);
+    view_->verticalHeader()->hide();
+    view_->verticalHeader()->setDefaultSectionSize(22);
+    view_->horizontalHeader()->setStretchLastSection(true);
+    view_->setColumnWidth(AddressListModel::FreezeColumn, 60);
+    view_->setColumnWidth(AddressListModel::DescriptionColumn, 240);
+    view_->setColumnWidth(AddressListModel::AddressColumn, 260);
+    view_->setColumnWidth(AddressListModel::TypeColumn, 100);
+    layout->addWidget(view_, 1);
+
+    auto* deleteAction = new QAction(tr("Delete"), view_);
+    deleteAction->setShortcut(QKeySequence::Delete);
+    deleteAction->setShortcutContext(Qt::WidgetWithChildrenShortcut);
+    view_->addAction(deleteAction);
+
+    refreshTimer_ = new QTimer(this);
+    refreshTimer_->setInterval(250);
+    freezeTimer_ = new QTimer(this);
+    freezeTimer_->setInterval(100);
+
+    connect(addButton, &QPushButton::clicked, this, &AddressListPanel::addManually);
+    connect(deleteButton, &QPushButton::clicked, this, &AddressListPanel::deleteSelected);
+    connect(deleteAction, &QAction::triggered, this, &AddressListPanel::deleteSelected);
+    connect(view_, &QTableView::customContextMenuRequested, this, &AddressListPanel::showContextMenu);
+    connect(refreshTimer_, &QTimer::timeout, model_, &AddressListModel::refresh);
+    connect(freezeTimer_, &QTimer::timeout, model_, &AddressListModel::applyFreezes);
+    connect(model_, &AddressListModel::logMessage, this, &AddressListPanel::logMessage);
+    connect(model_, &AddressListModel::errorMessage, this, [this](const QString& message) {
+        emit logMessage(message);
+        QMessageBox::warning(this, tr("Address list"), message);
+    });
+}
+
+void AddressListPanel::setProcess(mmod::Process* process, const mmod::ModuleMap& modules) {
+    modules_ = modules;
+    model_->setProcess(process, modules);
+    if (process) {
+        refreshTimer_->start();
+        freezeTimer_->start();
+    } else {
+        refreshTimer_->stop();
+        freezeTimer_->stop();
+    }
+}
+
+void AddressListPanel::addFromScan(const QList<quint64>& addresses, mmod::ValueType type, int length) {
+    for (const quint64 address : addresses) {
+        AddressEntry e;
+        e.type = type;
+        e.length = length;
+        if (const auto* module = modules_.find(static_cast<mmod::Address>(address))) {
+            e.module = QString::fromStdWString(module->name);
+            e.offset = address - module->base;
+        } else {
+            e.offset = address;
+        }
+        model_->addEntry(e);
+    }
+    emit logMessage(tr("Added %n address(es) to the address list.", nullptr, static_cast<int>(addresses.size())));
+    view_->selectRow(model_->rowCount() - 1);
+}
+
+QList<int> AddressListPanel::selectedRows() const {
+    QList<int> rows;
+    for (const auto& index : view_->selectionModel()->selectedRows()) rows.append(index.row());
+    std::sort(rows.begin(), rows.end());
+    return rows;
+}
+
+void AddressListPanel::addManually() {
+    AddAddressDialog dialog(this);
+    if (dialog.exec() != QDialog::Accepted) return;
+    model_->addEntry(dialog.entry());
+    emit logMessage(tr("Added %1 to the address list.").arg(addressText(dialog.entry())));
+}
+
+void AddressListPanel::deleteSelected() {
+    const auto rows = selectedRows();
+    for (auto it = rows.rbegin(); it != rows.rend(); ++it) model_->removeRows(*it, 1);
+}
+
+void AddressListPanel::changeValue(int row) {
+    view_->edit(model_->index(row, AddressListModel::ValueColumn));
+}
+
+void AddressListPanel::showContextMenu(const QPoint& position) {
+    const QModelIndex clicked = view_->indexAt(position);
+    const auto rows = selectedRows();
+    QMenu menu(this);
+    if (clicked.isValid() && !rows.isEmpty()) {
+        const int row = clicked.row();
+        const AddressEntry& e = model_->entry(row);
+        menu.addAction(e.frozen ? tr("Unfreeze") : tr("Freeze"), this, [this, row, frozen = e.frozen] {
+            model_->setData(model_->index(row, AddressListModel::FreezeColumn),
+                            frozen ? Qt::Unchecked : Qt::Checked, Qt::CheckStateRole);
+        });
+        menu.addAction(tr("Change value…"), this, [this, row] { changeValue(row); });
+        menu.addAction(tr("Edit description"), this, [this, row] {
+            view_->edit(model_->index(row, AddressListModel::DescriptionColumn));
+        });
+        auto* typeMenu = menu.addMenu(tr("Change type"));
+        for (const auto t : kAllTypes) {
+            auto* action = typeMenu->addAction(typeLabel(t, 0).section('[', 0, 0));
+            action->setCheckable(true);
+            action->setChecked(t == e.type);
+            connect(action, &QAction::triggered, this, [this, rows, t] {
+                for (const int r : rows) model_->setType(r, t, defaultLength(t, model_->entry(r).length));
+            });
+        }
+        menu.addAction(tr("Copy address"), this, [this, row] {
+            const auto& entry = model_->entry(row);
+            const auto at = model_->resolve(entry);
+            QApplication::clipboard()->setText(at ? formatAddress(*at) : addressText(entry));
+        });
+        menu.addSeparator();
+        menu.addAction(tr("Delete"), this, &AddressListPanel::deleteSelected);
+        menu.addSeparator();
+    }
+    menu.addAction(tr("Add address…"), this, &AddressListPanel::addManually);
+    menu.exec(view_->viewport()->mapToGlobal(position));
+}
+
+}  // namespace mmod::app

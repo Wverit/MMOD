@@ -1,6 +1,9 @@
 #include "scan_panel.hpp"
 
+#include <QApplication>
 #include <QCheckBox>
+#include <QClipboard>
+#include <QMenu>
 #include <QComboBox>
 #include <QFormLayout>
 #include <QGroupBox>
@@ -17,11 +20,13 @@
 #include <QVBoxLayout>
 #include <QtConcurrent/QtConcurrentRun>
 
+#include <algorithm>
 #include <cstring>
 #include <stdexcept>
 #include <vector>
 
 #include "format.hpp"
+#include "theme.hpp"
 
 namespace mmod::app {
 namespace {
@@ -93,6 +98,8 @@ ScanPanel::ScanPanel(QWidget* parent) : QWidget(parent) {
     results_->setObjectName(QStringLiteral("scanResultsTable"));
     results_->setHorizontalHeaderLabels({tr("Address"), tr("Value"), tr("Previous")});
     results_->setSelectionBehavior(QAbstractItemView::SelectRows);
+    results_->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    results_->setContextMenuPolicy(Qt::CustomContextMenu);
     results_->setEditTriggers(QAbstractItemView::NoEditTriggers);
     results_->setAlternatingRowColors(true);
     results_->setWordWrap(false);
@@ -101,11 +108,20 @@ ScanPanel::ScanPanel(QWidget* parent) : QWidget(parent) {
     results_->horizontalHeader()->setStretchLastSection(true);
     results_->setColumnWidth(0, 170);
     results_->setColumnWidth(1, 150);
-    results_->setToolTip(tr("Double-click a result to change its value."));
+    results_->setToolTip(tr("Double-click a result to add it to the address list. "
+                            "Right-click for more."));
+
+    addButton_ = new QPushButton(tr("Add to address list"));
+    addButton_->setObjectName(QStringLiteral("addToListButton"));
+    addButton_->setEnabled(false);
+    auto* resultButtons = new QHBoxLayout;
+    resultButtons->addStretch();
+    resultButtons->addWidget(addButton_);
 
     left->addWidget(hintLabel_);
     left->addWidget(countLabel_);
     left->addWidget(results_, 1);
+    left->addLayout(resultButtons);
     root->addLayout(left, 1);
 
     // ---- Controls (right) ----
@@ -194,7 +210,15 @@ ScanPanel::ScanPanel(QWidget* parent) : QWidget(parent) {
     });
     connect(scanTypeCombo_, &QComboBox::currentIndexChanged, this, &ScanPanel::updateControls);
     connect(valueTypeCombo_, &QComboBox::currentIndexChanged, this, &ScanPanel::updateScanTypes);
-    connect(results_, &QTableWidget::cellDoubleClicked, this, [this](int row, int) { editValue(row); });
+    connect(results_, &QTableWidget::cellDoubleClicked, this, [this](int row, int) {
+        results_->selectRow(row);
+        addSelectedToList();
+    });
+    connect(results_, &QTableWidget::itemSelectionChanged, this, [this] {
+        addButton_->setEnabled(!results_->selectionModel()->selectedRows().isEmpty());
+    });
+    connect(results_, &QTableWidget::customContextMenuRequested, this, &ScanPanel::showContextMenu);
+    connect(addButton_, &QPushButton::clicked, this, &ScanPanel::addSelectedToList);
     connect(watcher_, &QFutureWatcher<Outcome>::finished, this, &ScanPanel::finishScan);
     connect(progressTimer_, &QTimer::timeout, this, [this] {
         const auto total = progress_.total.load();
@@ -224,10 +248,41 @@ void ScanPanel::setProcess(mmod::Process* process) {
     cancelRunningScan();
     scanner_.reset();
     process_ = process;
+    if (!process_) modules_ = {};
     if (process_) scanner_ = std::make_unique<mmod::Scanner>(*process_);
     statsLabel_->clear();
     fillResults();
     updateScanTypes();
+}
+
+void ScanPanel::setModules(const mmod::ModuleMap& modules) {
+    modules_ = modules;
+}
+
+void ScanPanel::addSelectedToList() {
+    if (!scanner_ || !scanner_->has_results()) return;
+    QList<quint64> addresses;
+    for (const auto& index : results_->selectionModel()->selectedRows()) {
+        addresses.append(results_->item(index.row(), 0)->data(kAddressRole).toULongLong());
+    }
+    std::sort(addresses.begin(), addresses.end());
+    if (!addresses.isEmpty()) {
+        emit addToAddressList(addresses, scanner_->value_type(), static_cast<int>(scanner_->value_size()));
+    }
+}
+
+void ScanPanel::showContextMenu(const QPoint& position) {
+    const int row = results_->rowAt(position.y());
+    if (row < 0) return;
+    if (!results_->item(row, 0)->isSelected()) results_->selectRow(row);
+    QMenu menu(this);
+    menu.addAction(tr("Add to address list"), this, &ScanPanel::addSelectedToList);
+    menu.addAction(tr("Change value…"), this, [this, row] { editValue(row); });
+    menu.addAction(tr("Copy address"), this, [this, row] {
+        QApplication::clipboard()->setText(
+            formatAddress(results_->item(row, 0)->data(kAddressRole).toULongLong()));
+    });
+    menu.exec(results_->viewport()->mapToGlobal(position));
 }
 
 mmod::ValueType ScanPanel::valueType() const {
@@ -382,6 +437,13 @@ void ScanPanel::fillResults() {
         const auto& hit = hits[static_cast<std::size_t>(row)];
         auto* address = new QTableWidgetItem(formatAddress(hit.address));
         address->setData(kAddressRole, static_cast<qulonglong>(hit.address));
+        if (const auto* module = modules_.find(hit.address)) {
+            // Inside a game file: the same Module+offset works after a restart.
+            address->setText(formatModuleOffset(QString::fromStdWString(module->name),
+                                                hit.address - module->base));
+            address->setForeground(staticAddressColor(palette()));
+            address->setToolTip(formatAddress(hit.address));
+        }
         auto* previous = new QTableWidgetItem(formatValue(type, hit.previous));
         previous->setData(kPreviousRole, toByteArray(hit.previous));
         results_->setItem(row, 0, address);
@@ -414,7 +476,7 @@ void ScanPanel::refreshValues() {
             changed = previous != toByteArray(bytes);
         }
         if (cell->text() != text) cell->setText(text);
-        cell->setForeground(changed ? QBrush(QColor(0xe5, 0x53, 0x4b)) : QBrush());
+        cell->setForeground(changed ? QBrush(changedValueColor(palette())) : QBrush());
     }
 }
 

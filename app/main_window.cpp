@@ -1,36 +1,46 @@
 #include "main_window.hpp"
 
 #include <QAction>
+#include <QActionGroup>
 #include <QApplication>
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QDateTime>
+#include <QDir>
 #include <QDockWidget>
+#include <QFile>
+#include <QFileDialog>
 #include <QFileIconProvider>
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QHash>
 #include <QHeaderView>
 #include <QIcon>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLabel>
 #include <QLineEdit>
+#include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
 #include <QPlainTextEdit>
+#include <QSaveFile>
 #include <QSettings>
 #include <QSortFilterProxyModel>
 #include <QStandardItemModel>
+#include <QStandardPaths>
 #include <QStatusBar>
 #include <QTableView>
-#include <QTableWidget>
 #include <QTimer>
 #include <QToolBar>
 #include <QVBoxLayout>
 
 #include <system_error>
 
+#include "address_list.hpp"
 #include "format.hpp"
 #include "scan_panel.hpp"
+#include "theme.hpp"
 
 namespace mmod::app {
 namespace {
@@ -39,6 +49,8 @@ namespace {
 // PID, address and size sort numerically while the cell shows formatted text.
 constexpr int kSortRole = Qt::UserRole + 1;
 constexpr int kPidRole = Qt::UserRole + 2;
+constexpr int kMaxRecent = 8;
+constexpr auto kProjectFilter = "MMOD projects (*.mmod);;All files (*)";
 
 QStandardItem* cell(const QString& text, const QVariant& sortKey) {
     auto* item = new QStandardItem(text);
@@ -95,6 +107,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     buildMenus();
     buildToolbar();
 
+    connect(scanPanel_, &ScanPanel::addToAddressList, addressPanel_, &AddressListPanel::addFromScan);
+    connect(addressPanel_, &AddressListPanel::logMessage, this, &MainWindow::log);
+    connect(addressPanel_->model(), &AddressListModel::modifiedChanged, this, &MainWindow::updateTitle);
+
     statusLabel_ = new QLabel(tr("Not attached"));
     statusLabel_->setObjectName(QStringLiteral("statusLabel"));
     statusBar()->addWidget(statusLabel_, 1);
@@ -109,6 +125,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     restoreState(settings.value("window/state").toByteArray());
     hideSystemCheck_->setChecked(settings.value("processes/hideSystem", true).toBool());
 
+    updateRecentMenu();
     updateTitle();
     updateOverview();
     refreshProcesses();
@@ -120,6 +137,10 @@ void MainWindow::log(const QString& message) {
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
+    if (!maybeSave()) {
+        event->ignore();
+        return;
+    }
     scanPanel_->setProcess(nullptr);  // stop a running scan before the process handle goes away
     QSettings settings;
     settings.setValue("window/geometry", saveGeometry());
@@ -187,13 +208,9 @@ void MainWindow::buildDocks() {
     auto* processesDock = makeDock(tr("Processes"), QStringLiteral("processesDock"),
                                    processesWidget, Qt::LeftDockWidgetArea);
 
-    // Address list (filled in milestone 3)
-    auto* addresses = new QTableWidget(0, 4, this);
-    addresses->setHorizontalHeaderLabels({tr("Description"), tr("Address"), tr("Type"), tr("Value")});
-    addresses->horizontalHeader()->setStretchLastSection(true);
-    addresses->verticalHeader()->hide();
-    addresses->setToolTip(tr("Saved addresses appear here (coming in milestone 3)."));
-    auto* addressDock = makeDock(tr("Address List"), QStringLiteral("addressListDock"), addresses,
+    // Address list
+    addressPanel_ = new AddressListPanel(this);
+    auto* addressDock = makeDock(tr("Address List"), QStringLiteral("addressListDock"), addressPanel_,
                                  Qt::BottomDockWidgetArea);
 
     // Summary of the attached process
@@ -235,14 +252,20 @@ void MainWindow::buildDocks() {
     tabifyDockWidget(addressDock, processDock);
     tabifyDockWidget(processDock, modulesDock);
     tabifyDockWidget(modulesDock, logDock);
-    logDock->raise();
+    addressDock->raise();
 
     resizeDocks({processesDock}, {400}, Qt::Horizontal);
-    resizeDocks({logDock}, {230}, Qt::Vertical);
+    resizeDocks({addressDock}, {260}, Qt::Vertical);
 }
 
 void MainWindow::buildMenus() {
     auto* file = menuBar()->addMenu(tr("&File"));
+    file->addAction(tr("&New Project"), QKeySequence::New, this, &MainWindow::newProjectAction);
+    file->addAction(tr("&Open Project…"), QKeySequence::Open, this, &MainWindow::openProjectAction);
+    recentMenu_ = file->addMenu(tr("Open &Recent"));
+    file->addAction(tr("&Save Project"), QKeySequence::Save, this, &MainWindow::saveProjectAction);
+    file->addAction(tr("Save Project &As…"), QKeySequence::SaveAs, this, &MainWindow::saveProjectAsAction);
+    file->addSeparator();
     file->addAction(refreshAction_);
     file->addAction(attachAction_);
     file->addAction(detachAction_);
@@ -251,6 +274,21 @@ void MainWindow::buildMenus() {
     quit->setShortcut(QKeySequence::Quit);
 
     auto* view = menuBar()->addMenu(tr("&View"));
+    auto* themeMenu = view->addMenu(tr("&Theme"));
+    auto* themeGroup = new QActionGroup(this);
+    const QString current = QSettings().value("ui/theme", defaultThemeId()).toString();
+    for (const auto& theme : themes()) {
+        auto* action = themeMenu->addAction(theme.name);
+        action->setCheckable(true);
+        action->setChecked(theme.id == current);
+        themeGroup->addAction(action);
+        connect(action, &QAction::triggered, this, [this, id = theme.id, name = theme.name] {
+            applyTheme(id);
+            QSettings().setValue("ui/theme", id);
+            log(tr("Theme: %1").arg(name));
+        });
+    }
+    view->addSeparator();
     for (auto* dock : docks_) view->addAction(dock->toggleViewAction());
     view->addSeparator();
     view->addAction(tr("&Reset layout"), this, [this] { restoreState(defaultState_); });
@@ -293,7 +331,152 @@ void MainWindow::buildToolbar() {
     addAction(focusSearch);
 }
 
-// ---- Behaviour ------------------------------------------------------------------------
+// ---- Projects -------------------------------------------------------------------------
+
+void MainWindow::newProject() {
+    addressPanel_->model()->setEntries({});
+    addressPanel_->model()->setModified(false);
+    projectPath_.clear();
+    updateTitle();
+}
+
+bool MainWindow::openProject(const QString& path, QString* error) {
+    QString problem;
+    QFile file(path);
+    if (!file.open(QIODevice::ReadOnly)) {
+        problem = tr("Can't open %1: %2").arg(QDir::toNativeSeparators(path), file.errorString());
+    } else {
+        QJsonParseError parseError;
+        const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &parseError);
+        const QJsonObject root = doc.object();
+        if (doc.isNull() || root.value(QStringLiteral("format")).toString() != QLatin1String("mmod-project")) {
+            problem = tr("%1 isn't an MMOD project file.").arg(QFileInfo(path).fileName());
+        } else if (root.value(QStringLiteral("version")).toInt() > 1) {
+            problem = tr("%1 was saved by a newer version of MMOD.").arg(QFileInfo(path).fileName());
+        } else if (!addressPanel_->model()->fromJson(root.value(QStringLiteral("entries")).toArray(), &problem)) {
+            problem = tr("%1: %2").arg(QFileInfo(path).fileName(), problem);
+        } else {
+            lastProcessName_ = root.value(QStringLiteral("process")).toString();
+        }
+    }
+    if (!problem.isEmpty()) {
+        log(problem);
+        if (error) *error = problem;
+        return false;
+    }
+
+    projectPath_ = QFileInfo(path).absoluteFilePath();
+    addressPanel_->model()->setModified(false);
+    addRecentProject(projectPath_);
+    updateTitle();
+    log(tr("Opened %1 (%n address(es)).", nullptr, addressPanel_->model()->rowCount())
+            .arg(QDir::toNativeSeparators(projectPath_)));
+    if (!process_ && !lastProcessName_.isEmpty()) {
+        log(tr("This project is for %1. Attach to it to see the values.").arg(lastProcessName_));
+    }
+    return true;
+}
+
+bool MainWindow::saveProject(const QString& path, QString* error) {
+    if (process_) lastProcessName_ = QString::fromStdWString(process_->name());
+    QJsonObject root;
+    root[QStringLiteral("format")] = QStringLiteral("mmod-project");
+    root[QStringLiteral("version")] = 1;
+    root[QStringLiteral("process")] = lastProcessName_;
+    root[QStringLiteral("entries")] = addressPanel_->model()->toJson();
+
+    QSaveFile file(path);  // writes to a temporary file, then replaces: no half-written projects
+    if (!file.open(QIODevice::WriteOnly) ||
+        file.write(QJsonDocument(root).toJson(QJsonDocument::Indented)) < 0 || !file.commit()) {
+        const QString problem =
+            tr("Can't save %1: %2").arg(QDir::toNativeSeparators(path), file.errorString());
+        log(problem);
+        if (error) *error = problem;
+        return false;
+    }
+    projectPath_ = QFileInfo(path).absoluteFilePath();
+    addressPanel_->model()->setModified(false);
+    addRecentProject(projectPath_);
+    updateTitle();
+    log(tr("Saved %1.").arg(QDir::toNativeSeparators(projectPath_)));
+    return true;
+}
+
+void MainWindow::newProjectAction() {
+    if (maybeSave()) newProject();
+}
+
+void MainWindow::openProjectAction() {
+    if (!maybeSave()) return;
+    const QString start = projectPath_.isEmpty()
+                              ? QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)
+                              : QFileInfo(projectPath_).absolutePath();
+    const QString path = QFileDialog::getOpenFileName(this, tr("Open Project"), start, tr(kProjectFilter));
+    if (path.isEmpty()) return;
+    QString error;
+    if (!openProject(path, &error)) QMessageBox::warning(this, tr("Open Project"), error);
+}
+
+bool MainWindow::saveProjectAction() {
+    if (projectPath_.isEmpty()) return saveProjectAsAction();
+    QString error;
+    if (saveProject(projectPath_, &error)) return true;
+    QMessageBox::warning(this, tr("Save Project"), error);
+    return false;
+}
+
+bool MainWindow::saveProjectAsAction() {
+    QString suggested = projectPath_;
+    if (suggested.isEmpty()) {
+        QString name = lastProcessName_;
+        if (process_) name = QString::fromStdWString(process_->name());
+        name = QFileInfo(name).completeBaseName();
+        if (name.isEmpty()) name = QStringLiteral("project");
+        suggested = QDir(QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation))
+                        .filePath(name + QStringLiteral(".mmod"));
+    }
+    const QString path = QFileDialog::getSaveFileName(this, tr("Save Project As"), suggested, tr(kProjectFilter));
+    if (path.isEmpty()) return false;
+    QString error;
+    if (saveProject(path, &error)) return true;
+    QMessageBox::warning(this, tr("Save Project"), error);
+    return false;
+}
+
+bool MainWindow::maybeSave() {
+    if (!addressPanel_->model()->isModified()) return true;
+    const auto answer = QMessageBox::question(
+        this, tr("Unsaved changes"), tr("Save the changes to the address list first?"),
+        QMessageBox::Save | QMessageBox::Discard | QMessageBox::Cancel, QMessageBox::Save);
+    if (answer == QMessageBox::Cancel) return false;
+    if (answer == QMessageBox::Save) return saveProjectAction();
+    return true;
+}
+
+void MainWindow::addRecentProject(const QString& path) {
+    QSettings settings;
+    QStringList recent = settings.value("projects/recent").toStringList();
+    recent.removeAll(path);
+    recent.prepend(path);
+    while (recent.size() > kMaxRecent) recent.removeLast();
+    settings.setValue("projects/recent", recent);
+    updateRecentMenu();
+}
+
+void MainWindow::updateRecentMenu() {
+    recentMenu_->clear();
+    const QStringList recent = QSettings().value("projects/recent").toStringList();
+    for (const QString& path : recent) {
+        recentMenu_->addAction(QDir::toNativeSeparators(path), this, [this, path] {
+            if (!maybeSave()) return;
+            QString error;
+            if (!openProject(path, &error)) QMessageBox::warning(this, tr("Open Project"), error);
+        });
+    }
+    recentMenu_->setEnabled(!recent.isEmpty());
+}
+
+// ---- Processes ------------------------------------------------------------------------
 
 void MainWindow::refreshProcesses() {
     const auto keep = selectedPid();
@@ -378,11 +561,13 @@ void MainWindow::attachTo(std::uint32_t pid) {
 
     detach();
     process_.emplace(std::move(opened));
+    lastProcessName_ = QString::fromStdWString(process_->name());
     scanPanel_->setProcess(&*process_);
     refreshModules();
     updateOverview();
     updateTitle();
     detachAction_->setEnabled(true);
+    aliveTicks_ = 0;
     aliveTimer_->start();
 
     const QString name = QString::fromStdWString(process_->name());
@@ -398,7 +583,9 @@ void MainWindow::detach() {
     log(tr("Detached from %1 (PID %2).")
             .arg(QString::fromStdWString(process_->name()))
             .arg(process_->pid()));
-    scanPanel_->setProcess(nullptr);  // must stop using the handle before it closes
+    // Everything that uses the handle must let go of it before it closes.
+    scanPanel_->setProcess(nullptr);
+    addressPanel_->setProcess(nullptr, {});
     process_.reset();
     aliveTimer_->stop();
     moduleModel_->setRowCount(0);
@@ -411,7 +598,8 @@ void MainWindow::detach() {
 void MainWindow::refreshModules() {
     moduleModel_->setRowCount(0);
     if (!process_) return;
-    for (const auto& m : process_->modules()) {
+    const mmod::ModuleMap map(process_->modules());
+    for (const auto& m : map.modules()) {
         const QString name = QString::fromStdWString(m.name);
         const QString path = QString::fromStdWString(m.path);
         moduleModel_->appendRow({
@@ -421,6 +609,8 @@ void MainWindow::refreshModules() {
             cell(path, path.toLower()),
         });
     }
+    scanPanel_->setModules(map);
+    addressPanel_->setProcess(&*process_, map);
 }
 
 void MainWindow::updateOverview() {
@@ -451,20 +641,33 @@ void MainWindow::updateOverview() {
 }
 
 void MainWindow::updateTitle() {
+    QString title = QStringLiteral("MMOD");
     if (process_) {
-        setWindowTitle(QStringLiteral("MMOD — %1 (PID %2)")
-                           .arg(QString::fromStdWString(process_->name()))
-                           .arg(process_->pid()));
-    } else {
-        setWindowTitle(QStringLiteral("MMOD"));
+        title += QStringLiteral(" — %1 (PID %2)")
+                     .arg(QString::fromStdWString(process_->name()))
+                     .arg(process_->pid());
     }
+    if (!projectPath_.isEmpty() || addressPanel_->model()->isModified()) {
+        const QString name = projectPath_.isEmpty() ? tr("Untitled") : QFileInfo(projectPath_).fileName();
+        title += QStringLiteral(" — ") + name;
+        if (addressPanel_->model()->isModified()) title += QLatin1Char('*');
+    }
+    setWindowTitle(title);
 }
 
 void MainWindow::checkProcessAlive() {
-    if (process_ && !process_->is_running()) {
+    if (!process_) return;
+    if (!process_->is_running()) {
         log(tr("%1 has exited.").arg(QString::fromStdWString(process_->name())));
         detach();
         refreshProcesses();
+        return;
+    }
+    // Games load DLLs as they go; pick up new modules every few seconds.
+    if (++aliveTicks_ % 5 == 0) {
+        const auto count = moduleModel_->rowCount();
+        refreshModules();
+        if (moduleModel_->rowCount() != count) updateOverview();
     }
 }
 

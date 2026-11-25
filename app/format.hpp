@@ -11,6 +11,11 @@ inline QString formatAddress(quint64 value) {
            QStringLiteral("%1").arg(value, 16, 16, QLatin1Char('0')).toUpper();
 }
 
+// "Game.exe+0x1A2B0"
+inline QString formatModuleOffset(const QString& module, quint64 offset) {
+    return module + QStringLiteral("+0x") + QString::number(offset, 16).toUpper();
+}
+
 // "812 KB", "4.0 MB", "1.25 GB"
 inline QString formatSize(quint64 bytes) {
     constexpr double kib = 1024.0;

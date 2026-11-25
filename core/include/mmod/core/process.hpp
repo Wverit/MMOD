@@ -4,6 +4,7 @@
 #include <cstdint>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <type_traits>
 #include <vector>
 
@@ -40,6 +41,27 @@ struct MemoryRegion {
     bool readable() const noexcept;
     bool writable() const noexcept;
     bool executable() const noexcept;
+};
+
+// Looks up which module an address belongs to, and where a module is loaded.
+// Addresses inside a module can be written as "Module.exe+offset", which stays valid when the
+// game restarts (the module may load elsewhere, but the offset is the same).
+class ModuleMap {
+public:
+    ModuleMap() = default;
+    explicit ModuleMap(std::vector<ModuleInfo> modules);
+
+    bool empty() const noexcept { return modules_.empty(); }
+    const std::vector<ModuleInfo>& modules() const noexcept { return modules_; }
+
+    // The module containing `address`, or nullptr.
+    const ModuleInfo* find(Address address) const noexcept;
+
+    // Where the module named `name` is loaded (case-insensitive), if it is.
+    std::optional<Address> base_of(std::wstring_view name) const;
+
+private:
+    std::vector<ModuleInfo> modules_;  // sorted by base address
 };
 
 // Lists every process the current user can see.

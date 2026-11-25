@@ -31,6 +31,9 @@ public:
     // The process to scan, or nullptr when detached. Cancels a running scan and clears results.
     void setProcess(mmod::Process* process);
 
+    // Modules of the attached process, so results inside a module show as Module.exe+offset.
+    void setModules(const mmod::ModuleMap& modules);
+
     bool isScanning() const { return scanning_; }
 
     // Most rows the results table shows; the count label gives the full total.
@@ -38,8 +41,12 @@ public:
 
 signals:
     void logMessage(const QString& message);
+    // The user chose results to keep (double-click, button or context menu).
+    void addToAddressList(const QList<quint64>& addresses, mmod::ValueType type, int length);
 
 private:
+    void addSelectedToList();
+    void showContextMenu(const QPoint& position);
     struct Outcome {
         mmod::ScanStats stats;
         QString error;
@@ -58,6 +65,7 @@ private:
     mmod::ScanType scanType() const;
 
     mmod::Process* process_ = nullptr;
+    mmod::ModuleMap modules_;
     std::unique_ptr<mmod::Scanner> scanner_;
     mmod::ScanProgress progress_;
     QFutureWatcher<Outcome>* watcher_ = nullptr;
@@ -67,6 +75,7 @@ private:
     QLabel* hintLabel_ = nullptr;
     QLabel* countLabel_ = nullptr;
     QTableWidget* results_ = nullptr;
+    QPushButton* addButton_ = nullptr;
     QPushButton* firstButton_ = nullptr;
     QPushButton* nextButton_ = nullptr;
     QFormLayout* form_ = nullptr;

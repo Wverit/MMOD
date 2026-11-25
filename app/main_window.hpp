@@ -2,6 +2,7 @@
 
 #include <QList>
 #include <QMainWindow>
+#include <QString>
 
 #include <cstdint>
 #include <optional>
@@ -13,6 +14,7 @@ class QCheckBox;
 class QDockWidget;
 class QLabel;
 class QLineEdit;
+class QMenu;
 class QPlainTextEdit;
 class QSortFilterProxyModel;
 class QStandardItemModel;
@@ -21,6 +23,7 @@ class QTimer;
 
 namespace mmod::app {
 
+class AddressListPanel;
 class ScanPanel;
 
 class MainWindow final : public QMainWindow {
@@ -32,6 +35,13 @@ public:
     // Adds a timestamped line to the Log panel.
     void log(const QString& message);
 
+    // Project files (*.mmod). These don't ask questions; the menu actions wrap them with
+    // file dialogs and "save changes?" prompts.
+    void newProject();
+    bool openProject(const QString& path, QString* error = nullptr);
+    bool saveProject(const QString& path, QString* error = nullptr);
+    QString projectPath() const { return projectPath_; }
+
 protected:
     void closeEvent(QCloseEvent* event) override;
 
@@ -40,6 +50,15 @@ private:
     void buildDocks();
     void buildMenus();
     void buildToolbar();
+
+    // Menu actions.
+    void newProjectAction();
+    void openProjectAction();
+    bool saveProjectAction();
+    bool saveProjectAsAction();
+    bool maybeSave();  // false = the user cancelled
+    void addRecentProject(const QString& path);
+    void updateRecentMenu();
 
     void refreshProcesses();
     void attachSelected();
@@ -52,8 +71,12 @@ private:
     std::optional<std::uint32_t> selectedPid() const;
 
     std::optional<mmod::Process> process_;
+    QString projectPath_;
+    QString lastProcessName_;  // saved in the project so it can suggest what to attach to
+    int aliveTicks_ = 0;
 
     ScanPanel* scanPanel_ = nullptr;
+    AddressListPanel* addressPanel_ = nullptr;
 
     QStandardItemModel* processModel_ = nullptr;
     QSortFilterProxyModel* processProxy_ = nullptr;
@@ -77,6 +100,7 @@ private:
     QAction* attachAction_ = nullptr;
     QAction* detachAction_ = nullptr;
     QAction* refreshAction_ = nullptr;
+    QMenu* recentMenu_ = nullptr;
 
     QList<QDockWidget*> docks_;
     QTimer* aliveTimer_ = nullptr;

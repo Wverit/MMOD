@@ -1,6 +1,10 @@
 # The UI lives in a library so the GUI tests can create a real MainWindow.
 qt_add_library(mmod_app STATIC
+    address_list.cpp
+    address_list.hpp
     format.hpp
+    theme.cpp
+    theme.hpp
     main_window.cpp
     main_window.hpp
     scan_panel.cpp
