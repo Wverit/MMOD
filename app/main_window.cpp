@@ -1,6 +1,7 @@
 #include "main_window.hpp"
 
 #include "access_watch_dialog.hpp"
+#include "dissect_panel.hpp"
 #include "hex_view.hpp"
 #include "memory_panel.hpp"
 
@@ -154,7 +155,26 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         autoShowUnreal_ = false;
     });
     connect(addressPanel_->model(), &AddressListModel::modifiedChanged, this, &MainWindow::updateTitle);
-    connect(unrealPanel_, &UnrealPanel::ready, this, [this] { memoryPanel_->setReader(unrealPanel_->reader()); });
+    connect(unrealPanel_, &UnrealPanel::ready, this, [this] {
+        memoryPanel_->setReader(unrealPanel_->reader());
+        dissectPanel_->setReader(unrealPanel_->reader());
+    });
+    connect(dissectPanel_, &DissectPanel::logMessage, this, &MainWindow::log);
+    connect(dissectPanel_, &DissectPanel::addRequested, addressPanel_, &AddressListPanel::addPath);
+    connect(dissectPanel_, &DissectPanel::browseMemoryRequested, this, &MainWindow::showMemory);
+    connect(dissectPanel_, &DissectPanel::watchRequested, this,
+            [this](mmod::Address at, int size, mmod::WatchKind kind) { startAccessWatch(at, size, kind); });
+    connect(dissectPanel_, &DissectPanel::layoutsChanged, this, [this] { addressPanel_->model()->setModified(true); });
+    connect(memoryPanel_, &MemoryPanel::dissectRequested, this, [this](mmod::Address at) {
+        showDissect(QStringLiteral("0x%1").arg(at, 0, 16));
+    });
+    connect(unrealPanel_, &UnrealPanel::dissectRequested, this, [this](const QString& path) { showDissect(path); });
+    connect(unrealPanel_, &UnrealPanel::dissectStructRequested, this, [this](quint64 at, quint64 type, const QString& label) {
+        if (dissectPanel_->dissectUnrealStruct(at, type, label)) tabs_->setCurrentWidget(dissectPanel_);
+    });
+    connect(addressPanel_, &AddressListPanel::dissectRequested, this, [this](quint64 at) {
+        showDissect(QStringLiteral("0x%1").arg(at, 0, 16));
+    });
     connect(memoryPanel_, &MemoryPanel::logMessage, this, &MainWindow::log);
     connect(memoryPanel_, &MemoryPanel::addRequested, addressPanel_, &AddressListPanel::addPath);
     connect(memoryPanel_, &MemoryPanel::watchRequested, this,
@@ -217,6 +237,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     unrealPanel_->setProcess(nullptr, {});
     if (watchDialog_) watchDialog_->close();
     memoryPanel_->setProcess(nullptr, {});
+    dissectPanel_->setProcess(nullptr, {});
     if (pointerDialog_) pointerDialog_->setProcess(nullptr);
     QSettings settings;
     settings.setValue("window/geometry", saveGeometry());
@@ -299,6 +320,11 @@ void MainWindow::buildDocks() {
     memoryPanel_ = new MemoryPanel(this);
     memoryPanel_->setObjectName(QStringLiteral("memoryPanel"));
     tabs_->addTab(memoryPanel_, tr("Memory"));
+
+    // Data dissector
+    dissectPanel_ = new DissectPanel(this);
+    dissectPanel_->setObjectName(QStringLiteral("dissectPanel"));
+    tabs_->addTab(dissectPanel_, tr("Dissect"));
 
     // Address list
     addressPanel_ = new AddressListPanel(this);
@@ -589,6 +615,8 @@ void MainWindow::agentCommandFinished(const service::Activity& activity) {
 
 void MainWindow::newProject() {
     addressPanel_->model()->setEntries({});
+    dissectPanel_->loadLayoutsJson({});
+    projectExtras_ = {};
     addressPanel_->model()->setModified(false);
     projectPath_.clear();
     updateTitle();
@@ -597,8 +625,15 @@ void MainWindow::newProject() {
 bool MainWindow::openProject(const QString& path, QString* error) {
     QString problem;
     QString processName;
-    if (readProjectFile(path, addressPanel_->model(), &processName, &problem)) {
+    QJsonObject extras;
+    if (readProjectFile(path, addressPanel_->model(), &processName, &problem, &extras)) {
         lastProcessName_ = processName;
+        QString layoutProblem;
+        if (!dissectPanel_->loadLayoutsJson(extras.value(QStringLiteral("structs")).toArray(), &layoutProblem)) {
+            log(layoutProblem);
+        }
+        extras.remove(QStringLiteral("structs"));
+        projectExtras_ = extras;
     } else {
         log(problem);
         if (error) *error = problem;
@@ -620,7 +655,10 @@ bool MainWindow::openProject(const QString& path, QString* error) {
 bool MainWindow::saveProject(const QString& path, QString* error) {
     if (process_) lastProcessName_ = QString::fromStdWString(process_->name());
     QString problem;
-    if (!writeProjectFile(path, *addressPanel_->model(), lastProcessName_, &problem)) {
+    QJsonObject extras = projectExtras_;
+    const QJsonArray layouts = dissectPanel_->layoutsJson();
+    if (!layouts.isEmpty()) extras[QStringLiteral("structs")] = layouts;
+    if (!writeProjectFile(path, *addressPanel_->model(), lastProcessName_, &problem, extras)) {
         log(problem);
         if (error) *error = problem;
         return false;
@@ -798,6 +836,7 @@ bool MainWindow::attachTo(std::uint32_t pid, bool interactive, QString* error) {
     refreshModules();
     unrealPanel_->setProcess(&*process_, mmod::ModuleMap(process_->modules()));
     memoryPanel_->setProcess(&*process_, mmod::ModuleMap(process_->modules()));
+    dissectPanel_->setProcess(&*process_, mmod::ModuleMap(process_->modules()));
     assistantPanel_->toolbox()->setProcess(&*process_, mmod::ModuleMap(process_->modules()));
     agentSession_->setTarget(&*process_, mmod::ModuleMap(process_->modules()));
     // Agents scan with the Scanner tab's scanner, so their scans show up there.
@@ -832,6 +871,7 @@ void MainWindow::detach() {
     unrealPanel_->setProcess(nullptr, {});
     if (watchDialog_) watchDialog_->close();
     memoryPanel_->setProcess(nullptr, {});
+    dissectPanel_->setProcess(nullptr, {});
     assistantPanel_->assistant()->stop();  // a tool may be using the process
     assistantPanel_->toolbox()->setProcess(nullptr, {});
     agentSession_->setTarget(nullptr, {});
@@ -867,6 +907,7 @@ void MainWindow::refreshModules() {
     addressPanel_->setProcess(&*process_, map);
     unrealPanel_->setModules(map);
     memoryPanel_->setModules(map);
+    dissectPanel_->setModules(map);
     assistantPanel_->toolbox()->setModules(map);
     if (agentSession_) agentSession_->setModules(map);
 }
@@ -991,9 +1032,27 @@ void MainWindow::followAgent(const service::Activity& activity) {
         tabs_->setCurrentWidget(unrealPanel_);
     } else if (tool == QLatin1String("read_memory") || tool == QLatin1String("disassemble")) {
         if (memoryPanel_->goTo(activity.input.value("target").toString())) tabs_->setCurrentWidget(memoryPanel_);
+    } else if (tool == QLatin1String("dissect") || tool == QLatin1String("watch_changes")) {
+        if (dissectPanel_->dissect(activity.input.value("target").toString())) tabs_->setCurrentWidget(dissectPanel_);
     } else if (tool == QLatin1String("disable_instruction")) {
         if (memoryPanel_->goTo(activity.input.value("address").toString())) tabs_->setCurrentWidget(memoryPanel_);
     }
+}
+
+}  // namespace mmod::app
+
+namespace mmod::app {
+
+bool MainWindow::showDissect(const QString& text, QString* error) {
+    if (!process_) return false;
+    QString problem;
+    if (!dissectPanel_->dissect(text, &problem)) {
+        if (error) *error = problem;
+        log(tr("Can't dissect %1: %2").arg(text, problem));
+        return false;
+    }
+    tabs_->setCurrentWidget(dissectPanel_);
+    return true;
 }
 
 }  // namespace mmod::app

@@ -14,6 +14,8 @@
 #include <QTabWidget>
 #include <QTableView>
 #include <QTableWidget>
+#include <QComboBox>
+#include <QTemporaryDir>
 #include <QtTest>
 
 #include <cstdint>
@@ -22,6 +24,8 @@
 #include <mmod/core/process.hpp>
 
 #include "access_watch_dialog.hpp"
+#include "address_list.hpp"
+#include "dissect_panel.hpp"
 #include "hex_view.hpp"
 #include "main_window.hpp"
 #include "memory_panel.hpp"
@@ -32,6 +36,7 @@ class MemoryPanelTest : public QObject {
 private slots:
     void initTestCase();
     void browseWatchAndDisable();
+    void dissectData();
     void liveGame();
     void cleanupTestCase();
 
@@ -191,6 +196,109 @@ void MemoryPanelTest::browseWatchAndDisable() {
     QTest::qWait(300);
     dialog->close();
     QVERIFY(drains());
+}
+
+// The Dissect tab: Unreal layouts, guessed layouts, snapshots A/B, editing, saved layouts.
+void MemoryPanelTest::dissectData() {
+    mmod::app::MainWindow window;
+    window.resize(1440, 900);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto* tabs = window.findChild<QTabWidget*>(QStringLiteral("mainTabs"));
+    auto* search = window.findChild<QLineEdit*>(QStringLiteral("searchBox"));
+    auto* processes = window.findChild<QTableView*>(QStringLiteral("processView"));
+    auto* attach = window.findChild<QAction*>(QStringLiteral("attachAction"));
+    auto* dissect = window.findChild<mmod::app::DissectPanel*>(QStringLiteral("dissectPanel"));
+    auto* table = window.findChild<QTableWidget*>(QStringLiteral("dissectTable"));
+    auto* status = window.findChild<QLabel*>(QStringLiteral("dissectStatusLabel"));
+    auto* layoutCombo = window.findChild<QComboBox*>(QStringLiteral("dissectLayoutCombo"));
+    QVERIFY(tabs && dissect && table && status && layoutCombo);
+    QCOMPARE(tabs->tabText(4), QStringLiteral("Dissect"));
+    search->setText(QStringLiteral("MMOD-TestTarget"));
+    for (int r = 0; r < processes->model()->rowCount(); ++r) {
+        if (processes->model()->index(r, 1).data().toString() == QString::number(pid_)) processes->selectRow(r);
+    }
+    attach->trigger();
+    auto process = mmod::Process::open(pid_);
+    QVERIFY(process.write<float>(unrealHealthAt_, 87.5f));
+
+    // An Unreal object gets its engine layout: names, types, live values.
+    QTRY_VERIFY_WITH_TIMEOUT(window.showDissect(QStringLiteral("player")), 10000);
+    QCOMPARE(tabs->currentWidget(), dissect);
+    QCOMPARE(layoutCombo->currentData().toString(), QStringLiteral("unreal"));
+    QCOMPARE(dissect->address(), unrealHealthAt_ - 0x400);
+    const int healthRow = dissect->rowOfOffset(0x400);
+    QVERIFY(healthRow >= 0);
+    QCOMPARE(table->item(healthRow, mmod::app::DissectPanel::NameColumn)->text(), QStringLiteral("Health"));
+    QTRY_COMPARE_WITH_TIMEOUT(table->item(healthRow, mmod::app::DissectPanel::ValueColumn)->text(), QStringLiteral("87.5"), 2000);
+    const int speedsRow = dissect->rowOfOffset(0x440);
+    QVERIFY(speedsRow >= 0);
+    QCOMPARE(table->item(speedsRow, mmod::app::DissectPanel::ValueColumn)->text(), QStringLiteral("3 items"));
+
+    // Snapshots: A, change Health in the game, B: only Health differs.
+    dissect->takeSnapshot(false);
+    QVERIFY(process.write<float>(unrealHealthAt_, 12.0f));
+    dissect->takeSnapshot(true);
+    QVERIFY2(status->text().startsWith(QStringLiteral("1 field")), qPrintable(status->text()));
+    dissect->setFilter(mmod::app::DissectPanel::Filter::Changed);
+    QCOMPARE(table->rowCount(), 1);
+    QCOMPARE(table->item(0, mmod::app::DissectPanel::NameColumn)->text(), QStringLiteral("Health"));
+    QCOMPARE(table->item(0, mmod::app::DissectPanel::AColumn)->text(), QStringLiteral("87.5"));
+    QCOMPARE(table->item(0, mmod::app::DissectPanel::BColumn)->text(), QStringLiteral("12"));
+    screenshot(&window, QStringLiteral("dissect-1-changed"));
+    dissect->setFilter(mmod::app::DissectPanel::Filter::All);
+
+    // Values can be written through the dissector.
+    int ammo = -1;
+    for (int i = 0; i < static_cast<int>(dissect->layout().fields.size()); ++i) {
+        if (dissect->layout().fields[static_cast<std::size_t>(i)].name == "Ammo") ammo = i;
+    }
+    QVERIFY(ammo >= 0);
+    QString error;
+    QVERIFY2(dissect->writeValue(ammo, QStringLiteral("55"), &error), qPrintable(error));
+    QCOMPARE(process.read<std::int32_t>(unrealHealthAt_ + 0x10).value_or(0), 55);
+    QVERIFY(dissect->writeValue(ammo, QStringLiteral("30"), &error));
+    QVERIFY(process.write<float>(unrealHealthAt_, 87.5f));
+
+    // An object field is followed to the object.
+    QVERIFY(window.showDissect(QStringLiteral("world.OwningGameInstance")));
+    QCOMPARE(QString::fromStdString(dissect->layout().name), QStringLiteral("GameInstance"));
+
+    // A struct field gets its struct's layout.
+    QVERIFY(window.showDissect(QStringLiteral("player.Stats")));
+    QCOMPARE(QString::fromStdString(dissect->layout().name), QStringLiteral("TestStats"));
+    QCOMPARE(dissect->layout().fields.size(), std::size_t{2});
+    QTRY_COMPARE_WITH_TIMEOUT(dissect->valueText(0), QStringLiteral("7"), 2000);
+
+    // Anything else: a guessed layout, which can be retyped, renamed and saved with the project.
+    QVERIFY(window.showDissect(QStringLiteral("0x%1").arg(hungerAt_, 0, 16)));
+    QCOMPARE(layoutCombo->currentData().toString(), QStringLiteral("guess"));
+    QVERIFY(dissect->rowOfOffset(0) >= 0);
+    dissect->retype(0, mmod::ValueType::Int32, 4, false);
+    dissect->rename(0, QStringLiteral("hunger"));
+    QCOMPARE(QString::fromStdString(dissect->layout().fields[0].name), QStringLiteral("hunger"));
+    // hunger drains 50x a second: A/B sees it change.
+    dissect->takeSnapshot(false);
+    QTest::qWait(100);
+    dissect->takeSnapshot(true);
+    dissect->setFilter(mmod::app::DissectPanel::Filter::Changed);
+    QVERIFY(table->rowCount() >= 1);
+    QCOMPARE(table->item(0, mmod::app::DissectPanel::NameColumn)->text(), QStringLiteral("hunger"));
+    dissect->setFilter(mmod::app::DissectPanel::Filter::All);
+    QVERIFY(dissect->saveLayout(QStringLiteral("Survival")));
+    QCOMPARE(dissect->layoutNames(), QStringList{QStringLiteral("Survival")});
+
+    QTemporaryDir dir;
+    const QString file = dir.filePath(QStringLiteral("dissect.mmod"));
+    QVERIFY(window.saveProject(file, &error));
+    window.newProject();
+    QVERIFY(dissect->layoutNames().isEmpty());
+    QVERIFY2(window.openProject(file, &error), qPrintable(error));
+    QCOMPARE(dissect->layoutNames(), QStringList{QStringLiteral("Survival")});
+    QVERIFY(dissect->applyLayout(QStringLiteral("Survival")));
+    QCOMPARE(QString::fromStdString(dissect->layout().fields[0].name), QStringLiteral("hunger"));
+    screenshot(&window, QStringLiteral("dissect-2-saved-layout"));
+    window.newProject();
 }
 
 // Optional: the same flow on a real Unreal game. Set MMOD_LIVE_GAME to its process name (e.g.

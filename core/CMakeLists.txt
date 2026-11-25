@@ -18,6 +18,7 @@ FetchContent_MakeAvailable(Zydis)
 add_library(mmod_core STATIC
     src/debugger.cpp
     src/disasm.cpp
+    src/dissect.cpp
     src/pointer.cpp
     src/process.cpp
     src/scanner.cpp

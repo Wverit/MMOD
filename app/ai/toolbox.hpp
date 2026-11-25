@@ -12,6 +12,7 @@
 #include <variant>
 
 #include <mmod/core/pointer.hpp>
+#include <mmod/core/dissect.hpp>
 #include <mmod/core/scanner.hpp>
 #include <mmod/core/unreal.hpp>
 
@@ -103,6 +104,12 @@ private:
     ToolResult readMemory(const QJsonObject& input) const;
     ToolResult disassembleAt(const QJsonObject& input) const;
     ToolResult watchAccess(const QJsonObject& input);
+    ToolResult dissect(const QJsonObject& input) const;
+    ToolResult watchChanges(const QJsonObject& input);
+    // What `target` points at, with the layout to dissect it by (Unreal objects and structs:
+    // the engine's; anything else: guessed). `size` limits guessed layouts.
+    std::optional<std::pair<mmod::Address, mmod::StructDef>> dissectTarget(const QJsonObject& input, QString* error) const;
+    QString fieldText(const mmod::StructField& field, const mmod::Snapshot& snap, mmod::Address base, bool live) const;
     QString readText(const Target& target) const;
     ToolResult getContext() const;
     ToolResult findObjects(const QJsonObject& input) const;

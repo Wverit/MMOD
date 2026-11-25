@@ -107,6 +107,7 @@ private:
     mmod::ModuleMap modules_;
     std::shared_ptr<mmod::unreal::Reader> reader_;
     ai::Toolbox toolbox_;
+    QJsonObject projectExtras_;  // project sections this service doesn't use (kept when saving)
     QString lastProcessName_;
     QTimer* freezeTimer_ = nullptr;
     QTimer* aliveTimer_ = nullptr;

@@ -231,4 +231,32 @@ std::optional<PathTarget> resolve_path(const Reader& reader, const Process& proc
     return t;
 }
 
+std::vector<StructField> struct_fields(const Reader& reader, Address strukt) {
+    std::vector<StructField> out;
+    for (const auto& p : reader.properties(strukt)) {
+        StructField f;
+        f.offset = p.offset;
+        f.name = p.name;
+        f.note = p.type;
+        f.source = p.field;
+        if (p.type == "BoolProperty") {
+            f.offset += p.bool_byte_offset;
+            f.type = ValueType::Int8;
+            f.length = 1;
+        } else if (const auto number = value_type_of(p)) {
+            f.type = number->first;
+            f.length = number->second;
+        } else if (p.is_object() || p.type == "StrProperty") {
+            f.type = ValueType::Int64;
+            f.length = 8;
+            f.pointer = true;
+        } else {
+            f.type = ValueType::Bytes;
+            f.length = std::max(1, p.element_size * std::max(1, p.array_dim));
+        }
+        out.push_back(std::move(f));
+    }
+    return out;
+}
+
 }  // namespace mmod::unreal

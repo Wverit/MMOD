@@ -679,6 +679,8 @@ void AddressListPanel::showContextMenu(const QPoint& position) {
         const auto at = model_->resolve(e);
         const int size = std::clamp(e.length, 1, 8);
         auto* browse = menu.addAction(tr("Browse memory here"), this, [this, at] { emit browseMemoryRequested(*at); });
+        auto* dissectHere = menu.addAction(tr("Dissect data here"), this, [this, at] { emit dissectRequested(*at); });
+        dissectHere->setEnabled(at.has_value());
         auto* writes = menu.addAction(tr("Find out what writes to this address"), this,
                                       [this, at, size] { emit watchRequested(*at, size, mmod::WatchKind::Writes); });
         auto* accesses = menu.addAction(tr("Find out what accesses this address"), this,

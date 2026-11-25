@@ -281,6 +281,31 @@ Finds the game code that writes (or reads, or runs) a value: watches it with a C
 | `target` | string | yes | The value (or, for executes, the code address) |
 | `type` | string: int8, int16, int32, int64, float, double | no | Size of the value for addresses; Unreal paths know it |
 
+### dissect
+
+Lays out the memory at a target as fields with live values (the data dissector): Unreal objects and structs by their engine fields (names and types), anything else guessed from the memory (pointers, doubles, floats, integers). Use it to understand an unknown structure. Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...) or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
+
+`mmod-cli dissect <target> [changed_only=…] [layout=…] [size=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `changed_only` | boolean | no | Only fields whose value changed in the last 0.5 s |
+| `layout` | string: auto, guess | no | auto (default): the Unreal layout when there is one |
+| `size` | integer | no | Bytes to lay out when guessing; default 256, at most 4096 |
+| `target` | string | yes | What to dissect, e.g. player.PlayerInventory or 1F2A3B4C5D0 |
+
+### watch_changes
+
+Finds which fields of a structure change over a few seconds: snapshots it, waits while the game runs (ask the user to do something, e.g. take damage), snapshots again and lists the fields that differ, before and after. Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...) or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
+
+`mmod-cli watch_changes <target> [seconds=…] [size=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `seconds` | integer | no | How long to wait between the snapshots; default 5, 1 to 30 |
+| `size` | integer | no | Bytes to compare when there's no Unreal layout; default 256, at most 4096 |
+| `target` | string | yes | The structure, e.g. player.PlayerInventory or an address |
+
 ### disable_instruction
 
 Disables one instruction in the game's code by replacing it with NOPs, e.g. the one that drains hunger (found with watch_access). The user is asked to approve it first; undo restores the original bytes. Changes game behaviour until the game restarts. Refused for shared code in Windows or C runtime DLLs (it would break the whole game).

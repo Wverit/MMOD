@@ -54,6 +54,8 @@ signals:
     void addPath(const mmod::PointerPath& path, mmod::ValueType type, int length, const QString& description);
     // Right-click "Browse memory" and "Find out what writes/accesses this address".
     void browseMemoryRequested(quint64 address);
+    void dissectRequested(const QString& addressText);
+    void dissectStructRequested(quint64 address, quint64 structType, const QString& label);
     void watchRequested(quint64 address, int size, mmod::WatchKind kind);
     void logMessage(const QString& message);
     void ready();  // Unreal Engine was found in the attached game

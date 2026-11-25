@@ -1,5 +1,9 @@
 #include "toolbox.hpp"
 
+#include "target_text.hpp"
+
+#include <cstring>
+
 #include <QJsonDocument>
 #include <QStringList>
 
@@ -38,6 +42,10 @@ QJsonObject stringProp(const QString& description) {
 
 QJsonObject enumProp(const QStringList& values, const QString& description) {
     return {{"type", "string"}, {"enum", QJsonArray::fromStringList(values)}, {"description", description}};
+}
+
+QJsonObject boolProp(const QString& description) {
+    return {{"type", "boolean"}, {"description", description}};
 }
 
 QJsonObject intProp(const QString& description) {
@@ -198,6 +206,23 @@ QJsonArray Toolbox::definitions() {
                               {"seconds", intProp("How long to watch; default 5, 1 to 30")},
                               {"type", enumProp(kNumberTypes, "Size of the value for addresses; Unreal paths know it")}},
                              {"target"})));
+    tools.append(tool("dissect",
+                      "Lays out the memory at a target as fields with live values (the data dissector): Unreal "
+                      "objects and structs by their engine fields (names and types), anything else guessed from the "
+                      "memory (pointers, doubles, floats, integers). Use it to understand an unknown structure. " + kTargetHelp,
+                      schema({{"target", stringProp("What to dissect, e.g. player.PlayerInventory or 1F2A3B4C5D0")},
+                              {"size", intProp("Bytes to lay out when guessing; default 256, at most 4096")},
+                              {"layout", enumProp({"auto", "guess"}, "auto (default): the Unreal layout when there is one")},
+                              {"changed_only", boolProp("Only fields whose value changed in the last 0.5 s")}},
+                             {"target"})));
+    tools.append(tool("watch_changes",
+                      "Finds which fields of a structure change over a few seconds: snapshots it, waits while the game "
+                      "runs (ask the user to do something, e.g. take damage), snapshots again and lists the fields "
+                      "that differ, before and after. " + kTargetHelp,
+                      schema({{"target", stringProp("The structure, e.g. player.PlayerInventory or an address")},
+                              {"seconds", intProp("How long to wait between the snapshots; default 5, 1 to 30")},
+                              {"size", intProp("Bytes to compare when there's no Unreal layout; default 256, at most 4096")}},
+                             {"target"})));
     tools.append(tool("disable_instruction",
                       "Disables one instruction in the game's code by replacing it with NOPs, e.g. the one that "
                       "drains hunger (found with watch_access). The user is asked to approve it first; undo restores "
@@ -216,7 +241,8 @@ bool Toolbox::needsApproval(const QString& name) {
 
 bool Toolbox::runsInBackground(const QString& name) {
     return name == QLatin1String("scan_first") || name == QLatin1String("scan_next") ||
-           name == QLatin1String("unreal_find_objects") || name == QLatin1String("watch_access");
+           name == QLatin1String("unreal_find_objects") || name == QLatin1String("watch_access") ||
+           name == QLatin1String("watch_changes");
 }
 
 void Toolbox::setProcess(mmod::Process* process, const mmod::ModuleMap& modules) {
@@ -254,6 +280,8 @@ ToolResult Toolbox::run(const ToolCall& call) {
         if (n == "read_memory") return readMemory(call.input);
         if (n == "disassemble") return disassembleAt(call.input);
         if (n == "watch_access") return watchAccess(call.input);
+        if (n == "dissect") return dissect(call.input);
+        if (n == "watch_changes") return watchChanges(call.input);
     } catch (const std::exception& e) {
         return {QString::fromUtf8(e.what()), true};
     }
@@ -675,6 +703,125 @@ ToolResult Toolbox::watchAccess(const QJsonObject& input) {
         if (h.callers.size() > shown) text += QStringLiteral("\n      … %1 more").arg(h.callers.size() - shown);
     }
     return {text};
+}
+
+// ---- Data dissector -------------------------------------------------------------------------
+
+std::optional<std::pair<mmod::Address, mmod::StructDef>> Toolbox::dissectTarget(const QJsonObject& input, QString* error) const {
+    const QString text = input.value("target").toString().trimmed();
+    auto at = resolveAddress(text, error);
+    if (!at) return std::nullopt;
+    const int size = std::clamp(input.value("size").toInt(256), 4, 4096);
+    // A field holding an object (player.PlayerInventory): dissect the object itself.
+    if (reader_ && isUnrealPathText(text)) {
+        if (const auto t = mmod::unreal::resolve_path(*reader_, *process_, modules_, text.toStdString()); t && !t->is_object && t->property.is_object()) {
+            const auto object = process_->read<mmod::Address>(*at).value_or(0);
+            if (object && reader_->is_object(object)) at = object;
+        }
+    }
+    mmod::StructDef def;
+    if (input.value("layout").toString() != QLatin1String("guess") && reader_) {
+        mmod::Address type = 0;
+        if (reader_->is_object(*at)) {
+            type = reader_->class_of(*at);
+        } else if (isUnrealPathText(text)) {
+            if (const auto t = mmod::unreal::resolve_path(*reader_, *process_, modules_, text.toStdString()); t && t->property.is_struct()) {
+                type = t->property.struct_type;
+            }
+        }
+        if (type) {
+            def = {reader_->object_name(type), 0, mmod::unreal::struct_fields(*reader_, type)};
+            if (!def.fields.empty()) def.size = def.fields.back().end();
+        }
+    }
+    if (def.fields.empty()) {
+        def = {"guessed", size, mmod::guess_fields(*process_, *at, size)};
+    }
+    return std::pair{*at, def};
+}
+
+QString Toolbox::fieldText(const mmod::StructField& f, const mmod::Snapshot& snap, mmod::Address base, bool live) const {
+    const auto bytes = snap.field_bytes(f);
+    if (bytes.empty()) return QStringLiteral("??");
+    QString text = QString::fromStdString(mmod::format_field(f, bytes));
+    if (live && f.source && reader_ && (f.type == mmod::ValueType::Bytes || f.pointer)) {
+        const std::string engine = reader_->format_value(base, reader_->read_property(f.source));
+        if (!engine.empty()) text = QString::fromStdString(engine);
+    } else if (f.pointer) {
+        std::uint64_t target = 0;
+        std::memcpy(&target, bytes.data(), 8);
+        if (const auto* module = modules_.find(target)) {
+            text += QStringLiteral(" (%1)").arg(formatModuleOffset(QString::fromStdWString(module->name), target - module->base));
+        } else if (reader_ && target && reader_->is_object(target)) {
+            text += QStringLiteral(" -> %1 (%2)").arg(QString::fromStdString(reader_->object_name(target)),
+                                                      QString::fromStdString(reader_->class_name(target)));
+        }
+    }
+    return clip(text);
+}
+
+ToolResult Toolbox::dissect(const QJsonObject& input) const {
+    QString error;
+    const auto target = dissectTarget(input, &error);
+    if (!target) return {error, true};
+    const auto& [at, def] = *target;
+    auto snap = mmod::take_snapshot(*process_, at, def.size);
+    std::vector<bool> changed(def.fields.size(), false);
+    const bool changedOnly = input.value("changed_only").toBool();
+    if (changedOnly) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(500));
+        const auto later = mmod::take_snapshot(*process_, at, def.size);
+        for (std::size_t i = 0; i < def.fields.size(); ++i) changed[i] = mmod::field_changed(def.fields[i], snap, later);
+        snap = later;
+    }
+    QStringList lines;
+    lines << QStringLiteral("%1 at %2, layout: %3 (%4 fields, 0x%5 bytes)")
+                 .arg(input.value("target").toString().trimmed(), where(at), QString::fromStdString(def.name))
+                 .arg(def.fields.size())
+                 .arg(def.size, 0, 16);
+    int shown = 0;
+    for (std::size_t i = 0; i < def.fields.size(); ++i) {
+        if (changedOnly && !changed[i]) continue;
+        const auto& f = def.fields[i];
+        if (++shown > 200) {
+            lines << QStringLiteral("  ... (more fields; use a smaller size or a filter)");
+            break;
+        }
+        QString type = f.pointer ? QStringLiteral("pointer") : QString::fromUtf8(mmod::to_string(f.type).data());
+        if (!f.note.empty()) type = QString::fromStdString(f.note);
+        lines << QStringLiteral("  0x%1 %2: %3 = %4")
+                     .arg(f.offset, 4, 16, QLatin1Char('0'))
+                     .arg(QString::fromStdString(f.name), type, fieldText(f, snap, at, true));
+    }
+    if (changedOnly && shown == 0) lines << QStringLiteral("  (nothing changed in 0.5 s)");
+    return {lines.join('\n')};
+}
+
+ToolResult Toolbox::watchChanges(const QJsonObject& input) {
+    QString error;
+    const auto target = dissectTarget(input, &error);
+    if (!target) return {error, true};
+    const auto& [at, def] = *target;
+    const int seconds = std::clamp(input.value("seconds").toInt(5), 1, 30);
+    const auto before = mmod::take_snapshot(*process_, at, def.size);
+    scanProgress_.cancel = false;
+    for (int waited = 0; waited < seconds * 10 && !scanProgress_.cancel; ++waited) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    const auto after = mmod::take_snapshot(*process_, at, def.size);
+    QStringList lines;
+    for (const auto& f : def.fields) {
+        if (!mmod::field_changed(f, before, after)) continue;
+        lines << QStringLiteral("  0x%1 %2: %3 -> %4")
+                     .arg(f.offset, 4, 16, QLatin1Char('0'))
+                     .arg(QString::fromStdString(f.name), fieldText(f, before, at, false), fieldText(f, after, at, false));
+    }
+    const QString head = QStringLiteral("Watched %1 at %2 for %3 s (layout: %4): ")
+                             .arg(input.value("target").toString().trimmed(), where(at))
+                             .arg(seconds)
+                             .arg(QString::fromStdString(def.name));
+    if (lines.isEmpty()) return {head + "nothing changed. Make something happen in the game while watching."};
+    return {head + QStringLiteral("%1 field(s) changed:\n").arg(lines.size()) + lines.join('\n')};
 }
 
 // ---- Changes ----------------------------------------------------------------------------------

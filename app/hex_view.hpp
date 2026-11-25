@@ -36,6 +36,7 @@ public:
 signals:
     void selectionChanged(mmod::Address address);
     void disassembleRequested(mmod::Address address);
+    void dissectRequested(mmod::Address address);
     void watchRequested(mmod::Address address, int size, mmod::WatchKind kind);
     void addRequested(mmod::Address address, mmod::ValueType type);
     void logMessage(const QString& message);

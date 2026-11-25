@@ -3,8 +3,17 @@
 A fast, modern game-modding and runtime-analysis tool for Windows x64, for single-player and
 offline games. See [docs/PLAN.md](docs/PLAN.md) for the full plan and milestones.
 
-**Status:** milestones 1–7 done (6: memory viewer and disassembly, 7: what writes/accesses
-an address).
+**Status:** milestones 1–9 done (6: memory viewer and disassembly, 7: what writes/accesses
+an address, 8: pointer scanner, 9: data dissector).
+
+- **Dissect tab (data dissector):** lays a structure over memory with live values. Unreal
+  objects and structs get the engine's layout (named, typed fields; object fields are followed,
+  so `player.PlayerInventory` shows the inventory component); anything else gets a guessed
+  layout (pointers, doubles, floats, integers) that you can retype, rename and save with the
+  project. Snapshot A, do something in the game, Snapshot B: the fields that changed are
+  highlighted, and "Only changed" filters to them. Double-click a value to change it or a pointer
+  to follow it. Agents get `dissect` and `watch_changes` (on MISERY, watching
+  `player.PlayerInventory` for 5 s finds `CurrentHunger` and `CurrentThirst`).
 
 - **Memory tab:** a live hex view (bytes that just changed light up) beside the game's code as
   instructions. The address box takes plain addresses, `Game.exe+offset`, pointer chains and
@@ -56,7 +65,7 @@ an address).
 - **Projects:** save the address list as a `.mmod` file per game (File menu, recent projects).
 - **Themes:** View > Theme: Windows 11, Fusion Dark, Fusion Light, Midnight and Ember.
 
-Next: the data dissector (milestone 9).
+Next: the assembler and Auto Assembler scripts (milestone 10).
 
 ### MISERY quick reference
 

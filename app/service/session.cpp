@@ -68,7 +68,8 @@ QJsonArray Session::allToolDefinitions() {
 
 bool Session::isReadOnly(const QString& tool) {
     static const QStringList readOnly{"list_processes", "get_context", "unreal_find_objects", "unreal_describe",
-                                      "read_value", "scan_results", "read_memory", "disassemble"};
+                                      "read_value", "scan_results", "read_memory", "disassemble", "dissect",
+                                      "watch_changes"};
     return readOnly.contains(tool);
 }
 
@@ -313,7 +314,7 @@ ai::ToolResult Session::openProject(const QJsonObject& input) {
     if (host_) return host_->hostOpenProject(path);
     QString error;
     QString processName;
-    if (!readProjectFile(path, model_, &processName, &error)) return {error, true};
+    if (!readProjectFile(path, model_, &processName, &error, &projectExtras_)) return {error, true};
     model_->refresh();
     return {QStringLiteral("Opened %1: %2 entries%3.")
                 .arg(QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath()))
@@ -326,7 +327,7 @@ ai::ToolResult Session::saveProject(const QJsonObject& input) {
     if (path.isEmpty()) return {"Give a path.", true};
     if (host_) return host_->hostSaveProject(path);
     QString error;
-    if (!writeProjectFile(path, *model_, lastProcessName_, &error)) return {error, true};
+    if (!writeProjectFile(path, *model_, lastProcessName_, &error, projectExtras_)) return {error, true};
     return {QStringLiteral("Saved %1 entries to %2.").arg(model_->rowCount()).arg(QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath()))};
 }
 

@@ -100,6 +100,17 @@ void CliTest::stopHungerDraining() {
 
     Run r = cli({"read_memory", hunger, "length=16"});
     QVERIFY2(r.exit == 0 && r.out.contains("16 bytes at"), qPrintable(r.out + r.err));
+
+    // The data dissector: an Unreal object by its fields; a plain address guessed, and watched.
+    r = cli({"dissect", "player"});
+    QVERIFY2(r.exit == 0 && r.out.contains("layout: BP_TestCharacter_C") && r.out.contains("0x0400 Health: FloatProperty = ") &&
+                 r.out.contains("0x0440 Speeds: MapProperty = 3 items"),
+             qPrintable(r.out + r.err));
+    r = cli({"dissect", "world.OwningGameInstance"});  // an object field: the object it points to
+    QVERIFY2(r.exit == 0 && r.out.contains("layout: GameInstance") && r.out.contains("LocalPlayers"), qPrintable(r.out + r.err));
+    r = cli({"watch_changes", hunger, "seconds=1", "size=16"});
+    QVERIFY2(r.exit == 0 && r.out.contains("1 field(s) changed") && r.out.contains("0x0000 field_0x0:"), qPrintable(r.out + r.err));
+
     r = cli({"disassemble", QString::number(hungerCode_, 16), "count=12"});
     QVERIFY2(r.exit == 0 && r.out.contains("MMOD-TestTarget.exe+0x") && r.out.contains("dword ptr [rcx]"), qPrintable(r.out + r.err));
 

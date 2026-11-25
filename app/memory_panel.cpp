@@ -21,6 +21,7 @@
 #include "address_list.hpp"
 #include "format.hpp"
 #include "hex_view.hpp"
+#include "target_text.hpp"
 #include "theme.hpp"
 
 namespace mmod::app {
@@ -30,10 +31,6 @@ constexpr int kCodeRows = 120;
 enum CodeColumn { AddressColumn, BytesColumn, InstructionColumn };
 constexpr int kAddressRole = Qt::UserRole + 1;
 
-bool isUnrealPath(const QString& text) {
-    const QString t = text.trimmed().toLower();
-    return t == "player" || t == "world" || t.startsWith("player.") || t.startsWith("world.") || t.startsWith("object:");
-}
 
 QString protectionText(std::uint32_t protect) {
     switch (protect & 0xFF) {
@@ -148,6 +145,7 @@ MemoryPanel::MemoryPanel(QWidget* parent) : QWidget(parent) {
     connect(codeTable_, &QTableWidget::customContextMenuRequested, this, &MemoryPanel::codeContextMenu);
     connect(hex_, &HexView::disassembleRequested, this, &MemoryPanel::showCode);
     connect(hex_, &HexView::watchRequested, this, &MemoryPanel::watchRequested);
+    connect(hex_, &HexView::dissectRequested, this, &MemoryPanel::dissectRequested);
     connect(hex_, &HexView::logMessage, this, &MemoryPanel::logMessage);
     connect(hex_, &HexView::selectionChanged, this, &MemoryPanel::updateRegionLabel);
     connect(hex_, &HexView::addRequested, this, [this](mmod::Address at, mmod::ValueType type) {
@@ -198,34 +196,7 @@ QString MemoryPanel::where(mmod::Address address) const {
 }
 
 std::optional<mmod::Address> MemoryPanel::resolve(const QString& text, QString* error) const {
-    if (!process_) {
-        *error = tr("Attach to a game first.");
-        return std::nullopt;
-    }
-    if (isUnrealPath(text)) {
-        if (!reader_) {
-            *error = tr("This isn't an Unreal Engine game (or it hasn't been recognised yet).");
-            return std::nullopt;
-        }
-        std::string problem;
-        const auto found = mmod::unreal::resolve_path(*reader_, *process_, modules_, text.trimmed().toStdString(), &problem);
-        if (!found) {
-            *error = QString::fromStdString(problem);
-            return std::nullopt;
-        }
-        if (found->is_object) return found->object;
-        const auto at = mmod::resolve(*process_, modules_, found->path);
-        if (!at) *error = tr("%1 can't be followed right now.").arg(text.trimmed());
-        return at;
-    }
-    AddressEntry e;
-    if (!parseAddressText(text, &e.module, &e.offset, &e.offsets)) {
-        *error = tr("'%1' isn't an address, Module.exe+offset, pointer chain or Unreal path.").arg(text.trimmed());
-        return std::nullopt;
-    }
-    const auto at = mmod::resolve(*process_, modules_, e.path());
-    if (!at) *error = tr("%1 can't be followed right now.").arg(addressText(e));
-    return at;
+    return resolveTargetText(text, process_, modules_, reader_.get(), error);
 }
 
 bool MemoryPanel::goTo(const QString& text, QString* error) {

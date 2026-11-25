@@ -12,7 +12,8 @@
 
 namespace mmod::app {
 
-bool readProjectFile(const QString& path, AddressListModel* model, QString* processName, QString* error) {
+bool readProjectFile(const QString& path, AddressListModel* model, QString* processName, QString* error,
+                     QJsonObject* extras) {
     QFile file(path);
     if (!file.open(QIODevice::ReadOnly)) {
         *error = QObject::tr("Can't open %1: %2").arg(QDir::toNativeSeparators(path), file.errorString());
@@ -36,11 +37,16 @@ bool readProjectFile(const QString& path, AddressListModel* model, QString* proc
         return false;
     }
     if (processName) *processName = root.value(QStringLiteral("process")).toString();
+    if (extras) {
+        *extras = root;
+        for (const char* known : {"format", "version", "process", "entries"}) extras->remove(QLatin1String(known));
+    }
     return true;
 }
 
-bool writeProjectFile(const QString& path, const AddressListModel& model, const QString& processName, QString* error) {
-    QJsonObject root;
+bool writeProjectFile(const QString& path, const AddressListModel& model, const QString& processName, QString* error,
+                      const QJsonObject& extras) {
+    QJsonObject root = extras;
     root[QStringLiteral("format")] = QStringLiteral("mmod-project");
     root[QStringLiteral("version")] = 1;
     root[QStringLiteral("process")] = processName;

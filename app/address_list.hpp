@@ -128,6 +128,7 @@ signals:
     void pointerScanRequested(quint64 address, mmod::ValueType type, int length);
     // Right-click "Browse memory" and "Find out what writes/accesses this address".
     void browseMemoryRequested(quint64 address);
+    void dissectRequested(quint64 address);
     void watchRequested(quint64 address, int size, mmod::WatchKind kind);
 
 signals:

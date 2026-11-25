@@ -171,6 +171,21 @@ UnrealPanel::UnrealPanel(QWidget* parent) : QWidget(parent) {
         }
         menu.addSeparator();
         auto* browse = menu.addAction(tr("Browse memory here"), this, [this, at] { emit browseMemoryRequested(*at); });
+        // Objects and structs can be dissected with their engine layout.
+        if (it != nodes_.end() && at && (it->second.kind == Kind::Object || it->second.property.is_struct() ||
+                                         it->second.property.type == "ObjectProperty")) {
+            auto* item = tree_->itemAt(pos);
+            menu.addAction(tr("Dissect with its Unreal layout"), this, [this, item, at] {
+                const auto node = nodes_.find(item);
+                if (node == nodes_.end()) return;
+                if (node->second.property.is_struct()) {
+                    emit dissectStructRequested(*at, node->second.property.struct_type, describe(item));
+                    return;
+                }
+                const auto object = node->second.kind == Kind::Object ? *at : process_->read<mmod::Address>(*at).value_or(0);
+                if (object) emit dissectRequested(QStringLiteral("0x%1").arg(object, 0, 16));
+            });
+        }
         auto* writes = menu.addAction(tr("Find out what writes to this field"), this,
                                       [this, at, size] { emit watchRequested(*at, size, mmod::WatchKind::Writes); });
         auto* accesses = menu.addAction(tr("Find out what accesses this field"), this,

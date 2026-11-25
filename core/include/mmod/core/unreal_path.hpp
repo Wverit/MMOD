@@ -6,6 +6,7 @@
 #include <utility>
 
 #include "mmod/core/pointer.hpp"
+#include "mmod/core/dissect.hpp"
 #include "mmod/core/unreal.hpp"
 #include "mmod/core/value.hpp"
 
@@ -34,6 +35,10 @@ std::optional<PathTarget> resolve_path(const Reader& reader, const Process& proc
 // The ValueType and byte length used to read/write/freeze a property, if it's a plain number or
 // bool (bools are handled as their whole byte; see Property::bool_mask).
 std::optional<std::pair<ValueType, int>> value_type_of(const Property& property);
+
+// A class's or struct's fields as a dissector layout, named and typed by the engine: numbers and
+// bools by value, object references as pointers, everything else as bytes. Inherited fields too.
+std::vector<StructField> struct_fields(const Reader& reader, Address strukt);
 
 // The pointer path adjusted to a property's value: for a BoolProperty, the byte holding its bit.
 PointerPath value_path(const PathTarget& target);

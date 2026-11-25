@@ -259,6 +259,7 @@ void HexView::contextMenuEvent(QContextMenuEvent* event) {
     menu.addAction(tr("Find out what accesses this address"), this, [this, at] { emit watchRequested(at, 4, mmod::WatchKind::Accesses); });
     menu.addSeparator();
     menu.addAction(tr("Disassemble here"), this, [this, at] { emit disassembleRequested(at); });
+    menu.addAction(tr("Dissect data here"), this, [this, at] { emit dissectRequested(at); });
     menu.addAction(tr("Edit bytes…"), this, [this, at] { editBytes(at); });
     menu.addAction(tr("Copy address"), this, [at] { QApplication::clipboard()->setText(formatAddress(at)); });
     menu.exec(event->globalPos());

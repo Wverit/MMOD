@@ -49,6 +49,7 @@ public:
 
 signals:
     void watchRequested(mmod::Address address, int size, mmod::WatchKind kind);
+    void dissectRequested(mmod::Address address);
     void addRequested(const mmod::PointerPath& path, mmod::ValueType type, int length, const QString& description);
     void logMessage(const QString& message);
 
