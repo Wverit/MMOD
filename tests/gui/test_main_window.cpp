@@ -82,6 +82,8 @@ void MainWindowTest::initTestCase() {
     // Keep the test's saved window layout separate from the real app's.
     QCoreApplication::setOrganizationName(QStringLiteral("MMOD-Tests"));
     QCoreApplication::setApplicationName(QStringLiteral("MMOD-GuiTests"));
+    // The window serves agents on a pipe; use our own so we never touch the user's.
+    qputenv("MMOD_PIPE", QStringLiteral("mmod-guitest-%1").arg(QCoreApplication::applicationPid()).toUtf8());
 
     target_.start(QStringLiteral(MMOD_TEST_TARGET_PATH), {});
     QVERIFY2(target_.waitForStarted(5000), "MMOD-TestTarget.exe did not start");

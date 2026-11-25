@@ -202,6 +202,7 @@ void UnrealPanel::finishAttach() {
     if (!reader_) {
         statusLabel_->setText(tr("Not an Unreal Engine 5 game (%1)").arg(outcome.error));
         updateControls();
+        emit checkFinished(false);
         return;
     }
     const QString world = QString::fromStdString(reader_->object_name(reader_->world()));
@@ -220,6 +221,7 @@ void UnrealPanel::finishAttach() {
     refreshTimer_->start();
     updateControls();
     emit ready();
+    emit checkFinished(true);
 }
 
 void UnrealPanel::showPlayer() {

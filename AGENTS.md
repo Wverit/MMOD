@@ -36,14 +36,20 @@ MMOD has one list of tools, used by three frontends: the in-app assistant, `mmod
 - **Tools that change the game** go through `Toolbox::prepare()` / `apply()` (approval in the
   window, undo everywhere) and must be listed in `Toolbox::needsApproval()`. Read-only tools are
   listed in `Session::isReadOnly()` (sets the MCP `readOnlyHint`).
+- **Visibility:** agent commands normally run inside MMOD's window (`service::Session` in hosted
+  mode, with `MainWindow` as its `SessionHost`) and are listed in the Agent Activity panel. Keep
+  new session tools working in both modes (window and hidden service), and never add a way for
+  agents to act without it showing up there.
 - **Messages** that mention how to do something ("attach in the Processes tab" vs "use attach")
   must respect `Toolbox::Frontend`.
 - **Then regenerate the CLI reference:**
   `cmake --build --preset release --target update_cli_docs` (rewrites `docs/CLI.md`). The
   `cli_docs_current` test fails while it's stale.
 - **Tests:** `tests/cli/test_cli.cpp` checks that every assistant tool is reachable through the CLI
-  and MCP. Add CLI/MCP checks for new behaviour there, and assistant checks in
-  `tests/gui/test_assistant.cpp`.
+  and MCP (hidden service); `tests/gui/test_agent_window.cpp` drives a real window with
+  `mmod-cli`. Add checks for new behaviour there, and assistant checks in
+  `tests/gui/test_assistant.cpp`. Tests that create a `MainWindow` must set their own `MMOD_PIPE`
+  so they never touch the user's MMOD.
 
 ## Conventions
 

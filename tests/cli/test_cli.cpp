@@ -62,6 +62,7 @@ private:
 
 void CliTest::initTestCase() {
     qputenv("MMOD_PIPE", QStringLiteral("mmod-test-%1").arg(QCoreApplication::applicationPid()).toUtf8());
+    qputenv("MMOD_HEADLESS", "1");  // these tests cover the hidden service; test_agent_window covers the window
     target_.start(QStringLiteral(MMOD_TEST_TARGET_PATH), {});
     QVERIFY(target_.waitForStarted(5000));
     pid_ = static_cast<std::uint32_t>(target_.processId());

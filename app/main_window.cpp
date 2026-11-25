@@ -40,8 +40,15 @@
 
 #include <system_error>
 
+#include <QEventLoop>
+#include <QJsonObject>
+#include <QSignalBlocker>
+#include <QThread>
+
 #include "address_list.hpp"
+#include "agent_activity.hpp"
 #include "assistant_panel.hpp"
+#include "service/server.hpp"
 #include "format.hpp"
 #include "pointer_scan_dialog.hpp"
 #include "project_file.hpp"
@@ -119,6 +126,13 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(tabs_->tabBar(), &QTabBar::tabBarClicked, this, [this] { autoShowUnreal_ = false; });
 
     buildDocks();
+
+    // Local agents (mmod-cli / MCP) run their commands here, visibly.
+    agentSession_ = new service::Session(addressPanel_->model(), this, this);
+    agentServer_ = new service::Server(agentSession_, this);
+    connect(agentSession_, &service::Session::activityStarted, this, &MainWindow::agentCommandStarted);
+    connect(agentSession_, &service::Session::activityFinished, this, &MainWindow::agentCommandFinished);
+
     buildMenus();
     buildToolbar();
 
@@ -131,6 +145,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(assistantPanel_, &AssistantPanel::logMessage, this, &MainWindow::log);
     connect(unrealPanel_, &UnrealPanel::ready, this, [this] {
         assistantPanel_->toolbox()->setReader(unrealPanel_->reader());
+        agentSession_->setReader(unrealPanel_->reader());
         if (autoShowUnreal_ && tabs_->currentWidget() == scanPanel_) tabs_->setCurrentWidget(unrealPanel_);
         autoShowUnreal_ = false;
     });
@@ -162,6 +177,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     updateTitle();
     updateOverview();
     refreshProcesses();
+    setAgentAccess(settings.value("agents/enabled", true).toBool());
+}
+
+MainWindow::~MainWindow() {
+    if (agentServer_) agentServer_->close();
 }
 
 void MainWindow::log(const QString& message) {
@@ -174,7 +194,8 @@ void MainWindow::closeEvent(QCloseEvent* event) {
         event->ignore();
         return;
     }
-    // Stop background work before the process handle goes away.
+    // Stop background work (and agents) before the process handle goes away.
+    agentServer_->close();
     assistantPanel_->assistant()->stop();
     scanPanel_->setProcess(nullptr);
     unrealPanel_->setProcess(nullptr, {});
@@ -303,9 +324,15 @@ void MainWindow::buildDocks() {
     log_->setMaximumBlockCount(5000);
     auto* logDock = makeDock(tr("Log"), QStringLiteral("logDock"), log_, Qt::BottomDockWidgetArea);
 
+    // What local agents (mmod-cli / MCP) are doing
+    agentPanel_ = new AgentActivityPanel(this);
+    agentDock_ = makeDock(tr("Agent Activity"), QStringLiteral("agentActivityDock"), agentPanel_,
+                          Qt::BottomDockWidgetArea);
+
     tabifyDockWidget(addressDock, processDock);
     tabifyDockWidget(processDock, modulesDock);
     tabifyDockWidget(modulesDock, logDock);
+    tabifyDockWidget(logDock, agentDock_);
     addressDock->raise();
 
     resizeDocks({addressDock}, {280}, Qt::Vertical);
@@ -329,6 +356,13 @@ void MainWindow::buildMenus() {
     auto* tools = menuBar()->addMenu(tr("&Tools"));
     tools->addAction(tr("&Pointer Scanner…"), QKeySequence(Qt::CTRL | Qt::Key_P), this,
                      [this] { showPointerScanner(); });
+    tools->addSeparator();
+    agentAccessAction_ = tools->addAction(tr("Let &agents control MMOD (mmod-cli / MCP)"));
+    agentAccessAction_->setObjectName(QStringLiteral("agentAccessAction"));
+    agentAccessAction_->setCheckable(true);
+    connect(agentAccessAction_, &QAction::toggled, this, [this](bool on) {
+        if (on != agentAccess()) setAgentAccess(on);
+    });
 
     auto* view = menuBar()->addMenu(tr("&View"));
     auto* themeMenu = view->addMenu(tr("&Theme"));
@@ -403,6 +437,119 @@ PointerScanDialog* MainWindow::showPointerScanner(quint64 target, mmod::ValueTyp
     pointerDialog_->raise();
     pointerDialog_->activateWindow();
     return pointerDialog_;
+}
+
+// ---- Agents (mmod-cli / MCP) ------------------------------------------------------------
+
+bool MainWindow::agentAccess() const {
+    return agentServer_ && agentServer_->isListening();
+}
+
+void MainWindow::setAgentAccess(bool enabled) {
+    QSettings().setValue("agents/enabled", enabled);
+    if (agentAccessAction_) {
+        const QSignalBlocker block(agentAccessAction_);
+        agentAccessAction_->setChecked(enabled);
+    }
+    if (!enabled) {
+        if (agentServer_->isListening()) log(tr("Agent access switched off."));
+        agentServer_->close();
+        agentPanel_->setAccessEnabled(false);
+        return;
+    }
+    if (agentServer_->isListening()) return;
+
+    const QString name = service::pipeName();
+    QString note;
+    if (const auto who = service::whoIsServing(name)) {
+        if (*who == QLatin1String("window")) {
+            note = tr("Another MMOD window is already serving agents, so this one isn't.");
+            agentPanel_->setAccessEnabled(false, note);
+            log(note);
+            return;
+        }
+        // The hidden background service: take over, so agents' work is visible here.
+        QString ignored;
+        service::Client(name).request({{"cmd", "shutdown"}}, &ignored, false);
+        for (int i = 0; i < 30 && service::whoIsServing(name); ++i) QThread::msleep(100);
+        note = tr("Took over from the hidden mmod-cli service (its scan results and frozen values were released).");
+    }
+    QString error;
+    if (!agentServer_->listen(name, &error)) {
+        agentPanel_->setAccessEnabled(false, tr("Couldn't start: %1").arg(error));
+        log(tr("Couldn't start serving agents: %1").arg(error));
+        return;
+    }
+    agentPanel_->setAccessEnabled(true, note);
+    if (!note.isEmpty()) log(note);
+}
+
+ai::ToolResult MainWindow::hostAttach(std::uint32_t pid) {
+    const bool already = process_ && process_->pid() == pid;
+    QString error;
+    if (!attachTo(pid, false, &error)) return {error, true};
+    if (!already) {
+        // Wait for the Unreal check (in the background), so the agent's next command can use
+        // Unreal paths. The window stays responsive meanwhile.
+        QEventLoop loop;
+        QTimer timeout;
+        timeout.setSingleShot(true);
+        connect(unrealPanel_, &UnrealPanel::checkFinished, &loop, &QEventLoop::quit);
+        connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
+        timeout.start(20000);
+        loop.exec();
+    }
+    QString text = tr("Attached to %1 (PID %2) in MMOD's window.").arg(QString::fromStdWString(process_->name())).arg(pid);
+    if (!unrealPanel_->isReady()) text += tr(" Not an Unreal Engine 5 game; use the memory scanner.");
+    return {text};
+}
+
+ai::ToolResult MainWindow::hostDetach() {
+    if (!process_) return {tr("Not attached.")};
+    const QString name = QString::fromStdWString(process_->name());
+    detach();
+    return {tr("Detached from %1.").arg(name)};
+}
+
+ai::ToolResult MainWindow::hostOpenProject(const QString& path) {
+    if (addressPanel_->model()->isModified()) {
+        return {tr("The address list in MMOD's window has unsaved changes. Save them first (save_project) or ask "
+                   "the user."),
+                true};
+    }
+    QString error;
+    if (!openProject(path, &error)) return {error, true};
+    return {tr("Opened %1 in MMOD's window: %2 entries.")
+                .arg(QDir::toNativeSeparators(projectPath_))
+                .arg(addressPanel_->model()->rowCount())};
+}
+
+ai::ToolResult MainWindow::hostSaveProject(const QString& path) {
+    QString error;
+    if (!saveProject(path, &error)) return {error, true};
+    return {tr("Saved %1 entries to %2.").arg(addressPanel_->model()->rowCount()).arg(QDir::toNativeSeparators(projectPath_))};
+}
+
+void MainWindow::agentCommandStarted(const QString& client, const QString& tool, const QJsonObject& input) {
+    // After a quiet spell (or for anything that changes the game), bring the panel forward.
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (now - lastAgentCommand_ > 60'000 || service::Session::changesGame(tool)) {
+        agentDock_->show();
+        agentDock_->raise();
+    }
+    lastAgentCommand_ = now;
+    agentPanel_->commandStarted(client, tool, input);
+    statusBar()->showMessage(tr("Agent (%1): %2 %3…").arg(client, tool, describeInput(input)));
+    statusBar()->repaint();
+}
+
+void MainWindow::agentCommandFinished(const service::Activity& activity) {
+    lastAgentCommand_ = QDateTime::currentMSecsSinceEpoch();
+    agentPanel_->commandFinished(activity);
+    log(tr("Agent (%1): %2 %3 → %4%5")
+            .arg(activity.client, activity.tool, describeInput(activity.input), activity.result.section('\n', 0, 0))
+            .arg(activity.isError ? tr(" [problem]") : QString()));
+    statusBar()->showMessage(tr("Agent (%1): %2 done.").arg(activity.client, activity.tool), 5000);
 }
 
 // ---- Projects -------------------------------------------------------------------------
@@ -589,10 +736,10 @@ void MainWindow::attachSelected() {
     if (const auto pid = selectedPid()) attachTo(*pid);
 }
 
-void MainWindow::attachTo(std::uint32_t pid) {
+bool MainWindow::attachTo(std::uint32_t pid, bool interactive, QString* error) {
     if (process_ && process_->pid() == pid) {
         log(tr("Already attached to PID %1.").arg(pid));
-        return;
+        return true;
     }
 
     mmod::Process opened;
@@ -600,15 +747,15 @@ void MainWindow::attachTo(std::uint32_t pid) {
         opened = mmod::Process::open(pid);
     } catch (const std::system_error& e) {
         const QString reason = QString::fromLocal8Bit(e.what());
+        const QString message = tr("MMOD could not open process %1.\n\n%2\n\n"
+                                   "Some processes (system services, or games started as administrator) can only "
+                                   "be opened when MMOD runs as administrator.")
+                                    .arg(pid)
+                                    .arg(reason);
         log(tr("Could not attach to PID %1: %2").arg(pid).arg(reason));
-        QMessageBox::warning(
-            this, tr("Could not attach"),
-            tr("MMOD could not open process %1.\n\n%2\n\n"
-               "Some processes (system services, or games started as administrator) can only "
-               "be opened when MMOD runs as administrator.")
-                .arg(pid)
-                .arg(reason));
-        return;
+        if (error) *error = QString(message).replace("\n\n", " ");
+        if (interactive) QMessageBox::warning(this, tr("Could not attach"), message);
+        return false;
     }
 
     detach();
@@ -618,6 +765,7 @@ void MainWindow::attachTo(std::uint32_t pid) {
     refreshModules();
     unrealPanel_->setProcess(&*process_, mmod::ModuleMap(process_->modules()));
     assistantPanel_->toolbox()->setProcess(&*process_, mmod::ModuleMap(process_->modules()));
+    agentSession_->setTarget(&*process_, mmod::ModuleMap(process_->modules()));
     // Go to the scanner; if this turns out to be an Unreal game, the Unreal tab follows.
     tabs_->setCurrentWidget(scanPanel_);
     autoShowUnreal_ = true;
@@ -634,6 +782,7 @@ void MainWindow::attachTo(std::uint32_t pid) {
             .arg(name)
             .arg(pid)
             .arg(moduleModel_->rowCount()));
+    return true;
 }
 
 void MainWindow::detach() {
@@ -647,6 +796,7 @@ void MainWindow::detach() {
     unrealPanel_->setProcess(nullptr, {});
     assistantPanel_->assistant()->stop();  // a tool may be using the process
     assistantPanel_->toolbox()->setProcess(nullptr, {});
+    agentSession_->setTarget(nullptr, {});
     if (pointerDialog_) pointerDialog_->setProcess(nullptr);  // keeps its results for a rescan
     process_.reset();
     aliveTimer_->stop();
@@ -679,6 +829,7 @@ void MainWindow::refreshModules() {
     addressPanel_->setProcess(&*process_, map);
     unrealPanel_->setModules(map);
     assistantPanel_->toolbox()->setModules(map);
+    if (agentSession_) agentSession_->setModules(map);
 }
 
 void MainWindow::updateOverview() {

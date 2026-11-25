@@ -54,9 +54,23 @@ target_compile_definitions(mmod_cli_tests PRIVATE
     MMOD_CLI_PATH="$<TARGET_FILE:mmod_cli>")
 add_dependencies(mmod_cli_tests mmod_test_target mmod_cli)
 
+# Agents driving MMOD's window through mmod-cli.
+qt_add_executable(mmod_agent_window_tests gui/test_agent_window.cpp)
+target_link_libraries(mmod_agent_window_tests PRIVATE mmod_app Qt6::Test)
+target_compile_definitions(mmod_agent_window_tests PRIVATE
+    MMOD_TEST_TARGET_PATH="$<TARGET_FILE:mmod_test_target>"
+    MMOD_CLI_PATH="$<TARGET_FILE:mmod_cli>")
+add_dependencies(mmod_agent_window_tests mmod_test_target mmod_cli)
+
 add_test(NAME ai_assistant COMMAND mmod_ai_tests)
 set_tests_properties(ai_assistant PROPERTIES
     TIMEOUT 90
+    ENVIRONMENT_MODIFICATION
+        "PATH=path_list_prepend:${_qt_bin};QT_QPA_PLATFORM=set:offscreen;QT_PLUGIN_PATH=set:${_qt_bin}/../plugins"
+)
+add_test(NAME agent_window COMMAND mmod_agent_window_tests)
+set_tests_properties(agent_window PROPERTIES
+    TIMEOUT 180
     ENVIRONMENT_MODIFICATION
         "PATH=path_list_prepend:${_qt_bin};QT_QPA_PLATFORM=set:offscreen;QT_PLUGIN_PATH=set:${_qt_bin}/../plugins"
 )

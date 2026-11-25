@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QDateTime>
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QObject>
@@ -18,16 +19,45 @@ class QTimer;
 
 namespace mmod::app::service {
 
-// What MMOD offers to local agents (CLI and MCP): one session with an attached game, its Unreal
+// When the session runs inside MMOD's window, the window does attaching and project files itself
+// (so the user sees them happen) through this interface.
+class SessionHost {
+public:
+    virtual ~SessionHost() = default;
+    virtual ai::ToolResult hostAttach(std::uint32_t pid) = 0;
+    virtual ai::ToolResult hostDetach() = 0;
+    virtual ai::ToolResult hostOpenProject(const QString& path) = 0;
+    virtual ai::ToolResult hostSaveProject(const QString& path) = 0;
+};
+
+// One finished agent command, for the Agent Activity panel.
+struct Activity {
+    QDateTime time;
+    QString client;      // "cli", "mcp", ...
+    QString tool;
+    QJsonObject input;
+    QString result;
+    bool isError = false;
+    bool changesGame = false;  // write_value, freeze_value, undo
+    qint64 milliseconds = 0;
+};
+
+// What MMOD offers to local agents (CLI and MCP): a session with an attached game, its Unreal
 // reader, a scanner, an address list with freezes, and every tool the in-app assistant has.
 //
 // The tool list is the assistant's (ai::Toolbox::definitions()) plus the session tools below, so
 // a tool added to MMOD is available to agents automatically.
+//
+// Two modes:
+//  - standalone (the hidden background service): owns its process, address list and freezes;
+//  - hosted in MMOD's window: uses the window's game, address list and Unreal reader, so
+//    everything an agent does shows up in the window. The window calls setTarget()/setReader().
 class Session final : public QObject {
     Q_OBJECT
 
 public:
-    explicit Session(QObject* parent = nullptr);
+    explicit Session(QObject* parent = nullptr);                                // standalone
+    Session(AddressListModel* model, SessionHost* host, QObject* parent = nullptr);  // hosted
     ~Session() override;
 
     // attach, detach, list_processes, undo, open_project, save_project, allow_writes
@@ -35,13 +65,28 @@ public:
     // Session tools first, then the assistant's tools. Each has name, description, input_schema.
     static QJsonArray allToolDefinitions();
     static bool isReadOnly(const QString& tool);
+    static bool changesGame(const QString& tool);
 
-    // {"tool": "<name>", "input": {...}} -> {"ok": true, "result": "<text>", "is_error": bool}
+    // Finds a running program by name (exact, then partial; programs before system processes)
+    // or PID. Returns 0 and sets *error if nothing matches; *others lists further matches.
+    static std::uint32_t findProcess(const QString& target, QStringList* others, QString* error);
+
+    // {"tool": "<name>", "input": {...}, "client": "cli"} -> {"ok": true, "result": "...", "is_error": bool}
     QJsonObject handle(const QJsonObject& request);
     ai::ToolResult call(const QString& tool, const QJsonObject& input);
 
+    // Hosted mode: the window's current game (nullptr when detached), its modules and reader.
+    void setTarget(mmod::Process* process, const mmod::ModuleMap& modules);
+    void setModules(const mmod::ModuleMap& modules);
+    void setReader(std::shared_ptr<mmod::unreal::Reader> reader);
+
+    bool isHosted() const { return host_ != nullptr; }
     bool hasFrozenValues() const;
-    bool isAttached() const { return process_.has_value(); }
+    bool isAttached() const { return process_ != nullptr; }
+
+signals:
+    void activityStarted(const QString& client, const QString& tool, const QJsonObject& input);
+    void activityFinished(const mmod::app::service::Activity& activity);
 
 private:
     ai::ToolResult attach(const QJsonObject& input);
@@ -51,10 +96,13 @@ private:
     ai::ToolResult saveProject(const QJsonObject& input);
     void checkAlive();
 
-    std::optional<mmod::Process> process_;
+    SessionHost* host_ = nullptr;
+    std::optional<mmod::Process> ownProcess_;  // standalone
+    std::unique_ptr<AddressListModel> ownModel_;  // standalone
+    AddressListModel* model_ = nullptr;
+    mmod::Process* process_ = nullptr;
     mmod::ModuleMap modules_;
     std::shared_ptr<mmod::unreal::Reader> reader_;
-    AddressListModel model_;
     ai::Toolbox toolbox_;
     QString lastProcessName_;
     QTimer* freezeTimer_ = nullptr;
@@ -63,3 +111,5 @@ private:
 };
 
 }  // namespace mmod::app::service
+
+Q_DECLARE_METATYPE(mmod::app::service::Activity)

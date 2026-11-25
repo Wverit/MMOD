@@ -7,13 +7,20 @@
 game, browse Unreal Engine objects by name, read values, scan memory, keep an address list, and change or
 freeze values. It is for single-player and offline games.
 
-Commands share one session: the first command starts a small background service that keeps the attached
-game, scan results and frozen values between commands. It only accepts connections from your Windows user,
-and stops after 30 idle minutes (or with `mmod-cli stop`), unless it is holding frozen values.
+**You can watch what agents do.** Commands run inside MMOD's window when it's open: attaching, the address
+list and frozen values change in the window, and its **Agent Activity** panel lists every command with its
+input and result (changes to the game highlighted). If MMOD isn't open, the first command opens it. Only
+your Windows user can connect, and agent access can be switched off in MMOD (Tools > Let agents control
+MMOD).
 
-Changes made through the CLI are applied directly, without MMOD's approval prompt: the agent running the
-command (and its own permission checks) is responsible for them. `mmod-cli allow_writes false` switches
-changes off for the session, and `mmod-cli undo` reverts the most recent one.
+Commands share one session (the attached game, scan results, frozen values). With `MMOD_HEADLESS=1`, or
+when MMOD.exe isn't next to mmod-cli, a hidden background service is used instead; it stops after 30 idle
+minutes (or with `mmod-cli stop`) unless it is holding frozen values. Opening MMOD's window takes over from it.
+
+Changes made by agents are applied directly, without the approval prompt MMOD's own assistant uses: the agent
+running the command (and its own permission checks) is responsible for them, and they are listed in the Agent
+Activity panel. `mmod-cli allow_writes false` switches changes off, and `mmod-cli undo` reverts the most
+recent one.
 
 ## Quick start
 
@@ -34,7 +41,8 @@ mmod-cli status
 | `mmod-cli tools [--json]` | Lists the tools (`--json`: names, descriptions and input schemas). |
 | `mmod-cli help [tool]` | Usage for everything, or one tool. |
 | `mmod-cli mcp` | Runs as an MCP server on stdin/stdout, with the same tools. |
-| `mmod-cli stop` | Stops the background service (frozen values are released). |
+| `mmod-cli ping` | Prints who serves agents right now: `window`, `service` or `none` (starts nothing). |
+| `mmod-cli stop` | Stops the hidden background service (MMOD's window keeps serving until closed). |
 | `mmod-cli docs` | Prints this document. |
 
 Aliases: `status` = `get_context`, `processes` = `list_processes`, `describe` = `unreal_describe`,
@@ -50,8 +58,8 @@ Register `mmod-cli mcp` as a stdio MCP server. For Claude Code:
 claude mcp add mmod -- "C:\path\to\build\release\bin\mmod-cli.exe" mcp
 ```
 
-The MCP server and the CLI share the background service, so a game attached through one is attached for
-the other. Read-only tools are marked with `readOnlyHint`.
+The MCP server and the CLI share the same session (normally MMOD's window), so a game attached through one
+is attached for the other. Read-only tools are marked with `readOnlyHint`.
 
 ## Tools
 
@@ -86,7 +94,7 @@ Lists running programs (Windows components and services hidden unless include_sy
 
 ### undo
 
-Reverts the most recent write_value or freeze_value made in this session.
+Reverts the most recent write_value or freeze_value made by agents in this session.
 
 `mmod-cli undo`
 
@@ -94,7 +102,7 @@ No arguments.
 
 ### open_project
 
-Loads an MMOD project file (.mmod) into the session's address list (as saved by MMOD's window or save_project).
+Loads an MMOD project file (.mmod) into the address list (as saved by MMOD's window or save_project).
 
 `mmod-cli open_project <path>`
 
@@ -104,7 +112,7 @@ Loads an MMOD project file (.mmod) into the session's address list (as saved by 
 
 ### save_project
 
-Saves the session's address list to an MMOD project file (.mmod), which MMOD's window can open.
+Saves the address list to an MMOD project file (.mmod), which MMOD's window can open.
 
 `mmod-cli save_project <path>`
 
@@ -114,7 +122,7 @@ Saves the session's address list to an MMOD project file (.mmod), which MMOD's w
 
 ### allow_writes
 
-Turns changes to the game (write_value, freeze_value) on or off for this session. On by default.
+Turns changes to the game (write_value, freeze_value) on or off for agents. On by default.
 
 `mmod-cli allow_writes <allowed>`
 

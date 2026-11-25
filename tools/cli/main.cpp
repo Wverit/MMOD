@@ -102,13 +102,20 @@ QString docs() {
        << "game, browse Unreal Engine objects by name, read values, scan memory, keep an address list, and change or"
        << "freeze values. It is for single-player and offline games."
        << ""
-       << "Commands share one session: the first command starts a small background service that keeps the attached"
-       << "game, scan results and frozen values between commands. It only accepts connections from your Windows user,"
-       << "and stops after 30 idle minutes (or with `mmod-cli stop`), unless it is holding frozen values."
+       << "**You can watch what agents do.** Commands run inside MMOD's window when it's open: attaching, the address"
+       << "list and frozen values change in the window, and its **Agent Activity** panel lists every command with its"
+       << "input and result (changes to the game highlighted). If MMOD isn't open, the first command opens it. Only"
+       << "your Windows user can connect, and agent access can be switched off in MMOD (Tools > Let agents control"
+       << "MMOD)."
        << ""
-       << "Changes made through the CLI are applied directly, without MMOD's approval prompt: the agent running the"
-       << "command (and its own permission checks) is responsible for them. `mmod-cli allow_writes false` switches"
-       << "changes off for the session, and `mmod-cli undo` reverts the most recent one."
+       << "Commands share one session (the attached game, scan results, frozen values). With `MMOD_HEADLESS=1`, or"
+       << "when MMOD.exe isn't next to mmod-cli, a hidden background service is used instead; it stops after 30 idle"
+       << "minutes (or with `mmod-cli stop`) unless it is holding frozen values. Opening MMOD's window takes over from it."
+       << ""
+       << "Changes made by agents are applied directly, without the approval prompt MMOD's own assistant uses: the agent"
+       << "running the command (and its own permission checks) is responsible for them, and they are listed in the Agent"
+       << "Activity panel. `mmod-cli allow_writes false` switches changes off, and `mmod-cli undo` reverts the most"
+       << "recent one."
        << ""
        << "## Quick start"
        << ""
@@ -129,7 +136,8 @@ QString docs() {
        << "| `mmod-cli tools [--json]` | Lists the tools (`--json`: names, descriptions and input schemas). |"
        << "| `mmod-cli help [tool]` | Usage for everything, or one tool. |"
        << "| `mmod-cli mcp` | Runs as an MCP server on stdin/stdout, with the same tools. |"
-       << "| `mmod-cli stop` | Stops the background service (frozen values are released). |"
+       << "| `mmod-cli ping` | Prints who serves agents right now: `window`, `service` or `none` (starts nothing). |"
+       << "| `mmod-cli stop` | Stops the hidden background service (MMOD's window keeps serving until closed). |"
        << "| `mmod-cli docs` | Prints this document. |"
        << ""
        << "Aliases: `status` = `get_context`, `processes` = `list_processes`, `describe` = `unreal_describe`,"
@@ -145,8 +153,8 @@ QString docs() {
        << "claude mcp add mmod -- \"C:\\path\\to\\build\\release\\bin\\mmod-cli.exe\" mcp"
        << "```"
        << ""
-       << "The MCP server and the CLI share the background service, so a game attached through one is attached for"
-       << "the other. Read-only tools are marked with `readOnlyHint`."
+       << "The MCP server and the CLI share the same session (normally MMOD's window), so a game attached through one"
+       << "is attached for the other. Read-only tools are marked with `readOnlyHint`."
        << ""
        << "## Tools"
        << "";
@@ -239,9 +247,14 @@ bool buildInput(const QJsonObject& tool, const QStringList& args, QJsonObject* i
 // ---- Modes ------------------------------------------------------------------------------------
 
 int runDaemon(QCoreApplication& app) {
-    mmod::app::service::Server server;
+    // The hidden service: used when MMOD's window isn't available (or MMOD_HEADLESS is set).
+    const QString name = mmod::app::service::pipeName();
+    if (mmod::app::service::whoIsServing(name)) return kOk;  // MMOD (window or service) already serves
+    Session session;
+    mmod::app::service::Server server(&session);
+    server.setIdleShutdown(true);
     QString error;
-    if (!server.listen(mmod::app::service::pipeName(), &error)) return kOk;  // already running
+    if (!server.listen(name, &error)) return kOk;
     QObject::connect(&server, &mmod::app::service::Server::shutdownRequested, &app, &QCoreApplication::quit);
     return app.exec();
 }
@@ -291,7 +304,8 @@ int runMcp() {
         } else if (method == "tools/call") {
             QString error;
             const auto response = client.request(
-                {{"tool", params.value("name").toString()}, {"input", params.value("arguments").toObject()}}, &error);
+                {{"tool", params.value("name").toString()}, {"input", params.value("arguments").toObject()}, {"client", "mcp"}},
+                &error);
             const QString text = response ? response->value("result").toString() : error;
             const bool isError = !response || response->value("is_error").toBool();
             reply["result"] = QJsonObject{{"content", QJsonArray{QJsonObject{{"type", "text"}, {"text", text}}}},
@@ -313,7 +327,8 @@ QString helpText() {
         "  mmod-cli tools [--json]            list tools",
         "  mmod-cli help <tool>               details for one tool",
         "  mmod-cli mcp                       run as an MCP server (stdio)",
-        "  mmod-cli stop                      stop the background service",
+        "  mmod-cli ping                      who serves agents: window, service or none",
+        "  mmod-cli stop                      stop the hidden background service",
         "  mmod-cli docs                      print the Markdown reference (docs/CLI.md)",
         "",
         "Tools:"};
@@ -384,11 +399,16 @@ int main(int argc, char* argv[]) {
         return kOk;
     }
 
+    if (command == "ping") {
+        const auto who = mmod::app::service::whoIsServing(mmod::app::service::pipeName());
+        out(who ? *who : QStringLiteral("none"));
+        return who ? kOk : kNoService;
+    }
     Client client(mmod::app::service::pipeName());
     QString error;
     if (command == "stop") {
         const auto reply = client.request({{"cmd", "shutdown"}}, &error, false);
-        out(reply ? reply->value("result").toString() : QStringLiteral("The MMOD service isn't running."));
+        out(reply ? reply->value("result").toString() : QStringLiteral("MMOD isn't running."));
         return kOk;
     }
 
@@ -403,7 +423,7 @@ int main(int argc, char* argv[]) {
         err(error);
         return kUsage;
     }
-    const auto reply = client.request({{"tool", name}, {"input", input}}, &error);
+    const auto reply = client.request({{"tool", name}, {"input", input}, {"client", "cli"}}, &error);
     if (!reply) {
         if (json) {
             out(QString::fromUtf8(QJsonDocument(QJsonObject{{"ok", false}, {"result", error}, {"is_error", true}})

@@ -1,6 +1,7 @@
 #include "session.hpp"
 
 #include <QDir>
+#include <QElapsedTimer>
 #include <QFileInfo>
 #include <QStringList>
 #include <QTimer>
@@ -37,15 +38,15 @@ QJsonArray Session::sessionToolDefinitions() {
                       "Lists running programs (Windows components and services hidden unless include_system).",
                       schema({{"filter", QJsonObject{{"type", "string"}, {"description", "Only names containing this"}}},
                               {"include_system", QJsonObject{{"type", "boolean"}, {"description", "Also list Windows components and services"}}}})));
-    tools.append(tool("undo", "Reverts the most recent write_value or freeze_value made in this session.", schema({})));
+    tools.append(tool("undo", "Reverts the most recent write_value or freeze_value made by agents in this session.", schema({})));
     tools.append(tool("open_project",
-                      "Loads an MMOD project file (.mmod) into the session's address list (as saved by MMOD's window or save_project).",
+                      "Loads an MMOD project file (.mmod) into the address list (as saved by MMOD's window or save_project).",
                       schema({{"path", QJsonObject{{"type", "string"}, {"description", "Path to a .mmod file"}}}}, {"path"})));
-    tools.append(tool("save_project", "Saves the session's address list to an MMOD project file (.mmod), which MMOD's window can open.",
+    tools.append(tool("save_project", "Saves the address list to an MMOD project file (.mmod), which MMOD's window can open.",
                       schema({{"path", QJsonObject{{"type", "string"}, {"description", "Path to write, e.g. C:\\Mods\\game.mmod"}}}},
                              {"path"})));
     tools.append(tool("allow_writes",
-                      "Turns changes to the game (write_value, freeze_value) on or off for this session. On by default.",
+                      "Turns changes to the game (write_value, freeze_value) on or off for agents. On by default.",
                       schema({{"allowed", QJsonObject{{"type", "boolean"}, {"description", "true to allow changes"}}}}, {"allowed"})));
     return tools;
 }
@@ -62,23 +63,57 @@ bool Session::isReadOnly(const QString& tool) {
     return readOnly.contains(tool);
 }
 
-Session::Session(QObject* parent) : QObject(parent) {
-    toolbox_.setAddressList(&model_);
+bool Session::changesGame(const QString& tool) {
+    return ai::Toolbox::needsApproval(tool) || tool == QLatin1String("undo");
+}
+
+Session::Session(QObject* parent) : QObject(parent), ownModel_(std::make_unique<AddressListModel>()) {
+    model_ = ownModel_.get();
+    toolbox_.setAddressList(model_);
     toolbox_.setFrontend(ai::Toolbox::Frontend::Agent);
     freezeTimer_ = new QTimer(this);
     freezeTimer_->setInterval(100);
-    connect(freezeTimer_, &QTimer::timeout, &model_, &AddressListModel::applyFreezes);
+    connect(freezeTimer_, &QTimer::timeout, model_, &AddressListModel::applyFreezes);
     aliveTimer_ = new QTimer(this);
     aliveTimer_->setInterval(1000);
     connect(aliveTimer_, &QTimer::timeout, this, &Session::checkAlive);
 }
 
+Session::Session(AddressListModel* model, SessionHost* host, QObject* parent)
+    : QObject(parent), host_(host), model_(model) {
+    // Hosted: the window freezes values and notices when the game exits; no timers here.
+    toolbox_.setAddressList(model_);
+    toolbox_.setFrontend(ai::Toolbox::Frontend::Agent);
+}
+
 Session::~Session() {
-    detach();
+    if (!host_) detach();
+}
+
+void Session::setTarget(mmod::Process* process, const mmod::ModuleMap& modules) {
+    process_ = process;
+    modules_ = modules;
+    toolbox_.setProcess(process, modules);
+    if (!process) {
+        reader_.reset();
+        toolbox_.setReader(nullptr);
+    } else {
+        lastProcessName_ = QString::fromStdWString(process->name());
+    }
+}
+
+void Session::setModules(const mmod::ModuleMap& modules) {
+    modules_ = modules;
+    toolbox_.setModules(modules);
+}
+
+void Session::setReader(std::shared_ptr<mmod::unreal::Reader> reader) {
+    reader_ = std::move(reader);
+    toolbox_.setReader(reader_);
 }
 
 bool Session::hasFrozenValues() const {
-    for (const auto& e : model_.entries()) {
+    for (const auto& e : model_->entries()) {
         if (e.frozen) return true;
     }
     return false;
@@ -86,7 +121,14 @@ bool Session::hasFrozenValues() const {
 
 QJsonObject Session::handle(const QJsonObject& request) {
     const QString name = request.value("tool").toString();
-    const ai::ToolResult result = call(name, request.value("input").toObject());
+    const QJsonObject input = request.value("input").toObject();
+    const QString client = request.value("client").toString(QStringLiteral("agent"));
+    emit activityStarted(client, name, input);
+    QElapsedTimer timer;
+    timer.start();
+    const ai::ToolResult result = call(name, input);
+    emit activityFinished(Activity{QDateTime::currentDateTime(), client, name, input, result.content, result.isError,
+                                   changesGame(name), timer.elapsed()});
     return {{"ok", true}, {"result", result.content}, {"is_error", result.isError}};
 }
 
@@ -110,10 +152,11 @@ ai::ToolResult Session::call(const QString& name, const QJsonObject& input) {
     for (const auto& t : ai::Toolbox::definitions()) known = known || t.toObject().value("name").toString() == name;
     if (!known) return {QStringLiteral("Unknown tool '%1'. `mmod-cli tools` lists them.").arg(name), true};
 
-    model_.refresh();  // so get_context shows current values
-    const ai::ToolCall toolCall{QStringLiteral("cli"), name, input};
+    model_->refresh();  // so get_context shows current values
+    const ai::ToolCall toolCall{QStringLiteral("agent"), name, input};
     if (ai::Toolbox::needsApproval(name)) {
-        // Agents' own permission prompts are the approval here; MMOD applies the change directly.
+        // Agents' own permission prompts are the approval here; MMOD applies the change directly
+        // (and, in the window, shows it in the Agent Activity panel).
         auto prepared = toolbox_.prepare(toolCall);
         if (auto* error = std::get_if<ai::ToolResult>(&prepared)) return *error;
         auto result = toolbox_.apply(std::get<ai::Change>(prepared));
@@ -123,81 +166,89 @@ ai::ToolResult Session::call(const QString& name, const QJsonObject& input) {
     return toolbox_.run(toolCall);
 }
 
+std::uint32_t Session::findProcess(const QString& target, QStringList* others, QString* error) {
+    bool isNumber = false;
+    const uint number = target.toUInt(&isNumber);
+    if (isNumber) return number;
+
+    std::uint32_t pid = 0;
+    const auto processes = mmod::list_processes();
+    auto pick = [&](auto matches) {
+        for (const bool system : {false, true}) {
+            for (const auto& p : processes) {
+                if (p.is_system != system || !matches(QString::fromStdWString(p.name))) continue;
+                if (!pid) {
+                    pid = p.pid;
+                } else if (others && others->size() < 5) {
+                    *others << QStringLiteral("%1 (PID %2)").arg(QString::fromStdWString(p.name)).arg(p.pid);
+                }
+            }
+        }
+    };
+    pick([&](const QString& n) {
+        return n.compare(target, Qt::CaseInsensitive) == 0 || n.compare(target + ".exe", Qt::CaseInsensitive) == 0;
+    });
+    if (!pid) pick([&](const QString& n) { return n.contains(target, Qt::CaseInsensitive); });
+    if (!pid) *error = QStringLiteral("No running program matches '%1'. list_processes shows what's running.").arg(target);
+    return pid;
+}
+
 ai::ToolResult Session::attach(const QJsonObject& input) {
     const QString target = input.value("target").toString().trimmed();
     if (target.isEmpty()) return {"Give a process name or PID.", true};
-
-    std::uint32_t pid = 0;
-    bool isNumber = false;
-    const uint number = target.toUInt(&isNumber);
     QStringList others;
-    if (isNumber) {
-        pid = number;
+    QString error;
+    const std::uint32_t pid = findProcess(target, &others, &error);
+    if (!pid) return {error, true};
+
+    ai::ToolResult result;
+    if (host_) {
+        result = host_->hostAttach(pid);  // the window attaches (and looks for Unreal Engine)
     } else {
-        // Exact name first, then names containing the text; programs before system processes.
-        const auto processes = mmod::list_processes();
-        auto pick = [&](auto matches) {
-            for (const bool system : {false, true}) {
-                for (const auto& p : processes) {
-                    if (p.is_system != system || !matches(QString::fromStdWString(p.name))) continue;
-                    if (!pid) {
-                        pid = p.pid;
-                    } else if (others.size() < 5) {
-                        others << QStringLiteral("%1 (PID %2)").arg(QString::fromStdWString(p.name)).arg(p.pid);
-                    }
-                }
-            }
-        };
-        pick([&](const QString& n) { return n.compare(target, Qt::CaseInsensitive) == 0 ||
-                                            n.compare(target + ".exe", Qt::CaseInsensitive) == 0; });
-        if (!pid) pick([&](const QString& n) { return n.contains(target, Qt::CaseInsensitive); });
-        if (!pid) return {QStringLiteral("No running program matches '%1'. list_processes shows what's running.").arg(target), true};
+        mmod::Process opened;
+        try {
+            opened = mmod::Process::open(pid);
+        } catch (const std::system_error& e) {
+            return {QStringLiteral("Can't open PID %1: %2 (games started as administrator need MMOD run as administrator too).")
+                        .arg(pid)
+                        .arg(QString::fromLocal8Bit(e.what())),
+                    true};
+        }
+        detach();
+        ownProcess_.emplace(std::move(opened));
+        const mmod::ModuleMap modules(ownProcess_->modules());
+        model_->setProcess(&*ownProcess_, modules);
+        setTarget(&*ownProcess_, modules);
+        std::string unrealError;
+        setReader(std::shared_ptr<mmod::unreal::Reader>(mmod::unreal::Reader::attach(*ownProcess_, modules_, &unrealError)));
+        freezeTimer_->start();
+        aliveTicks_ = 0;
+        aliveTimer_->start();
+        result.content = QStringLiteral("Attached to %1 (PID %2).").arg(lastProcessName_).arg(pid);
+        if (!reader_) {
+            result.content += QStringLiteral(" Not an Unreal Engine 5 game (%1); use the memory scanner.")
+                                  .arg(QString::fromStdString(unrealError));
+        }
     }
-
-    mmod::Process opened;
-    try {
-        opened = mmod::Process::open(pid);
-    } catch (const std::system_error& e) {
-        return {QStringLiteral("Can't open PID %1: %2 (games started as administrator need MMOD run as administrator too).")
-                    .arg(pid)
-                    .arg(QString::fromLocal8Bit(e.what())),
-                true};
-    }
-    detach();
-    process_.emplace(std::move(opened));
-    lastProcessName_ = QString::fromStdWString(process_->name());
-    modules_ = mmod::ModuleMap(process_->modules());
-    model_.setProcess(&*process_, modules_);
-    toolbox_.setProcess(&*process_, modules_);
-    std::string error;
-    reader_ = std::shared_ptr<mmod::unreal::Reader>(mmod::unreal::Reader::attach(*process_, modules_, &error));
-    toolbox_.setReader(reader_);
-    freezeTimer_->start();
-    aliveTicks_ = 0;
-    aliveTimer_->start();
-
-    QString text = QStringLiteral("Attached to %1 (PID %2).").arg(lastProcessName_).arg(process_->pid());
+    if (result.isError) return result;
     if (reader_) {
-        text += QStringLiteral(" Unreal Engine 5: %1 objects, world %2; Unreal paths (player..., world...) work.")
-                    .arg(reader_->object_count())
-                    .arg(QString::fromStdString(reader_->object_name(reader_->world())));
-    } else {
-        text += QStringLiteral(" Not an Unreal Engine 5 game (%1); use the memory scanner.").arg(QString::fromStdString(error));
+        result.content += QStringLiteral(" Unreal Engine 5: %1 objects, world %2; Unreal paths (player..., world...) work.")
+                              .arg(reader_->object_count())
+                              .arg(QString::fromStdString(reader_->object_name(reader_->world())));
     }
-    if (!others.isEmpty()) text += QStringLiteral(" Other matches: %1.").arg(others.join(", "));
-    return {text};
+    if (!others.isEmpty()) result.content += QStringLiteral(" Other matches: %1.").arg(others.join(", "));
+    return result;
 }
 
 ai::ToolResult Session::detach() {
-    if (!process_) return {"Not attached."};
+    if (host_) return host_->hostDetach();
+    if (!ownProcess_) return {"Not attached."};
     freezeTimer_->stop();
     aliveTimer_->stop();
-    toolbox_.setProcess(nullptr, {});
-    toolbox_.setReader(nullptr);
-    model_.setProcess(nullptr, {});
-    reader_.reset();
-    const QString name = QString::fromStdWString(process_->name());
-    process_.reset();
+    setTarget(nullptr, {});
+    model_->setProcess(nullptr, {});
+    const QString name = QString::fromStdWString(ownProcess_->name());
+    ownProcess_.reset();
     return {QStringLiteral("Detached from %1.").arg(name)};
 }
 
@@ -218,34 +269,37 @@ ai::ToolResult Session::listProcesses(const QJsonObject& input) const {
 
 ai::ToolResult Session::openProject(const QJsonObject& input) {
     const QString path = input.value("path").toString();
+    if (path.isEmpty()) return {"Give a path.", true};
+    if (host_) return host_->hostOpenProject(path);
     QString error;
     QString processName;
-    if (!readProjectFile(path, &model_, &processName, &error)) return {error, true};
-    model_.refresh();
+    if (!readProjectFile(path, model_, &processName, &error)) return {error, true};
+    model_->refresh();
     return {QStringLiteral("Opened %1: %2 entries%3.")
                 .arg(QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath()))
-                .arg(model_.rowCount())
+                .arg(model_->rowCount())
                 .arg(processName.isEmpty() ? QString() : QStringLiteral(" (made for %1)").arg(processName))};
 }
 
 ai::ToolResult Session::saveProject(const QJsonObject& input) {
     const QString path = input.value("path").toString();
     if (path.isEmpty()) return {"Give a path.", true};
+    if (host_) return host_->hostSaveProject(path);
     QString error;
-    if (!writeProjectFile(path, model_, lastProcessName_, &error)) return {error, true};
-    return {QStringLiteral("Saved %1 entries to %2.").arg(model_.rowCount()).arg(QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath()))};
+    if (!writeProjectFile(path, *model_, lastProcessName_, &error)) return {error, true};
+    return {QStringLiteral("Saved %1 entries to %2.").arg(model_->rowCount()).arg(QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath()))};
 }
 
 void Session::checkAlive() {
-    if (!process_) return;
-    if (!process_->is_running()) {
+    if (!ownProcess_) return;
+    if (!ownProcess_->is_running()) {
         detach();
         return;
     }
     if (++aliveTicks_ % 5 == 0) {  // pick up newly loaded DLLs
-        modules_ = mmod::ModuleMap(process_->modules());
-        model_.setProcess(&*process_, modules_);
-        toolbox_.setModules(modules_);
+        const mmod::ModuleMap modules(ownProcess_->modules());
+        model_->setProcess(&*ownProcess_, modules);
+        setModules(modules);
     }
 }
 

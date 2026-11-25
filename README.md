@@ -12,7 +12,9 @@ offline games. See [docs/PLAN.md](docs/PLAN.md) for the full plan and milestones
   Windows Credential Manager). The tab shows a running token and cost estimate.
 - **Command line and MCP server for local agents:** `mmod-cli` exposes the same tools to
   terminals and AI agents (`mmod-cli attach MISERY`, `mmod-cli describe player filter=health`,
-  or `mmod-cli mcp` as an MCP server). See [docs/CLI.md](docs/CLI.md), which is generated from
+  or `mmod-cli mcp` as an MCP server). Agent commands run inside MMOD's window (opening it if
+  needed), so you can watch them: the **Agent Activity** panel lists every command and result,
+  with changes to the game highlighted. See [docs/CLI.md](docs/CLI.md), which is generated from
   the tool definitions and checked by a test, so it stays current.
 
 - **Unreal browser:** attaches to Unreal Engine 5 games (verified on MISERY, UE 5.4) and lists

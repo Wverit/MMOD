@@ -46,6 +46,7 @@ signals:
     void addPath(const mmod::PointerPath& path, mmod::ValueType type, int length, const QString& description);
     void logMessage(const QString& message);
     void ready();  // Unreal Engine was found in the attached game
+    void checkFinished(bool isUnreal);  // the check after attaching is done, either way
 
 private:
     enum class Kind { Object, Field };

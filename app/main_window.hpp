@@ -10,6 +10,8 @@
 #include <mmod/core/process.hpp>
 #include <mmod/core/value.hpp>
 
+#include "service/session.hpp"
+
 class QAction;
 class QCheckBox;
 class QDockWidget;
@@ -26,16 +28,28 @@ class QTimer;
 namespace mmod::app {
 
 class AddressListPanel;
+class AgentActivityPanel;
 class AssistantPanel;
 class PointerScanDialog;
 class ScanPanel;
 class UnrealPanel;
 
-class MainWindow final : public QMainWindow {
+namespace service {
+class Server;
+}
+
+// The window also serves local agents (mmod-cli / MCP): their commands run here, against the
+// attached game and the address list, and show up in the Agent Activity panel.
+class MainWindow final : public QMainWindow, private service::SessionHost {
     Q_OBJECT
 
 public:
     explicit MainWindow(QWidget* parent = nullptr);
+    ~MainWindow() override;
+
+    // Lets agents control MMOD (on by default; Tools menu). Takes over from a hidden service.
+    void setAgentAccess(bool enabled);
+    bool agentAccess() const;
 
     // Adds a timestamped line to the Log panel.
     void log(const QString& message);
@@ -71,7 +85,16 @@ private:
 
     void refreshProcesses();
     void attachSelected();
-    void attachTo(std::uint32_t pid);
+    // interactive: show a message box on failure (menus); agents get *error instead.
+    bool attachTo(std::uint32_t pid, bool interactive = true, QString* error = nullptr);
+
+    // SessionHost: what agents' attach/detach/project commands do in the window.
+    ai::ToolResult hostAttach(std::uint32_t pid) override;
+    ai::ToolResult hostDetach() override;
+    ai::ToolResult hostOpenProject(const QString& path) override;
+    ai::ToolResult hostSaveProject(const QString& path) override;
+    void agentCommandStarted(const QString& client, const QString& tool, const QJsonObject& input);
+    void agentCommandFinished(const service::Activity& activity);
     void detach();
     void refreshModules();
     void updateOverview();
@@ -91,6 +114,12 @@ private:
     UnrealPanel* unrealPanel_ = nullptr;
     AssistantPanel* assistantPanel_ = nullptr;
     PointerScanDialog* pointerDialog_ = nullptr;  // created on first use
+    AgentActivityPanel* agentPanel_ = nullptr;
+    QDockWidget* agentDock_ = nullptr;
+    service::Session* agentSession_ = nullptr;
+    service::Server* agentServer_ = nullptr;
+    QAction* agentAccessAction_ = nullptr;
+    qint64 lastAgentCommand_ = 0;  // ms since epoch; to bring the panel forward after a quiet spell
 
     QStandardItemModel* processModel_ = nullptr;
     QSortFilterProxyModel* processProxy_ = nullptr;

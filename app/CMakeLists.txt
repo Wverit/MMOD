@@ -2,6 +2,8 @@
 qt_add_library(mmod_app STATIC
     address_list.cpp
     address_list.hpp
+    agent_activity.cpp
+    agent_activity.hpp
     ai/assistant.cpp
     ai/assistant.hpp
     ai/credentials.cpp
