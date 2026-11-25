@@ -50,6 +50,11 @@ int wmain(int argc, wchar_t** argv) {
                 static_cast<unsigned long long>(reader->object_array() - base), reader->object_count(),
                 static_cast<unsigned long long>(reader->gworld() ? reader->gworld() - base : 0),
                 reader->layout().property_extra);
+    for (const Address slot : reader->gworld_candidates()) {
+        const Address w = process.read<mmod::Address>(slot).value_or(0);
+        std::printf("  GWorld candidate +0x%llX -> %s (%s)\n", static_cast<unsigned long long>(slot - base),
+                    reader->object_name(w).c_str(), reader->class_name(w).c_str());
+    }
     const Address world = reader->world();
     std::printf("world: %s (%s)\n", reader->object_name(world).c_str(), reader->class_name(world).c_str());
 

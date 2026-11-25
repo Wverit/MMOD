@@ -177,26 +177,54 @@ void Reader::find_gworld() {
     // Several static pointers can point at a World (GWorld, but also caches of preview or
     // transient worlds that may go away). Prefer the one whose world is being played: it has a
     // game instance. Ties go to the first one found.
-    int best_score = -1;
+    std::vector<Address> played, others;
     for (const auto& region : module_data(*process_, main_)) {
         std::vector<Address> words(region.size / sizeof(Address));
         const std::size_t got = process_->read(region.base, words.data(), words.size() * sizeof(Address));
         for (std::size_t k = 0; k < got / sizeof(Address); ++k) {
             if (!worlds.count(words[k])) continue;
-            int score = 0;
-            if (const auto p = find_property(class_of(words[k]), "OwningGameInstance")) {
-                if (read<Address>(words[k] + static_cast<Address>(p->offset))) score = 1;
-            }
-            if (score > best_score) {
-                best_score = score;
-                gworld_ = region.base + k * sizeof(Address);
+            const Address slot = region.base + k * sizeof(Address);
+            bool is_played = false;
+            if (live_world(slot, &is_played)) (is_played ? played : others).push_back(slot);
+        }
+    }
+    gworld_candidates_ = played;
+    gworld_candidates_.insert(gworld_candidates_.end(), others.begin(), others.end());
+    if (!gworld_candidates_.empty()) gworld_ = gworld_candidates_.front();
+}
+
+bool Reader::live_world(Address slot, bool* played) const {
+    const Address w = read<Address>(slot);
+    if (!w || !is_object(w) || class_name(w) != "World") return false;
+    if (played) {
+        *played = false;
+        if (const auto p = find_property(class_of(w), "OwningGameInstance")) {
+            *played = read<Address>(w + static_cast<Address>(p->offset)) != 0;
+        }
+    }
+    return true;
+}
+
+Address Reader::gworld() const {
+    const Address current = gworld_;
+    if (!current || live_world(current)) return current;
+    // The chosen pointer went stale: switch to a candidate that points at a world being played,
+    // or failing that any live world.
+    for (const bool need_played : {true, false}) {
+        for (const Address slot : gworld_candidates_) {
+            bool is_played = false;
+            if (slot != current && live_world(slot, &is_played) && (is_played || !need_played)) {
+                gworld_ = slot;
+                return slot;
             }
         }
     }
+    return current;
 }
 
 Address Reader::world() const {
-    return gworld_ ? read<Address>(gworld_) : 0;
+    const Address slot = gworld();
+    return slot ? read<Address>(slot) : 0;
 }
 
 // ---- Names --------------------------------------------------------------------------------

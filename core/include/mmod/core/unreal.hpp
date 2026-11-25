@@ -1,5 +1,7 @@
 #pragma once
 
+#include <atomic>
+
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -77,8 +79,11 @@ public:
     const ModuleInfo& main_module() const noexcept { return main_; }
     Address name_pool() const noexcept { return names_; }
     Address object_array() const noexcept { return objects_; }
-    // Where the GWorld pointer lives (static), or 0 if it wasn't found.
-    Address gworld() const noexcept { return gworld_; }
+    // Where the GWorld pointer lives (static), or 0 if it wasn't found. Games can have more than
+    // one static pointer to a World (caches of temporary worlds); if the chosen one stops pointing
+    // at a live World, the next candidate that does is used from then on.
+    Address gworld() const;
+    const std::vector<Address>& gworld_candidates() const noexcept { return gworld_candidates_; }
     Address world() const;  // the current UWorld object
 
     // ---- Names ----
@@ -138,7 +143,9 @@ private:
     Layout layout_;
     Address names_ = 0;
     Address objects_ = 0;  // FChunkedFixedUObjectArray
-    Address gworld_ = 0;
+    mutable std::atomic<Address> gworld_{0};
+    std::vector<Address> gworld_candidates_;  // static slots that pointed at a World, best first
+    bool live_world(Address slot, bool* played = nullptr) const;
     mutable std::mutex name_mutex_;
     mutable std::unordered_map<std::uint32_t, std::string> name_cache_;
 };
