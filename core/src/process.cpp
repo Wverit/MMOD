@@ -108,6 +108,19 @@ std::optional<Address> ModuleMap::base_of(std::wstring_view name) const {
 
 // ---- Free functions ---------------------------------------------------------------------
 
+bool is_shared_system_module(const ModuleInfo& module) {
+    const std::wstring name = lower(module.name);
+    for (const wchar_t* prefix : {L"vcruntime", L"msvcp", L"ucrtbase", L"concrt", L"vccorlib", L"api-ms-win-", L"msvcrt"}) {
+        if (name.rfind(prefix, 0) == 0) return true;
+    }
+    wchar_t windows[MAX_PATH] = {};
+    const UINT length = GetWindowsDirectoryW(windows, MAX_PATH);
+    if (length == 0 || length >= MAX_PATH) return false;
+    std::wstring folder = lower(std::wstring(windows, length));
+    if (folder.back() != L'\\') folder += L'\\';
+    return lower(module.path).rfind(folder, 0) == 0;
+}
+
 std::vector<ProcessInfo> list_processes() {
     UniqueHandle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
     if (!valid(snapshot)) throw last_error("CreateToolhelp32Snapshot");

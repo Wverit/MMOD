@@ -236,6 +236,7 @@ bool MemoryPanel::goTo(const QString& text, QString* error) {
         return false;
     }
     showMemory(*at);
+    addressEdit_->setText(text.trimmed());  // keep what was typed (a path stays a path)
     // If it's in code, show the instructions there too.
     for (const auto& r : process_->regions()) {
         if (*at >= r.base && *at < r.base + r.size && r.executable()) {
@@ -317,6 +318,15 @@ bool MemoryPanel::disableInstruction(mmod::Address address, QString* error) {
     const auto code = mmod::disassemble(*process_, address, 1);
     if (code.empty()) {
         if (error) *error = tr("There's no valid instruction at %1.").arg(where(address));
+        return false;
+    }
+    if (const auto* module = modules_.find(address); module && mmod::is_shared_system_module(*module)) {
+        if (error) {
+            *error = tr("%1 is shared code in %2 that the whole game (and Windows) uses. Disabling it would break "
+                        "everything, so MMOD won't. Look at who calls it (the watch window lists callers), or freeze "
+                        "the value in the address list instead.")
+                         .arg(where(address), QString::fromStdWString(module->name));
+        }
         return false;
     }
     const QByteArray original(reinterpret_cast<const char*>(code[0].bytes.data()), code[0].length);

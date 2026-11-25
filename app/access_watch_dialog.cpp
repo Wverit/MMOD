@@ -220,8 +220,22 @@ void AccessWatchDialog::showRegisters() {
         lines << QStringLiteral("%1    %2    %3    %4").arg(reg("r8", r.r8), reg("r9", r.r9), reg("r10", r.r10), reg("r11", r.r11));
         lines << QStringLiteral("%1    %2    %3    %4").arg(reg("r12", r.r12), reg("r13", r.r13), reg("r14", r.r14), reg("r15", r.r15));
         lines << reg("rip", r.rip);
-        registers_->setPlainText(tr("%1   %2\n\n").arg(where(hit.instruction), QString::fromStdString(hit.text)) +
-                                 lines.join(QLatin1Char('\n')));
+        QString text = tr("%1   %2\n").arg(where(hit.instruction), QString::fromStdString(hit.text));
+        const auto* module = modules_.find(hit.instruction);
+        if (module && mmod::is_shared_system_module(*module)) {
+            text += tr("Shared code in %1 that the whole game uses (it can't be disabled). The callers below show "
+                       "which game code used it.\n")
+                        .arg(QString::fromStdWString(module->name));
+        }
+        if (!hit.callers.empty()) {
+            text += tr("\nCalled from (most frequent first):\n");
+            for (const auto& [caller, count] : hit.callers) text += QStringLiteral("  %1  %2x\n").arg(where(caller)).arg(count);
+        }
+        if (!hit.stack.empty()) {
+            text += tr("\nProbable call stack the first time (nearest first):\n");
+            for (const auto caller : hit.stack) text += QStringLiteral("  %1\n").arg(where(caller));
+        }
+        registers_->setPlainText(text + tr("\nRegisters the first time:\n") + lines.join(QLatin1Char('\n')));
         return;
     }
 }

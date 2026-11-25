@@ -174,13 +174,22 @@ void Reader::find_gworld() {
         if (obj && class_name(obj) == "World" && object_name(obj).rfind("Default__", 0) != 0) worlds.insert(obj);
     }
     if (worlds.empty()) return;
+    // Several static pointers can point at a World (GWorld, but also caches of preview or
+    // transient worlds that may go away). Prefer the one whose world is being played: it has a
+    // game instance. Ties go to the first one found.
+    int best_score = -1;
     for (const auto& region : module_data(*process_, main_)) {
         std::vector<Address> words(region.size / sizeof(Address));
         const std::size_t got = process_->read(region.base, words.data(), words.size() * sizeof(Address));
         for (std::size_t k = 0; k < got / sizeof(Address); ++k) {
-            if (worlds.count(words[k])) {
+            if (!worlds.count(words[k])) continue;
+            int score = 0;
+            if (const auto p = find_property(class_of(words[k]), "OwningGameInstance")) {
+                if (read<Address>(words[k] + static_cast<Address>(p->offset))) score = 1;
+            }
+            if (score > best_score) {
+                best_score = score;
                 gworld_ = region.base + k * sizeof(Address);
-                return;
             }
         }
     }

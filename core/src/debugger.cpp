@@ -70,6 +70,7 @@ std::unique_ptr<AccessWatcher> AccessWatcher::start(std::uint32_t pid, Address a
     }
     if (size != 1 && size != 2 && size != 4 && size != 8) size = 4;
     if (kind == WatchKind::Executes || address % size != 0) size = 1;  // hardware needs aligned ranges
+    w->modules_ = ModuleMap(w->process_.modules());
     w->address_ = address;
     w->size_ = size;
     w->kind_ = kind;
@@ -123,6 +124,9 @@ std::vector<AccessHit> AccessWatcher::hits() const {
         out.reserve(hits_.size());
         for (const auto& [address, hit] : hits_) out.push_back(hit);
     }
+    for (auto& hit : out) {
+        std::sort(hit.callers.begin(), hit.callers.end(), [](const auto& a, const auto& b) { return a.second > b.second; });
+    }
     std::sort(out.begin(), out.end(), [](const AccessHit& a, const AccessHit& b) {
         return a.count != b.count ? a.count > b.count : a.instruction < b.instruction;
     });
@@ -164,6 +168,13 @@ void AccessWatcher::record(void* thread) {
         instruction = instruction_before(process_, context.Rip);
     }
     const Address at = instruction ? instruction->address : context.Rip;
+    // Where it was called from (read while the thread is paused, so the stack is stable).
+    bool first = false;
+    {
+        std::lock_guard lock(mutex_);
+        first = !hits_.contains(at);
+    }
+    const auto stack = probable_callers(process_, modules_, context.Rsp, first ? 8 : 1, first ? 4096 : 1024);
     {
         std::lock_guard lock(mutex_);
         auto [it, added] = hits_.try_emplace(at);
@@ -174,10 +185,33 @@ void AccessWatcher::record(void* thread) {
             hit.registers = {context.Rax, context.Rbx, context.Rcx, context.Rdx, context.Rsi, context.Rdi,
                              context.Rbp, context.Rsp, context.R8,  context.R9,  context.R10, context.R11,
                              context.R12, context.R13, context.R14, context.R15, context.Rip};
+            hit.stack = stack;
         }
         ++hit.count;
+        if (!stack.empty()) {
+            auto caller = std::find_if(hit.callers.begin(), hit.callers.end(),
+                                       [&](const auto& c) { return c.first == stack.front(); });
+            if (caller != hit.callers.end()) {
+                ++caller->second;
+            } else if (hit.callers.size() < 32) {
+                hit.callers.emplace_back(stack.front(), 1);
+            }
+        }
     }
     ++total_;
+
+    // Too frequent: each hit stalls a game thread, so stop before the game slows to a crawl.
+    const auto now = static_cast<std::uint64_t>(GetTickCount64());
+    if (now - window_start_ms_ >= 1000) {
+        window_start_ms_ = now;
+        window_hits_ = 0;
+    }
+    if (++window_hits_ > kMaxHitsPerSecond && !stop_) {
+        stop_ = true;
+        std::lock_guard lock(mutex_);
+        problem_ = "Stopped early: this is touched more than " + std::to_string(kMaxHitsPerSecond) +
+                   " times a second, and watching it was slowing the game down. The results so far are kept.";
+    }
 
     context.ContextFlags = CONTEXT_DEBUG_REGISTERS | CONTEXT_CONTROL;
     context.Dr6 = 0;

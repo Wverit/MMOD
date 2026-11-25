@@ -1,5 +1,10 @@
 #include "session.hpp"
 
+#include <windows.h>
+#include <psapi.h>
+
+#include <algorithm>
+
 #include <QDir>
 #include <QElapsedTimer>
 #include <QEventLoop>
@@ -194,26 +199,38 @@ std::uint32_t Session::findProcess(const QString& target, QStringList* others, Q
     const uint number = target.toUInt(&isNumber);
     if (isNumber) return number;
 
-    std::uint32_t pid = 0;
-    const auto processes = mmod::list_processes();
-    auto pick = [&](auto matches) {
-        for (const bool system : {false, true}) {
-            for (const auto& p : processes) {
-                if (p.is_system != system || !matches(QString::fromStdWString(p.name))) continue;
-                if (!pid) {
-                    pid = p.pid;
-                } else if (others && others->size() < 5) {
-                    *others << QStringLiteral("%1 (PID %2)").arg(QString::fromStdWString(p.name)).arg(p.pid);
-                }
-            }
-        }
+    // Every program whose name contains the text. Games often run next to a small launcher with
+    // the plain name (MISERY.exe beside MISERY-Win64-Shipping.exe), so prefer user programs, then
+    // the one using the most memory: that's the game.
+    struct Match {
+        std::uint32_t pid;
+        QString name;
+        bool system;
+        std::uint64_t memory;
     };
-    pick([&](const QString& n) {
-        return n.compare(target, Qt::CaseInsensitive) == 0 || n.compare(target + ".exe", Qt::CaseInsensitive) == 0;
+    std::vector<Match> matches;
+    for (const auto& p : mmod::list_processes()) {
+        const QString name = QString::fromStdWString(p.name);
+        if (!name.contains(target, Qt::CaseInsensitive)) continue;
+        std::uint64_t memory = 0;
+        if (HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, p.pid)) {
+            PROCESS_MEMORY_COUNTERS counters{};
+            if (K32GetProcessMemoryInfo(h, &counters, sizeof(counters))) memory = counters.WorkingSetSize;
+            CloseHandle(h);
+        }
+        matches.push_back({p.pid, name, p.is_system, memory});
+    }
+    if (matches.empty()) {
+        *error = QStringLiteral("No running program matches '%1'. list_processes shows what's running.").arg(target);
+        return 0;
+    }
+    std::stable_sort(matches.begin(), matches.end(), [](const Match& a, const Match& b) {
+        return a.system != b.system ? !a.system : a.memory > b.memory;
     });
-    if (!pid) pick([&](const QString& n) { return n.contains(target, Qt::CaseInsensitive); });
-    if (!pid) *error = QStringLiteral("No running program matches '%1'. list_processes shows what's running.").arg(target);
-    return pid;
+    for (std::size_t i = 1; i < matches.size() && others && others->size() < 5; ++i) {
+        *others << QStringLiteral("%1 (PID %2)").arg(matches[i].name).arg(matches[i].pid);
+    }
+    return matches.front().pid;
 }
 
 ai::ToolResult Session::attach(const QJsonObject& input) {

@@ -39,4 +39,10 @@ std::vector<Instruction> disassemble(const Process& process, Address address, st
 // decoding that lines up; nullopt if none does.
 std::optional<Instruction> instruction_before(const Process& process, Address address);
 
+// Likely return addresses on a thread's stack, nearest first: values from `stack_pointer` upwards
+// that point into a module's code just after a call instruction. Stack scanning can include
+// stale entries, so treat these as "probably called from".
+std::vector<Address> probable_callers(const Process& process, const ModuleMap& modules, Address stack_pointer,
+                                      std::size_t max_callers, std::size_t stack_bytes = 4096);
+
 }  // namespace mmod

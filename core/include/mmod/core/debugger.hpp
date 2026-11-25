@@ -34,14 +34,23 @@ struct AccessHit {
     std::string text;         // its disassembly
     std::uint64_t count = 0;  // how many times
     Registers registers;      // CPU registers the first time (after a write/read, before an execute)
+    // Probable call stack the first time (return addresses, nearest first). Most useful when the
+    // instruction is shared code such as memcpy: the callers say which game code used it.
+    std::vector<Address> stack;
+    // Where it was called from each time (the nearest probable return address), most frequent first.
+    std::vector<std::pair<Address, std::uint64_t>> callers;
 };
 
 // "What writes / accesses this address": attaches to the game as a debugger and uses a CPU
 // hardware breakpoint (debug register DR0) on every thread to catch the instructions that touch
 // `address`. The game keeps running; stopping removes the breakpoints and detaches without
 // closing the game. One watcher per game at a time (Windows allows only one debugger).
+// Every hit pauses a game thread briefly, so a watch on something touched more than
+// kMaxHitsPerSecond times a second stops by itself (keeping its results) before the game bogs down.
 class AccessWatcher {
 public:
+    static constexpr std::uint64_t kMaxHitsPerSecond = 10'000;
+
     // size: 1, 2, 4 or 8 bytes (an unaligned address is watched as 1 byte). 64-bit games only.
     static std::unique_ptr<AccessWatcher> start(std::uint32_t pid, Address address, std::size_t size,
                                                 WatchKind kind, std::string* error);
@@ -67,6 +76,7 @@ private:
     void record(void* thread);
 
     Process process_;
+    ModuleMap modules_;  // snapshot at start, for finding callers
     Address address_ = 0;
     std::size_t size_ = 1;
     WatchKind kind_ = WatchKind::Writes;
@@ -75,6 +85,8 @@ private:
     std::atomic<bool> running_{false};
     std::atomic<std::uint64_t> total_{0};
     std::unordered_map<std::uint32_t, void*> threads_;  // debug loop thread only
+    std::uint64_t window_start_ms_ = 0;  // debug loop thread only: hit-rate window
+    std::uint64_t window_hits_ = 0;
     mutable std::mutex mutex_;
     std::unordered_map<Address, AccessHit> hits_;
     std::string problem_;

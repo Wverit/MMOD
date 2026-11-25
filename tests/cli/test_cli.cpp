@@ -100,7 +100,7 @@ void CliTest::stopHungerDraining() {
 
     Run r = cli({"read_memory", hunger, "length=16"});
     QVERIFY2(r.exit == 0 && r.out.contains("16 bytes at"), qPrintable(r.out + r.err));
-    r = cli({"disassemble", QString::number(hungerCode_, 16), "count=5"});
+    r = cli({"disassemble", QString::number(hungerCode_, 16), "count=12"});
     QVERIFY2(r.exit == 0 && r.out.contains("MMOD-TestTarget.exe+0x") && r.out.contains("dword ptr [rcx]"), qPrintable(r.out + r.err));
 
     QVERIFY(drains());

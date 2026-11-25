@@ -32,6 +32,7 @@ class MemoryPanelTest : public QObject {
 private slots:
     void initTestCase();
     void browseWatchAndDisable();
+    void liveGame();
     void cleanupTestCase();
 
 private:
@@ -190,6 +191,75 @@ void MemoryPanelTest::browseWatchAndDisable() {
     QTest::qWait(300);
     dialog->close();
     QVERIFY(drains());
+}
+
+// Optional: the same flow on a real Unreal game. Set MMOD_LIVE_GAME to its process name (e.g.
+// MISERY-Win64-Shipping) and MMOD_LIVE_VALUE to an Unreal path that the game keeps changing.
+void MemoryPanelTest::liveGame() {
+    const QString game = qEnvironmentVariable("MMOD_LIVE_GAME");
+    if (game.isEmpty()) QSKIP("Set MMOD_LIVE_GAME to a running Unreal game's process name");
+    const QString value = qEnvironmentVariable("MMOD_LIVE_VALUE", QStringLiteral("player.PlayerInventory.CurrentHunger"));
+
+    mmod::app::MainWindow window;
+    window.resize(1600, 950);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto* search = window.findChild<QLineEdit*>(QStringLiteral("searchBox"));
+    auto* processes = window.findChild<QTableView*>(QStringLiteral("processView"));
+    auto* attach = window.findChild<QAction*>(QStringLiteral("attachAction"));
+    auto* memory = window.findChild<mmod::app::MemoryPanel*>(QStringLiteral("memoryPanel"));
+    auto* hex = window.findChild<mmod::app::HexView*>(QStringLiteral("memoryHexView"));
+    auto* region = window.findChild<QLabel*>(QStringLiteral("memoryRegionLabel"));
+    auto* code = window.findChild<QTableWidget*>(QStringLiteral("memoryCodeTable"));
+    search->setText(game);
+    QVERIFY2(processes->model()->rowCount() >= 1, "game not running");
+    processes->selectRow(0);
+    attach->trigger();
+    const auto pid = processes->model()->index(0, 1).data().toUInt();
+
+    // The address box takes the Unreal path once the game is recognised.
+    QTRY_VERIFY_WITH_TIMEOUT(memory->goTo(value), 60000);
+    const mmod::Address at = hex->selectedAddress();
+    qInfo().noquote() << value << "at" << QString::number(at, 16) << "|" << region->text();
+    QVERIFY(region->text().contains(QStringLiteral("read/write")));
+    QVERIFY(code->rowCount() > 0);
+    window.showMemory(at);
+    screenshot(&window, QStringLiteral("live-1-memory"));
+
+    // What writes to it: wait for the game to change it.
+    auto* dialog = window.startAccessWatch(at, 8, mmod::WatchKind::Writes);
+    QVERIFY(dialog);
+    QVERIFY2(dialog->started(), qPrintable(dialog->startError()));
+    auto* hits = dialog->findChild<QTableWidget*>(QStringLiteral("accessWatchTable"));
+    auto* registers = dialog->findChild<QPlainTextEdit*>(QStringLiteral("accessWatchRegisters"));
+    QTRY_VERIFY_WITH_TIMEOUT(hits->rowCount() >= 1, 20000);
+    QTest::qWait(500);
+    for (const auto& hit : dialog->hits()) {
+        qInfo().noquote() << "writer" << QString::number(hit.instruction, 16) << hit.count << QString::fromStdString(hit.text)
+                          << "callers" << hit.callers.size();
+    }
+    qInfo().noquote() << registers->toPlainText();
+    QVERIFY(registers->toPlainText().contains(QStringLiteral("Called from")));
+    screenshot(dialog, QStringLiteral("live-2-what-writes"));
+    const auto writer = dialog->hits().front().instruction;
+    dialog->close();
+
+    // A writer in shared runtime code can't be disabled (Blueprint games write through memcpy).
+    // Game code is never patched by this test.
+    auto process = mmod::Process::open(pid);
+    const mmod::ModuleMap modules(process.modules());
+    const auto* writerModule = modules.find(writer);
+    if (writerModule && mmod::is_shared_system_module(*writerModule)) {
+        QString error;
+        QVERIFY(!memory->disableInstruction(writer, &error));
+        qInfo().noquote() << "disable refused:" << error;
+        QVERIFY(error.contains(QStringLiteral("shared code")));
+    }
+    memory->showCode(writer);
+    screenshot(&window, QStringLiteral("live-3-writer-code"));
+
+    // The game is still running.
+    QVERIFY(process.is_running());
 }
 
 void MemoryPanelTest::cleanupTestCase() {

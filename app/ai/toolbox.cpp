@@ -190,7 +190,9 @@ QJsonArray Toolbox::definitions() {
                       "Finds the game code that writes (or reads, or runs) a value: watches it with a CPU breakpoint "
                       "for a few seconds while the game runs and lists each instruction and how often it hit. Ask the "
                       "user to make the value change in the game during the watch (for hunger, just wait). Only one "
-                      "watch per game at a time. " + kTargetHelp,
+                      "watch per game at a time. Each instruction comes with where it was called from; when the "
+                      "instruction is shared code (memcpy in a runtime DLL, common in Unreal Blueprint games) the "
+                      "callers are the interesting part, and freeze_value is usually the better fix. " + kTargetHelp,
                       schema({{"target", stringProp("The value (or, for executes, the code address)")},
                               {"kind", enumProp({"writes", "accesses", "executes"}, "Default writes")},
                               {"seconds", intProp("How long to watch; default 5, 1 to 30")},
@@ -199,7 +201,8 @@ QJsonArray Toolbox::definitions() {
     tools.append(tool("disable_instruction",
                       "Disables one instruction in the game's code by replacing it with NOPs, e.g. the one that "
                       "drains hunger (found with watch_access). The user is asked to approve it first; undo restores "
-                      "the original bytes. Changes game behaviour until the game restarts.",
+                      "the original bytes. Changes game behaviour until the game restarts. Refused for shared code in "
+                      "Windows or C runtime DLLs (it would break the whole game).",
                       schema({{"address", stringProp("Address of the instruction, e.g. Game.exe+1A2B0")},
                               {"reason", stringProp("One sentence for the user explaining the change")}},
                              {"address", "reason"})));
@@ -611,15 +614,17 @@ ToolResult Toolbox::watchAccess(const QJsonObject& input) {
     auto watcher = mmod::AccessWatcher::start(process_->pid(), *at, size, kind, &problem);
     if (!watcher) return {QString::fromStdString(problem), true};
     scanProgress_.cancel = false;
+    const auto started = std::chrono::steady_clock::now();
     for (int waited = 0; waited < seconds * 10 && watcher->running() && !scanProgress_.cancel; ++waited) {
         std::this_thread::sleep_for(std::chrono::milliseconds(100));
     }
     watcher->stop();
+    const double watched = std::chrono::duration<double>(std::chrono::steady_clock::now() - started).count();
 
     const auto hits = watcher->hits();
     QString text = QStringLiteral("Watched %1 for %2 s (%3): %4 hits")
                        .arg(where(*at))
-                       .arg(seconds)
+                       .arg(watched < seconds - 0.5 ? QString::number(watched, 'f', 1) : QString::number(seconds))
                        .arg(QString::fromUtf8(mmod::to_string(kind).data()))
                        .arg(watcher->total());
     if (const QString p = QString::fromStdString(watcher->problem()); !p.isEmpty()) text += " (" + p + ")";
@@ -630,6 +635,18 @@ ToolResult Toolbox::watchAccess(const QJsonObject& input) {
     text += QStringLiteral(" from %1 instruction(s):").arg(hits.size());
     for (const auto& h : hits) {
         text += QStringLiteral("\n  %1  %2x  %3").arg(where(h.instruction)).arg(h.count).arg(QString::fromStdString(h.text));
+        const auto* module = modules_.find(h.instruction);
+        if (module && mmod::is_shared_system_module(*module)) {
+            text += QStringLiteral("\n    shared code in %1 used by the whole game: don't disable it. Called from:")
+                        .arg(QString::fromStdWString(module->name));
+        } else if (!h.callers.empty()) {
+            text += QStringLiteral("\n    called from:");
+        }
+        const std::size_t shown = std::min<std::size_t>(h.callers.size(), 6);
+        for (std::size_t c = 0; c < shown; ++c) {
+            text += QStringLiteral("\n      %1  %2x").arg(where(h.callers[c].first)).arg(h.callers[c].second);
+        }
+        if (h.callers.size() > shown) text += QStringLiteral("\n      … %1 more").arg(h.callers.size() - shown);
     }
     return {text};
 }
@@ -651,6 +668,13 @@ std::variant<ToolResult, Change> Toolbox::prepare(const ToolCall& call) {
         if (!address) return ToolResult{error, true};
         const auto code = mmod::disassemble(*process_, *address, 1);
         if (code.empty()) return ToolResult{"There's no valid instruction at " + where(*address) + ".", true};
+        if (const auto* module = modules_.find(*address); module && mmod::is_shared_system_module(*module)) {
+            return ToolResult{QStringLiteral("%1 is shared code in %2 that the whole game (and Windows) uses; disabling "
+                                             "it would break everything. Look at its callers in watch_access, or freeze "
+                                             "the value instead.")
+                                  .arg(where(*address), QString::fromStdWString(module->name)),
+                              true};
+        }
         Change change;
         change.kind = Change::Kind::Patch;
         change.path = {L"", *address, {}};

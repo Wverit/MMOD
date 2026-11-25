@@ -31,6 +31,11 @@ struct ModuleInfo {
     std::size_t size = 0;
 };
 
+// True for code shared by everything in the process: Windows' own DLLs and the C/C++ runtime
+// (memcpy and friends). An instruction there serves the whole game, so it must never be disabled;
+// look at who called it instead.
+bool is_shared_system_module(const ModuleInfo& module);
+
 // A committed block of memory in the attached process (one VirtualQueryEx result).
 struct MemoryRegion {
     Address base = 0;

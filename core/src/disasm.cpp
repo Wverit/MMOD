@@ -111,4 +111,35 @@ std::optional<Instruction> instruction_before(const Process& process, Address ad
     return std::max_element(votes.begin(), votes.end(), [](const auto& a, const auto& b) { return a.second < b.second; })->first;
 }
 
+namespace {
+
+// Whether the instruction ending exactly at `address` is a call.
+bool follows_call(const Process& process, Address address) {
+    std::uint8_t buffer[8];
+    if (address < sizeof(buffer) || process.read(address - sizeof(buffer), buffer, sizeof(buffer)) != sizeof(buffer)) {
+        return false;
+    }
+    // call rel32 (5), call [rip+x] (6), call reg / [reg] / [reg+x] (2-7 with prefixes)
+    for (const std::size_t length : {5, 6, 2, 3, 4, 7}) {
+        const auto instruction = decode({buffer + sizeof(buffer) - length, length}, address - length);
+        if (instruction && instruction->length == length && instruction->text.rfind("call", 0) == 0) return true;
+    }
+    return false;
+}
+
+}  // namespace
+
+std::vector<Address> probable_callers(const Process& process, const ModuleMap& modules, Address stack_pointer,
+                                      std::size_t max_callers, std::size_t stack_bytes) {
+    std::vector<Address> out;
+    std::vector<std::uint64_t> stack(stack_bytes / 8);
+    const std::size_t got = process.read(stack_pointer, stack.data(), stack.size() * 8) / 8;
+    for (std::size_t i = 0; i < got && out.size() < max_callers; ++i) {
+        const Address value = stack[i];
+        if (!modules.find(value)) continue;
+        if (follows_call(process, value)) out.push_back(value);
+    }
+    return out;
+}
+
 }  // namespace mmod

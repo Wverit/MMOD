@@ -87,6 +87,21 @@ TEST_CASE("watching writes finds the instruction that drains hunger") {
     REQUIRE(again.size() == 1);
     CHECK(again[0].writes_memory);
 
+    // It knows who called the writing function: the hunger thread, right after a call instruction,
+    // every time from the same place.
+    const mmod::ModuleMap modules(process.modules());
+    REQUIRE_FALSE(hits[0].callers.empty());
+    CHECK(hits[0].callers.size() == 1);
+    CHECK(hits[0].callers[0].second == hits[0].count);
+    const Address caller = hits[0].callers[0].first;
+    REQUIRE(modules.find(caller));
+    CHECK(modules.find(caller)->name == L"MMOD-TestTarget.exe");
+    const auto call = mmod::instruction_before(process, caller);
+    REQUIRE(call);
+    CHECK(call->text.rfind("call", 0) == 0);
+    REQUIRE_FALSE(hits[0].stack.empty());
+    CHECK(hits[0].stack.front() == caller);
+
     // Stopping detaches cleanly: the game keeps running and hunger keeps draining.
     watcher->stop();
     CHECK_FALSE(watcher->running());
@@ -192,4 +207,22 @@ TEST_CASE("only one watcher per game; a second one explains why it can't start")
     auto second = mmod::AccessWatcher::start(target.pid(), target.address("hunger"), 4, mmod::WatchKind::Writes, &error);
     CHECK_FALSE(second);
     CHECK(error.find("debugger") != std::string::npos);
+}
+
+TEST_CASE("shared system code is recognised so it's never disabled") {
+    TestTarget target;
+    auto process = mmod::Process::open(target.pid());
+    const mmod::ModuleMap modules(process.modules());
+    bool sawKernel = false;
+    for (const auto& m : modules.modules()) {
+        INFO(std::string(m.name.begin(), m.name.end()));
+        if (m.name == L"MMOD-TestTarget.exe") CHECK_FALSE(mmod::is_shared_system_module(m));
+        if (_wcsicmp(m.name.c_str(), L"kernel32.dll") == 0 || _wcsicmp(m.name.c_str(), L"ntdll.dll") == 0) {
+            CHECK(mmod::is_shared_system_module(m));
+            sawKernel = true;
+        }
+    }
+    CHECK(sawKernel);
+    CHECK(mmod::is_shared_system_module({L"VCRUNTIME140.dll", L"D:/Games/X/VCRUNTIME140.dll", 0, 0}));
+    CHECK_FALSE(mmod::is_shared_system_module({L"Game-Win64-Shipping.exe", L"D:/Games/X/Game-Win64-Shipping.exe", 0, 0}));
 }

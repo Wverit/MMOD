@@ -270,7 +270,7 @@ Shows the game's machine code at an address as x86-64 instructions (Intel syntax
 
 ### watch_access
 
-Finds the game code that writes (or reads, or runs) a value: watches it with a CPU breakpoint for a few seconds while the game runs and lists each instruction and how often it hit. Ask the user to make the value change in the game during the watch (for hunger, just wait). Only one watch per game at a time. Either an Unreal path (player.PlayerInventory.CurrentHealth, world..., object:N...) or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
+Finds the game code that writes (or reads, or runs) a value: watches it with a CPU breakpoint for a few seconds while the game runs and lists each instruction and how often it hit. Ask the user to make the value change in the game during the watch (for hunger, just wait). Only one watch per game at a time. Each instruction comes with where it was called from; when the instruction is shared code (memcpy in a runtime DLL, common in Unreal Blueprint games) the callers are the interesting part, and freeze_value is usually the better fix. Either an Unreal path (player.PlayerInventory.CurrentHealth, world..., object:N...) or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
 
 `mmod-cli watch_access <target> [kind=…] [seconds=…] [type=…]`
 
@@ -283,7 +283,7 @@ Finds the game code that writes (or reads, or runs) a value: watches it with a C
 
 ### disable_instruction
 
-Disables one instruction in the game's code by replacing it with NOPs, e.g. the one that drains hunger (found with watch_access). The user is asked to approve it first; undo restores the original bytes. Changes game behaviour until the game restarts.
+Disables one instruction in the game's code by replacing it with NOPs, e.g. the one that drains hunger (found with watch_access). The user is asked to approve it first; undo restores the original bytes. Changes game behaviour until the game restarts. Refused for shared code in Windows or C runtime DLLs (it would break the whole game).
 
 `mmod-cli disable_instruction <address> <reason>`
 

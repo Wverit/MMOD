@@ -13,8 +13,11 @@ an address).
   (replace it with NOPs, so the game stops, say, draining hunger) and later restore it.
 - **What writes / accesses this address:** right-click an entry in the address list, a scan
   result, an Unreal field or a byte in the hex view. A window lists every instruction that
-  touches it, with hit counts and the CPU registers, live. It uses a CPU hardware breakpoint
-  through the Windows debugging API. The game keeps running, and stopping detaches cleanly.
+  touches it, with hit counts, where it was called from (and a probable call stack) and the CPU
+  registers, live. It uses a CPU hardware breakpoint through the Windows debugging API. The game
+  keeps running, and stopping detaches cleanly. A watch on something touched more than 10,000
+  times a second stops by itself, so the game doesn't bog down.
+  Code shared by the whole game (Windows and C runtime DLLs such as memcpy) can't be disabled.
   Agents get the same through `read_memory`, `disassemble`, `watch_access` and
   `disable_instruction`.
 
@@ -53,6 +56,12 @@ Next: the data dissector (milestone 9).
 Survival stats live in the player's inventory component: **Unreal → Player → PlayerInventory**,
 then `CurrentHealth` (Int), `CurrentHunger`, `CurrentThirst`, `CurrentStamina`,
 `CurrentRadiation`, `CurrentInsanity` (Doubles). Use them in solo or offline sessions only.
+
+MISERY's survival logic is Blueprint script, so "what writes" on a stat finds memcpy in
+VCRUNTIME140.dll, called from Unreal's Blueprint VM (`MISERY-Win64-Shipping.exe+0x12B82A6`),
+code that every Blueprint variable goes through. There's no stat-specific instruction to
+disable; freeze the value in the address list instead. `mmod-cli attach MISERY` picks the game
+(`MISERY-Win64-Shipping.exe`), not its launcher.
 
 `tools/ue_probe` (`MMOD-UEProbe.exe <process> [search | class:Name | field:Name]`) is a
 read-only command-line probe for Unreal games, used while developing the reader.
