@@ -1,0 +1,417 @@
+#include "unreal_panel.hpp"
+
+#include <QHBoxLayout>
+#include <QHeaderView>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMenu>
+#include <QPushButton>
+#include <QSplitter>
+#include <QTableWidget>
+#include <QTimer>
+#include <QTreeWidget>
+#include <QVBoxLayout>
+#include <QtConcurrent/QtConcurrentRun>
+
+#include "format.hpp"
+#include "theme.hpp"
+
+namespace mmod::app {
+namespace {
+
+// Value comes second so it stays visible in a narrow panel.
+enum Column { NameColumn, ValueColumn, TypeColumn, OffsetColumn };
+constexpr int kMaxArrayElements = 200;
+constexpr int kAddressRole = Qt::UserRole + 1;
+
+mmod::PointerPath withOffset(mmod::PointerPath path, std::int64_t delta) {
+    if (path.offsets.empty()) {
+        path.base += static_cast<mmod::Address>(delta);
+    } else {
+        path.offsets.back() += delta;
+    }
+    return path;
+}
+
+// The object a pointer field points to: read the pointer, add nothing.
+mmod::PointerPath deref(mmod::PointerPath path) {
+    path.offsets.push_back(0);
+    return path;
+}
+
+QString typeText(const mmod::unreal::Property& p, const mmod::unreal::Reader& reader) {
+    QString t = QString::fromStdString(p.type);
+    if (t.endsWith(QLatin1String("Property"))) t.chop(8);
+    if (p.is_object() && p.object_class) t += QStringLiteral("<%1>").arg(QString::fromStdString(reader.object_name(p.object_class)));
+    if (p.is_struct() && p.struct_type) t = QString::fromStdString(reader.object_name(p.struct_type));
+    if (p.array_dim > 1) t += QStringLiteral("[%1]").arg(p.array_dim);
+    return t;
+}
+
+bool expandable(const mmod::unreal::Property& p) {
+    return p.type == "ObjectProperty" || p.is_struct() || p.is_array();
+}
+
+}  // namespace
+
+UnrealPanel::UnrealPanel(QWidget* parent) : QWidget(parent) {
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(4, 4, 4, 4);
+
+    statusLabel_ = new QLabel(tr("Attach to an Unreal Engine 5 game to browse its objects."));
+    statusLabel_->setObjectName(QStringLiteral("unrealStatusLabel"));
+    statusLabel_->setWordWrap(true);
+    layout->addWidget(statusLabel_);
+
+    auto* buttons = new QHBoxLayout;
+    playerButton_ = new QPushButton(tr("Player"));
+    playerButton_->setObjectName(QStringLiteral("unrealPlayerButton"));
+    playerButton_->setToolTip(tr("The local player's character (pawn)"));
+    worldButton_ = new QPushButton(tr("World"));
+    worldButton_->setObjectName(QStringLiteral("unrealWorldButton"));
+    worldButton_->setToolTip(tr("The current level (GWorld)"));
+    searchEdit_ = new QLineEdit;
+    searchEdit_->setObjectName(QStringLiteral("unrealSearchEdit"));
+    searchEdit_->setPlaceholderText(tr("Find objects by name, e.g. Inventory"));
+    searchEdit_->setClearButtonEnabled(true);
+    searchButton_ = new QPushButton(tr("Find"));
+    searchButton_->setObjectName(QStringLiteral("unrealSearchButton"));
+    buttons->addWidget(playerButton_);
+    buttons->addWidget(worldButton_);
+    buttons->addWidget(searchEdit_, 1);
+    buttons->addWidget(searchButton_);
+    layout->addLayout(buttons);
+
+    auto* splitter = new QSplitter(Qt::Vertical, this);
+    searchResults_ = new QTableWidget(0, 2, this);
+    searchResults_->setObjectName(QStringLiteral("unrealSearchResults"));
+    searchResults_->setHorizontalHeaderLabels({tr("Object"), tr("Class")});
+    searchResults_->setSelectionBehavior(QAbstractItemView::SelectRows);
+    searchResults_->setSelectionMode(QAbstractItemView::SingleSelection);
+    searchResults_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    searchResults_->verticalHeader()->hide();
+    searchResults_->horizontalHeader()->setStretchLastSection(true);
+    searchResults_->setColumnWidth(0, 300);
+    searchResults_->setToolTip(tr("Double-click an object to browse it"));
+    searchResults_->hide();  // shown after a search
+
+    tree_ = new QTreeWidget(this);
+    tree_->setObjectName(QStringLiteral("unrealTree"));
+    tree_->setHeaderLabels({tr("Name"), tr("Value"), tr("Type"), tr("Offset")});
+    tree_->setColumnWidth(NameColumn, 230);
+    tree_->setColumnWidth(ValueColumn, 160);
+    tree_->setColumnWidth(TypeColumn, 150);
+    tree_->setAlternatingRowColors(true);
+    tree_->setUniformRowHeights(true);
+    tree_->setContextMenuPolicy(Qt::CustomContextMenu);
+    splitter->addWidget(searchResults_);
+    splitter->addWidget(tree_);
+    splitter->setStretchFactor(1, 3);
+    layout->addWidget(splitter, 1);
+
+    auto* bottom = new QHBoxLayout;
+    auto* hint = new QLabel(tr("Expand objects, structs and arrays like folders. "
+                               "Numbers and booleans can be added to the address list as pointers."));
+    hint->setForegroundRole(QPalette::PlaceholderText);
+    hint->setWordWrap(true);
+    addButton_ = new QPushButton(tr("Add to address list"));
+    addButton_->setObjectName(QStringLiteral("unrealAddButton"));
+    bottom->addWidget(hint, 1);
+    bottom->addWidget(addButton_);
+    layout->addLayout(bottom);
+
+    attachWatcher_ = new QFutureWatcher<AttachOutcome>(this);
+    searchWatcher_ = new QFutureWatcher<std::vector<mmod::unreal::ObjectInfo>>(this);
+    refreshTimer_ = new QTimer(this);
+    refreshTimer_->setInterval(500);
+
+    connect(attachWatcher_, &QFutureWatcher<AttachOutcome>::finished, this, &UnrealPanel::finishAttach);
+    connect(searchWatcher_, &QFutureWatcher<std::vector<mmod::unreal::ObjectInfo>>::finished, this,
+            &UnrealPanel::finishSearch);
+    connect(playerButton_, &QPushButton::clicked, this, &UnrealPanel::showPlayer);
+    connect(worldButton_, &QPushButton::clicked, this, &UnrealPanel::showWorld);
+    connect(searchButton_, &QPushButton::clicked, this, &UnrealPanel::search);
+    connect(searchEdit_, &QLineEdit::returnPressed, this, &UnrealPanel::search);
+    connect(searchResults_, &QTableWidget::cellDoubleClicked, this, [this](int row, int) {
+        const auto address = searchResults_->item(row, 0)->data(kAddressRole).toULongLong();
+        setRoot({L"", static_cast<mmod::Address>(address), {}}, searchResults_->item(row, 0)->text());
+    });
+    connect(tree_, &QTreeWidget::itemExpanded, this, &UnrealPanel::populate);
+    connect(tree_, &QTreeWidget::itemSelectionChanged, this, &UnrealPanel::updateControls);
+    connect(tree_, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item) {
+        if (item->childCount() == 0) addSelectedToList();
+    });
+    connect(tree_, &QTreeWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
+        if (!tree_->itemAt(pos)) return;
+        QMenu menu(this);
+        menu.addAction(tr("Add to address list"), this, &UnrealPanel::addSelectedToList)->setEnabled(addButton_->isEnabled());
+        menu.exec(tree_->viewport()->mapToGlobal(pos));
+    });
+    connect(addButton_, &QPushButton::clicked, this, &UnrealPanel::addSelectedToList);
+    connect(refreshTimer_, &QTimer::timeout, this, &UnrealPanel::refreshValues);
+
+    updateControls();
+}
+
+UnrealPanel::~UnrealPanel() {
+    attachWatcher_->waitForFinished();
+    searchWatcher_->waitForFinished();
+}
+
+void UnrealPanel::setProcess(mmod::Process* process, const mmod::ModuleMap& modules) {
+    // Background work holds the old process; let it finish before letting go.
+    attachWatcher_->waitForFinished();
+    searchWatcher_->waitForFinished();
+    attaching_ = false;
+    searching_ = false;
+    reader_.reset();
+    tree_->clear();
+    nodes_.clear();
+    searchResults_->setRowCount(0);
+    searchResults_->hide();
+    refreshTimer_->stop();
+    process_ = process;
+    modules_ = modules;
+
+    if (!process_) {
+        statusLabel_->setText(tr("Attach to an Unreal Engine 5 game to browse its objects."));
+        updateControls();
+        return;
+    }
+    statusLabel_->setText(tr("Looking for Unreal Engine…"));
+    attaching_ = true;
+    updateControls();
+    const mmod::Process* p = process_;
+    const mmod::ModuleMap m = modules_;
+    attachWatcher_->setFuture(QtConcurrent::run([p, m]() -> AttachOutcome {
+        AttachOutcome outcome;
+        std::string error;
+        outcome.reader = std::shared_ptr<mmod::unreal::Reader>(mmod::unreal::Reader::attach(*p, m, &error));
+        if (!outcome.reader) outcome.error = QString::fromStdString(error);
+        return outcome;
+    }));
+}
+
+void UnrealPanel::finishAttach() {
+    if (!attaching_) return;  // superseded by setProcess()
+    attaching_ = false;
+    const AttachOutcome outcome = attachWatcher_->result();
+    reader_ = outcome.reader;
+    if (!reader_) {
+        statusLabel_->setText(tr("Not an Unreal Engine 5 game (%1)").arg(outcome.error));
+        updateControls();
+        return;
+    }
+    const QString world = QString::fromStdString(reader_->object_name(reader_->world()));
+    statusLabel_->setText(
+        tr("Unreal Engine 5: %L1 objects. World: %2.")
+            .arg(reader_->object_count())
+            .arg(world.isEmpty() ? tr("(none found)") : world));
+    emit logMessage(tr("Unreal Engine found: names at %1, objects at %2, GWorld at %3.")
+                        .arg(formatModuleOffset(QString::fromStdWString(reader_->main_module().name),
+                                                reader_->name_pool() - reader_->main_module().base),
+                             formatModuleOffset(QString::fromStdWString(reader_->main_module().name),
+                                                reader_->object_array() - reader_->main_module().base),
+                             reader_->gworld() ? formatModuleOffset(QString::fromStdWString(reader_->main_module().name),
+                                                                    reader_->gworld() - reader_->main_module().base)
+                                               : tr("(not found)")));
+    refreshTimer_->start();
+    updateControls();
+}
+
+void UnrealPanel::showPlayer() {
+    if (!reader_) return;
+    std::vector<std::int64_t> offsets;
+    const mmod::Address pawn = reader_->player_pawn(&offsets);
+    if (!pawn) {
+        statusLabel_->setText(tr("No player character right now (in a menu or loading?)."));
+        return;
+    }
+    const auto& main = reader_->main_module();
+    setRoot({main.name, reader_->gworld() - main.base, offsets},
+            QString::fromStdString(reader_->object_name(pawn)));
+}
+
+void UnrealPanel::showWorld() {
+    if (!reader_ || !reader_->gworld()) return;
+    const auto& main = reader_->main_module();
+    setRoot({main.name, reader_->gworld() - main.base, {0}},
+            QString::fromStdString(reader_->object_name(reader_->world())));
+}
+
+void UnrealPanel::search() {
+    if (!reader_ || searching_) return;
+    searching_ = true;
+    updateControls();
+    statusLabel_->setText(tr("Searching %L1 objects…").arg(reader_->object_count()));
+    const auto reader = reader_;
+    const std::string text = searchEdit_->text().trimmed().toStdString();
+    searchWatcher_->setFuture(QtConcurrent::run([reader, text] { return reader->find_objects(text, 1000); }));
+}
+
+void UnrealPanel::finishSearch() {
+    if (!searching_) return;
+    searching_ = false;
+    const auto found = searchWatcher_->result();
+    searchResults_->setRowCount(static_cast<int>(found.size()));
+    for (int row = 0; row < static_cast<int>(found.size()); ++row) {
+        const auto& o = found[static_cast<std::size_t>(row)];
+        auto* name = new QTableWidgetItem(QString::fromStdString(o.name));
+        name->setData(kAddressRole, static_cast<qulonglong>(o.address));
+        searchResults_->setItem(row, 0, name);
+        searchResults_->setItem(row, 1, new QTableWidgetItem(QString::fromStdString(o.class_name)));
+    }
+    searchResults_->setVisible(true);
+    statusLabel_->setText(found.size() >= 1000 ? tr("Showing the first 1,000 matches. Double-click one to browse it.")
+                                               : tr("%n match(es). Double-click one to browse it.", nullptr,
+                                                    static_cast<int>(found.size())));
+    updateControls();
+}
+
+void UnrealPanel::setRoot(const mmod::PointerPath& objectPath, const QString& label) {
+    tree_->clear();
+    nodes_.clear();
+    const auto object = mmod::resolve(*process_, modules_, objectPath);
+    auto* root = new QTreeWidgetItem(tree_);
+    root->setText(NameColumn, label);
+    root->setText(TypeColumn, object ? QString::fromStdString(reader_->class_name(*object)) : QString());
+    root->setText(ValueColumn, object ? formatAddress(*object) : tr("(can't be followed)"));
+    if (!objectPath.module.empty()) {
+        root->setToolTip(NameColumn, tr("Reached from a game file through a pointer chain, so fields added to the "
+                                        "address list keep working after a restart."));
+    } else {
+        root->setToolTip(NameColumn, tr("Found by search: fields are added by absolute address and change on restart. "
+                                        "Use the pointer scanner to find a stable chain."));
+    }
+    nodes_[root] = Node{Kind::Object, objectPath, {}, false};
+    root->setChildIndicatorPolicy(QTreeWidgetItem::ShowIndicator);
+    root->setExpanded(true);  // populates through itemExpanded
+    tree_->setCurrentItem(root);
+    emit logMessage(tr("Browsing %1.").arg(label));
+}
+
+QTreeWidgetItem* UnrealPanel::addFieldItem(QTreeWidgetItem* parent, const mmod::PointerPath& path,
+                                           const mmod::unreal::Property& property) {
+    auto* item = new QTreeWidgetItem(parent);
+    item->setText(NameColumn, QString::fromStdString(property.name));
+    item->setText(TypeColumn, typeText(property, *reader_));
+    item->setText(OffsetColumn, QStringLiteral("0x") + QString::number(property.offset, 16).toUpper());
+    if (expandable(property)) item->setChildIndicatorPolicy(QTreeWidgetItem::ShowIndicator);
+    nodes_[item] = Node{Kind::Field, path, property, false};
+    return item;
+}
+
+void UnrealPanel::populate(QTreeWidgetItem* item) {
+    auto it = nodes_.find(item);
+    if (it == nodes_.end() || it->second.populated || !reader_) return;
+    it->second.populated = true;
+    const Node node = it->second;  // copy: adding children rehashes nodes_
+
+    // Where an object's fields start, as a path.
+    std::optional<mmod::PointerPath> objectPath;
+    std::vector<mmod::unreal::Property> children;
+    if (node.kind == Kind::Object) {
+        objectPath = node.path;
+    } else if (node.property.type == "ObjectProperty") {
+        objectPath = deref(node.path);
+    }
+    if (objectPath) {
+        const auto object = mmod::resolve(*process_, modules_, *objectPath);
+        if (!object || !*object || !reader_->is_object(*object)) {
+            item->setChildIndicatorPolicy(QTreeWidgetItem::DontShowIndicator);
+            return;
+        }
+        for (const auto& p : reader_->properties(reader_->class_of(*object))) {
+            addFieldItem(item, withOffset(*objectPath, p.offset), p);
+        }
+    } else if (node.property.is_struct()) {
+        for (const auto& p : reader_->properties(node.property.struct_type)) {
+            addFieldItem(item, withOffset(node.path, p.offset), p);
+        }
+    } else if (node.property.is_array() && node.property.inner) {
+        // TArray: { T* Data; int32 Num; int32 Max; }. Element i: read Data, add i * size.
+        const auto at = mmod::resolve(*process_, modules_, node.path);
+        const std::int32_t count = at ? process_->read<std::int32_t>(*at + 8).value_or(0) : 0;
+        auto inner = reader_->read_property(node.property.inner);
+        inner.offset = 0;
+        for (std::int32_t i = 0; i < std::min(count, kMaxArrayElements); ++i) {
+            auto element = inner;
+            element.name = "[" + std::to_string(i) + "]";
+            auto path = node.path;
+            path.offsets.push_back(static_cast<std::int64_t>(i) * inner.element_size);
+            QTreeWidgetItem* child = addFieldItem(item, path, element);
+            child->setText(OffsetColumn, QStringLiteral("+0x") + QString::number(i * inner.element_size, 16).toUpper());
+        }
+        if (count > kMaxArrayElements) {
+            auto* more = new QTreeWidgetItem(item);
+            more->setText(NameColumn, tr("… %L1 more").arg(count - kMaxArrayElements));
+        }
+    }
+    if (item->childCount() == 0) item->setChildIndicatorPolicy(QTreeWidgetItem::DontShowIndicator);
+    refreshValues();
+}
+
+void UnrealPanel::refreshValues() {
+    if (!reader_ || !process_) return;
+    for (auto& [item, node] : nodes_) {
+        if (node.kind != Kind::Field) continue;
+        // Only rows that can be seen (their parents are expanded).
+        bool visible = true;
+        for (auto* p = item->parent(); p; p = p->parent()) visible = visible && p->isExpanded();
+        if (!visible) continue;
+        const auto at = mmod::resolve(*process_, modules_, node.path);
+        QString text;
+        if (at) {
+            const mmod::Address container = *at - static_cast<mmod::Address>(node.property.offset);
+            text = QString::fromStdString(reader_->format_value(container, node.property));
+        } else {
+            text = tr("(can't be followed)");
+        }
+        if (item->text(ValueColumn) != text) item->setText(ValueColumn, text);
+    }
+}
+
+std::optional<std::pair<mmod::ValueType, int>> UnrealPanel::valueTypeOf(const mmod::unreal::Property& p) const {
+    using mmod::ValueType;
+    const std::string& t = p.type;
+    if (t == "Int8Property" || t == "ByteProperty" || t == "BoolProperty") return std::pair{ValueType::Int8, 1};
+    if (t == "EnumProperty" && p.element_size == 1) return std::pair{ValueType::Int8, 1};
+    if (t == "Int16Property" || t == "UInt16Property") return std::pair{ValueType::Int16, 2};
+    if (t == "IntProperty" || t == "UInt32Property") return std::pair{ValueType::Int32, 4};
+    if (t == "Int64Property" || t == "UInt64Property") return std::pair{ValueType::Int64, 8};
+    if (t == "FloatProperty") return std::pair{ValueType::Float, 4};
+    if (t == "DoubleProperty") return std::pair{ValueType::Double, 8};
+    return std::nullopt;
+}
+
+QString UnrealPanel::describe(QTreeWidgetItem* item) const {
+    QStringList parts;
+    for (auto* i = item; i; i = i->parent()) parts.prepend(i->text(NameColumn));
+    return parts.join(QLatin1Char('.')).replace(QStringLiteral(".["), QStringLiteral("["));
+}
+
+void UnrealPanel::addSelectedToList() {
+    auto* item = tree_->currentItem();
+    const auto it = item ? nodes_.find(item) : nodes_.end();
+    if (it == nodes_.end() || it->second.kind != Kind::Field) return;
+    const auto& property = it->second.property;
+    const auto type = valueTypeOf(property);
+    if (!type) return;
+    auto path = it->second.path;
+    if (property.type == "BoolProperty") path = withOffset(path, property.bool_byte_offset);
+    emit addPath(path, type->first, type->second, describe(item));
+}
+
+void UnrealPanel::updateControls() {
+    const bool ready = reader_ != nullptr;
+    playerButton_->setEnabled(ready && reader_->gworld());
+    worldButton_->setEnabled(ready && reader_->gworld());
+    searchEdit_->setEnabled(ready);
+    searchButton_->setEnabled(ready && !searching_);
+    auto* item = tree_->currentItem();
+    const auto it = item ? nodes_.find(item) : nodes_.end();
+    addButton_->setEnabled(it != nodes_.end() && it->second.kind == Kind::Field &&
+                           valueTypeOf(it->second.property).has_value());
+}
+
+}  // namespace mmod::app

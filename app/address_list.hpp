@@ -9,6 +9,7 @@
 
 #include <optional>
 
+#include <mmod/core/pointer.hpp>
 #include <mmod/core/process.hpp>
 #include <mmod/core/value.hpp>
 
@@ -18,23 +19,32 @@ class QTimer;
 namespace mmod::app {
 
 // One saved address. Addresses inside a module are stored as module + offset, so they keep
-// working after the game restarts; others are stored as absolute addresses.
+// working after the game restarts; others are stored as absolute addresses. With `offsets`,
+// it is a pointer: read the pointer at the address, add the first offset, and so on
+// (see mmod::PointerPath).
 struct AddressEntry {
     QString description;
     QString module;      // empty: `offset` is an absolute address
     quint64 offset = 0;  // from the module's base, or the absolute address
+    QList<qint64> offsets;  // pointer chain; empty for a plain address
     mmod::ValueType type = mmod::ValueType::Int32;
     int length = 4;      // bytes to read and write
     bool frozen = false;
     QByteArray frozenBytes;  // written back every 100 ms while frozen
+
+    bool isPointer() const { return !offsets.isEmpty(); }
+    mmod::PointerPath path() const;
+    void setPath(const mmod::PointerPath& path);
 };
 
-// "Module.exe+0x1A2B0" or "0x000001F2A3B4C5D0"
+// "Module.exe+0x1A2B0", "0x000001F2A3B4C5D0", or for a pointer
+// "Module.exe+0x7F3E2A0 → 1D8 → 38 → 0".
 QString addressText(const AddressEntry& entry);
 
-// Parses "Module.exe+1A2B0", "Module.exe+0x1A2B0", "0x1F2A3B4C5D0" or "1F2A3B4C5D0".
-// Returns false if the text isn't an address.
-bool parseAddressText(const QString& text, QString* module, quint64* offset);
+// Parses "Module.exe+1A2B0", "Module.exe+0x1A2B0", "0x1F2A3B4C5D0" or "1F2A3B4C5D0", optionally
+// followed by a pointer chain: " → 1D8 → 38" (or "->"). Offsets are hex and may be negative.
+// Returns false if the text isn't an address, or has a chain and `offsets` is null.
+bool parseAddressText(const QString& text, QString* module, quint64* offset, QList<qint64>* offsets = nullptr);
 
 // Display name of a value type, e.g. "4 Bytes", "Text[12]".
 QString typeLabel(mmod::ValueType type, int length);
@@ -106,6 +116,13 @@ public:
 
     // Adds scan results. Addresses inside a module are stored module-relative.
     void addFromScan(const QList<quint64>& addresses, mmod::ValueType type, int length);
+
+    // Adds a pointer (or plain address) found by the pointer scanner or the Unreal browser.
+    void addPath(const mmod::PointerPath& path, mmod::ValueType type, int length, const QString& description);
+
+signals:
+    // "Pointer scan for this address" chosen in the context menu.
+    void pointerScanRequested(quint64 address, mmod::ValueType type, int length);
 
 signals:
     void logMessage(const QString& message);

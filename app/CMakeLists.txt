@@ -7,8 +7,12 @@ qt_add_library(mmod_app STATIC
     theme.hpp
     main_window.cpp
     main_window.hpp
+    pointer_scan_dialog.cpp
+    pointer_scan_dialog.hpp
     scan_panel.cpp
     scan_panel.hpp
+    unreal_panel.cpp
+    unreal_panel.hpp
 )
 target_include_directories(mmod_app PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(mmod_app PUBLIC mmod::core Qt6::Widgets Qt6::Concurrent)

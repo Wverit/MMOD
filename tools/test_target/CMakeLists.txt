@@ -1,3 +1,4 @@
 # A tiny console "game" with known values, for practising scans and testing MMOD safely.
-add_executable(mmod_test_target main.cpp)
+# It also builds a small fake Unreal Engine 5.4 layout for the Unreal reader tests.
+add_executable(mmod_test_target main.cpp fake_unreal.cpp fake_unreal.hpp)
 set_target_properties(mmod_test_target PROPERTIES OUTPUT_NAME MMOD-TestTarget)

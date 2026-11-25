@@ -8,6 +8,7 @@
 #include <optional>
 
 #include <mmod/core/process.hpp>
+#include <mmod/core/value.hpp>
 
 class QAction;
 class QCheckBox;
@@ -24,7 +25,9 @@ class QTimer;
 namespace mmod::app {
 
 class AddressListPanel;
+class PointerScanDialog;
 class ScanPanel;
+class UnrealPanel;
 
 class MainWindow final : public QMainWindow {
     Q_OBJECT
@@ -41,6 +44,10 @@ public:
     bool openProject(const QString& path, QString* error = nullptr);
     bool saveProject(const QString& path, QString* error = nullptr);
     QString projectPath() const { return projectPath_; }
+
+    // Opens the pointer scanner, optionally aimed at an address.
+    PointerScanDialog* showPointerScanner(quint64 target = 0, mmod::ValueType type = mmod::ValueType::Int32,
+                                          int length = 4);
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -77,6 +84,8 @@ private:
 
     ScanPanel* scanPanel_ = nullptr;
     AddressListPanel* addressPanel_ = nullptr;
+    UnrealPanel* unrealPanel_ = nullptr;
+    PointerScanDialog* pointerDialog_ = nullptr;  // created on first use
 
     QStandardItemModel* processModel_ = nullptr;
     QSortFilterProxyModel* processProxy_ = nullptr;

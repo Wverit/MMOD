@@ -1,0 +1,70 @@
+#pragma once
+
+#include <atomic>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "mmod/core/process.hpp"
+#include "mmod/core/scanner.hpp"
+
+namespace mmod {
+
+// A chain of pointers, the way values are reached in games whose memory moves each run:
+//   address = base; for each offset: address = *address + offset
+// So "Game.exe+0x100 -> 0x30 -> 0x8" reads the pointer stored at Game.exe+0x100, adds 0x30,
+// reads the pointer stored there, adds 8. With no offsets it is a plain address.
+struct PointerPath {
+    std::wstring module;            // empty: `base` is an absolute address
+    Address base = 0;               // offset from the module's base, or the absolute address
+    std::vector<std::int64_t> offsets;
+
+    bool is_pointer() const noexcept { return !offsets.empty(); }
+    bool operator==(const PointerPath&) const = default;
+};
+
+// Follows the chain in the attached process. Returns nullopt if the module isn't loaded or a
+// pointer along the way can't be read (for example, it is null right now).
+std::optional<Address> resolve(const Process& process, const ModuleMap& modules, const PointerPath& path);
+
+struct PointerScanOptions {
+    int max_depth = 5;                   // most pointers to follow
+    std::uint32_t max_offset = 0x1000;   // largest offset added after each pointer
+    std::size_t max_results = 50'000;
+    std::size_t max_nodes_per_level = 4'000'000;  // keeps huge games from running out of memory
+    unsigned threads = 0;                // 0 = one per CPU core
+};
+
+struct PointerScanStats {
+    std::uint64_t pointers_indexed = 0;  // pointers found in memory
+    std::uint64_t results = 0;
+    double seconds = 0;
+    bool cancelled = false;
+    bool truncated = false;              // a limit was hit; there may be more paths
+};
+
+// Finds pointer paths from static addresses (inside a module) to a target address, and
+// narrows them down after the game restarts and the value moves.
+class PointerScanner {
+public:
+    explicit PointerScanner(const Process& process);
+
+    // Replaces the results with paths to `target`. Shorter paths and smaller offsets first.
+    PointerScanStats scan(Address target, const PointerScanOptions& options = {},
+                          ScanProgress* progress = nullptr);
+
+    // Keeps only the paths that lead to `target` now (find the value again after a restart,
+    // then rescan with its new address).
+    PointerScanStats rescan(Address target, ScanProgress* progress = nullptr);
+
+    const std::vector<PointerPath>& results() const noexcept { return results_; }
+    void set_results(std::vector<PointerPath> results) { results_ = std::move(results); }
+
+private:
+    const Process* process_;
+    std::vector<PointerPath> results_;
+};
+
+}  // namespace mmod

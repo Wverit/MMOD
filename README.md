@@ -3,7 +3,13 @@
 A fast, modern game-modding and runtime-analysis tool for Windows x64, for single-player and
 offline games. See [docs/PLAN.md](docs/PLAN.md) for the full plan and milestones.
 
-**Status:** milestone 3 (address list and project files) done.
+**Status:** milestone 4 (Unreal Engine browser and pointers) done.
+
+- **Unreal browser:** attaches to Unreal Engine 5 games (verified on MISERY, UE 5.4) and lists
+  objects, classes and fields by name with live values. Start from the Player, the World, or
+  a search; fields added to the address list keep the pointer chain from GWorld.
+- **Pointers:** address list entries can be pointer chains (`Game.exe+0x7F3E2A0 → 1D8 → 38`).
+  Tools > Pointer Scanner finds chains to any address and rescans after a restart.
 
 - **Scanner:** exact, bigger/smaller, between and unknown-initial-value first scans, then
   increased/decreased (by), changed/unchanged next scans, for 1/2/4/8-byte integers, floats,
@@ -15,7 +21,16 @@ offline games. See [docs/PLAN.md](docs/PLAN.md) for the full plan and milestones
 - **Projects:** save the address list as a `.mmod` file per game (File menu, recent projects).
 - **Themes:** View > Theme: Windows 11, Fusion Dark, Fusion Light, Midnight and Ember.
 
-The Unreal Engine object browser (for MISERY) is next.
+The AI assistant is next.
+
+### MISERY quick reference
+
+Survival stats live in the player's inventory component: **Unreal → Player → PlayerInventory**,
+then `CurrentHealth` (Int), `CurrentHunger`, `CurrentThirst`, `CurrentStamina`,
+`CurrentRadiation`, `CurrentInsanity` (Doubles). Use them in solo or offline sessions only.
+
+`tools/ue_probe` (`MMOD-UEProbe.exe <process> [search | class:Name | field:Name]`) is a
+read-only command-line probe for Unreal games, used while developing the reader.
 
 ## Building
 
@@ -61,6 +76,13 @@ You can also open the folder in Visual Studio (**File > Open > Folder**). It rea
 5. Double-click the result to add it to the address list. There you can name it, double-click
    the value to change it, or tick Freeze to hold it (press `d` in the target: health stays put).
 6. File > Save Project keeps the list for next time.
+
+The test target also contains a small fake Unreal Engine 5.4 layout: attach, open the Unreal
+panel and press **Player** to browse `BP_TestCharacter_C_0` (press `u` in the target to lower
+its Health).
+
+A read-only check against a real Unreal game runs when `MMOD_LIVE_GAME` is set, e.g.
+`set MMOD_LIVE_GAME=MISERY-Win64-Shipping.exe` then `build\release\bin\mmod_gui_tests.exe liveGame`.
 
 The speed benchmark (1 GB buffer) is skipped by default; run it with
 `build\release\bin\mmod_core_tests.exe "[benchmark]"`.

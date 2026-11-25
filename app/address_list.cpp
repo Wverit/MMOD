@@ -55,13 +55,49 @@ int defaultLength(mmod::ValueType type, int previous) {
 
 // ---- Helpers ----------------------------------------------------------------------------
 
-QString addressText(const AddressEntry& entry) {
-    if (entry.module.isEmpty()) return formatAddress(entry.offset);
-    return formatModuleOffset(entry.module, entry.offset);
+mmod::PointerPath AddressEntry::path() const {
+    mmod::PointerPath p;
+    p.module = module.toStdWString();
+    p.base = static_cast<mmod::Address>(offset);
+    p.offsets.assign(offsets.begin(), offsets.end());
+    return p;
 }
 
-bool parseAddressText(const QString& text, QString* module, quint64* offset) {
-    const QString trimmed = text.trimmed();
+void AddressEntry::setPath(const mmod::PointerPath& p) {
+    module = QString::fromStdWString(p.module);
+    offset = p.base;
+    offsets = QList<qint64>(p.offsets.begin(), p.offsets.end());
+}
+
+QString addressText(const AddressEntry& entry) {
+    QString text = entry.module.isEmpty() ? formatAddress(entry.offset)
+                                          : formatModuleOffset(entry.module, entry.offset);
+    for (const qint64 o : entry.offsets) {
+        text += QStringLiteral(" → ");
+        text += o < 0 ? QStringLiteral("-") + QString::number(-o, 16).toUpper() : QString::number(o, 16).toUpper();
+    }
+    return text;
+}
+
+bool parseAddressText(const QString& text, QString* module, quint64* offset, QList<qint64>* offsets) {
+    // Split off a pointer chain: "base → 1D8 → 38" (or "->").
+    QString normalized = text;
+    normalized.replace(QStringLiteral("->"), QStringLiteral("→"));
+    QStringList parts = normalized.split(QChar(0x2192));
+    QList<qint64> chain;
+    for (int i = 1; i < parts.size(); ++i) {
+        QString part = parts[i].trimmed();
+        const bool negative = part.startsWith(QLatin1Char('-'));
+        if (negative || part.startsWith(QLatin1Char('+'))) part = part.mid(1).trimmed();
+        if (part.startsWith(QLatin1String("0x"), Qt::CaseInsensitive)) part = part.mid(2);
+        bool ok = false;
+        const qint64 value = part.toLongLong(&ok, 16);
+        if (!ok || part.isEmpty()) return false;
+        chain.append(negative ? -value : value);
+    }
+    if (!chain.isEmpty() && !offsets) return false;
+
+    const QString trimmed = parts.first().trimmed();
     QString mod;
     QString number = trimmed;
     if (const int plus = trimmed.lastIndexOf(QLatin1Char('+')); plus >= 0) {
@@ -75,6 +111,7 @@ bool parseAddressText(const QString& text, QString* module, quint64* offset) {
     if (!ok || number.isEmpty()) return false;
     *module = mod;
     *offset = value;
+    if (offsets) *offsets = chain;
     return true;
 }
 
@@ -147,6 +184,10 @@ QVariant AddressListModel::data(const QModelIndex& index, int role) const {
             }
             if (role == Qt::ToolTipRole) {
                 const auto at = resolve(e);
+                if (e.isPointer()) {
+                    return at ? tr("Pointer: currently points to %1").arg(formatAddress(*at))
+                              : tr("Pointer: can't be followed right now (not attached, or a pointer on the way is null)");
+                }
                 if (!e.module.isEmpty()) {
                     return at ? tr("%1 is loaded here: %2").arg(e.module, formatAddress(*at))
                               : tr("%1 isn't loaded").arg(e.module);
@@ -212,13 +253,16 @@ bool AddressListModel::setData(const QModelIndex& index, const QVariant& value, 
         case AddressColumn: {
             QString module;
             quint64 offset = 0;
-            if (!parseAddressText(value.toString(), &module, &offset)) {
-                emit errorMessage(tr("'%1' isn't an address. Use hex like 1F2A3B4C or Module.exe+1A2B.")
+            QList<qint64> offsets;
+            if (!parseAddressText(value.toString(), &module, &offset, &offsets)) {
+                emit errorMessage(tr("'%1' isn't an address. Use hex like 1F2A3B4C, Module.exe+1A2B, "
+                                     "or a pointer like Module.exe+1A2B → 30 → 8.")
                                       .arg(value.toString()));
                 return false;
             }
             e.module = module;
             e.offset = offset;
+            e.offsets = offsets;
             current_[row].clear();
             refresh();
             break;
@@ -230,7 +274,9 @@ bool AddressListModel::setData(const QModelIndex& index, const QVariant& value, 
             }
             const auto at = resolve(e);
             if (!at) {
-                emit errorMessage(tr("%1 isn't loaded, so there's nothing to write to.").arg(e.module));
+                emit errorMessage(e.isPointer()
+                                      ? tr("The pointer can't be followed right now, so there's nothing to write to.")
+                                      : tr("%1 isn't loaded, so there's nothing to write to.").arg(e.module));
                 return false;
             }
             mmod::ParsedValue parsed;
@@ -309,10 +355,7 @@ void AddressListModel::setType(int row, mmod::ValueType type, int length) {
 
 std::optional<mmod::Address> AddressListModel::resolve(const AddressEntry& entry) const {
     if (!process_) return std::nullopt;
-    if (entry.module.isEmpty()) return static_cast<mmod::Address>(entry.offset);
-    const auto base = modules_.base_of(entry.module.toStdWString());
-    if (!base) return std::nullopt;
-    return *base + static_cast<mmod::Address>(entry.offset);
+    return mmod::resolve(*process_, modules_, entry.path());
 }
 
 void AddressListModel::refresh() {
@@ -369,7 +412,7 @@ bool AddressListModel::fromJson(const QJsonArray& array, QString* error) {
         const QJsonObject o = array.at(i).toObject();
         AddressEntry e;
         e.description = o.value(QStringLiteral("description")).toString();
-        if (!parseAddressText(o.value(QStringLiteral("address")).toString(), &e.module, &e.offset)) {
+        if (!parseAddressText(o.value(QStringLiteral("address")).toString(), &e.module, &e.offset, &e.offsets)) {
             *error = tr("Entry %1 has an unreadable address.").arg(i + 1);
             return false;
         }
@@ -404,7 +447,8 @@ public:
         setWindowTitle(tr("Add address"));
         auto* form = new QFormLayout(this);
         address_ = new QLineEdit;
-        address_->setPlaceholderText(tr("e.g. 1F2A3B4C5D0 or Game.exe+1A2B0"));
+        address_->setPlaceholderText(tr("e.g. 1F2A3B4C5D0, Game.exe+1A2B0, or Game.exe+1A2B0 -> 30 -> 8"));
+        address_->setMinimumWidth(360);
         description_ = new QLineEdit;
         description_->setPlaceholderText(tr("e.g. Health"));
         type_ = new QComboBox;
@@ -435,9 +479,10 @@ private:
     }
 
     void tryAccept() {
-        if (!parseAddressText(address_->text(), &entry_.module, &entry_.offset)) {
+        if (!parseAddressText(address_->text(), &entry_.module, &entry_.offset, &entry_.offsets)) {
             QMessageBox::warning(this, windowTitle(),
-                                 tr("Enter an address in hex, like 1F2A3B4C5D0 or Game.exe+1A2B0."));
+                                 tr("Enter an address in hex, like 1F2A3B4C5D0 or Game.exe+1A2B0, "
+                                    "or a pointer like Game.exe+1A2B0 -> 30 -> 8."));
             return;
         }
         entry_.description = description_->text().trimmed();
@@ -490,7 +535,7 @@ AddressListPanel::AddressListPanel(QWidget* parent) : QWidget(parent) {
     view_->horizontalHeader()->setStretchLastSection(true);
     view_->setColumnWidth(AddressListModel::FreezeColumn, 60);
     view_->setColumnWidth(AddressListModel::DescriptionColumn, 240);
-    view_->setColumnWidth(AddressListModel::AddressColumn, 260);
+    view_->setColumnWidth(AddressListModel::AddressColumn, 440);
     view_->setColumnWidth(AddressListModel::TypeColumn, 100);
     layout->addWidget(view_, 1);
 
@@ -546,6 +591,18 @@ void AddressListPanel::addFromScan(const QList<quint64>& addresses, mmod::ValueT
     view_->selectRow(model_->rowCount() - 1);
 }
 
+void AddressListPanel::addPath(const mmod::PointerPath& path, mmod::ValueType type, int length,
+                               const QString& description) {
+    AddressEntry e;
+    e.setPath(path);
+    e.type = type;
+    e.length = length;
+    e.description = description;
+    model_->addEntry(e);
+    emit logMessage(tr("Added %1 to the address list.").arg(addressText(e)));
+    view_->selectRow(model_->rowCount() - 1);
+}
+
 QList<int> AddressListPanel::selectedRows() const {
     QList<int> rows;
     for (const auto& index : view_->selectionModel()->selectedRows()) rows.append(index.row());
@@ -598,6 +655,11 @@ void AddressListPanel::showContextMenu(const QPoint& position) {
             const auto at = model_->resolve(entry);
             QApplication::clipboard()->setText(at ? formatAddress(*at) : addressText(entry));
         });
+        auto* pointerScan = menu.addAction(tr("Pointer scan for this address…"), this, [this, row] {
+            const auto& entry = model_->entry(row);
+            if (const auto at = model_->resolve(entry)) emit pointerScanRequested(*at, entry.type, entry.length);
+        });
+        pointerScan->setEnabled(model_->resolve(e).has_value());
         menu.addSeparator();
         menu.addAction(tr("Delete"), this, &AddressListPanel::deleteSelected);
         menu.addSeparator();

@@ -39,8 +39,10 @@
 
 #include "address_list.hpp"
 #include "format.hpp"
+#include "pointer_scan_dialog.hpp"
 #include "scan_panel.hpp"
 #include "theme.hpp"
+#include "unreal_panel.hpp"
 
 namespace mmod::app {
 namespace {
@@ -93,7 +95,7 @@ QLabel* valueLabel(const QString& objectName) {
 }  // namespace
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
-    resize(1440, 900);
+    resize(1600, 950);
     setDockOptions(AnimatedDocks | AllowTabbedDocks | AllowNestedDocks);
 
     buildActions();
@@ -109,6 +111,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
 
     connect(scanPanel_, &ScanPanel::addToAddressList, addressPanel_, &AddressListPanel::addFromScan);
     connect(addressPanel_, &AddressListPanel::logMessage, this, &MainWindow::log);
+    connect(addressPanel_, &AddressListPanel::pointerScanRequested, this,
+            [this](quint64 address, mmod::ValueType type, int length) { showPointerScanner(address, type, length); });
+    connect(unrealPanel_, &UnrealPanel::addPath, addressPanel_, &AddressListPanel::addPath);
+    connect(unrealPanel_, &UnrealPanel::logMessage, this, &MainWindow::log);
     connect(addressPanel_->model(), &AddressListModel::modifiedChanged, this, &MainWindow::updateTitle);
 
     statusLabel_ = new QLabel(tr("Not attached"));
@@ -141,7 +147,10 @@ void MainWindow::closeEvent(QCloseEvent* event) {
         event->ignore();
         return;
     }
-    scanPanel_->setProcess(nullptr);  // stop a running scan before the process handle goes away
+    // Stop background work before the process handle goes away.
+    scanPanel_->setProcess(nullptr);
+    unrealPanel_->setProcess(nullptr, {});
+    if (pointerDialog_) pointerDialog_->setProcess(nullptr);
     QSettings settings;
     settings.setValue("window/geometry", saveGeometry());
     settings.setValue("window/state", saveState());
@@ -208,6 +217,11 @@ void MainWindow::buildDocks() {
     auto* processesDock = makeDock(tr("Processes"), QStringLiteral("processesDock"),
                                    processesWidget, Qt::LeftDockWidgetArea);
 
+    // Unreal Engine browser (right)
+    unrealPanel_ = new UnrealPanel(this);
+    unrealPanel_->setObjectName(QStringLiteral("unrealPanel"));
+    auto* unrealDock = makeDock(tr("Unreal"), QStringLiteral("unrealDock"), unrealPanel_, Qt::RightDockWidgetArea);
+
     // Address list
     addressPanel_ = new AddressListPanel(this);
     auto* addressDock = makeDock(tr("Address List"), QStringLiteral("addressListDock"), addressPanel_,
@@ -254,7 +268,7 @@ void MainWindow::buildDocks() {
     tabifyDockWidget(modulesDock, logDock);
     addressDock->raise();
 
-    resizeDocks({processesDock}, {400}, Qt::Horizontal);
+    resizeDocks({processesDock, unrealDock}, {360, 560}, Qt::Horizontal);
     resizeDocks({addressDock}, {260}, Qt::Vertical);
 }
 
@@ -272,6 +286,10 @@ void MainWindow::buildMenus() {
     file->addSeparator();
     auto* quit = file->addAction(tr("E&xit"), this, &QWidget::close);
     quit->setShortcut(QKeySequence::Quit);
+
+    auto* tools = menuBar()->addMenu(tr("&Tools"));
+    tools->addAction(tr("&Pointer Scanner…"), QKeySequence(Qt::CTRL | Qt::Key_P), this,
+                     [this] { showPointerScanner(); });
 
     auto* view = menuBar()->addMenu(tr("&View"));
     auto* themeMenu = view->addMenu(tr("&Theme"));
@@ -329,6 +347,23 @@ void MainWindow::buildToolbar() {
         search_->selectAll();
     });
     addAction(focusSearch);
+}
+
+PointerScanDialog* MainWindow::showPointerScanner(quint64 target, mmod::ValueType type, int length) {
+    if (!pointerDialog_) {
+        pointerDialog_ = new PointerScanDialog(this);
+        pointerDialog_->setProcess(process_ ? &*process_ : nullptr);
+        connect(pointerDialog_, &PointerScanDialog::logMessage, this, &MainWindow::log);
+        connect(pointerDialog_, &PointerScanDialog::addPaths, this,
+                [this](const QList<mmod::PointerPath>& paths, mmod::ValueType t, int len) {
+                    for (const auto& path : paths) addressPanel_->addPath(path, t, len, tr("Pointer"));
+                });
+    }
+    if (target) pointerDialog_->setTarget(target, type, length);
+    pointerDialog_->show();
+    pointerDialog_->raise();
+    pointerDialog_->activateWindow();
+    return pointerDialog_;
 }
 
 // ---- Projects -------------------------------------------------------------------------
@@ -564,6 +599,8 @@ void MainWindow::attachTo(std::uint32_t pid) {
     lastProcessName_ = QString::fromStdWString(process_->name());
     scanPanel_->setProcess(&*process_);
     refreshModules();
+    unrealPanel_->setProcess(&*process_, mmod::ModuleMap(process_->modules()));
+    if (pointerDialog_) pointerDialog_->setProcess(&*process_);
     updateOverview();
     updateTitle();
     detachAction_->setEnabled(true);
@@ -586,6 +623,8 @@ void MainWindow::detach() {
     // Everything that uses the handle must let go of it before it closes.
     scanPanel_->setProcess(nullptr);
     addressPanel_->setProcess(nullptr, {});
+    unrealPanel_->setProcess(nullptr, {});
+    if (pointerDialog_) pointerDialog_->setProcess(nullptr);  // keeps its results for a rescan
     process_.reset();
     aliveTimer_->stop();
     moduleModel_->setRowCount(0);
@@ -611,6 +650,7 @@ void MainWindow::refreshModules() {
     }
     scanPanel_->setModules(map);
     addressPanel_->setProcess(&*process_, map);
+    unrealPanel_->setModules(map);
 }
 
 void MainWindow::updateOverview() {

@@ -1,0 +1,96 @@
+#pragma once
+
+#include <QFutureWatcher>
+#include <QWidget>
+
+#include <memory>
+#include <optional>
+#include <string>
+#include <unordered_map>
+#include <vector>
+
+#include <mmod/core/pointer.hpp>
+#include <mmod/core/unreal.hpp>
+
+class QLabel;
+class QLineEdit;
+class QPushButton;
+class QTableWidget;
+class QTimer;
+class QTreeWidget;
+class QTreeWidgetItem;
+
+namespace mmod::app {
+
+// Browses a running Unreal Engine 5 game by name: the player, the world, or any object, with
+// their fields and live values. Fields added to the address list keep the pointer chain they
+// were reached by (from GWorld), so they still work after the game restarts.
+class UnrealPanel final : public QWidget {
+    Q_OBJECT
+
+public:
+    explicit UnrealPanel(QWidget* parent = nullptr);
+    ~UnrealPanel() override;
+
+    // Looks for Unreal Engine in the background; nullptr when detached.
+    void setProcess(mmod::Process* process, const mmod::ModuleMap& modules);
+    // The modules changed (the game loaded more DLLs); the reader is kept.
+    void setModules(const mmod::ModuleMap& modules) { modules_ = modules; }
+
+    bool isReady() const { return reader_ != nullptr; }
+    void showPlayer();
+    void showWorld();
+
+signals:
+    void addPath(const mmod::PointerPath& path, mmod::ValueType type, int length, const QString& description);
+    void logMessage(const QString& message);
+
+private:
+    enum class Kind { Object, Field };
+    struct Node {
+        Kind kind = Kind::Field;
+        // Object: resolves to the object. Field: resolves to the field's address.
+        mmod::PointerPath path;
+        mmod::unreal::Property property;  // Field only
+        bool populated = false;
+    };
+
+    struct AttachOutcome {
+        std::shared_ptr<mmod::unreal::Reader> reader;
+        QString error;
+    };
+
+    void finishAttach();
+    void search();
+    void finishSearch();
+    void setRoot(const mmod::PointerPath& objectPath, const QString& label);
+    QTreeWidgetItem* addFieldItem(QTreeWidgetItem* parent, const mmod::PointerPath& path,
+                                  const mmod::unreal::Property& property);
+    void populate(QTreeWidgetItem* item);
+    void refreshValues();
+    void addSelectedToList();
+    void updateControls();
+    QString describe(QTreeWidgetItem* item) const;
+    std::optional<std::pair<mmod::ValueType, int>> valueTypeOf(const mmod::unreal::Property& property) const;
+
+    mmod::Process* process_ = nullptr;
+    mmod::ModuleMap modules_;
+    std::shared_ptr<mmod::unreal::Reader> reader_;
+    QFutureWatcher<AttachOutcome>* attachWatcher_ = nullptr;
+    QFutureWatcher<std::vector<mmod::unreal::ObjectInfo>>* searchWatcher_ = nullptr;
+    bool attaching_ = false;
+    bool searching_ = false;
+    std::unordered_map<QTreeWidgetItem*, Node> nodes_;
+
+    QLabel* statusLabel_ = nullptr;
+    QPushButton* playerButton_ = nullptr;
+    QPushButton* worldButton_ = nullptr;
+    QLineEdit* searchEdit_ = nullptr;
+    QPushButton* searchButton_ = nullptr;
+    QTableWidget* searchResults_ = nullptr;
+    QTreeWidget* tree_ = nullptr;
+    QPushButton* addButton_ = nullptr;
+    QTimer* refreshTimer_ = nullptr;
+};
+
+}  // namespace mmod::app

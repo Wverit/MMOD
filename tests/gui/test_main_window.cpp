@@ -20,7 +20,9 @@
 #include <cstdint>
 
 #include <QFile>
+#include <QSpinBox>
 #include <QTemporaryDir>
+#include <QTreeWidget>
 
 #include <mmod/core/process.hpp>
 #include <mmod/core/scanner.hpp>
@@ -28,6 +30,7 @@
 #include "address_list.hpp"
 #include "format.hpp"
 #include "main_window.hpp"
+#include "pointer_scan_dialog.hpp"
 #include "theme.hpp"
 
 class MainWindowTest : public QObject {
@@ -37,6 +40,7 @@ private slots:
     void initTestCase();
     void attachScanAndDetectExit();
     void addressText();
+    void liveGame();
     void cleanupTestCase();
 
 private:
@@ -45,6 +49,7 @@ private:
     QProcess target_;
     std::uint32_t pid_ = 0;
     mmod::Address healthAt_ = 0;
+    mmod::Address unrealHealthAt_ = 0;
 };
 
 namespace {
@@ -55,6 +60,13 @@ int resultRow(QTableWidget* table, mmod::Address address) {
         if (table->item(r, 0)->data(Qt::UserRole + 1).toULongLong() == address) return r;
     }
     return -1;
+}
+
+QTreeWidgetItem* childNamed(QTreeWidgetItem* parent, const QString& name) {
+    for (int i = 0; i < parent->childCount(); ++i) {
+        if (parent->child(i)->text(0) == name) return parent->child(i);
+    }
+    return nullptr;
 }
 
 void selectScanType(QComboBox* combo, mmod::ScanType type) {
@@ -85,6 +97,12 @@ void MainWindowTest::initTestCase() {
     QVERIFY2(match.hasMatch(), qPrintable("Target output was:\n" + output));
     QCOMPARE(match.captured(1), QStringLiteral("100"));
     healthAt_ = static_cast<mmod::Address>(match.captured(2).toULongLong(nullptr, 16));
+
+    // "unreal health (float) 87.50  at 0x..." (the fake Unreal player's Health field)
+    const QRegularExpression unrealLine(QStringLiteral(R"(unreal health \(float\)\s+[\d.]+\s+at 0x([0-9A-Fa-f]+))"));
+    const auto unrealMatch = unrealLine.match(output);
+    QVERIFY2(unrealMatch.hasMatch(), qPrintable("Target output was:\n" + output));
+    unrealHealthAt_ = static_cast<mmod::Address>(unrealMatch.captured(1).toULongLong(nullptr, 16));
 }
 
 void MainWindowTest::attachScanAndDetectExit() {
@@ -283,6 +301,108 @@ void MainWindowTest::attachScanAndDetectExit() {
     QTest::qWait(300);
     QCOMPARE(process.read<std::int32_t>(healthAt_).value_or(-1), 12);
 
+    // ---- Unreal browser (against the fake Unreal Engine inside the target) ----
+    auto* unrealStatus = window.findChild<QLabel*>(QStringLiteral("unrealStatusLabel"));
+    auto* playerButton = window.findChild<QPushButton*>(QStringLiteral("unrealPlayerButton"));
+    auto* tree = window.findChild<QTreeWidget*>(QStringLiteral("unrealTree"));
+    auto* unrealAdd = window.findChild<QPushButton*>(QStringLiteral("unrealAddButton"));
+    auto* unrealSearch = window.findChild<QLineEdit*>(QStringLiteral("unrealSearchEdit"));
+    auto* unrealFind = window.findChild<QPushButton*>(QStringLiteral("unrealSearchButton"));
+    auto* unrealResults = window.findChild<QTableWidget*>(QStringLiteral("unrealSearchResults"));
+    QVERIFY(unrealStatus && playerButton && tree && unrealAdd && unrealSearch && unrealFind && unrealResults);
+    QTRY_VERIFY_WITH_TIMEOUT(playerButton->isEnabled(), 20000);
+    QVERIFY2(unrealStatus->text().contains(QStringLiteral("World: TestMap")), qPrintable(unrealStatus->text()));
+
+    playerButton->click();
+    QCOMPARE(tree->topLevelItemCount(), 1);
+    QTreeWidgetItem* pawn = tree->topLevelItem(0);
+    QCOMPARE(pawn->text(0), QStringLiteral("BP_TestCharacter_C_0"));
+    QCOMPARE(pawn->text(2), QStringLiteral("BP_TestCharacter_C"));
+    QTreeWidgetItem* healthItem = childNamed(pawn, QStringLiteral("Health"));
+    QVERIFY(healthItem);
+    QCOMPARE(healthItem->text(2), QStringLiteral("Float"));
+    QCOMPARE(healthItem->text(3), QStringLiteral("0x400"));
+    QTRY_COMPARE_WITH_TIMEOUT(healthItem->text(1), QStringLiteral("87.5"), 2000);
+    QVERIFY(childNamed(pawn, QStringLiteral("RootComponent")));  // inherited from Actor
+    QTreeWidgetItem* statsItem = childNamed(pawn, QStringLiteral("Stats"));
+    QVERIFY(statsItem);
+    statsItem->setExpanded(true);
+    QTreeWidgetItem* level = childNamed(statsItem, QStringLiteral("Level"));
+    QVERIFY(level);
+    QTRY_COMPARE_WITH_TIMEOUT(level->text(1), QStringLiteral("7"), 2000);
+    screenshot(&window, QStringLiteral("6-unreal-browser"));
+
+    // Add Health: it becomes a pointer from GWorld, not a fixed address.
+    tree->setCurrentItem(statsItem);
+    QVERIFY(!unrealAdd->isEnabled());  // a struct isn't a single value
+    tree->setCurrentItem(healthItem);
+    QVERIFY(unrealAdd->isEnabled());
+    unrealAdd->click();
+    const int healthRow = addresses->rowCount() - 1;
+    const QString pointerText = cellText(healthRow, Model::AddressColumn);
+    QVERIFY2(pointerText.startsWith(QStringLiteral("MMOD-TestTarget.exe+0x")) && pointerText.contains(QChar(0x2192)),
+             qPrintable(pointerText));
+    QVERIFY(addresses->entry(healthRow).isPointer());
+    QCOMPARE(cellText(healthRow, Model::DescriptionColumn), QStringLiteral("BP_TestCharacter_C_0.Health"));
+    QCOMPARE(cellText(healthRow, Model::TypeColumn), QStringLiteral("Float"));
+    QTRY_COMPARE_WITH_TIMEOUT(cellText(healthRow, Model::ValueColumn), QStringLiteral("87.5"), 2000);
+
+    // Writing and freezing go through the pointer chain.
+    QVERIFY(addresses->setData(addresses->index(healthRow, Model::ValueColumn), QStringLiteral("250"), Qt::EditRole));
+    QCOMPARE(process.read<float>(unrealHealthAt_).value_or(-1.0f), 250.0f);
+    QVERIFY(addresses->setData(addresses->index(healthRow, Model::FreezeColumn), Qt::Checked, Qt::CheckStateRole));
+    QVERIFY(process.write<float>(unrealHealthAt_, 1.0f));
+    QTRY_COMPARE_WITH_TIMEOUT(process.read<float>(unrealHealthAt_).value_or(-1.0f), 250.0f, 2000);
+    QVERIFY(addresses->setData(addresses->index(healthRow, Model::FreezeColumn), Qt::Unchecked, Qt::CheckStateRole));
+
+    // A field inside a struct.
+    tree->setCurrentItem(level);
+    unrealAdd->click();
+    QCOMPARE(cellText(addresses->rowCount() - 1, Model::DescriptionColumn), QStringLiteral("BP_TestCharacter_C_0.Stats.Level"));
+    QTRY_COMPARE_WITH_TIMEOUT(cellText(addresses->rowCount() - 1, Model::ValueColumn), QStringLiteral("7"), 2000);
+
+    // Search by name.
+    unrealSearch->setText(QStringLiteral("testchar"));
+    unrealFind->click();
+    QTRY_VERIFY_WITH_TIMEOUT(unrealResults->isVisible() && unrealResults->rowCount() == 2, 10000);
+
+    // ---- Pointer scanner: the target keeps its player in a static pointer -> health at +0 ----
+    auto* dialog = window.showPointerScanner(healthAt_, mmod::ValueType::Int32, 4);
+    QVERIFY(dialog);
+    auto* depth = dialog->findChild<QSpinBox*>(QStringLiteral("pointerDepthSpin"));
+    auto* scanPointers = dialog->findChild<QPushButton*>(QStringLiteral("pointerScanButton"));
+    auto* rescanPointers = dialog->findChild<QPushButton*>(QStringLiteral("pointerRescanButton"));
+    auto* pointerResults = dialog->findChild<QTableWidget*>(QStringLiteral("pointerResultsTable"));
+    auto* pointerAdd = dialog->findChild<QPushButton*>(QStringLiteral("pointerAddButton"));
+    auto* pointerStatus = dialog->findChild<QLabel*>(QStringLiteral("pointerStatusLabel"));
+    QVERIFY(depth && scanPointers && rescanPointers && pointerResults && pointerAdd && pointerStatus);
+    QVERIFY(!rescanPointers->isEnabled());
+    depth->setValue(2);
+    scanPointers->click();
+    QTRY_VERIFY_WITH_TIMEOUT(rescanPointers->isEnabled(), 60000);
+    QVERIFY2(pointerResults->rowCount() >= 1, qPrintable(pointerStatus->text()));
+    int simple = -1;  // MMOD-TestTarget.exe+X -> 0
+    for (int r = 0; r < pointerResults->rowCount(); ++r) {
+        if (pointerResults->item(r, 0)->text().startsWith(QStringLiteral("MMOD-TestTarget.exe+")) &&
+            pointerResults->item(r, 1) && pointerResults->item(r, 1)->text() == QStringLiteral("0") &&
+            (pointerResults->columnCount() < 3 || !pointerResults->item(r, 2))) {
+            simple = r;
+        }
+    }
+    QVERIFY2(simple >= 0, "expected the chain MMOD-TestTarget.exe+X -> 0");
+    screenshot(dialog, QStringLiteral("7-pointer-scanner"));
+    pointerResults->selectRow(simple);
+    pointerAdd->click();
+    const int pointerRow = addresses->rowCount() - 1;
+    QCOMPARE(cellText(pointerRow, Model::DescriptionColumn), QStringLiteral("Pointer"));
+    QTRY_COMPARE_WITH_TIMEOUT(cellText(pointerRow, Model::ValueColumn), QStringLiteral("12"), 2000);
+    rescanPointers->click();
+    QTRY_VERIFY_WITH_TIMEOUT(rescanPointers->isEnabled(), 30000);
+    QVERIFY(pointerResults->rowCount() >= 1);
+    QVERIFY(pointerStatus->text().contains(QStringLiteral("still lead")));
+    dialog->close();
+    const int expectedRows = addresses->rowCount();
+
     // ---- Themes: each applies cleanly (and gets a screenshot when asked) ----
     for (const auto& theme : mmod::app::themes()) {
         mmod::app::applyTheme(theme.id);
@@ -309,7 +429,9 @@ void MainWindowTest::attachScanAndDetectExit() {
     QVERIFY(target_.waitForFinished(5000));
     QTRY_VERIFY_WITH_TIMEOUT(!window.windowTitle().contains(QStringLiteral("MMOD-TestTarget.exe")), 5000);
     QCOMPARE(name->text(), QStringLiteral("—"));
-    QCOMPARE(addresses->rowCount(), 2);  // the list stays; values show as not attached
+    QCOMPARE(addresses->rowCount(), expectedRows);  // the list stays; values show as not attached
+    QCOMPARE(tree->topLevelItemCount(), 0);           // the Unreal browser is cleared
+    QVERIFY(!playerButton->isEnabled());
     QCOMPARE(cellText(0, Model::ValueColumn), QStringLiteral("—"));
     QCOMPARE(modules->model()->rowCount(), 0);
     QVERIFY(!detach->isEnabled());
@@ -339,12 +461,77 @@ void MainWindowTest::addressText() {
     QVERIFY(!parseAddressText(QStringLiteral("health"), &module, &offset));
     QVERIFY(!parseAddressText(QString(), &module, &offset));
 
+    // Pointer chains: "→" or "->", hex offsets, negative allowed.
+    QList<qint64> offsets;
+    QVERIFY(parseAddressText(QStringLiteral("MISERY-Win64-Shipping.exe+0x7F3E2A0 → 1D8 -> 0x38 → 0 → -10"),
+                             &module, &offset, &offsets));
+    QCOMPARE(module, QStringLiteral("MISERY-Win64-Shipping.exe"));
+    QCOMPARE(offset, quint64(0x7F3E2A0));
+    QCOMPARE(offsets, (QList<qint64>{0x1D8, 0x38, 0, -0x10}));
+    QVERIFY(!parseAddressText(QStringLiteral("Game.exe+10 → 8"), &module, &offset));  // chain needs `offsets`
+    QVERIFY(!parseAddressText(QStringLiteral("Game.exe+10 → zz"), &module, &offset, &offsets));
+    mmod::app::AddressEntry chain;
+    chain.module = QStringLiteral("Game.exe");
+    chain.offset = 0x10;
+    chain.offsets = {0x1D8, -0x10};
+    QCOMPARE(mmod::app::addressText(chain), QStringLiteral("Game.exe+0x10 → 1D8 → -10"));
+
     mmod::app::AddressEntry e;
     e.module = QStringLiteral("Game.exe");
     e.offset = 0x1A2B0;
     QCOMPARE(mmod::app::addressText(e), QStringLiteral("Game.exe+0x1A2B0"));
     e.module.clear();
     QCOMPARE(mmod::app::addressText(e), QStringLiteral("0x000000000001A2B0"));
+}
+
+// Read-only check against a real Unreal game, e.g. MMOD_LIVE_GAME=MISERY-Win64-Shipping.exe.
+// Skipped unless that variable is set. Optionally MMOD_LIVE_FIELD names a player field to open.
+void MainWindowTest::liveGame() {
+    const QString game = qEnvironmentVariable("MMOD_LIVE_GAME");
+    if (game.isEmpty()) QSKIP("Set MMOD_LIVE_GAME to a running Unreal game's process name");
+
+    mmod::app::MainWindow window;
+    window.resize(1600, 950);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto* hideSystem = window.findChild<QCheckBox*>(QStringLiteral("hideSystemCheck"));
+    auto* processes = window.findChild<QTableView*>(QStringLiteral("processView"));
+    auto* search = window.findChild<QLineEdit*>(QStringLiteral("searchBox"));
+    auto* attach = window.findChild<QAction*>(QStringLiteral("attachAction"));
+    hideSystem->setChecked(false);
+    search->setText(game);
+    QVERIFY2(processes->model()->rowCount() >= 1, "game not running");
+    processes->selectRow(0);
+    attach->trigger();
+
+    auto* playerButton = window.findChild<QPushButton*>(QStringLiteral("unrealPlayerButton"));
+    auto* status = window.findChild<QLabel*>(QStringLiteral("unrealStatusLabel"));
+    auto* tree = window.findChild<QTreeWidget*>(QStringLiteral("unrealTree"));
+    QTRY_VERIFY_WITH_TIMEOUT(playerButton->isEnabled(), 60000);
+    qInfo().noquote() << "status:" << status->text();
+    playerButton->click();
+    QCOMPARE(tree->topLevelItemCount(), 1);
+    QTreeWidgetItem* pawn = tree->topLevelItem(0);
+    qInfo().noquote() << "player:" << pawn->text(0) << "class" << pawn->text(2) << "fields" << pawn->childCount();
+    QVERIFY(pawn->childCount() > 10);
+    QTest::qWait(700);  // let values refresh
+    for (int i = 0; i < pawn->childCount(); ++i) {
+        auto* c = pawn->child(i);
+        qInfo().noquote() << "  pawn" << c->text(3) << c->text(0) << "|" << c->text(2) << "|" << c->text(1);
+    }
+
+    const QString fieldName = qEnvironmentVariable("MMOD_LIVE_FIELD", QStringLiteral("BP_CharacterComponent"));
+    if (QTreeWidgetItem* field = childNamed(pawn, fieldName)) {
+        field->setExpanded(true);
+        tree->scrollToItem(field, QAbstractItemView::PositionAtTop);
+        QTest::qWait(1200);  // let values refresh
+        for (int i = 0; i < field->childCount() && i < 400; ++i) {
+            auto* c = field->child(i);
+            qInfo().noquote() << " " << c->text(3) << c->text(0) << "|" << c->text(2) << "|" << c->text(1);
+        }
+    }
+    QTest::qWait(600);
+    screenshot(&window, QStringLiteral("live-game"));
 }
 
 void MainWindowTest::cleanupTestCase() {

@@ -1,11 +1,15 @@
 // MMOD test target: a tiny console "game" whose values you can change with the keyboard.
 // Use it to practise scans in MMOD: note a value, change it here, then scan for the new value.
+// It also contains a small fake Unreal Engine layout (see fake_unreal.cpp) for the Unreal
+// browser and pointer features.
 
 #include <windows.h>
 #include <conio.h>
 
 #include <cstdint>
 #include <cstdio>
+
+#include "fake_unreal.hpp"
 
 namespace {
 
@@ -29,9 +33,12 @@ void print() {
     std::printf("  gold    (double)  %-14.2f  at 0x%p\n", p.gold, static_cast<const void*>(&p.gold));
     std::printf("  xp      (int64)   %-14lld  at 0x%p\n", p.xp, static_cast<const void*>(&p.xp));
     std::printf("  name    (text)    %-14s  at 0x%p\n", p.name, static_cast<const void*>(p.name));
+    const FakeUnreal& ue = build_fake_unreal();
+    std::printf("  unreal health (float) %-10.2f  at 0x%p  (BP_TestCharacter_C_0.Health)\n", *ue.health,
+                static_cast<const void*>(ue.health));
     std::printf("  ------------------------------------------------------------\n");
     std::printf("  [d] take 7 damage  [h] heal 5  [s] use 2.25 stamina  [g] +100 gold\n");
-    std::printf("  [x] +1 xp  [r] show values  [q] quit\n");
+    std::printf("  [x] +1 xp  [u] unreal health -10  [r] show values  [q] quit\n");
     std::fflush(stdout);  // so a program reading our output (like MMOD's GUI test) sees it at once
 }
 
@@ -53,6 +60,7 @@ int main() {
             case 's': p.stamina -= 2.25f; break;
             case 'g': p.gold += 100.0; break;
             case 'x': p.xp += 1; break;
+            case 'u': *build_fake_unreal().health -= 10.0f; break;
             case 'r': break;
             case 'q': return 0;
             default: continue;

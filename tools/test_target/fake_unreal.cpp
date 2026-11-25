@@ -1,0 +1,244 @@
+// A small imitation of Unreal Engine 5.4's internal tables (name pool, object array, classes,
+// properties, GWorld and a player), laid out byte-for-byte like the real engine. MMOD's tests
+// attach to it so the Unreal reader and pointer features can be tested without a real game.
+
+#include "fake_unreal.hpp"
+
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <unordered_map>
+
+namespace {
+
+struct NamePool {  // FNameEntryAllocator
+    std::uint64_t lock;
+    std::uint32_t current_block;
+    std::uint32_t current_byte_cursor;
+    std::uint8_t* blocks[8192];
+};
+
+struct ObjectItem {  // FUObjectItem (24 bytes)
+    void* object;
+    std::int32_t flags;
+    std::int32_t cluster_root_index;
+    std::int32_t serial_number;
+};
+static_assert(sizeof(ObjectItem) == 24);
+
+struct ObjectArray {  // FChunkedFixedUObjectArray
+    ObjectItem** objects;
+    ObjectItem* preallocated;
+    std::int32_t max_elements;
+    std::int32_t num_elements;
+    std::int32_t max_chunks;
+    std::int32_t num_chunks;
+};
+
+struct FString {
+    wchar_t* data;
+    std::int32_t num;  // including the terminating null
+    std::int32_t max;
+};
+
+// UObject offsets
+constexpr std::size_t kIndex = 0x0C, kClass = 0x10, kName = 0x18, kOuter = 0x20;
+// UStruct offsets
+constexpr std::size_t kSuper = 0x40, kChildProperties = 0x50, kSize = 0x58;
+// FField / FProperty offsets
+constexpr std::size_t kFieldClass = 0x08, kNext = 0x18, kFieldName = 0x20, kArrayDim = 0x30,
+                      kElementSize = 0x34, kOffset = 0x44, kExtra = 0x70;
+
+std::uint8_t* allocate(std::size_t size) {
+    return static_cast<std::uint8_t*>(std::calloc(1, size));
+}
+
+template <class T>
+void put(std::uint8_t* base, std::size_t offset, T value) {
+    std::memcpy(base + offset, &value, sizeof(T));
+}
+
+template <class T>
+T get(const std::uint8_t* base, std::size_t offset) {
+    T value;
+    std::memcpy(&value, base + offset, sizeof(T));
+    return value;
+}
+
+}  // namespace
+
+// These live in the EXE's data section, like the real engine's globals.
+NamePool g_fake_name_pool;
+ObjectArray g_fake_object_array;
+void* g_fake_gworld;
+
+namespace {
+
+std::unordered_map<std::string, std::uint32_t> g_names;
+std::unordered_map<std::string, std::uint8_t*> g_field_classes;
+FakeUnreal g_fake;
+
+std::uint32_t name(const std::string& text) {
+    if (auto it = g_names.find(text); it != g_names.end()) return it->second;
+    auto& pool = g_fake_name_pool;
+    if (!pool.blocks[0]) pool.blocks[0] = allocate(0x20000);
+    const std::uint32_t cursor = pool.current_byte_cursor;
+    const auto header = static_cast<std::uint16_t>(text.size() << 6);  // Len, not wide
+    std::memcpy(pool.blocks[0] + cursor, &header, 2);
+    std::memcpy(pool.blocks[0] + cursor + 2, text.data(), text.size());
+    pool.current_byte_cursor = (cursor + 2 + static_cast<std::uint32_t>(text.size()) + 1) & ~1u;
+    const std::uint32_t index = cursor / 2;  // block 0, 2-byte stride
+    g_names.emplace(text, index);
+    return index;
+}
+
+std::uint8_t* object(const std::string& object_name, std::uint8_t* cls, std::uint8_t* outer, std::size_t size) {
+    std::uint8_t* o = allocate(size < 0x60 ? 0x60 : size);
+    auto& array = g_fake_object_array;
+    const std::int32_t index = array.num_elements++;
+    array.objects[0][index].object = o;
+    put<std::int32_t>(o, kIndex, index);
+    put<void*>(o, kClass, cls);
+    put<std::uint32_t>(o, kName, name(object_name));
+    put<void*>(o, kOuter, outer);
+    return o;
+}
+
+std::uint8_t* g_class_class = nullptr;
+std::uint8_t* g_package = nullptr;
+
+std::uint8_t* make_class(const std::string& class_name, std::uint8_t* super, std::int32_t size) {
+    std::uint8_t* c = object(class_name, g_class_class, g_package, 0x100);
+    put<void*>(c, kSuper, super);
+    put<std::int32_t>(c, kSize, size);
+    return c;
+}
+
+std::uint8_t* field_class(const std::string& type) {
+    auto& fc = g_field_classes[type];
+    if (!fc) {
+        fc = allocate(0x40);
+        put<std::uint32_t>(fc, 0, name(type));  // FFieldClass starts with its FName
+    }
+    return fc;
+}
+
+std::uint8_t* add_property(std::uint8_t* strukt, const std::string& property_name, const std::string& type,
+                           std::int32_t offset, std::int32_t size, void* extra = nullptr) {
+    std::uint8_t* p = allocate(0x90);
+    put<void*>(p, kFieldClass, field_class(type));
+    put<std::uint32_t>(p, kFieldName, name(property_name));
+    put<std::int32_t>(p, kArrayDim, 1);
+    put<std::int32_t>(p, kElementSize, size);
+    put<std::int32_t>(p, kOffset, offset);
+    put<void*>(p, kExtra, extra);
+    // Append to the end of the struct's ChildProperties chain.
+    std::size_t link = kChildProperties;
+    std::uint8_t* owner = strukt;
+    while (auto* next = get<std::uint8_t*>(owner, link)) {
+        owner = next;
+        link = kNext;
+    }
+    put<void*>(owner, link, p);
+    return p;
+}
+
+}  // namespace
+
+const FakeUnreal& build_fake_unreal() {
+    if (g_fake.pawn) return g_fake;
+
+    // The real pool always starts with these two names.
+    name("None");
+    name("ByteProperty");
+
+    auto& array = g_fake_object_array;
+    array.objects = static_cast<ObjectItem**>(std::calloc(1, sizeof(ObjectItem*)));
+    array.objects[0] = static_cast<ObjectItem*>(std::calloc(65536, sizeof(ObjectItem)));
+    array.max_elements = 65536;
+    array.max_chunks = 1;
+    array.num_chunks = 1;
+
+    // Bootstrap: a package and the "Class" class, which is its own class.
+    g_package = object("/Script/CoreUObject", nullptr, nullptr, 0x60);
+    std::uint8_t* object_class = object("Object", nullptr, g_package, 0x100);
+    g_class_class = object("Class", nullptr, g_package, 0x100);
+    put<void*>(g_class_class, kClass, g_class_class);
+    put<void*>(object_class, kClass, g_class_class);
+    put<void*>(g_class_class, kSuper, object_class);
+    put<std::int32_t>(object_class, kSize, 0x28);
+    std::uint8_t* package_class = make_class("Package", object_class, 0x80);
+    put<void*>(g_package, kClass, package_class);
+    std::uint8_t* script_struct = make_class("ScriptStruct", object_class, 0xC0);
+
+    std::uint8_t* scene_component = make_class("SceneComponent", object_class, 0x200);
+    std::uint8_t* actor = make_class("Actor", object_class, 0x2A0);
+    add_property(actor, "RootComponent", "ObjectProperty", 0x1A0, 8, scene_component);
+    std::uint8_t* pawn_class = make_class("Pawn", actor, 0x340);
+    std::uint8_t* game_instance_class = make_class("GameInstance", object_class, 0x1A0);
+    std::uint8_t* local_player_class = make_class("LocalPlayer", object_class, 0x200);
+    std::uint8_t* controller_class = make_class("PlayerController", actor, 0x800);
+    std::uint8_t* world_class = make_class("World", object_class, 0x900);
+    add_property(world_class, "OwningGameInstance", "ObjectProperty", 0x1D8, 8, game_instance_class);
+    std::uint8_t* local_player_prop = allocate(0x90);  // the array's element type
+    put<void*>(local_player_prop, kFieldClass, field_class("ObjectProperty"));
+    put<std::uint32_t>(local_player_prop, kFieldName, name("LocalPlayers"));
+    put<std::int32_t>(local_player_prop, kElementSize, 8);
+    put<void*>(local_player_prop, kExtra, local_player_class);
+    add_property(game_instance_class, "LocalPlayers", "ArrayProperty", 0x38, 16, local_player_prop);
+    add_property(local_player_class, "PlayerController", "ObjectProperty", 0x30, 8, controller_class);
+    add_property(controller_class, "AcknowledgedPawn", "ObjectProperty", 0x338, 8, pawn_class);
+
+    std::uint8_t* stats_struct = object("TestStats", script_struct, g_package, 0x100);
+    put<std::int32_t>(stats_struct, kSize, 8);
+    add_property(stats_struct, "Level", "IntProperty", 0x0, 4);
+    add_property(stats_struct, "XP", "FloatProperty", 0x4, 4);
+
+    std::uint8_t* character = make_class("BP_TestCharacter_C", pawn_class, 0x500);
+    add_property(character, "Health", "FloatProperty", 0x400, 4);
+    add_property(character, "Stamina", "DoubleProperty", 0x408, 8);
+    add_property(character, "Ammo", "IntProperty", 0x410, 4);
+    std::uint8_t* god = add_property(character, "bGodMode", "BoolProperty", 0x414, 1);
+    put<std::uint8_t>(god, kExtra, 1);      // FieldSize
+    put<std::uint8_t>(god, kExtra + 1, 0);  // ByteOffset
+    put<std::uint8_t>(god, kExtra + 2, 2);  // ByteMask: bit 1
+    put<std::uint8_t>(god, kExtra + 3, 2);  // FieldMask
+    add_property(character, "PlayerName", "StrProperty", 0x418, 16);
+    add_property(character, "Stats", "StructProperty", 0x430, 8, stats_struct);
+
+    // Instances: World -> GameInstance -> LocalPlayers[0] -> PlayerController -> pawn
+    std::uint8_t* level_package = object("/Game/Maps/TestMap", package_class, nullptr, 0x80);
+    std::uint8_t* world = object("TestMap", world_class, level_package, 0x900);
+    std::uint8_t* game_instance = object("GameInstance_0", game_instance_class, nullptr, 0x1A0);
+    std::uint8_t* local_player = object("LocalPlayer_0", local_player_class, game_instance, 0x200);
+    std::uint8_t* controller = object("PlayerController_0", controller_class, world, 0x800);
+    std::uint8_t* pawn = object("BP_TestCharacter_C_0", character, world, 0x500);
+    put<void*>(world, 0x1D8, game_instance);
+    auto** players = static_cast<std::uint8_t**>(std::calloc(4, sizeof(void*)));
+    players[0] = local_player;
+    put<void*>(game_instance, 0x38, players);
+    put<std::int32_t>(game_instance, 0x40, 1);  // Num
+    put<std::int32_t>(game_instance, 0x44, 4);  // Max
+    put<void*>(local_player, 0x30, controller);
+    put<void*>(controller, 0x338, pawn);
+
+    put<float>(pawn, 0x400, 87.5f);
+    put<double>(pawn, 0x408, 64.25);
+    put<std::int32_t>(pawn, 0x410, 30);
+    put<std::uint8_t>(pawn, 0x414, 0);
+    static wchar_t player_name[] = L"Tester";
+    put<FString>(pawn, 0x418, FString{player_name, 7, 7});
+    put<std::int32_t>(pawn, 0x430, 7);
+    put<float>(pawn, 0x434, 1234.5f);
+
+    g_fake_gworld = world;
+
+    g_fake.pawn = pawn;
+    g_fake.health = reinterpret_cast<float*>(pawn + 0x400);
+    g_fake.world = world;
+    g_fake.name_pool = &g_fake_name_pool;
+    g_fake.object_array = &g_fake_object_array;
+    g_fake.gworld = &g_fake_gworld;
+    return g_fake;
+}

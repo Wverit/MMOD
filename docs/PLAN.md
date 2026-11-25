@@ -62,7 +62,10 @@ mmod/
 
 ## Milestones
 
-Status: milestones 1–3 are done (2026-11-24), plus selectable UI themes.
+Status: milestones 1–4 are done, plus selectable UI themes, pointer entries and the pointer
+scanner (moved up from milestone 8). Milestone 4 was verified on MISERY (UE 5.4) on 2026-11-25:
+names at `+0x7D07400`, objects at `+0x7DBE160`, GWorld at `+0x7F3E2A0`; survival stats in
+`BP_PlayerInventory_C` (e.g. `CurrentHealth` at `+0x9E8`).
 
 1. **Skeleton:** Qt main window with docking panels, a process list, attach to
    a game, the core library kept separate from the UI, and a test-target program.

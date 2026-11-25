@@ -1,0 +1,455 @@
+#include "mmod/core/unreal.hpp"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <cstring>
+#include <cwctype>
+#include <set>
+#include <sstream>
+
+#include "mmod/core/scanner.hpp"
+#include "mmod/core/value.hpp"
+
+namespace mmod::unreal {
+namespace {
+
+constexpr std::size_t kChunkElements = 64 * 1024;  // FChunkedFixedUObjectArray chunk size
+
+std::string lower(std::string_view s) {
+    std::string out(s);
+    for (char& c : out) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+    return out;
+}
+
+std::string hex(std::uint64_t v) {
+    std::ostringstream out;
+    out << "0x" << std::uppercase << std::hex << v;
+    return out.str();
+}
+
+// Writable memory regions inside a module.
+std::vector<MemoryRegion> module_data(const Process& process, const ModuleInfo& module) {
+    std::vector<MemoryRegion> out;
+    for (const auto& r : process.regions()) {
+        if (r.base >= module.base && r.base < module.base + module.size && r.writable()) out.push_back(r);
+    }
+    return out;
+}
+
+}  // namespace
+
+bool Property::is_object() const {
+    return type == "ObjectProperty" || type == "ClassProperty" || type == "WeakObjectProperty" ||
+           type == "SoftObjectProperty" || type == "LazyObjectProperty" || type == "InterfaceProperty";
+}
+
+// ---- Attaching ----------------------------------------------------------------------------
+
+std::unique_ptr<Reader> Reader::attach(const Process& process, const ModuleMap& modules, std::string* error) {
+    std::string scratch;
+    if (!error) error = &scratch;
+    // The main module is the game's EXE: the one whose name matches the process.
+    const ModuleInfo* main = nullptr;
+    for (const auto& m : modules.modules()) {
+        if (_wcsicmp(m.name.c_str(), process.name().c_str()) == 0) main = &m;
+    }
+    if (!main) {
+        *error = "The game's main module isn't loaded.";
+        return nullptr;
+    }
+    std::unique_ptr<Reader> reader(new Reader(process, *main));
+    if (!reader->find_names(error) || !reader->find_objects_array(error) ||
+        !reader->find_property_extra(error)) {
+        return nullptr;
+    }
+    reader->find_gworld();
+    return reader;
+}
+
+bool Reader::find_names(std::string* error) {
+    // FNamePool's first block starts with the entries "None" and "ByteProperty".
+    Scanner scanner(*process_);
+    ScanOptions options;
+    options.aligned = false;
+    scanner.first_scan(ValueType::Bytes,
+                       {ScanType::Exact, "4E 6F 6E 65 ?? ?? 42 79 74 65 50 72 6F 70 65 72 74 79"}, options);
+    const auto data = module_data(*process_, main_);
+    for (const auto& hit : scanner.results(100)) {
+        const Address block = hit.address - 2;  // the 2-byte entry header comes first
+        const auto header = read<std::uint16_t>(block);
+        if ((header >> 6) != 4 || (header & 1) != 0) continue;  // Len 4, not wide
+        // FNamePool: { FRWLock Lock; uint32 CurrentBlock; uint32 CurrentByteCursor; uint8* Blocks[8192]; }
+        // so the module holds a pointer to this block 16 bytes into the pool.
+        for (const auto& region : data) {
+            std::vector<Address> words(region.size / sizeof(Address));
+            const std::size_t got = process_->read(region.base, words.data(), words.size() * sizeof(Address));
+            for (std::size_t k = 0; k < got / sizeof(Address); ++k) {
+                if (words[k] != block) continue;
+                const Address pool = region.base + k * sizeof(Address) - 0x10;
+                if (read<std::uint32_t>(pool + 0x8) >= 8192) continue;  // CurrentBlock
+                names_ = pool;
+                if (name(0) == "None") return true;
+                names_ = 0;
+            }
+        }
+    }
+    *error = "Couldn't find Unreal's name table. This may not be an Unreal Engine 5 game.";
+    return false;
+}
+
+bool Reader::find_objects_array(std::string* error) {
+    // FChunkedFixedUObjectArray: { FUObjectItem** Objects; FUObjectItem* PreAllocated;
+    //   int32 MaxElements; int32 NumElements; int32 MaxChunks; int32 NumChunks; }
+    // Several places can look like this; the real one is the biggest that checks out.
+    std::int32_t best = 0;
+    for (const auto& region : module_data(*process_, main_)) {
+        std::vector<std::uint8_t> data(region.size);
+        if (process_->read(region.base, data.data(), data.size()) != data.size()) continue;
+        for (std::size_t o = 0; o + 32 <= data.size(); o += 8) {
+            Address chunks = 0;
+            std::int32_t v[4];
+            std::memcpy(&chunks, &data[o], 8);
+            std::memcpy(v, &data[o + 16], 16);
+            const std::int32_t max = v[0], num = v[1], max_chunks = v[2], num_chunks = v[3];
+            if (!chunks || num < 8 || num <= best || num > max || max > (1 << 25)) continue;
+            if (max_chunks != (max + 65535) / 65536 || num_chunks != (num + 65535) / 65536) continue;
+
+            // Check it: object i must say its own index is i.
+            const Address chunk0 = read<Address>(chunks);
+            for (const std::size_t item : {std::size_t{24}, std::size_t{16}}) {
+                int checked = 0;
+                int good = 0;
+                for (std::int32_t i = 0; i < std::min(num, 64); ++i) {
+                    const Address obj = read<Address>(chunk0 + i * item);
+                    if (!obj) continue;
+                    ++checked;
+                    if (read<std::int32_t>(obj + layout_.object_index) == i) ++good;
+                }
+                if (checked >= 8 && good * 10 >= checked * 9) {
+                    objects_ = region.base + o;
+                    layout_.item_size = item;
+                    best = num;
+                    break;
+                }
+            }
+        }
+    }
+    if (objects_) return true;
+    *error = "Found Unreal's names but not its object list.";
+    return false;
+}
+
+bool Reader::find_property_extra(std::string* error) {
+    // An ObjectProperty stores the class it points to right after the common FProperty data.
+    // Actor.RootComponent exists in every UE game and points to SceneComponent.
+    const Address actor = find_class("Actor");
+    if (!actor) {
+        *error = "Found Unreal's objects but not the Actor class.";
+        return false;
+    }
+    Address field = read<Address>(actor + layout_.struct_properties);
+    for (int n = 0; field && n < 500; ++n) {
+        if (name(read<std::uint32_t>(field + layout_.field_name)) == "RootComponent") {
+            for (std::size_t off = 0x60; off <= 0x98; off += 8) {
+                const Address p = read<Address>(field + off);
+                if (p && is_object(p) && class_name(p) == "Class" && object_name(p) == "SceneComponent") {
+                    layout_.property_extra = off;
+                    return true;
+                }
+            }
+            break;
+        }
+        field = read<Address>(field + layout_.field_next);
+    }
+    *error = "Couldn't work out this engine version's property layout.";
+    return false;
+}
+
+void Reader::find_gworld() {
+    std::set<Address> worlds;
+    const std::int32_t count = object_count();
+    for (std::int32_t i = 0; i < count; ++i) {
+        const Address obj = object_at(i);
+        if (obj && class_name(obj) == "World" && object_name(obj).rfind("Default__", 0) != 0) worlds.insert(obj);
+    }
+    if (worlds.empty()) return;
+    for (const auto& region : module_data(*process_, main_)) {
+        std::vector<Address> words(region.size / sizeof(Address));
+        const std::size_t got = process_->read(region.base, words.data(), words.size() * sizeof(Address));
+        for (std::size_t k = 0; k < got / sizeof(Address); ++k) {
+            if (worlds.count(words[k])) {
+                gworld_ = region.base + k * sizeof(Address);
+                return;
+            }
+        }
+    }
+}
+
+Address Reader::world() const {
+    return gworld_ ? read<Address>(gworld_) : 0;
+}
+
+// ---- Names --------------------------------------------------------------------------------
+
+std::string Reader::read_name_entry(std::uint32_t index) const {
+    const std::uint32_t block = index >> 16;
+    const std::uint32_t offset = (index & 0xFFFF) * 2;  // entries are 2-byte aligned
+    if (block >= 8192) return {};
+    const Address block_ptr = read<Address>(names_ + 0x10 + block * 8);
+    if (!block_ptr) return {};
+    const auto header = read<std::uint16_t>(block_ptr + offset);
+    const int length = header >> 6;
+    if (length <= 0 || length > 1024) return {};
+    if (header & 1) {  // wide
+        std::wstring wide(static_cast<std::size_t>(length), L'\0');
+        process_->read(block_ptr + offset + 2, wide.data(), wide.size() * 2);
+        std::string out;
+        for (wchar_t c : wide) out += c < 128 ? static_cast<char>(c) : '?';
+        return out;
+    }
+    std::string out(static_cast<std::size_t>(length), '\0');
+    process_->read(block_ptr + offset + 2, out.data(), out.size());
+    return out;
+}
+
+std::string Reader::name(std::uint32_t index, std::uint32_t number) const {
+    std::string base;
+    {
+        std::lock_guard lock(name_mutex_);
+        if (auto it = name_cache_.find(index); it != name_cache_.end()) base = it->second;
+    }
+    if (base.empty()) {
+        base = read_name_entry(index);
+        if (base.empty()) return {};
+        std::lock_guard lock(name_mutex_);
+        name_cache_.emplace(index, base);
+    }
+    // FName's Number is the "_N" suffix plus one (0 = no suffix).
+    return number ? base + "_" + std::to_string(number - 1) : base;
+}
+
+// ---- Objects ------------------------------------------------------------------------------
+
+std::int32_t Reader::object_count() const {
+    return read<std::int32_t>(objects_ + 0x14);
+}
+
+Address Reader::object_at(std::int32_t index) const {
+    if (index < 0 || index >= object_count()) return 0;
+    const Address chunk = read<Address>(read<Address>(objects_) + (index / kChunkElements) * 8);
+    return chunk ? read<Address>(chunk + (index % kChunkElements) * layout_.item_size) : 0;
+}
+
+bool Reader::is_object(Address address) const {
+    if (!address) return false;
+    const auto index = process_->read<std::int32_t>(address + layout_.object_index);
+    return index && object_at(*index) == address;
+}
+
+std::string Reader::object_name(Address object) const {
+    if (!object) return {};
+    return name(read<std::uint32_t>(object + layout_.object_name),
+                read<std::uint32_t>(object + layout_.object_name + 4));
+}
+
+Address Reader::class_of(Address object) const {
+    return object ? read<Address>(object + layout_.object_class) : 0;
+}
+
+Address Reader::outer_of(Address object) const {
+    return object ? read<Address>(object + layout_.object_outer) : 0;
+}
+
+std::string Reader::class_name(Address object) const {
+    return object_name(class_of(object));
+}
+
+std::string Reader::path_name(Address object) const {
+    std::string path = object_name(object);
+    Address outer = outer_of(object);
+    for (int depth = 0; outer && depth < 32; ++depth) {
+        path = object_name(outer) + "." + path;
+        outer = outer_of(outer);
+    }
+    return path;
+}
+
+bool Reader::is_a(Address object, std::string_view wanted) const {
+    for (Address cls = class_of(object); cls; cls = super_of(cls)) {
+        if (object_name(cls) == wanted) return true;
+    }
+    return false;
+}
+
+std::vector<ObjectInfo> Reader::find_objects(std::string_view text, std::size_t max, bool include_defaults) const {
+    std::vector<ObjectInfo> out;
+    const std::string wanted = lower(text);
+    const std::int32_t count = object_count();
+    for (std::int32_t i = 0; i < count && out.size() < max; ++i) {
+        const Address obj = object_at(i);
+        if (!obj) continue;
+        std::string n = object_name(obj);
+        if (!include_defaults && n.rfind("Default__", 0) == 0) continue;
+        if (!wanted.empty() && lower(n).find(wanted) == std::string::npos) continue;
+        out.push_back({obj, i, std::move(n), class_name(obj)});
+    }
+    return out;
+}
+
+Address Reader::find_class(std::string_view wanted) const {
+    const std::int32_t count = object_count();
+    for (std::int32_t i = 0; i < count; ++i) {
+        const Address obj = object_at(i);
+        if (obj && object_name(obj) == wanted && class_name(obj) == "Class") return obj;
+    }
+    return 0;
+}
+
+// ---- Classes and properties -----------------------------------------------------------------
+
+Address Reader::super_of(Address strukt) const {
+    return strukt ? read<Address>(strukt + layout_.struct_super) : 0;
+}
+
+std::int32_t Reader::struct_size(Address strukt) const {
+    return strukt ? read<std::int32_t>(strukt + layout_.struct_size) : 0;
+}
+
+std::vector<Property> Reader::own_properties(Address strukt) const {
+    std::vector<Property> out;
+    Address field = strukt ? read<Address>(strukt + layout_.struct_properties) : 0;
+    for (int n = 0; field && n < 4096; ++n) {
+        out.push_back(read_property(field));
+        field = read<Address>(field + layout_.field_next);
+    }
+    return out;
+}
+
+Property Reader::read_property(Address field) const {
+    Property p;
+    {
+        p.field = field;
+        p.name = name(read<std::uint32_t>(field + layout_.field_name), read<std::uint32_t>(field + layout_.field_name + 4));
+        const Address field_class = read<Address>(field + layout_.field_class);
+        p.type = field_class ? name(read<std::uint32_t>(field_class)) : std::string("?");
+        p.array_dim = read<std::int32_t>(field + layout_.property_array_dim);
+        p.element_size = read<std::int32_t>(field + layout_.property_element_size);
+        p.offset = read<std::int32_t>(field + layout_.property_offset);
+        const Address extra = field + layout_.property_extra;
+        if (p.is_object()) {
+            p.object_class = read<Address>(extra);
+        } else if (p.is_struct()) {
+            p.struct_type = read<Address>(extra);
+        } else if (p.type == "ArrayProperty" || p.type == "SetProperty") {
+            p.inner = read<Address>(extra);
+        } else if (p.type == "BoolProperty") {
+            // FBoolProperty: { uint8 FieldSize; uint8 ByteOffset; uint8 ByteMask; uint8 FieldMask; }
+            p.bool_byte_offset = read<std::uint8_t>(extra + 1);
+            p.bool_mask = read<std::uint8_t>(extra + 2);
+        }
+    }
+    return p;
+}
+
+std::vector<Property> Reader::properties(Address strukt) const {
+    std::vector<Property> out;
+    for (int depth = 0; strukt && depth < 64; ++depth, strukt = super_of(strukt)) {
+        auto own = own_properties(strukt);
+        out.insert(out.end(), std::make_move_iterator(own.begin()), std::make_move_iterator(own.end()));
+    }
+    std::stable_sort(out.begin(), out.end(), [](const Property& a, const Property& b) {
+        return a.offset != b.offset ? a.offset < b.offset : a.bool_mask < b.bool_mask;
+    });
+    return out;
+}
+
+std::optional<Property> Reader::find_property(Address strukt, std::string_view wanted) const {
+    for (int depth = 0; strukt && depth < 64; ++depth, strukt = super_of(strukt)) {
+        for (auto& p : own_properties(strukt)) {
+            if (p.name == wanted) return p;
+        }
+    }
+    return std::nullopt;
+}
+
+std::string Reader::format_value(Address container, const Property& p) const {
+    const Address at = container + static_cast<Address>(p.offset);
+    const std::string& t = p.type;
+    if (t == "BoolProperty") {
+        const auto byte = read<std::uint8_t>(at + p.bool_byte_offset);
+        return (byte & (p.bool_mask ? p.bool_mask : 0xFF)) ? "true" : "false";
+    }
+    if (t == "Int8Property") return std::to_string(read<std::int8_t>(at));
+    if (t == "ByteProperty") return std::to_string(read<std::uint8_t>(at));
+    if (t == "Int16Property") return std::to_string(read<std::int16_t>(at));
+    if (t == "UInt16Property") return std::to_string(read<std::uint16_t>(at));
+    if (t == "IntProperty") return std::to_string(read<std::int32_t>(at));
+    if (t == "UInt32Property") return std::to_string(read<std::uint32_t>(at));
+    if (t == "Int64Property") return std::to_string(read<std::int64_t>(at));
+    if (t == "UInt64Property") return std::to_string(read<std::uint64_t>(at));
+    if (t == "FloatProperty") {
+        const float v = read<float>(at);
+        return mmod::format_value(ValueType::Float, {reinterpret_cast<const std::byte*>(&v), sizeof v});
+    }
+    if (t == "DoubleProperty") {
+        const double v = read<double>(at);
+        return mmod::format_value(ValueType::Double, {reinterpret_cast<const std::byte*>(&v), sizeof v});
+    }
+    if (t == "EnumProperty") return std::to_string(read<std::uint8_t>(at));
+    if (t == "NameProperty") return name(read<std::uint32_t>(at), read<std::uint32_t>(at + 4));
+    if (t == "StrProperty") {
+        // FString = TArray<TCHAR>: { TCHAR* Data; int32 Num; int32 Max; }, Num includes the null.
+        const Address data = read<Address>(at);
+        const std::int32_t num = read<std::int32_t>(at + 8);
+        if (!data || num <= 1 || num > 4096) return "\"\"";
+        std::wstring wide(static_cast<std::size_t>(num - 1), L'\0');
+        process_->read(data, wide.data(), wide.size() * 2);
+        std::string out = "\"";
+        for (wchar_t c : wide) out += c < 128 && c >= 32 ? static_cast<char>(c) : '?';
+        return out + "\"";
+    }
+    if (p.is_object()) {
+        const Address obj = read<Address>(at);
+        if (!obj) return "null";
+        if (t != "ObjectProperty" && t != "ClassProperty") return hex(obj);
+        return is_object(obj) ? object_name(obj) + " (" + class_name(obj) + ")" : hex(obj);
+    }
+    if (t == "ArrayProperty" || t == "SetProperty" || t == "MapProperty") {
+        return std::to_string(read<std::int32_t>(at + 8)) + " items";
+    }
+    if (p.is_struct()) return object_name(p.struct_type);
+    return {};
+}
+
+Address Reader::player_pawn(std::vector<std::int64_t>* offsets) const {
+    // GWorld -> OwningGameInstance -> LocalPlayers[0] -> PlayerController -> AcknowledgedPawn
+    const Address world_ptr = world();
+    if (!world_ptr) return 0;
+    std::vector<std::int64_t> path;
+    auto follow = [&](Address object, std::string_view field, Address* next) {
+        const auto p = find_property(class_of(object), field);
+        if (!p) return false;
+        path.push_back(p->offset);
+        *next = read<Address>(object + static_cast<Address>(p->offset));
+        return *next != 0;
+    };
+    path.push_back(0);  // GWorld -> the world object itself
+    Address game_instance = 0, players = 0, player = 0, controller = 0, pawn = 0;
+    if (!follow(world_ptr, "OwningGameInstance", &game_instance)) return 0;
+    if (!follow(game_instance, "LocalPlayers", &players)) return 0;  // TArray data pointer
+    path.push_back(0);  // element 0
+    player = read<Address>(players);
+    if (!player || !follow(player, "PlayerController", &controller)) return 0;
+    if (!follow(controller, "AcknowledgedPawn", &pawn)) return 0;
+    path.push_back(0);  // the pawn object itself
+    if (offsets) {
+        // Turn "object, field" steps into the address = *address + offset form of PointerPath:
+        // [0 (world), OwningGameInstance, LocalPlayers, 0, PlayerController, AcknowledgedPawn, 0]
+        // minus the leading 0, because reading GWorld already gives the world.
+        offsets->assign(path.begin() + 1, path.end());
+    }
+    return pawn;
+}
+
+}  // namespace mmod::unreal

@@ -32,6 +32,7 @@ qt_standard_project_setup()
 add_subdirectory(core)
 add_subdirectory(app)
 add_subdirectory(tools/test_target)
+add_subdirectory(tools/ue_probe)
 
 if(MMOD_BUILD_TESTS)
     enable_testing()
