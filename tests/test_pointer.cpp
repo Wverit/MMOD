@@ -87,10 +87,10 @@ TEST_CASE("pointer scanner finds a static path and rescan keeps it after the val
     const PointerPath expected{exe_name(), address_of(&g_root) - exe_base, {0x40, 0x18}};
     const auto& results = scanner.results();
     REQUIRE(std::find(results.begin(), results.end(), expected) != results.end());
-    for (const auto& path : results) {
-        CHECK(mmod::resolve(process, modules, path) == address_of(&inner->value));
-        CHECK(path.offsets.size() <= 3);
-    }
+    CHECK(mmod::resolve(process, modules, expected) == address_of(&inner->value));
+    // Other chains may run through memory that changes while this process keeps working (that's
+    // what Rescan is for), so only their shape is checked here.
+    for (const auto& path : results) CHECK(path.offsets.size() <= 3);
     // Shortest paths come first.
     CHECK(std::is_sorted(results.begin(), results.end(), [](const auto& a, const auto& b) {
         return a.offsets.size() < b.offsets.size();
