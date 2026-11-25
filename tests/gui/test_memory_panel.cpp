@@ -15,17 +15,20 @@
 #include <QTableView>
 #include <QTableWidget>
 #include <QComboBox>
+#include <QListWidget>
 #include <QTemporaryDir>
 #include <QtTest>
 
 #include <cstdint>
 #include <cstring>
 
+#include <mmod/core/disasm.hpp>
 #include <mmod/core/process.hpp>
 
 #include "access_watch_dialog.hpp"
 #include "address_list.hpp"
 #include "dissect_panel.hpp"
+#include "scripts_panel.hpp"
 #include "hex_view.hpp"
 #include "main_window.hpp"
 #include "memory_panel.hpp"
@@ -37,6 +40,7 @@ private slots:
     void initTestCase();
     void browseWatchAndDisable();
     void dissectData();
+    void scriptsAndAssembler();
     void liveGame();
     void cleanupTestCase();
 
@@ -183,12 +187,12 @@ void MemoryPanelTest::browseWatchAndDisable() {
     QVERIFY2(memory->disableInstruction(writer, &error), qPrintable(error));
     QVERIFY(!drains());
     memory->showCode(writer);
-    QVERIFY(code->item(0, 2)->text().contains(QStringLiteral("disabled by MMOD")));
+    QVERIFY(code->item(0, 2)->text().contains(QStringLiteral("changed by MMOD")));
     QVERIFY(code->item(0, 2)->text().contains(QStringLiteral("nop")));
     screenshot(&window, QStringLiteral("memory-4-disabled"));
     QVERIFY(memory->restoreInstruction(writer));
     QVERIFY(drains());
-    QVERIFY(!code->item(0, 2)->text().contains(QStringLiteral("disabled by MMOD")));
+    QVERIFY(!code->item(0, 2)->text().contains(QStringLiteral("changed by MMOD")));
 
     // Closing the window stops a watch cleanly too.
     dialog = window.startAccessWatch(hungerAt_, 4, mmod::WatchKind::Accesses);
@@ -298,6 +302,97 @@ void MemoryPanelTest::dissectData() {
     QVERIFY(dissect->applyLayout(QStringLiteral("Survival")));
     QCOMPARE(QString::fromStdString(dissect->layout().fields[0].name), QStringLiteral("hunger"));
     screenshot(&window, QStringLiteral("dissect-2-saved-layout"));
+    window.newProject();
+}
+
+// The Scripts tab (code injection from a template, enable/disable, saved in the project) and
+// "Assemble here" in the Memory tab.
+void MemoryPanelTest::scriptsAndAssembler() {
+    mmod::app::MainWindow window;
+    window.resize(1440, 900);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto* tabs = window.findChild<QTabWidget*>(QStringLiteral("mainTabs"));
+    auto* search = window.findChild<QLineEdit*>(QStringLiteral("searchBox"));
+    auto* processes = window.findChild<QTableView*>(QStringLiteral("processView"));
+    auto* attach = window.findChild<QAction*>(QStringLiteral("attachAction"));
+    auto* scripts = window.findChild<mmod::app::ScriptsPanel*>(QStringLiteral("scriptsPanel"));
+    auto* memory = window.findChild<mmod::app::MemoryPanel*>(QStringLiteral("memoryPanel"));
+    auto* list = window.findChild<QListWidget*>(QStringLiteral("scriptsList"));
+    auto* editor = window.findChild<QPlainTextEdit*>(QStringLiteral("scriptEditor"));
+    auto* status = window.findChild<QLabel*>(QStringLiteral("scriptStatus"));
+    QVERIFY(tabs && scripts && memory && list && editor && status);
+    QCOMPARE(tabs->tabText(5), QStringLiteral("Scripts"));
+    search->setText(QStringLiteral("MMOD-TestTarget"));
+    for (int r = 0; r < processes->model()->rowCount(); ++r) {
+        if (processes->model()->index(r, 1).data().toString() == QString::number(pid_)) processes->selectRow(r);
+    }
+    attach->trigger();
+    auto process = mmod::Process::open(pid_);
+    auto drains = [&] {
+        const auto a = process.read<std::int32_t>(hungerAt_).value_or(0);
+        QTest::qWait(150);
+        return process.read<std::int32_t>(hungerAt_).value_or(0) < a;
+    };
+
+    // A code injection template from the Memory tab's right-click menu.
+    emit memory->injectionRequested(hungerCode_, false);
+    QCOMPARE(tabs->currentWidget(), scripts);
+    QCOMPARE(list->count(), 1);
+    const QString name = list->item(0)->text();
+    QVERIFY2(name.startsWith(QStringLiteral("Injection at MMOD-TestTarget.exe+0x")), qPrintable(name));
+    QVERIFY(editor->toPlainText().contains(QStringLiteral("[DISABLE]")));
+    QString text = scripts->scripts().front().text;
+    text.replace(QStringLiteral("// Your code here: it runs before the original code."), QStringLiteral("mov dword ptr [rcx], #777777"));
+    QVERIFY(scripts->setText(name, text));
+    QString report;
+    QVERIFY2(scripts->check(name, &report), qPrintable(report));
+    QVERIFY(report.startsWith(QStringLiteral("Looks good")));
+    QVERIFY(drains());  // checking changes nothing
+
+    // Enable: hunger is pinned. The checkbox shows it.
+    QString error;
+    QVERIFY2(scripts->setEnabled(name, true, &error), qPrintable(error));
+    QCOMPARE(list->item(0)->checkState(), Qt::Checked);
+    QTest::qWait(100);
+    QCOMPARE(process.read<std::int32_t>(hungerAt_).value_or(0), 777776);
+    QVERIFY(!drains());
+    screenshot(&window, QStringLiteral("scripts-1-enabled"));
+
+    // Scripts are saved with the project and load disabled (an enabled one is kept, still enabled).
+    QTemporaryDir dir;
+    const QString file = dir.filePath(QStringLiteral("scripts.mmod"));
+    QVERIFY(window.saveProject(file, &error));
+    QVERIFY(window.openProject(file, &error));
+    QCOMPARE(list->count(), 1);
+    QVERIFY(scripts->isEnabled(name));
+
+    // Disable: the original code is back and hunger drains again.
+    QVERIFY2(scripts->setEnabled(name, false, &error), qPrintable(error));
+    QCOMPARE(list->item(0)->checkState(), Qt::Unchecked);
+    QVERIFY(drains());
+
+    // A broken script reports its line and leaves the game alone.
+    const QString broken = scripts->addScript(QStringLiteral("Broken"), QStringLiteral("[ENABLE]\nalloc(m, 100)\nm:\n  jmp nowhere\n[DISABLE]\n"));
+    QVERIFY(!scripts->setEnabled(broken, true, &error));
+    QVERIFY2(error.startsWith(QStringLiteral("Line 4:")), qPrintable(error));
+    QVERIFY(!scripts->isEnabled(broken));
+    QVERIFY(drains());
+    QVERIFY(scripts->removeScript(broken));
+
+    // Assemble here: replace the 'dec' that drains hunger with a nop (padded), then restore it.
+    mmod::Address decAt = 0;
+    for (const auto& i : mmod::disassemble(process, hungerCode_, 24)) {
+        if (QString::fromStdString(i.text).startsWith(QStringLiteral("dec ")) && !decAt) decAt = i.address;
+    }
+    QVERIFY(decAt);
+    memory->showCode(decAt);
+    QVERIFY2(memory->assembleAt(decAt, QStringLiteral("nop"), &error), qPrintable(error));
+    QVERIFY(!drains());
+    QVERIFY(memory->isDisabled(decAt));
+    QVERIFY(memory->restoreInstruction(decAt));
+    QVERIFY(drains());
+    QVERIFY(!memory->assembleAt(decAt, QStringLiteral("frobnicate"), &error));
     window.newProject();
 }
 

@@ -20,6 +20,8 @@ qt_add_library(mmod_app STATIC
     main_window.cpp
     main_window.hpp
     dissect_panel.cpp
+    scripts_panel.cpp
+    scripts_panel.hpp
     dissect_panel.hpp
     target_text.cpp
     target_text.hpp

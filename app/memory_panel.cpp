@@ -7,6 +7,7 @@
 #include <QFontDatabase>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
@@ -17,6 +18,7 @@
 #include <QVBoxLayout>
 
 #include <mmod/core/unreal_path.hpp>
+#include <mmod/core/autoassembler.hpp>
 
 #include "address_list.hpp"
 #include "format.hpp"
@@ -267,7 +269,7 @@ void MemoryPanel::fillCode() {
             insidePatch = insidePatch || (i.address >= it.key() && i.address < it.key() + it.value().size());
         }
         if (disabled || insidePatch) {
-            instruction->setText(text + tr("    (disabled by MMOD)"));
+            instruction->setText(text + tr("    (changed by MMOD)"));
             for (auto* item : {address, instruction}) item->setForeground(warn);
         } else if (i.target) {
             instruction->setForeground(accent);
@@ -302,7 +304,7 @@ bool MemoryPanel::disableInstruction(mmod::Address address, QString* error) {
     }
     const QByteArray original(reinterpret_cast<const char*>(code[0].bytes.data()), code[0].length);
     const QByteArray nops(code[0].length, '\x90');
-    if (!process_->write(address, nops.constData(), static_cast<std::size_t>(nops.size()))) {
+    if (!mmod::write_code(*process_, address, nops.constData(), static_cast<std::size_t>(nops.size()))) {
         if (error) *error = tr("Couldn't write to %1.").arg(where(address));
         return false;
     }
@@ -312,10 +314,45 @@ bool MemoryPanel::disableInstruction(mmod::Address address, QString* error) {
     return true;
 }
 
+bool MemoryPanel::assembleAt(mmod::Address address, const QString& code, QString* error) {
+    auto fail = [&](const QString& why) {
+        if (error) *error = why;
+        return false;
+    };
+    if (!process_) return fail(tr("Attach to a game first."));
+    if (const auto* module = modules_.find(address); module && mmod::is_shared_system_module(*module)) {
+        return fail(tr("%1 is shared code in %2 that the whole game (and Windows) uses; MMOD won't change it.")
+                        .arg(where(address), QString::fromStdWString(module->name)));
+    }
+    // Assemble with the Auto Assembler (hex numbers, symbols), without writing yet.
+    mmod::AutoAssembler aa(*process_);
+    aa.set_modules(modules_);
+    const std::string script = QStringLiteral("%1:\n%2\n").arg(address, 0, 16).arg(code).toStdString();
+    const auto r = aa.run(script, mmod::ScriptSection::Enable, "assemble-here", true);
+    if (!r.ok) return fail(QString::fromStdString(r.error));
+    std::vector<std::uint8_t> bytes = r.writes.empty() ? std::vector<std::uint8_t>{} : r.writes.front().bytes;
+    if (bytes.empty()) return fail(tr("There's no code to write."));
+    // Cover whole instructions, and pad the rest with NOPs.
+    std::size_t covered = 0;
+    for (const auto& i : mmod::disassemble(*process_, address, 16)) {
+        if (covered >= bytes.size()) break;
+        covered += i.length;
+    }
+    if (covered < bytes.size()) return fail(tr("There isn't enough valid code at %1 to replace.").arg(where(address)));
+    bytes.resize(covered, 0x90);
+    QByteArray original(static_cast<qsizetype>(covered), '\0');
+    if (process_->read(address, original.data(), covered) != covered) return fail(tr("Can't read the code there."));
+    if (!mmod::write_code(*process_, address, bytes.data(), bytes.size())) return fail(tr("Couldn't write to %1.").arg(where(address)));
+    if (!patches_.contains(address)) patches_.insert(address, original);  // keep the first original for restoring
+    emit logMessage(tr("Assembled %1 bytes at %2: %3").arg(bytes.size()).arg(where(address), code.simplified()));
+    fillCode();
+    return true;
+}
+
 bool MemoryPanel::restoreInstruction(mmod::Address address) {
     if (!process_ || !patches_.contains(address)) return false;
     const QByteArray original = patches_.take(address);
-    process_->write(address, original.constData(), static_cast<std::size_t>(original.size()));
+    mmod::write_code(*process_, address, original.constData(), static_cast<std::size_t>(original.size()));
     emit logMessage(tr("Restored the instruction at %1.").arg(where(address)));
     fillCode();
     return true;
@@ -343,6 +380,21 @@ void MemoryPanel::codeContextMenu(const QPoint& position) {
             if (!disableInstruction(at, &error)) QMessageBox::warning(this, tr("Disable instruction"), error);
         });
     }
+    menu.addAction(tr("Assemble here (replace this instruction)…"), this, [this, at, i] {
+        bool ok = false;
+        const QString code = QInputDialog::getMultiLineText(
+            this, tr("Assemble"),
+            tr("New code at %1 (one instruction per line; numbers are hex unless #decimal).\nIt replaces %2 and is "
+               "padded with NOPs; if it's longer, it also replaces the instructions after it.")
+                .arg(where(at), QString::fromStdString(i.text)),
+            QString::fromStdString(i.text), &ok);
+        if (!ok) return;
+        QString error;
+        if (!assembleAt(at, code, &error)) QMessageBox::warning(this, tr("Assemble"), error);
+    });
+    menu.addAction(tr("Create a code injection script here"), this, [this, at] { emit injectionRequested(at, false); });
+    menu.addAction(tr("Create an AOB injection script here (survives updates)"), this, [this, at] { emit injectionRequested(at, true); });
+    menu.addSeparator();
     menu.addAction(tr("Watch when this instruction runs (count + registers)…"), this,
                    [this, at] { emit watchRequested(at, 1, mmod::WatchKind::Executes); });
     if (i.target) menu.addAction(tr("Follow the jump/call"), this, [this, i] { showCode(*i.target); });

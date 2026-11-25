@@ -7,6 +7,8 @@ FetchContent_Declare(Catch2
 FetchContent_MakeAvailable(Catch2)
 
 add_executable(mmod_core_tests
+    test_assembler.cpp
+    test_autoassembler.cpp
     test_debugger.cpp
     test_dissect.cpp
     test_pointer.cpp

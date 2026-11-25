@@ -7,6 +7,7 @@
 #include <mmod/core/disasm.hpp>
 
 #include <chrono>
+#include <filesystem>
 #include <cstdint>
 #include <string>
 #include <thread>
@@ -215,7 +216,7 @@ TEST_CASE("shared system code is recognised so it's never disabled") {
     const mmod::ModuleMap modules(process.modules());
     bool sawKernel = false;
     for (const auto& m : modules.modules()) {
-        INFO(std::string(m.name.begin(), m.name.end()));
+        INFO(std::filesystem::path(m.name).string());
         if (m.name == L"MMOD-TestTarget.exe") CHECK_FALSE(mmod::is_shared_system_module(m));
         if (_wcsicmp(m.name.c_str(), L"kernel32.dll") == 0 || _wcsicmp(m.name.c_str(), L"ntdll.dll") == 0) {
             CHECK(mmod::is_shared_system_module(m));

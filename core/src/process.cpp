@@ -186,6 +186,61 @@ Process Process::open(std::uint32_t pid) {
     return process;
 }
 
+std::optional<Address> Process::allocate(std::size_t size, Address nearby) {
+    if (!handle_ || size == 0) return std::nullopt;
+    constexpr DWORD kProtect = PAGE_EXECUTE_READWRITE;
+    if (nearby == 0) {
+        if (void* p = VirtualAllocEx(handle_, nullptr, size, MEM_RESERVE | MEM_COMMIT, kProtect)) return reinterpret_cast<Address>(p);
+        return std::nullopt;
+    }
+    // Walk the free regions within +-2 GB (minus the allocation itself), nearest first:
+    // below `nearby` going down, then above it going up.
+    SYSTEM_INFO info{};
+    GetSystemInfo(&info);
+    const Address granularity = info.dwAllocationGranularity;  // 64 KB
+    const Address reach = 0x7FFF0000ull - static_cast<Address>(size) - granularity;
+    const Address low = nearby > reach ? nearby - reach : granularity;
+    const Address high = nearby + reach;
+    auto try_at = [&](Address at) -> std::optional<Address> {
+        void* p = VirtualAllocEx(handle_, reinterpret_cast<void*>(at), size, MEM_RESERVE | MEM_COMMIT, kProtect);
+        if (p) return reinterpret_cast<Address>(p);
+        return std::nullopt;
+    };
+    // Downwards from just below `nearby`.
+    for (Address at = (nearby & ~(granularity - 1)) - granularity; at >= low && at < nearby;) {
+        MEMORY_BASIC_INFORMATION mbi{};
+        if (!VirtualQueryEx(handle_, reinterpret_cast<void*>(at), &mbi, sizeof(mbi))) break;
+        const Address base = reinterpret_cast<Address>(mbi.BaseAddress);
+        if (mbi.State == MEM_FREE && mbi.RegionSize >= size) {
+            // The top of this free region, aligned down, so the block sits close to `nearby`.
+            const Address top = (base + mbi.RegionSize - size) & ~(granularity - 1);
+            if (top >= base && top >= low) {
+                if (auto p = try_at(top)) return p;
+            }
+        }
+        if (base < granularity) break;
+        at = (base - 1) & ~(granularity - 1);
+    }
+    // Upwards from `nearby`.
+    for (Address at = (nearby + granularity) & ~(granularity - 1); at < high;) {
+        MEMORY_BASIC_INFORMATION mbi{};
+        if (!VirtualQueryEx(handle_, reinterpret_cast<void*>(at), &mbi, sizeof(mbi))) break;
+        const Address base = reinterpret_cast<Address>(mbi.BaseAddress);
+        if (mbi.State == MEM_FREE) {
+            const Address start = (base + granularity - 1) & ~(granularity - 1);
+            if (start + size <= base + mbi.RegionSize && start + size <= high) {
+                if (auto p = try_at(start)) return p;
+            }
+        }
+        at = base + mbi.RegionSize;
+    }
+    return std::nullopt;
+}
+
+bool Process::free(Address address) {
+    return handle_ && address && VirtualFreeEx(handle_, reinterpret_cast<void*>(address), 0, MEM_RELEASE) != 0;
+}
+
 Process::~Process() {
     close();
 }

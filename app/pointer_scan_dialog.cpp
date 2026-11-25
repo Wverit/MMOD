@@ -294,16 +294,16 @@ void PointerScanDialog::fillResults() {
 }
 
 bool PointerScanDialog::saveResults(const QString& path, QString* error) {
-    mmod::PointerFile data;
-    data.paths = scanner_ ? scanner_->results() : kept_;
-    data.target = target().value_or(0);
-    data.value_type = std::string(mmod::to_string(static_cast<mmod::ValueType>(typeCombo_->currentData().toInt())));
+    mmod::PointerFile file;
+    file.paths = scanner_ ? scanner_->results() : kept_;
+    file.target = target().value_or(0);
+    file.value_type = std::string(mmod::to_string(static_cast<mmod::ValueType>(typeCombo_->currentData().toInt())));
     std::string problem;
-    if (!mmod::save_pointer_file(path.toStdWString(), data, &problem)) {
+    if (!mmod::save_pointer_file(path.toStdWString(), file, &problem)) {
         if (error) *error = QString::fromStdString(problem);
         return false;
     }
-    statusLabel_->setText(tr("Saved %L1 chains to %2.").arg(data.paths.size()).arg(QDir::toNativeSeparators(path)));
+    statusLabel_->setText(tr("Saved %L1 chains to %2.").arg(file.paths.size()).arg(QDir::toNativeSeparators(path)));
     emit logMessage(statusLabel_->text());
     return true;
 }
@@ -311,16 +311,16 @@ bool PointerScanDialog::saveResults(const QString& path, QString* error) {
 bool PointerScanDialog::loadResults(const QString& path, QString* error) {
     if (scanning_) return false;
     std::string problem;
-    auto data = mmod::load_pointer_file(path.toStdWString(), &problem);
-    if (!data) {
+    auto file = mmod::load_pointer_file(path.toStdWString(), &problem);
+    if (!file) {
         if (error) *error = QString::fromStdString(problem);
         return false;
     }
-    if (const auto type = mmod::value_type_from_string(data->value_type)) {
+    if (const auto type = mmod::value_type_from_string(file->value_type)) {
         const int index = typeCombo_->findData(static_cast<int>(*type));
         if (index >= 0) typeCombo_->setCurrentIndex(index);
     }
-    kept_ = data->paths;
+    kept_ = file->paths;
     if (scanner_) scanner_->set_results(kept_);
     fillResults();
     updateControls();

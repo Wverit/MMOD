@@ -42,6 +42,9 @@ public:
     // Disabling instructions (replacing them with NOPs) and putting them back.
     bool disableInstruction(mmod::Address address, QString* error = nullptr);
     bool restoreInstruction(mmod::Address address);
+    // Replaces the instruction at `address` with new code (Auto Assembler syntax, one instruction
+    // per line), padding with NOPs; it can be restored like a disabled one.
+    bool assembleAt(mmod::Address address, const QString& code, QString* error = nullptr);
     bool isDisabled(mmod::Address address) const { return patches_.contains(address); }
 
     HexView* hexView() const { return hex_; }
@@ -50,6 +53,7 @@ public:
 signals:
     void watchRequested(mmod::Address address, int size, mmod::WatchKind kind);
     void dissectRequested(mmod::Address address);
+    void injectionRequested(mmod::Address address, bool aob);  // "Create a code injection script"
     void addRequested(const mmod::PointerPath& path, mmod::ValueType type, int length, const QString& description);
     void logMessage(const QString& message);
 

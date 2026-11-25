@@ -69,7 +69,7 @@ QJsonArray Session::allToolDefinitions() {
 bool Session::isReadOnly(const QString& tool) {
     static const QStringList readOnly{"list_processes", "get_context", "unreal_find_objects", "unreal_describe",
                                       "read_value", "scan_results", "read_memory", "disassemble", "dissect",
-                                      "watch_changes"};
+                                      "watch_changes", "assemble", "check_script", "injection_template"};
     return readOnly.contains(tool);
 }
 

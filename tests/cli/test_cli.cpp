@@ -111,6 +111,27 @@ void CliTest::stopHungerDraining() {
     r = cli({"watch_changes", hunger, "seconds=1", "size=16"});
     QVERIFY2(r.exit == 0 && r.out.contains("1 field(s) changed") && r.out.contains("0x0000 field_0x0:"), qPrintable(r.out + r.err));
 
+    // Assembler and scripts: assemble, template, check, run (enable), undo (runs [DISABLE]).
+    r = cli({"assemble", "mov dword ptr [rcx], #100\nret"});
+    QVERIFY2(r.exit == 0 && r.out.contains("7 bytes at") && r.out.contains("C7 01 64 00 00 00 C3"), qPrintable(r.out + r.err));
+    r = cli({"injection_template", QString::number(hungerCode_, 16)});
+    QVERIFY2(r.exit == 0 && r.out.contains("[ENABLE]") && r.out.contains("dealloc(newmem)"), qPrintable(r.out + r.err));
+    QString script = r.out;
+    script.replace("// Your code here: it runs before the original code.", "mov dword ptr [rcx], #4242");
+    r = cli({"check_script", script});
+    QVERIFY2(r.exit == 0 && r.out.startsWith("OK."), qPrintable(r.out + r.err));
+    QVERIFY(drains());
+    r = cli({"check_script", "alloc(m, 10)\nm:\n  jmp nowhere\n"});
+    QVERIFY2(r.exit == 1 && r.err.contains("Line 3"), qPrintable(r.out + r.err));
+    r = cli({"run_script", script, "Pin hunger", "Testing an injection"});
+    QVERIFY2(r.exit == 0 && r.out.contains("part of \"Pin hunger\" ran"), qPrintable(r.out + r.err));
+    QTest::qWait(100);
+    QCOMPARE(process.read<std::int32_t>(hungerAt_).value_or(0), 4241);
+    QVERIFY(!drains());
+    r = cli({"undo"});
+    QVERIFY2(r.exit == 0 && r.out.contains("Pin hunger"), qPrintable(r.out + r.err));
+    QVERIFY(drains());
+
     r = cli({"disassemble", QString::number(hungerCode_, 16), "count=12"});
     QVERIFY2(r.exit == 0 && r.out.contains("MMOD-TestTarget.exe+0x") && r.out.contains("dword ptr [rcx]"), qPrintable(r.out + r.err));
 

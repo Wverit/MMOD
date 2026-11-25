@@ -12,6 +12,7 @@
 #include <variant>
 
 #include <mmod/core/pointer.hpp>
+#include <mmod/core/autoassembler.hpp>
 #include <mmod/core/dissect.hpp>
 #include <mmod/core/scanner.hpp>
 #include <mmod/core/unreal.hpp>
@@ -35,7 +36,7 @@ struct ToolResult {
 
 // A change to the game the AI wants to make; shown to the user for approval first.
 struct Change {
-    enum class Kind { Write, Freeze, Patch };  // Patch: replace an instruction with NOPs
+    enum class Kind { Write, Freeze, Patch, Script };  // Patch: NOPs; Script: run an Auto Assembler script
     Kind kind = Kind::Write;
     mmod::PointerPath path;
     mmod::ValueType type = mmod::ValueType::Int32;
@@ -45,6 +46,9 @@ struct Change {
     QString currentText;    // the value right now
     QString description;    // freeze: the address list label
     QString reason;         // why, in the AI's words
+    QString script;         // Script: the text, its name, and whether to run [ENABLE] (else [DISABLE])
+    QString scriptName;
+    bool enable = true;
     QString summary() const;
 };
 
@@ -61,6 +65,8 @@ public:
     // Use someone else's scanner (MMOD's Scanner tab), so scans show up there and can be
     // continued from either side. `busy` says why a scan can't start now (empty: it can).
     void shareScanner(std::shared_ptr<mmod::Scanner> scanner, std::function<QString()> busy);
+    // Use the window's Auto Assembler (Scripts tab), so scripts and their memory are shared.
+    void shareAssembler(std::shared_ptr<mmod::AutoAssembler> assembler) { assembler_ = std::move(assembler); }
     void setModules(const mmod::ModuleMap& modules) { modules_ = modules; }
     void setReader(std::shared_ptr<mmod::unreal::Reader> reader) { reader_ = std::move(reader); }
     void setAddressList(AddressListModel* model) { addressList_ = model; }
@@ -95,6 +101,9 @@ private:
         QByteArray previous;
         bool addedFrozenEntry = false;
         QString label;
+        QString script;      // a script run: undo runs its other section
+        QString scriptName;
+        bool scriptEnabled = false;
     };
 
     std::optional<Target> resolveTarget(const QJsonObject& input, QString* error) const;
@@ -106,6 +115,9 @@ private:
     ToolResult watchAccess(const QJsonObject& input);
     ToolResult dissect(const QJsonObject& input) const;
     ToolResult watchChanges(const QJsonObject& input);
+    ToolResult assembleCode(const QJsonObject& input) const;
+    ToolResult checkScript(const QJsonObject& input) const;
+    ToolResult injectionTemplate(const QJsonObject& input) const;
     // What `target` points at, with the layout to dissect it by (Unreal objects and structs:
     // the engine's; anything else: guessed). `size` limits guessed layouts.
     std::optional<std::pair<mmod::Address, mmod::StructDef>> dissectTarget(const QJsonObject& input, QString* error) const;
@@ -125,6 +137,7 @@ private:
     std::shared_ptr<mmod::unreal::Reader> reader_;
     AddressListModel* addressList_ = nullptr;
     std::shared_ptr<mmod::Scanner> scanner_;
+    std::shared_ptr<mmod::AutoAssembler> assembler_;
     std::function<QString()> scanBusy_;  // non-empty: why scans can't run right now
     mmod::ScanProgress scanProgress_;
     bool writesAllowed_ = true;

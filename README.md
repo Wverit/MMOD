@@ -3,8 +3,20 @@
 A fast, modern game-modding and runtime-analysis tool for Windows x64, for single-player and
 offline games. See [docs/PLAN.md](docs/PLAN.md) for the full plan and milestones.
 
-**Status:** milestones 1–9 done (6: memory viewer and disassembly, 7: what writes/accesses
-an address, 8: pointer scanner, 9: data dissector).
+**Status:** milestones 1–10 done (6: memory viewer and disassembly, 7: what writes/accesses
+an address, 8: pointer scanner, 9: data dissector, 10: assembler and Auto Assembler scripts).
+
+- **Scripts tab (Auto Assembler):** Cheat Engine-style scripts with `[ENABLE]`/`[DISABLE]`
+  parts: `alloc` (memory within 2 GB of the game's code, so 5-byte jumps reach it), `dealloc`,
+  `label`, `define`, `registersymbol`, `aobscan`/`aobscanmodule`, `assert`, `readmem`,
+  `db`/`dw`/`dd`/`dq`, `nop N`, and x86-64 instructions (AsmJit + AsmTK). Numbers are hex unless
+  written `#decimal`. Tick a script to enable it; problems are reported with their line and
+  change nothing (memory already allocated is freed). Patches to the game's code are written
+  while no game thread is halfway through the bytes being replaced. In the Memory tab,
+  right-click an instruction for **Create a code injection script** (or an AOB version that
+  finds its place by bytes and survives updates) and **Assemble here**. Scripts are saved with
+  the project and load disabled. Agents get `assemble`, `injection_template`, `check_script`
+  (dry run) and `run_script` (needs approval; undo runs the other part).
 
 - **Dissect tab (data dissector):** lays a structure over memory with live values. Unreal
   objects and structs get the engine's layout (named, typed fields; object fields are followed,
@@ -65,7 +77,7 @@ an address, 8: pointer scanner, 9: data dissector).
 - **Projects:** save the address list as a `.mmod` file per game (File menu, recent projects).
 - **Themes:** View > Theme: Windows 11, Fusion Dark, Fusion Light, Midnight and Ember.
 
-Next: the assembler and Auto Assembler scripts (milestone 10).
+Next: Lua scripting (milestone 11).
 
 ### MISERY quick reference
 

@@ -2,6 +2,7 @@
 
 #include "access_watch_dialog.hpp"
 #include "dissect_panel.hpp"
+#include "scripts_panel.hpp"
 #include "hex_view.hpp"
 #include "memory_panel.hpp"
 
@@ -160,6 +161,16 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         dissectPanel_->setReader(unrealPanel_->reader());
     });
     connect(dissectPanel_, &DissectPanel::logMessage, this, &MainWindow::log);
+    connect(scriptsPanel_, &ScriptsPanel::logMessage, this, &MainWindow::log);
+    connect(scriptsPanel_, &ScriptsPanel::scriptsChanged, this, [this] { addressPanel_->model()->setModified(true); });
+    connect(memoryPanel_, &MemoryPanel::injectionRequested, this, [this](mmod::Address at, bool aob) {
+        QString error;
+        if (scriptsPanel_->createInjection(at, aob, &error).isEmpty()) {
+            QMessageBox::warning(this, tr("Code injection"), error);
+            return;
+        }
+        tabs_->setCurrentWidget(scriptsPanel_);
+    });
     connect(dissectPanel_, &DissectPanel::addRequested, addressPanel_, &AddressListPanel::addPath);
     connect(dissectPanel_, &DissectPanel::browseMemoryRequested, this, &MainWindow::showMemory);
     connect(dissectPanel_, &DissectPanel::watchRequested, this,
@@ -238,6 +249,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     if (watchDialog_) watchDialog_->close();
     memoryPanel_->setProcess(nullptr, {});
     dissectPanel_->setProcess(nullptr, {});
+    scriptsPanel_->setProcess(nullptr, {});
     if (pointerDialog_) pointerDialog_->setProcess(nullptr);
     QSettings settings;
     settings.setValue("window/geometry", saveGeometry());
@@ -325,6 +337,11 @@ void MainWindow::buildDocks() {
     dissectPanel_ = new DissectPanel(this);
     dissectPanel_->setObjectName(QStringLiteral("dissectPanel"));
     tabs_->addTab(dissectPanel_, tr("Dissect"));
+
+    // Auto Assembler scripts
+    scriptsPanel_ = new ScriptsPanel(this);
+    scriptsPanel_->setObjectName(QStringLiteral("scriptsPanel"));
+    tabs_->addTab(scriptsPanel_, tr("Scripts"));
 
     // Address list
     addressPanel_ = new AddressListPanel(this);
@@ -616,6 +633,7 @@ void MainWindow::agentCommandFinished(const service::Activity& activity) {
 void MainWindow::newProject() {
     addressPanel_->model()->setEntries({});
     dissectPanel_->loadLayoutsJson({});
+    scriptsPanel_->loadScriptsJson({});
     projectExtras_ = {};
     addressPanel_->model()->setModified(false);
     projectPath_.clear();
@@ -633,6 +651,8 @@ bool MainWindow::openProject(const QString& path, QString* error) {
             log(layoutProblem);
         }
         extras.remove(QStringLiteral("structs"));
+        scriptsPanel_->loadScriptsJson(extras.value(QStringLiteral("scripts")).toArray());
+        extras.remove(QStringLiteral("scripts"));
         projectExtras_ = extras;
     } else {
         log(problem);
@@ -658,6 +678,8 @@ bool MainWindow::saveProject(const QString& path, QString* error) {
     QJsonObject extras = projectExtras_;
     const QJsonArray layouts = dissectPanel_->layoutsJson();
     if (!layouts.isEmpty()) extras[QStringLiteral("structs")] = layouts;
+    const QJsonArray scripts = scriptsPanel_->scriptsJson();
+    if (!scripts.isEmpty()) extras[QStringLiteral("scripts")] = scripts;
     if (!writeProjectFile(path, *addressPanel_->model(), lastProcessName_, &problem, extras)) {
         log(problem);
         if (error) *error = problem;
@@ -837,10 +859,13 @@ bool MainWindow::attachTo(std::uint32_t pid, bool interactive, QString* error) {
     unrealPanel_->setProcess(&*process_, mmod::ModuleMap(process_->modules()));
     memoryPanel_->setProcess(&*process_, mmod::ModuleMap(process_->modules()));
     dissectPanel_->setProcess(&*process_, mmod::ModuleMap(process_->modules()));
+    scriptsPanel_->setProcess(&*process_, mmod::ModuleMap(process_->modules()));
     assistantPanel_->toolbox()->setProcess(&*process_, mmod::ModuleMap(process_->modules()));
     agentSession_->setTarget(&*process_, mmod::ModuleMap(process_->modules()));
     // Agents scan with the Scanner tab's scanner, so their scans show up there.
     agentSession_->shareScanner(scanPanel_->sharedScanner(), [this] { return scanPanel_->busyReason(); });
+    agentSession_->shareAssembler(scriptsPanel_->assembler());
+    assistantPanel_->toolbox()->shareAssembler(scriptsPanel_->assembler());
     // Go to the scanner; if this turns out to be an Unreal game, the Unreal tab follows.
     tabs_->setCurrentWidget(scanPanel_);
     autoShowUnreal_ = true;
@@ -872,6 +897,7 @@ void MainWindow::detach() {
     if (watchDialog_) watchDialog_->close();
     memoryPanel_->setProcess(nullptr, {});
     dissectPanel_->setProcess(nullptr, {});
+    scriptsPanel_->setProcess(nullptr, {});
     assistantPanel_->assistant()->stop();  // a tool may be using the process
     assistantPanel_->toolbox()->setProcess(nullptr, {});
     agentSession_->setTarget(nullptr, {});
@@ -908,6 +934,7 @@ void MainWindow::refreshModules() {
     unrealPanel_->setModules(map);
     memoryPanel_->setModules(map);
     dissectPanel_->setModules(map);
+    scriptsPanel_->setModules(map);
     assistantPanel_->toolbox()->setModules(map);
     if (agentSession_) agentSession_->setModules(map);
 }
@@ -1034,6 +1061,12 @@ void MainWindow::followAgent(const service::Activity& activity) {
         if (memoryPanel_->goTo(activity.input.value("target").toString())) tabs_->setCurrentWidget(memoryPanel_);
     } else if (tool == QLatin1String("dissect") || tool == QLatin1String("watch_changes")) {
         if (dissectPanel_->dissect(activity.input.value("target").toString())) tabs_->setCurrentWidget(dissectPanel_);
+    } else if (tool == QLatin1String("injection_template")) {
+        if (memoryPanel_->goTo(activity.input.value("address").toString())) tabs_->setCurrentWidget(memoryPanel_);
+    } else if (tool == QLatin1String("run_script")) {
+        const bool enabled = activity.input.value("section").toString("enable") != QLatin1String("disable");
+        scriptsPanel_->noteAgentScript(activity.input.value("name").toString(), activity.input.value("script").toString(), enabled);
+        tabs_->setCurrentWidget(scriptsPanel_);
     } else if (tool == QLatin1String("disable_instruction")) {
         if (memoryPanel_->goTo(activity.input.value("address").toString())) tabs_->setCurrentWidget(memoryPanel_);
     }

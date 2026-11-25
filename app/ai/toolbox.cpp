@@ -105,6 +105,9 @@ QString Change::summary() const {
             return QObject::tr("Disable the instruction at %1 (%2) by replacing it with %3 NOPs")
                 .arg(target, currentText)
                 .arg(bytes.size());
+        case Kind::Script:
+            return QObject::tr("Run the %1 part of the script \"%2\" (%3)")
+                .arg(enable ? QStringLiteral("[ENABLE]") : QStringLiteral("[DISABLE]"), scriptName, currentText);
     }
     return {};
 }
@@ -223,6 +226,37 @@ QJsonArray Toolbox::definitions() {
                               {"seconds", intProp("How long to wait between the snapshots; default 5, 1 to 30")},
                               {"size", intProp("Bytes to compare when there's no Unreal layout; default 256, at most 4096")}},
                              {"target"})));
+    tools.append(tool("assemble",
+                      "Assembles x86-64 instructions (Intel syntax, one per line) as Auto Assembler code: numbers are "
+                      "hex unless written #decimal, and symbols like Game.exe+1A2B0 work. Returns the bytes and how "
+                      "they disassemble. Changes nothing.",
+                      schema({{"code", stringProp("e.g. 'mov dword ptr [rcx], #100' or 'jmp Game.exe+3C80'")},
+                              {"address", stringProp("Where the code would go (matters for jumps); default: the game's main module")}},
+                             {"code"})));
+    tools.append(tool("injection_template",
+                      "A ready-to-edit Auto Assembler code injection script for the instruction(s) at an address "
+                      "(find one with watch_access): jumps from there to new memory that runs your code, then the "
+                      "original instructions. Fill in the '// Your code here' part, check it with check_script, then "
+                      "run_script. With aob=true the place is found by a byte pattern, which survives small game updates.",
+                      schema({{"address", stringProp("The instruction, e.g. Game.exe+1A2B0")},
+                              {"aob", boolProp("Find the place by bytes (default false)")}},
+                             {"address"})));
+    tools.append(tool("check_script",
+                      "Checks an Auto Assembler script without changing the game: parses it, assembles it, runs its "
+                      "asserts and aobscans, and reports what it would write (or the problem and its line).",
+                      schema({{"script", stringProp("The whole script, with [ENABLE] and [DISABLE] parts")},
+                              {"section", enumProp({"enable", "disable"}, "Which part to check; default enable")}},
+                             {"script"})));
+    tools.append(tool("run_script",
+                      "Runs the [ENABLE] (or [DISABLE]) part of an Auto Assembler script in the game, e.g. a code "
+                      "injection. The user is asked to approve it first; undo runs the other part. Check it with "
+                      "check_script first. `name` identifies the script (its memory is remembered under it, and it "
+                      "shows in MMOD's Scripts tab).",
+                      schema({{"script", stringProp("The whole script, with [ENABLE] and [DISABLE] parts")},
+                              {"name", stringProp("A short name, e.g. 'Infinite stamina'")},
+                              {"section", enumProp({"enable", "disable"}, "Default enable")},
+                              {"reason", stringProp("One sentence for the user explaining the change")}},
+                             {"script", "name", "reason"})));
     tools.append(tool("disable_instruction",
                       "Disables one instruction in the game's code by replacing it with NOPs, e.g. the one that "
                       "drains hunger (found with watch_access). The user is asked to approve it first; undo restores "
@@ -235,7 +269,7 @@ QJsonArray Toolbox::definitions() {
 }
 
 bool Toolbox::needsApproval(const QString& name) {
-    return name == QLatin1String("write_value") || name == QLatin1String("freeze_value") ||
+    return name == QLatin1String("write_value") || name == QLatin1String("freeze_value") || name == QLatin1String("run_script") ||
            name == QLatin1String("disable_instruction");
 }
 
@@ -249,6 +283,8 @@ void Toolbox::setProcess(mmod::Process* process, const mmod::ModuleMap& modules)
     process_ = process;
     modules_ = modules;
     scanner_ = process ? std::make_shared<mmod::Scanner>(*process) : nullptr;
+    assembler_ = process ? std::make_shared<mmod::AutoAssembler>(*process) : nullptr;
+    if (assembler_) assembler_->set_modules(modules);
     scanBusy_ = nullptr;
     if (!process) reader_.reset();
     undo_.clear();  // undo entries belong to that process
@@ -281,6 +317,9 @@ ToolResult Toolbox::run(const ToolCall& call) {
         if (n == "disassemble") return disassembleAt(call.input);
         if (n == "watch_access") return watchAccess(call.input);
         if (n == "dissect") return dissect(call.input);
+        if (n == "assemble") return assembleCode(call.input);
+        if (n == "check_script") return checkScript(call.input);
+        if (n == "injection_template") return injectionTemplate(call.input);
         if (n == "watch_changes") return watchChanges(call.input);
     } catch (const std::exception& e) {
         return {QString::fromUtf8(e.what()), true};
@@ -824,6 +863,78 @@ ToolResult Toolbox::watchChanges(const QJsonObject& input) {
     return {head + QStringLiteral("%1 field(s) changed:\n").arg(lines.size()) + lines.join('\n')};
 }
 
+// ---- Assembler and scripts ----------------------------------------------------------------------
+
+namespace {
+
+QString scriptError(const mmod::ScriptResult& r) {
+    const QString e = QString::fromStdString(r.error);
+    return r.line > 0 ? QStringLiteral("Line %1: %2").arg(r.line).arg(e) : e;
+}
+
+QString bytesText(const std::vector<std::uint8_t>& bytes, std::size_t max = 64) {
+    QString out;
+    for (std::size_t i = 0; i < bytes.size() && i < max; ++i) out += QStringLiteral("%1 ").arg(bytes[i], 2, 16, QLatin1Char('0')).toUpper();
+    if (bytes.size() > max) out += QStringLiteral("... (%1 bytes)").arg(bytes.size());
+    return out.trimmed();
+}
+
+}  // namespace
+
+ToolResult Toolbox::assembleCode(const QJsonObject& input) const {
+    if (!assembler_) return {"Not attached to a game.", true};
+    QString at = input.value("address").toString().trimmed();
+    if (at.isEmpty()) {
+        if (modules_.modules().empty()) return {"Give an address.", true};
+        at = QStringLiteral("%1").arg(modules_.modules().front().base, 0, 16);
+    }
+    QString error;
+    const auto address = resolveAddress(at, &error);
+    if (!address) return {error, true};
+    const std::string script = QStringLiteral("%1:\n%2\n").arg(*address, 0, 16).arg(input.value("code").toString()).toStdString();
+    const auto r = assembler_->run(script, mmod::ScriptSection::Enable, "assemble-check", true);
+    if (!r.ok) return {scriptError(r), true};
+    QStringList lines;
+    const auto& bytes = r.writes.empty() ? std::vector<std::uint8_t>{} : r.writes.front().bytes;
+    lines << QStringLiteral("%1 bytes at %2: %3").arg(bytes.size()).arg(where(*address), bytesText(bytes));
+    std::size_t offset = 0;
+    while (offset < bytes.size()) {
+        const auto i = mmod::decode({bytes.data() + offset, bytes.size() - offset}, *address + offset);
+        if (!i) break;
+        lines << QStringLiteral("  %1").arg(QString::fromStdString(i->text));
+        offset += i->length;
+    }
+    return {lines.join('\n')};
+}
+
+ToolResult Toolbox::injectionTemplate(const QJsonObject& input) const {
+    if (!process_) return {"Not attached to a game.", true};
+    QString error;
+    const auto address = resolveAddress(input.value("address").toString(), &error);
+    if (!address) return {error, true};
+    std::string problem;
+    const auto text = mmod::injection_template(*process_, modules_, *address, input.value("aob").toBool(), &problem);
+    if (!text) return {QString::fromStdString(problem), true};
+    return {QString::fromStdString(*text)};
+}
+
+ToolResult Toolbox::checkScript(const QJsonObject& input) const {
+    if (!assembler_) return {"Not attached to a game.", true};
+    const bool enable = input.value("section").toString("enable") != QLatin1String("disable");
+    const auto r = assembler_->run(input.value("script").toString().toStdString(),
+                                   enable ? mmod::ScriptSection::Enable : mmod::ScriptSection::Disable,
+                                   input.value("name").toString("check").toStdString(), true);
+    if (!r.ok) return {scriptError(r), true};
+    QStringList lines;
+    lines << QStringLiteral("OK. The %1 part would write:").arg(enable ? "[ENABLE]" : "[DISABLE]");
+    for (const auto& w : r.writes) {
+        lines << QStringLiteral("  %1 bytes at %2: %3").arg(w.bytes.size()).arg(where(w.address), bytesText(w.bytes, 24));
+    }
+    for (const auto& l : r.log) lines << QStringLiteral("  (%1)").arg(QString::fromStdString(l));
+    lines << "(Memory from alloc() is shown at a stand-in address; the real one is chosen when it runs.)";
+    return {lines.join('\n')};
+}
+
 // ---- Changes ----------------------------------------------------------------------------------
 
 std::variant<ToolResult, Change> Toolbox::prepare(const ToolCall& call) {
@@ -836,6 +947,26 @@ std::variant<ToolResult, Change> Toolbox::prepare(const ToolCall& call) {
     if (!process_) return ToolResult{"Not attached to a game.", true};
     QString error;
 
+    if (call.name == "run_script") {
+        if (!assembler_) return ToolResult{"Not attached to a game.", true};
+        Change change;
+        change.kind = Change::Kind::Script;
+        change.script = call.input.value("script").toString();
+        change.scriptName = call.input.value("name").toString().trimmed();
+        change.enable = call.input.value("section").toString("enable") != QLatin1String("disable");
+        change.reason = call.input.value("reason").toString().trimmed();
+        if (change.scriptName.isEmpty()) return ToolResult{"Give the script a name.", true};
+        // Check it first, so the user only approves scripts that can run.
+        const auto dry = assembler_->run(change.script.toStdString(),
+                                         change.enable ? mmod::ScriptSection::Enable : mmod::ScriptSection::Disable,
+                                         change.scriptName.toStdString(), true);
+        if (!dry.ok) return ToolResult{"The script has a problem (nothing was changed): " + scriptError(dry), true};
+        std::size_t bytes = 0;
+        for (const auto& w : dry.writes) bytes += w.bytes.size();
+        change.currentText = QStringLiteral("writes %1 bytes in %2 place(s)").arg(bytes).arg(dry.writes.size());
+        change.target = change.scriptName;
+        return change;
+    }
     if (call.name == "disable_instruction") {
         const auto address = resolveAddress(call.input.value("address").toString(), &error);
         if (!address) return ToolResult{error, true};
@@ -888,6 +1019,23 @@ std::variant<ToolResult, Change> Toolbox::prepare(const ToolCall& call) {
 }
 
 ToolResult Toolbox::apply(const Change& change) {
+    if (change.kind == Change::Kind::Script) {
+        if (!assembler_) return {"Not attached to a game.", true};
+        const auto r = assembler_->run(change.script.toStdString(),
+                                       change.enable ? mmod::ScriptSection::Enable : mmod::ScriptSection::Disable,
+                                       change.scriptName.toStdString());
+        if (!r.ok) return {"The script failed (nothing was changed): " + scriptError(r), true};
+        UndoEntry entry;
+        entry.label = change.scriptName;
+        entry.script = change.script;
+        entry.scriptName = change.scriptName;
+        entry.scriptEnabled = change.enable;
+        undo_.push_back(entry);
+        QStringList done;
+        for (const auto& l : r.log) done << QString::fromStdString(l);
+        return {QStringLiteral("Approved and done: the %1 part of \"%2\" ran. %3 Undo runs the other part.")
+                    .arg(change.enable ? "[ENABLE]" : "[DISABLE]", change.scriptName, done.join(' '))};
+    }
     const auto at = mmod::resolve(*process_, modules_, change.path);
     if (!at) return {change.target + " can't be followed any more.", true};
     QByteArray previous(change.bytes.size(), '\0');
@@ -910,9 +1058,10 @@ ToolResult Toolbox::apply(const Change& change) {
         return {QStringLiteral("Approved and done: %1 is frozen at %2 (address list row %3).")
                     .arg(change.target, change.valueText).arg(row + 1)};
     }
-    if (!process_->write(*at, change.bytes.constData(), static_cast<std::size_t>(change.bytes.size()))) {
-        return {"The write to " + change.target + " failed.", true};
-    }
+    const bool written = change.kind == Change::Kind::Patch
+                             ? mmod::write_code(*process_, *at, change.bytes.constData(), static_cast<std::size_t>(change.bytes.size()))
+                             : process_->write(*at, change.bytes.constData(), static_cast<std::size_t>(change.bytes.size()));
+    if (!written) return {"The write to " + change.target + " failed.", true};
     undo_.push_back({change.path, previous, false, change.target});
     if (change.kind == Change::Kind::Patch) {
         return {QStringLiteral("Approved and done: the instruction at %1 (%2) is disabled. Undo restores it.")
@@ -925,6 +1074,13 @@ QString Toolbox::undoLast() {
     if (undo_.empty() || !process_) return {};
     const UndoEntry entry = undo_.back();
     undo_.pop_back();
+    if (!entry.script.isEmpty()) {
+        if (!assembler_) return {};
+        const auto r = assembler_->run(entry.script.toStdString(),
+                                       entry.scriptEnabled ? mmod::ScriptSection::Disable : mmod::ScriptSection::Enable,
+                                       entry.scriptName.toStdString());
+        return r.ok ? entry.label : QString();
+    }
     if (entry.addedFrozenEntry && addressList_) {
         // Remove the frozen entry the AI added (the newest one with this path).
         auto* model = addressList_;

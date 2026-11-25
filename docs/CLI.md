@@ -306,6 +306,52 @@ Finds which fields of a structure change over a few seconds: snapshots it, waits
 | `size` | integer | no | Bytes to compare when there's no Unreal layout; default 256, at most 4096 |
 | `target` | string | yes | The structure, e.g. player.PlayerInventory or an address |
 
+### assemble
+
+Assembles x86-64 instructions (Intel syntax, one per line) as Auto Assembler code: numbers are hex unless written #decimal, and symbols like Game.exe+1A2B0 work. Returns the bytes and how they disassemble. Changes nothing.
+
+`mmod-cli assemble <code> [address=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `address` | string | no | Where the code would go (matters for jumps); default: the game's main module |
+| `code` | string | yes | e.g. 'mov dword ptr [rcx], #100' or 'jmp Game.exe+3C80' |
+
+### injection_template
+
+A ready-to-edit Auto Assembler code injection script for the instruction(s) at an address (find one with watch_access): jumps from there to new memory that runs your code, then the original instructions. Fill in the '// Your code here' part, check it with check_script, then run_script. With aob=true the place is found by a byte pattern, which survives small game updates.
+
+`mmod-cli injection_template <address> [aob=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `address` | string | yes | The instruction, e.g. Game.exe+1A2B0 |
+| `aob` | boolean | no | Find the place by bytes (default false) |
+
+### check_script
+
+Checks an Auto Assembler script without changing the game: parses it, assembles it, runs its asserts and aobscans, and reports what it would write (or the problem and its line).
+
+`mmod-cli check_script <script> [section=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `script` | string | yes | The whole script, with [ENABLE] and [DISABLE] parts |
+| `section` | string: enable, disable | no | Which part to check; default enable |
+
+### run_script
+
+Runs the [ENABLE] (or [DISABLE]) part of an Auto Assembler script in the game, e.g. a code injection. The user is asked to approve it first; undo runs the other part. Check it with check_script first. `name` identifies the script (its memory is remembered under it, and it shows in MMOD's Scripts tab).
+
+`mmod-cli run_script <script> <name> <reason> [section=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | A short name, e.g. 'Infinite stamina' |
+| `reason` | string | yes | One sentence for the user explaining the change |
+| `script` | string | yes | The whole script, with [ENABLE] and [DISABLE] parts |
+| `section` | string: enable, disable | no | Default enable |
+
 ### disable_instruction
 
 Disables one instruction in the game's code by replacing it with NOPs, e.g. the one that drains hunger (found with watch_access). The user is asked to approve it first; undo restores the original bytes. Changes game behaviour until the game restarts. Refused for shared code in Windows or C runtime DLLs (it would break the whole game).

@@ -62,7 +62,7 @@ mmod/
 
 ## Milestones
 
-Status: milestones 1–9 are done, plus selectable UI themes, pointer entries and the pointer
+Status: milestones 1–10 are done, plus selectable UI themes, pointer entries and the pointer
 scanner (moved up from milestone 8). Milestone 4 was verified on MISERY (UE 5.4) on 2026-11-25:
 names at `+0x7D07400`, objects at `+0x7DBE160`, GWorld at `+0x7F3E2A0`; survival stats in
 `BP_PlayerInventory_C` (e.g. `CurrentHealth` at `+0x9E8`).
@@ -95,9 +95,10 @@ names at `+0x7D07400`, objects at `+0x7DBE160`, GWorld at `+0x7F3E2A0`; survival
 9. **Data dissector (done):** the Dissect tab: define and save named structs
    with typed fields over a memory region (guessed, or from Unreal's
    reflection); compare two snapshots and highlight the fields that changed.
-10. **Assembler and Auto Assembler:** assemble x86/x64 instructions; run Auto
-    Assembler-style scripts (`alloc`, `label`, injection points,
-    enable/disable sections) kept as script entries in the project.
+10. **Assembler and Auto Assembler (done):** assemble x86-64 instructions
+    (AsmJit + AsmTK); Auto Assembler-style scripts (`alloc`, `label`, `aobscan`,
+    `assert`, injection points, enable/disable sections) in the Scripts tab,
+    kept in the project; code injection templates from the Memory tab.
 11. **Lua scripting:** bindings for memory, scanning, dissector structs and
     scripts/hooks, with class-like helpers, error logging and starter
     scripts.

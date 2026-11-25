@@ -35,6 +35,7 @@ class AddressListPanel;
 class AgentActivityPanel;
 class AssistantPanel;
 class DissectPanel;
+class ScriptsPanel;
 class MemoryPanel;
 class PointerScanDialog;
 class ScanPanel;
@@ -76,6 +77,7 @@ public:
     AccessWatchDialog* startAccessWatch(quint64 address, int size, mmod::WatchKind kind);
     MemoryPanel* memoryPanel() const { return memoryPanel_; }
     DissectPanel* dissectPanel() const { return dissectPanel_; }
+    ScriptsPanel* scriptsPanel() const { return scriptsPanel_; }
     // The Dissect tab on whatever `text` points at (address, chain or Unreal path).
     bool showDissect(const QString& text, QString* error = nullptr);
 
@@ -121,13 +123,14 @@ private:
     QString lastProcessName_;  // saved in the project so it can suggest what to attach to
     int aliveTicks_ = 0;
 
-    QTabWidget* tabs_ = nullptr;     // Processes | Scanner | Unreal | Memory | Dissect | Assistant
+    QTabWidget* tabs_ = nullptr;     // Processes | Scanner | Unreal | Memory | Dissect | Scripts | Assistant
     bool autoShowUnreal_ = false;    // switch to Unreal once it's recognised after attaching
     ScanPanel* scanPanel_ = nullptr;
     AddressListPanel* addressPanel_ = nullptr;
     UnrealPanel* unrealPanel_ = nullptr;
     MemoryPanel* memoryPanel_ = nullptr;
     DissectPanel* dissectPanel_ = nullptr;
+    ScriptsPanel* scriptsPanel_ = nullptr;
     QJsonObject projectExtras_;  // project sections the window doesn't use itself
     QPointer<AccessWatchDialog> watchDialog_;
     AssistantPanel* assistantPanel_ = nullptr;

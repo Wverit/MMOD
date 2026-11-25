@@ -118,6 +118,13 @@ public:
         return write(address, &value, sizeof(T));
     }
 
+    // Allocates `size` bytes of read/write/execute memory in the process (for injected code and
+    // data). With `nearby`, the memory is within 2 GB of it, so 5-byte jumps between the two work.
+    // Returns nullopt if no memory could be allocated (there).
+    std::optional<Address> allocate(std::size_t size, Address nearby = 0);
+    // Frees memory from allocate().
+    bool free(Address address);
+
     // Committed memory regions, lowest address first.
     std::vector<MemoryRegion> regions() const;
 

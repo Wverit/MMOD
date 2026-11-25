@@ -80,6 +80,7 @@ public:
     void shareScanner(std::shared_ptr<mmod::Scanner> scanner, std::function<QString()> busy) {
         toolbox_.shareScanner(std::move(scanner), std::move(busy));
     }
+    void shareAssembler(std::shared_ptr<mmod::AutoAssembler> assembler) { toolbox_.shareAssembler(std::move(assembler)); }
     void setModules(const mmod::ModuleMap& modules);
     void setReader(std::shared_ptr<mmod::unreal::Reader> reader);
 
