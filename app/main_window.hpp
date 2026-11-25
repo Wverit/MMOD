@@ -67,6 +67,7 @@ private:
     QLabel* overviewPath_ = nullptr;
     QLabel* overviewModules_ = nullptr;
     QLabel* overviewMemory_ = nullptr;
+    QLabel* overviewHint_ = nullptr;
     QLabel* statusLabel_ = nullptr;
 
     QAction* attachAction_ = nullptr;

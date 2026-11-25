@@ -32,6 +32,7 @@ void print() {
     std::printf("  ------------------------------------------------------------\n");
     std::printf("  [d] take 7 damage  [h] heal 5  [s] use 2.25 stamina  [g] +100 gold\n");
     std::printf("  [x] +1 xp  [r] show values  [q] quit\n");
+    std::fflush(stdout);  // so a program reading our output (like MMOD's GUI test) sees it at once
 }
 
 }  // namespace
@@ -40,6 +41,11 @@ int main() {
     SetConsoleTitleW(L"MMOD test target");
     print();
     for (;;) {
+        // Poll instead of blocking, so it idles quietly when started without a console.
+        if (!_kbhit()) {
+            Sleep(20);
+            continue;
+        }
         Player& p = *g_player;
         switch (_getch()) {
             case 'd': p.health -= 7; break;

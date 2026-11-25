@@ -80,8 +80,9 @@ QTableView* makeTable(QAbstractItemModel* model, QWidget* parent) {
     return view;
 }
 
-QLabel* valueLabel() {
+QLabel* valueLabel(const QString& objectName) {
     auto* label = new QLabel(QStringLiteral("—"));
+    label->setObjectName(objectName);  // object names let the GUI tests find widgets
     label->setTextInteractionFlags(Qt::TextSelectableByMouse);
     return label;
 }
@@ -99,11 +100,16 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     buildToolbar();
 
     statusLabel_ = new QLabel(tr("Not attached"));
+    statusLabel_->setObjectName(QStringLiteral("statusLabel"));
     statusBar()->addWidget(statusLabel_, 1);
 
     aliveTimer_ = new QTimer(this);
     aliveTimer_->setInterval(1000);
     connect(aliveTimer_, &QTimer::timeout, this, &MainWindow::checkProcessAlive);
+
+    // Give the side panels room for their columns; the middle area needs less for now.
+    resizeDocks({docks_[0], docks_[1]}, {460, 560}, Qt::Horizontal);
+    resizeDocks({docks_[3]}, {220}, Qt::Vertical);
 
     defaultState_ = saveState();
     QSettings settings;
@@ -135,12 +141,14 @@ void MainWindow::buildActions() {
     connect(refreshAction_, &QAction::triggered, this, &MainWindow::refreshProcesses);
 
     attachAction_ = new QAction(tr("&Attach"), this);
+    attachAction_->setObjectName(QStringLiteral("attachAction"));
     attachAction_->setShortcut(QKeySequence(Qt::CTRL | Qt::Key_Return));
     attachAction_->setToolTip(tr("Attach to the selected process (or double-click it)"));
     attachAction_->setEnabled(false);
     connect(attachAction_, &QAction::triggered, this, &MainWindow::attachSelected);
 
     detachAction_ = new QAction(tr("&Detach"), this);
+    detachAction_->setObjectName(QStringLiteral("detachAction"));
     detachAction_->setEnabled(false);
     connect(detachAction_, &QAction::triggered, this, &MainWindow::detach);
 }
@@ -154,12 +162,12 @@ void MainWindow::buildCentral() {
     layout->addWidget(title);
 
     auto* form = new QFormLayout;
-    overviewName_ = valueLabel();
-    overviewPid_ = valueLabel();
-    overviewPath_ = valueLabel();
+    overviewName_ = valueLabel(QStringLiteral("overviewName"));
+    overviewPid_ = valueLabel(QStringLiteral("overviewPid"));
+    overviewPath_ = valueLabel(QStringLiteral("overviewPath"));
     overviewPath_->setWordWrap(true);
-    overviewModules_ = valueLabel();
-    overviewMemory_ = valueLabel();
+    overviewModules_ = valueLabel(QStringLiteral("overviewModules"));
+    overviewMemory_ = valueLabel(QStringLiteral("overviewMemory"));
     form->addRow(tr("Name:"), overviewName_);
     form->addRow(tr("PID:"), overviewPid_);
     form->addRow(tr("Path:"), overviewPath_);
@@ -167,13 +175,14 @@ void MainWindow::buildCentral() {
     form->addRow(tr("Memory:"), overviewMemory_);
     layout->addLayout(form);
 
-    auto* hint = new QLabel(
+    overviewHint_ = new QLabel(
         tr("Pick a process in the Processes panel, then press Attach or double-click it. "
            "The memory scanner arrives in milestone 2."));
-    hint->setWordWrap(true);
-    hint->setForegroundRole(QPalette::PlaceholderText);
+    overviewHint_->setObjectName(QStringLiteral("overviewHint"));
+    overviewHint_->setWordWrap(true);
+    overviewHint_->setForegroundRole(QPalette::PlaceholderText);
     layout->addSpacing(12);
-    layout->addWidget(hint);
+    layout->addWidget(overviewHint_);
     layout->addStretch();
 
     setCentralWidget(central);
@@ -195,9 +204,10 @@ void MainWindow::buildDocks() {
     processModel_->setHorizontalHeaderLabels({tr("Name"), tr("PID"), tr("Arch"), tr("Path")});
     processProxy_ = makeProxy(processModel_, this);
     processView_ = makeTable(processProxy_, this);
-    processView_->setColumnWidth(0, 220);
-    processView_->setColumnWidth(1, 70);
-    processView_->setColumnWidth(2, 50);
+    processView_->setObjectName(QStringLiteral("processView"));
+    processView_->setColumnWidth(0, 190);
+    processView_->setColumnWidth(1, 60);
+    processView_->setColumnWidth(2, 55);
     processView_->sortByColumn(0, Qt::AscendingOrder);
     connect(processView_, &QTableView::doubleClicked, this, &MainWindow::attachSelected);
     connect(processView_->selectionModel(), &QItemSelectionModel::selectionChanged, this,
@@ -210,9 +220,11 @@ void MainWindow::buildDocks() {
     moduleModel_->setHorizontalHeaderLabels({tr("Name"), tr("Base"), tr("Size"), tr("Path")});
     moduleProxy_ = makeProxy(moduleModel_, this);
     moduleView_ = makeTable(moduleProxy_, this);
+    moduleView_->setObjectName(QStringLiteral("moduleView"));
     moduleView_->setColumnWidth(0, 200);
     moduleView_->setColumnWidth(1, 150);
     moduleView_->setColumnWidth(2, 80);
+    moduleView_->sortByColumn(0, Qt::AscendingOrder);  // Qt's default indicator is descending
     makeDock(tr("Modules"), QStringLiteral("modulesDock"), moduleView_, Qt::RightDockWidgetArea);
 
     // Address list (filled in milestone 3)
@@ -226,6 +238,7 @@ void MainWindow::buildDocks() {
 
     // Log
     log_ = new QPlainTextEdit(this);
+    log_->setObjectName(QStringLiteral("logView"));
     log_->setReadOnly(true);
     log_->setMaximumBlockCount(5000);
     auto* logDock = makeDock(tr("Log"), QStringLiteral("logDock"), log_, Qt::BottomDockWidgetArea);
@@ -267,6 +280,7 @@ void MainWindow::buildToolbar() {
     toolbar->addSeparator();
 
     search_ = new QLineEdit(toolbar);
+    search_->setObjectName(QStringLiteral("searchBox"));
     search_->setPlaceholderText(tr("Search processes and modules (Ctrl+F)"));
     search_->setClearButtonEnabled(true);
     search_->setMaximumWidth(420);
@@ -409,6 +423,7 @@ void MainWindow::refreshModules() {
 }
 
 void MainWindow::updateOverview() {
+    overviewHint_->setVisible(!process_);
     if (!process_) {
         for (auto* label : {overviewName_, overviewPid_, overviewPath_, overviewModules_,
                             overviewMemory_}) {

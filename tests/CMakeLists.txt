@@ -15,3 +15,23 @@ target_link_options(mmod_core_tests PRIVATE /ENTRY:wmainCRTStartup)
 
 include(Catch)
 catch_discover_tests(mmod_core_tests)
+
+# GUI test: drives a real MainWindow against MMOD-TestTarget.exe.
+find_package(Qt6 REQUIRED COMPONENTS Widgets Test)
+qt_add_executable(mmod_gui_tests gui/test_main_window.cpp)
+set_target_properties(mmod_gui_tests PROPERTIES AUTOMOC ON)
+target_link_libraries(mmod_gui_tests PRIVATE mmod_app Qt6::Test)
+target_compile_definitions(mmod_gui_tests PRIVATE
+    MMOD_TEST_TARGET_PATH="$<TARGET_FILE:mmod_test_target>")
+add_dependencies(mmod_gui_tests mmod_test_target mmod)  # mmod's post-build copies the Qt DLLs
+
+get_target_property(_qmake Qt6::qmake IMPORTED_LOCATION)
+get_filename_component(_qt_bin "${_qmake}" DIRECTORY)
+add_test(NAME gui_main_window COMMAND mmod_gui_tests)
+set_tests_properties(gui_main_window PROPERTIES
+    TIMEOUT 60
+    # Offscreen: no window pops up during the build. Unset it to watch the test run.
+    # The build folder only has the Windows platform plugin, so point Qt at its full plugin folder.
+    ENVIRONMENT_MODIFICATION
+        "PATH=path_list_prepend:${_qt_bin};QT_QPA_PLATFORM=set:offscreen;QT_PLUGIN_PATH=set:${_qt_bin}/../plugins"
+)
