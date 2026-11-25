@@ -15,7 +15,7 @@
 #include <mmod/core/unreal.hpp>
 
 namespace mmod::app {
-class AddressListPanel;
+class AddressListModel;
 }
 
 namespace mmod::app::ai {
@@ -58,7 +58,12 @@ public:
     void setProcess(mmod::Process* process, const mmod::ModuleMap& modules);
     void setModules(const mmod::ModuleMap& modules) { modules_ = modules; }
     void setReader(std::shared_ptr<mmod::unreal::Reader> reader) { reader_ = std::move(reader); }
-    void setAddressList(AddressListPanel* panel) { addressList_ = panel; }
+    void setAddressList(AddressListModel* model) { addressList_ = model; }
+    // Who is using the tools, so messages give the right hints: the in-app assistant (attach in
+    // the Processes tab, changes approved in the window) or a CLI/MCP agent (attach tool, changes
+    // applied directly).
+    enum class Frontend { App, Agent };
+    void setFrontend(Frontend frontend) { frontend_ = frontend; }
     void setWritesAllowed(bool allowed) { writesAllowed_ = allowed; }
     bool writesAllowed() const { return writesAllowed_; }
 
@@ -101,10 +106,11 @@ private:
     mmod::Process* process_ = nullptr;
     mmod::ModuleMap modules_;
     std::shared_ptr<mmod::unreal::Reader> reader_;
-    AddressListPanel* addressList_ = nullptr;
+    AddressListModel* addressList_ = nullptr;
     std::unique_ptr<mmod::Scanner> scanner_;
     mmod::ScanProgress scanProgress_;
     bool writesAllowed_ = true;
+    Frontend frontend_ = Frontend::App;
     std::vector<UndoEntry> undo_;
 };
 

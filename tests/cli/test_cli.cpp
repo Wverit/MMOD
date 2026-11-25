@@ -1,0 +1,268 @@
+// mmod-cli and its MCP server, run as real processes against MMOD-TestTarget.exe (with its fake
+// Unreal player). Uses its own pipe name so it never touches a service the user is running.
+
+#include <QCoreApplication>
+#include <QDir>
+#include <QFile>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QProcess>
+#include <QRegularExpression>
+#include <QSet>
+#include <QTemporaryDir>
+#include <QtTest>
+
+#include <mmod/core/pointer.hpp>
+#include <mmod/core/process.hpp>
+
+#include "ai/toolbox.hpp"
+#include "service/session.hpp"
+
+namespace {
+
+struct Run {
+    int exit = -1;
+    QString out;
+    QString err;
+};
+
+Run cli(const QStringList& args) {
+    QProcess p;
+    p.start(QStringLiteral(MMOD_CLI_PATH), args);
+    p.waitForFinished(120000);
+    return {p.exitCode(), QString::fromUtf8(p.readAllStandardOutput()).trimmed(),
+            QString::fromUtf8(p.readAllStandardError()).trimmed()};
+}
+
+QSet<QString> names(const QJsonArray& tools) {
+    QSet<QString> out;
+    for (const auto& t : tools) out.insert(t.toObject().value("name").toString());
+    return out;
+}
+
+}  // namespace
+
+class CliTest : public QObject {
+    Q_OBJECT
+
+private slots:
+    void initTestCase();
+    void offlineCommandsAndParity();
+    void sessionAcrossCommands();
+    void usageAndErrors();
+    void mcpServer();
+    void cleanupTestCase();
+
+private:
+    QProcess target_;
+    std::uint32_t pid_ = 0;
+    mmod::Address unrealHealthAt_ = 0;
+};
+
+void CliTest::initTestCase() {
+    qputenv("MMOD_PIPE", QStringLiteral("mmod-test-%1").arg(QCoreApplication::applicationPid()).toUtf8());
+    target_.start(QStringLiteral(MMOD_TEST_TARGET_PATH), {});
+    QVERIFY(target_.waitForStarted(5000));
+    pid_ = static_cast<std::uint32_t>(target_.processId());
+    const QRegularExpression line(QStringLiteral(R"(unreal health \(float\)\s+[\d.]+\s+at 0x([0-9A-Fa-f]+))"));
+    QString output;
+    for (int i = 0; i < 50 && !line.match(output).hasMatch(); ++i) {
+        target_.waitForReadyRead(100);
+        output += QString::fromLocal8Bit(target_.readAllStandardOutput());
+    }
+    const auto match = line.match(output);
+    QVERIFY2(match.hasMatch(), qPrintable(output));
+    unrealHealthAt_ = static_cast<mmod::Address>(match.captured(1).toULongLong(nullptr, 16));
+}
+
+void CliTest::offlineCommandsAndParity() {
+    // `tools --json` lists exactly the session's tools, which include every assistant tool.
+    const Run tools = cli({"tools", "--json"});
+    QCOMPARE(tools.exit, 0);
+    const QJsonArray listed = QJsonDocument::fromJson(tools.out.toUtf8()).array();
+    QCOMPARE(names(listed), names(mmod::app::service::Session::allToolDefinitions()));
+    for (const QString& n : names(mmod::app::ai::Toolbox::definitions())) {
+        QVERIFY2(names(listed).contains(n), qPrintable("assistant tool missing from the CLI: " + n));
+    }
+    for (const auto& t : listed) {
+        const QJsonObject o = t.toObject();
+        QVERIFY2(!o.value("description").toString().isEmpty(), qPrintable(o.value("name").toString()));
+        QCOMPARE(o.value("input_schema").toObject().value("type").toString(), QStringLiteral("object"));
+    }
+
+    const Run help = cli({"help"});
+    QCOMPARE(help.exit, 0);
+    QVERIFY(help.out.contains("mmod-cli unreal_describe <path>"));
+    const Run toolHelp = cli({"help", "describe"});
+    QCOMPARE(toolHelp.exit, 0);
+    QVERIFY(toolHelp.out.contains("filter (string)"));
+
+    const Run docs = cli({"docs"});
+    QCOMPARE(docs.exit, 0);
+    for (const QString& n : names(listed)) QVERIFY2(docs.out.contains("### " + n), qPrintable(n));
+}
+
+void CliTest::sessionAcrossCommands() {
+    auto process = mmod::Process::open(pid_);
+    QVERIFY(process.write<float>(unrealHealthAt_, 87.5f));
+
+    Run r = cli({"attach", QString::number(pid_)});
+    QVERIFY2(r.exit == 0 && r.out.contains("Unreal Engine 5"), qPrintable(r.out + r.err));
+    r = cli({"status"});
+    QVERIFY2(r.out.contains("Attached to MMOD-TestTarget.exe") && r.out.contains("BP_TestCharacter_C_0"), qPrintable(r.out));
+    QVERIFY(r.out.contains("apply directly"));
+
+    r = cli({"describe", "player", "filter=health"});
+    QVERIFY2(r.exit == 0 && r.out.contains("Health: Float = 87.5"), qPrintable(r.out + r.err));
+    r = cli({"read", "player.Health"});
+    QVERIFY2(r.out.contains("player.Health = 87.5"), qPrintable(r.out));
+    r = cli({"read", "player.Health", "--json"});
+    const QJsonObject json = QJsonDocument::fromJson(r.out.toUtf8()).object();
+    QVERIFY(json.value("ok").toBool());
+    QVERIFY(!json.value("is_error").toBool());
+    QVERIFY(json.value("result").toString().contains("87.5"));
+
+    // Writes apply directly; undo reverts.
+    r = cli({"write", "player.Health", "250", "Testing"});
+    QVERIFY2(r.exit == 0 && r.out.startsWith("Done:"), qPrintable(r.out + r.err));
+    QCOMPARE(process.read<float>(unrealHealthAt_).value_or(-1), 250.0f);
+    r = cli({"undo"});
+    QCOMPARE(r.exit, 0);
+    QCOMPARE(process.read<float>(unrealHealthAt_).value_or(-1), 87.5f);
+
+    // Freezes are held by the service between commands.
+    r = cli({"freeze", "player.Ammo", "Ammo", "Infinite ammo", "value=77"});
+    QVERIFY2(r.exit == 0, qPrintable(r.out + r.err));
+    const mmod::ModuleMap modules(process.modules());
+    r = cli({"status"});
+    QVERIFY2(r.out.contains("Ammo") && r.out.contains("frozen"), qPrintable(r.out));
+
+    // Scans keep their results between commands too.
+    r = cli({"scan_first", "int32", "exact", "value=77"});
+    QVERIFY2(r.exit == 0 && QRegularExpression(R"(^[1-9]\d* matches)").match(r.out).hasMatch(), qPrintable(r.out + r.err));
+    r = cli({"scan_next", "unchanged"});
+    QVERIFY2(r.exit == 0 && r.out.contains("matches"), qPrintable(r.out + r.err));
+    r = cli({"scan_results", "max_results=3"});
+    QVERIFY2(r.out.contains(" = 77"), qPrintable(r.out));
+
+    // Find the frozen ammo through the project file, then check the freeze holds.
+    QTemporaryDir dir;
+    const QString file = dir.filePath("cli.mmod");
+    r = cli({"save_project", file});
+    QVERIFY2(r.exit == 0 && QFile::exists(file), qPrintable(r.out + r.err));
+    QFile saved(file);
+    QVERIFY(saved.open(QIODevice::ReadOnly));
+    const QJsonObject project = QJsonDocument::fromJson(saved.readAll()).object();
+    QCOMPARE(project.value("format").toString(), QStringLiteral("mmod-project"));
+    const QJsonArray entries = project.value("entries").toArray();
+    QCOMPARE(entries.size(), 1);
+    QVERIFY(entries[0].toObject().value("frozen").toBool());
+    // Ammo is 0x10 after Health in the fake player.
+    const mmod::Address ammoAt = unrealHealthAt_ + 0x10;
+    QCOMPARE(process.read<std::int32_t>(ammoAt).value_or(-1), 77);
+    QVERIFY(process.write<std::int32_t>(ammoAt, 1));
+    QTRY_COMPARE_WITH_TIMEOUT(process.read<std::int32_t>(ammoAt).value_or(-1), 77, 2000);
+
+    // Writes can be switched off for the session.
+    r = cli({"allow_writes", "false"});
+    QCOMPARE(r.exit, 0);
+    r = cli({"write", "player.Health", "1", "x"});
+    QVERIFY2(r.exit == 1 && r.err.contains("switched off"), qPrintable(r.err));
+    QCOMPARE(process.read<float>(unrealHealthAt_).value_or(-1), 87.5f);
+    QCOMPARE(cli({"allow_writes", "true"}).exit, 0);
+
+    // A fresh service can open the project; stopping releases the freeze.
+    QCOMPARE(cli({"stop"}).exit, 0);
+    QVERIFY(process.write<std::int32_t>(ammoAt, 30));
+    QTest::qWait(300);
+    QCOMPARE(process.read<std::int32_t>(ammoAt).value_or(-1), 30);
+    r = cli({"open_project", file});
+    QVERIFY2(r.exit == 0 && r.out.contains("1 entries"), qPrintable(r.out + r.err));
+    r = cli({"detach"});
+    QCOMPARE(r.exit, 0);
+}
+
+void CliTest::usageAndErrors() {
+    Run r = cli({"frobnicate"});
+    QCOMPARE(r.exit, 2);
+    QVERIFY(r.err.contains("Unknown command"));
+    r = cli({"describe"});
+    QCOMPARE(r.exit, 2);
+    QVERIFY(r.err.contains("Missing path"));
+    r = cli({"scan_results", "max_results=lots"});
+    QCOMPARE(r.exit, 2);
+    r = cli({"attach", "no-such-program-xyz"});
+    QCOMPARE(r.exit, 1);
+    QVERIFY(r.err.contains("No running program"));
+    r = cli({"read", "player.Health"});  // not attached
+    QCOMPARE(r.exit, 1);
+    QVERIFY(r.err.contains("Use attach"));
+    QCOMPARE(cli({}).exit, 2);
+}
+
+void CliTest::mcpServer() {
+    QProcess mcp;
+    mcp.start(QStringLiteral(MMOD_CLI_PATH), {"mcp"});
+    QVERIFY(mcp.waitForStarted(5000));
+    int nextId = 1;
+    auto rpc = [&](const QString& method, const QJsonObject& params) {
+        const int id = nextId++;
+        const QJsonObject message{{"jsonrpc", "2.0"}, {"id", id}, {"method", method}, {"params", params}};
+        mcp.write(QJsonDocument(message).toJson(QJsonDocument::Compact) + '\n');
+        QByteArray line;
+        while (!line.endsWith('\n') && mcp.waitForReadyRead(60000)) line += mcp.readLine();
+        const QJsonObject reply = QJsonDocument::fromJson(line).object();
+        [&] { QCOMPARE(reply.value("id").toInt(), id); }();
+        return reply;
+    };
+    auto callText = [&](const QString& name, const QJsonObject& arguments, bool* isError = nullptr) {
+        const QJsonObject result = rpc("tools/call", {{"name", name}, {"arguments", arguments}}).value("result").toObject();
+        if (isError) *isError = result.value("isError").toBool();
+        return result.value("content").toArray()[0].toObject().value("text").toString();
+    };
+
+    const QJsonObject init = rpc("initialize", {{"protocolVersion", "2025-06-18"}, {"capabilities", QJsonObject{}},
+                                                {"clientInfo", QJsonObject{{"name", "test"}, {"version", "1"}}}});
+    QCOMPARE(init.value("result").toObject().value("protocolVersion").toString(), QStringLiteral("2025-06-18"));
+    QCOMPARE(init.value("result").toObject().value("serverInfo").toObject().value("name").toString(), QStringLiteral("mmod"));
+    mcp.write(R"({"jsonrpc":"2.0","method":"notifications/initialized"})" "\n");  // no reply expected
+
+    const QJsonArray tools = rpc("tools/list", {}).value("result").toObject().value("tools").toArray();
+    QCOMPARE(names(tools), names(mmod::app::service::Session::allToolDefinitions()));
+    for (const auto& t : tools) {
+        const QJsonObject o = t.toObject();
+        QVERIFY(o.contains("inputSchema"));
+        if (o.value("name").toString() == "read_value") QVERIFY(o.value("annotations").toObject().value("readOnlyHint").toBool());
+        if (o.value("name").toString() == "write_value") QVERIFY(!o.value("annotations").toObject().value("readOnlyHint").toBool());
+    }
+
+    bool isError = true;
+    QVERIFY(callText("attach", {{"target", QString::number(pid_)}}, &isError).contains("Unreal Engine 5"));
+    QVERIFY(!isError);
+    QVERIFY(callText("read_value", {{"target", "player.Ammo"}}).contains("player.Ammo = 30"));
+
+    // Every assistant tool is reachable through MCP (it may need arguments, but it must be known).
+    for (const QString& n : names(mmod::app::ai::Toolbox::definitions())) {
+        if (n == "write_value" || n == "freeze_value") continue;  // covered above; don't change the game here
+        const QString text = callText(n, {});
+        QVERIFY2(!text.contains("Unknown tool"), qPrintable(n + ": " + text));
+    }
+
+    QCOMPARE(rpc("no/such/method", {}).value("error").toObject().value("code").toInt(), -32601);
+    callText("detach", {});
+    mcp.closeWriteChannel();  // EOF ends the server
+    QVERIFY(mcp.waitForFinished(5000));
+    QCOMPARE(mcp.exitCode(), 0);
+}
+
+void CliTest::cleanupTestCase() {
+    cli({"stop"});
+    if (target_.state() != QProcess::NotRunning) {
+        target_.kill();
+        target_.waitForFinished(5000);
+    }
+}
+
+QTEST_GUILESS_MAIN(CliTest)
+#include "test_cli.moc"

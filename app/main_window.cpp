@@ -44,6 +44,7 @@
 #include "assistant_panel.hpp"
 #include "format.hpp"
 #include "pointer_scan_dialog.hpp"
+#include "project_file.hpp"
 #include "scan_panel.hpp"
 #include "theme.hpp"
 #include "unreal_panel.hpp"
@@ -261,7 +262,7 @@ void MainWindow::buildDocks() {
     // AI assistant
     assistantPanel_ = new AssistantPanel(this);
     assistantPanel_->setObjectName(QStringLiteral("assistantPanel"));
-    assistantPanel_->toolbox()->setAddressList(addressPanel_);
+    assistantPanel_->toolbox()->setAddressList(addressPanel_->model());
     tabs_->addTab(assistantPanel_, tr("Assistant"));
     auto* addressDock = makeDock(tr("Address List"), QStringLiteral("addressListDock"), addressPanel_,
                                  Qt::BottomDockWidgetArea);
@@ -415,24 +416,10 @@ void MainWindow::newProject() {
 
 bool MainWindow::openProject(const QString& path, QString* error) {
     QString problem;
-    QFile file(path);
-    if (!file.open(QIODevice::ReadOnly)) {
-        problem = tr("Can't open %1: %2").arg(QDir::toNativeSeparators(path), file.errorString());
+    QString processName;
+    if (readProjectFile(path, addressPanel_->model(), &processName, &problem)) {
+        lastProcessName_ = processName;
     } else {
-        QJsonParseError parseError;
-        const QJsonDocument doc = QJsonDocument::fromJson(file.readAll(), &parseError);
-        const QJsonObject root = doc.object();
-        if (doc.isNull() || root.value(QStringLiteral("format")).toString() != QLatin1String("mmod-project")) {
-            problem = tr("%1 isn't an MMOD project file.").arg(QFileInfo(path).fileName());
-        } else if (root.value(QStringLiteral("version")).toInt() > 1) {
-            problem = tr("%1 was saved by a newer version of MMOD.").arg(QFileInfo(path).fileName());
-        } else if (!addressPanel_->model()->fromJson(root.value(QStringLiteral("entries")).toArray(), &problem)) {
-            problem = tr("%1: %2").arg(QFileInfo(path).fileName(), problem);
-        } else {
-            lastProcessName_ = root.value(QStringLiteral("process")).toString();
-        }
-    }
-    if (!problem.isEmpty()) {
         log(problem);
         if (error) *error = problem;
         return false;
@@ -452,17 +439,8 @@ bool MainWindow::openProject(const QString& path, QString* error) {
 
 bool MainWindow::saveProject(const QString& path, QString* error) {
     if (process_) lastProcessName_ = QString::fromStdWString(process_->name());
-    QJsonObject root;
-    root[QStringLiteral("format")] = QStringLiteral("mmod-project");
-    root[QStringLiteral("version")] = 1;
-    root[QStringLiteral("process")] = lastProcessName_;
-    root[QStringLiteral("entries")] = addressPanel_->model()->toJson();
-
-    QSaveFile file(path);  // writes to a temporary file, then replaces: no half-written projects
-    if (!file.open(QIODevice::WriteOnly) ||
-        file.write(QJsonDocument(root).toJson(QJsonDocument::Indented)) < 0 || !file.commit()) {
-        const QString problem =
-            tr("Can't save %1: %2").arg(QDir::toNativeSeparators(path), file.errorString());
+    QString problem;
+    if (!writeProjectFile(path, *addressPanel_->model(), lastProcessName_, &problem)) {
         log(problem);
         if (error) *error = problem;
         return false;

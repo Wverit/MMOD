@@ -188,7 +188,11 @@ void Toolbox::setProcess(mmod::Process* process, const mmod::ModuleMap& modules)
 ToolResult Toolbox::run(const ToolCall& call) {
     const QString& n = call.name;
     if (n == "get_context") return getContext();
-    if (!process_) return {"Not attached to a game. Ask the user to pick their game in the Processes tab.", true};
+    if (!process_) {
+        return {frontend_ == Frontend::Agent ? "Not attached to a game. Use attach with the game's process name or PID."
+                                             : "Not attached to a game. Ask the user to pick their game in the Processes tab.",
+                true};
+    }
     try {
         if (n == "unreal_find_objects") return findObjects(call.input);
         if (n == "unreal_describe") return describe(call.input);
@@ -267,7 +271,8 @@ QString Toolbox::readText(const Target& target) const {
 ToolResult Toolbox::getContext() const {
     QStringList out;
     if (!process_) {
-        out << "Not attached to any game. The user picks their game in MMOD's Processes tab.";
+        out << (frontend_ == Frontend::Agent ? "Not attached to any game. Use attach with the game's process name or PID."
+                                             : "Not attached to any game. The user picks their game in MMOD's Processes tab.");
     } else {
         out << QStringLiteral("Attached to %1 (PID %2).").arg(QString::fromStdWString(process_->name())).arg(process_->pid());
         if (reader_) {
@@ -285,7 +290,7 @@ ToolResult Toolbox::getContext() const {
         }
     }
     if (addressList_) {
-        const auto* model = addressList_->model();
+        const auto* model = addressList_;
         out << QStringLiteral("Address list (%1 entries):").arg(model->rowCount());
         for (int r = 0; r < model->rowCount() && r < 50; ++r) {
             const auto& e = model->entry(r);
@@ -303,9 +308,14 @@ ToolResult Toolbox::getContext() const {
     } else {
         out << "Your scan: none yet.";
     }
-    out << (writesAllowed_ ? "Changes to the game: allowed, each one approved by the user."
-                           : "Changes to the game: switched OFF by the user. You can read and scan, but write_value "
-                             "and freeze_value will be refused.");
+    if (frontend_ == Frontend::Agent) {
+        out << (writesAllowed_ ? "Changes to the game: allowed (write_value and freeze_value apply directly; undo reverts)."
+                               : "Changes to the game: switched off for this session (allow_writes true turns them on).");
+    } else {
+        out << (writesAllowed_ ? "Changes to the game: allowed, each one approved by the user."
+                               : "Changes to the game: switched OFF by the user. You can read and scan, but write_value "
+                                 "and freeze_value will be refused.");
+    }
     return {out.join('\n')};
 }
 
@@ -458,7 +468,10 @@ ToolResult Toolbox::addToAddressList(const QJsonObject& input) {
 
 std::variant<ToolResult, Change> Toolbox::prepare(const ToolCall& call) {
     if (!writesAllowed_) {
-        return ToolResult{"The user has switched off changes to the game. Tell them what you'd change instead.", true};
+        return ToolResult{frontend_ == Frontend::Agent
+                              ? "Changes to the game are switched off for this session (allow_writes true turns them on)."
+                              : "The user has switched off changes to the game. Tell them what you'd change instead.",
+                          true};
     }
     if (!process_) return ToolResult{"Not attached to a game.", true};
     QString error;
@@ -501,7 +514,7 @@ ToolResult Toolbox::apply(const Change& change) {
         if (!process_->write(*at, change.bytes.constData(), static_cast<std::size_t>(change.bytes.size()))) {
             return {"Couldn't write to " + change.target + ".", true};
         }
-        auto* model = addressList_->model();
+        auto* model = addressList_;
         addressList_->addPath(change.path, change.type, change.bytes.size(),
                               change.description.isEmpty() ? change.target : change.description);
         const int row = model->rowCount() - 1;
@@ -525,7 +538,7 @@ QString Toolbox::undoLast() {
     undo_.pop_back();
     if (entry.addedFrozenEntry && addressList_) {
         // Remove the frozen entry the AI added (the newest one with this path).
-        auto* model = addressList_->model();
+        auto* model = addressList_;
         for (int r = model->rowCount() - 1; r >= 0; --r) {
             if (model->entry(r).path() == entry.path && model->entry(r).frozen) {
                 model->removeRows(r, 1);

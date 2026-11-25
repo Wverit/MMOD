@@ -332,6 +332,17 @@ void AddressListModel::addEntry(const AddressEntry& entry) {
     changed();
 }
 
+int AddressListModel::addPath(const mmod::PointerPath& path, mmod::ValueType type, int length,
+                              const QString& description) {
+    AddressEntry e;
+    e.setPath(path);
+    e.type = type;
+    e.length = length;
+    e.description = description;
+    addEntry(e);
+    return rowCount() - 1;
+}
+
 void AddressListModel::setEntries(const QList<AddressEntry>& entries) {
     beginResetModel();
     entries_ = entries;
@@ -603,14 +614,9 @@ void AddressListPanel::addFromScan(const QList<quint64>& addresses, mmod::ValueT
 
 void AddressListPanel::addPath(const mmod::PointerPath& path, mmod::ValueType type, int length,
                                const QString& description) {
-    AddressEntry e;
-    e.setPath(path);
-    e.type = type;
-    e.length = length;
-    e.description = description;
-    model_->addEntry(e);
-    emit logMessage(tr("Added %1 to the address list.").arg(addressText(e)));
-    view_->selectRow(model_->rowCount() - 1);
+    const int row = model_->addPath(path, type, length, description);
+    emit logMessage(tr("Added %1 to the address list.").arg(addressText(model_->entry(row))));
+    view_->selectRow(row);
 }
 
 QList<int> AddressListPanel::selectedRows() const {

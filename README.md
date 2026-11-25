@@ -10,6 +10,10 @@ offline games. See [docs/PLAN.md](docs/PLAN.md) for the full plan and milestones
   Every change to the game (write or freeze) waits for your approval, a switch turns AI changes
   off, and Undo reverts them. Needs your own Claude API key (Assistant > Settings; stored in
   Windows Credential Manager). The tab shows a running token and cost estimate.
+- **Command line and MCP server for local agents:** `mmod-cli` exposes the same tools to
+  terminals and AI agents (`mmod-cli attach MISERY`, `mmod-cli describe player filter=health`,
+  or `mmod-cli mcp` as an MCP server). See [docs/CLI.md](docs/CLI.md), which is generated from
+  the tool definitions and checked by a test, so it stays current.
 
 - **Unreal browser:** attaches to Unreal Engine 5 games (verified on MISERY, UE 5.4) and lists
   objects, classes and fields by name with live values. Start from the Player, the World, or

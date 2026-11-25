@@ -19,6 +19,12 @@ qt_add_library(mmod_app STATIC
     main_window.hpp
     pointer_scan_dialog.cpp
     pointer_scan_dialog.hpp
+    project_file.cpp
+    project_file.hpp
+    service/server.cpp
+    service/server.hpp
+    service/session.cpp
+    service/session.hpp
     scan_panel.cpp
     scan_panel.hpp
     unreal_panel.cpp

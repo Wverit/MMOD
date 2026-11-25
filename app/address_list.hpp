@@ -69,6 +69,8 @@ public:
     bool removeRows(int row, int count, const QModelIndex& parent = {}) override;
 
     void addEntry(const AddressEntry& entry);
+    // Adds a pointer path (or plain address); returns its row.
+    int addPath(const mmod::PointerPath& path, mmod::ValueType type, int length, const QString& description);
     const AddressEntry& entry(int row) const { return entries_.at(row); }
     const QList<AddressEntry>& entries() const { return entries_; }
     void setEntries(const QList<AddressEntry>& entries);

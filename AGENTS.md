@@ -1,0 +1,53 @@
+# Working on MMOD (for AI agents and people)
+
+MMOD is a C++20 / Qt 6 game-modding tool for single-player and offline Windows games. See
+`README.md` for what it does and `docs/PLAN.md` for the roadmap.
+
+## Build and test
+
+```
+scripts\build.cmd            # debug build + all tests
+scripts\build.cmd release    # release build + all tests
+```
+
+All tests must pass before committing. If `build\debug\bin\MMOD.exe` is running, build the
+`release` preset instead (the running EXE can't be replaced).
+
+## Layout
+
+| Folder | What's in it |
+|---|---|
+| `core/` | Process/memory access, scanner, pointers, Unreal reader. No Qt. |
+| `app/` | The Qt window, the address list, themes. |
+| `app/ai/` | The AI assistant: `toolbox.*` defines and runs every tool; `assistant.*` is the Claude API loop. |
+| `app/service/` | The session and pipe server behind `mmod-cli`. |
+| `tools/cli/` | `mmod-cli` (CLI + MCP server). |
+| `tests/` | Core tests (Catch2), GUI/assistant/CLI tests (Qt Test). |
+
+## Keeping the CLI, MCP server and assistant in sync (required)
+
+MMOD has one list of tools, used by three frontends: the in-app assistant, `mmod-cli`, and
+`mmod-cli mcp`. **Nothing lists tools by hand anywhere else.**
+
+- **New capability an agent could use?** Add it as a tool in `app/ai/toolbox.cpp`
+  (`Toolbox::definitions()` + `Toolbox::run()`), or, if it only makes sense outside the window
+  (attaching, project files), in `app/service/session.cpp` (`Session::sessionToolDefinitions()` +
+  `Session::call()`). The CLI command, its help, the MCP tool and the docs follow automatically.
+- **Tools that change the game** go through `Toolbox::prepare()` / `apply()` (approval in the
+  window, undo everywhere) and must be listed in `Toolbox::needsApproval()`. Read-only tools are
+  listed in `Session::isReadOnly()` (sets the MCP `readOnlyHint`).
+- **Messages** that mention how to do something ("attach in the Processes tab" vs "use attach")
+  must respect `Toolbox::Frontend`.
+- **Then regenerate the CLI reference:**
+  `cmake --build --preset release --target update_cli_docs` (rewrites `docs/CLI.md`). The
+  `cli_docs_current` test fails while it's stale.
+- **Tests:** `tests/cli/test_cli.cpp` checks that every assistant tool is reachable through the CLI
+  and MCP. Add CLI/MCP checks for new behaviour there, and assistant checks in
+  `tests/gui/test_assistant.cpp`.
+
+## Conventions
+
+- User-facing text is plain language (no jargon without explanation).
+- Every widget a test needs has an `objectName`.
+- Scope: single-player/offline only. Don't add features for online play, anti-cheat evasion,
+  packet editing, or kernel drivers.

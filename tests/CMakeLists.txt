@@ -46,9 +46,25 @@ set_tests_properties(gui_main_window PROPERTIES
     ENVIRONMENT_MODIFICATION
         "PATH=path_list_prepend:${_qt_bin};QT_QPA_PLATFORM=set:offscreen;QT_PLUGIN_PATH=set:${_qt_bin}/../plugins"
 )
+# CLI + MCP tests: run mmod-cli as real processes.
+qt_add_executable(mmod_cli_tests cli/test_cli.cpp)
+target_link_libraries(mmod_cli_tests PRIVATE mmod_app Qt6::Test)
+target_compile_definitions(mmod_cli_tests PRIVATE
+    MMOD_TEST_TARGET_PATH="$<TARGET_FILE:mmod_test_target>"
+    MMOD_CLI_PATH="$<TARGET_FILE:mmod_cli>")
+add_dependencies(mmod_cli_tests mmod_test_target mmod_cli)
+
 add_test(NAME ai_assistant COMMAND mmod_ai_tests)
 set_tests_properties(ai_assistant PROPERTIES
     TIMEOUT 90
     ENVIRONMENT_MODIFICATION
         "PATH=path_list_prepend:${_qt_bin};QT_QPA_PLATFORM=set:offscreen;QT_PLUGIN_PATH=set:${_qt_bin}/../plugins"
 )
+add_test(NAME cli_and_mcp COMMAND mmod_cli_tests)
+set_tests_properties(cli_and_mcp PROPERTIES TIMEOUT 180 ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_qt_bin}")
+
+# docs/CLI.md must match the tool definitions (regenerate with the update_cli_docs target).
+add_test(NAME cli_docs_current
+    COMMAND ${CMAKE_COMMAND} -DCLI=$<TARGET_FILE:mmod_cli> -DDOC=${PROJECT_SOURCE_DIR}/docs/CLI.md
+            -P ${PROJECT_SOURCE_DIR}/cmake/cli_docs.cmake)
+set_tests_properties(cli_docs_current PROPERTIES ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_qt_bin}")
