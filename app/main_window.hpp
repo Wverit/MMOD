@@ -1,0 +1,81 @@
+#pragma once
+
+#include <QList>
+#include <QMainWindow>
+
+#include <cstdint>
+#include <optional>
+
+#include <mmod/core/process.hpp>
+
+class QAction;
+class QDockWidget;
+class QLabel;
+class QLineEdit;
+class QPlainTextEdit;
+class QSortFilterProxyModel;
+class QStandardItemModel;
+class QTableView;
+class QTimer;
+
+namespace mmod::app {
+
+class MainWindow final : public QMainWindow {
+    Q_OBJECT
+
+public:
+    explicit MainWindow(QWidget* parent = nullptr);
+
+    // Adds a timestamped line to the Log panel.
+    void log(const QString& message);
+
+protected:
+    void closeEvent(QCloseEvent* event) override;
+
+private:
+    void buildActions();
+    void buildCentral();
+    void buildDocks();
+    void buildMenus();
+    void buildToolbar();
+
+    void refreshProcesses();
+    void attachSelected();
+    void attachTo(std::uint32_t pid);
+    void detach();
+    void refreshModules();
+    void updateOverview();
+    void updateTitle();
+    void checkProcessAlive();
+    std::optional<std::uint32_t> selectedPid() const;
+
+    std::optional<mmod::Process> process_;
+
+    QStandardItemModel* processModel_ = nullptr;
+    QSortFilterProxyModel* processProxy_ = nullptr;
+    QTableView* processView_ = nullptr;
+
+    QStandardItemModel* moduleModel_ = nullptr;
+    QSortFilterProxyModel* moduleProxy_ = nullptr;
+    QTableView* moduleView_ = nullptr;
+
+    QPlainTextEdit* log_ = nullptr;
+    QLineEdit* search_ = nullptr;
+
+    QLabel* overviewName_ = nullptr;
+    QLabel* overviewPid_ = nullptr;
+    QLabel* overviewPath_ = nullptr;
+    QLabel* overviewModules_ = nullptr;
+    QLabel* overviewMemory_ = nullptr;
+    QLabel* statusLabel_ = nullptr;
+
+    QAction* attachAction_ = nullptr;
+    QAction* detachAction_ = nullptr;
+    QAction* refreshAction_ = nullptr;
+
+    QList<QDockWidget*> docks_;
+    QTimer* aliveTimer_ = nullptr;
+    QByteArray defaultState_;
+};
+
+}  // namespace mmod::app

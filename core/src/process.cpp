@@ -1,0 +1,244 @@
+#include "mmod/core/process.hpp"
+
+#include <windows.h>
+#include <tlhelp32.h>
+
+#include <memory>
+#include <system_error>
+#include <utility>
+
+namespace mmod {
+namespace {
+
+struct HandleCloser {
+    void operator()(HANDLE h) const noexcept {
+        if (h != nullptr && h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    }
+};
+using UniqueHandle = std::unique_ptr<void, HandleCloser>;
+
+bool valid(const UniqueHandle& h) noexcept {
+    return h && h.get() != INVALID_HANDLE_VALUE;
+}
+
+std::system_error last_error(const char* what) {
+    return {static_cast<int>(GetLastError()), std::system_category(), what};
+}
+
+std::wstring image_path(HANDLE process) {
+    std::wstring buffer(1024, L'\0');
+    auto size = static_cast<DWORD>(buffer.size());
+    if (!QueryFullProcessImageNameW(process, 0, buffer.data(), &size)) return {};
+    buffer.resize(size);
+    return buffer;
+}
+
+std::wstring file_name(const std::wstring& path) {
+    const auto slash = path.find_last_of(L"\\/");
+    return slash == std::wstring::npos ? path : path.substr(slash + 1);
+}
+
+bool is_64bit(HANDLE process) {
+    USHORT process_machine = 0;
+    USHORT native_machine = 0;
+    if (!IsWow64Process2(process, &process_machine, &native_machine)) return true;
+    // IMAGE_FILE_MACHINE_UNKNOWN means "not running under WOW64", i.e. a native 64-bit process.
+    return process_machine == IMAGE_FILE_MACHINE_UNKNOWN;
+}
+
+constexpr DWORD kExecuteFlags =
+    PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
+constexpr DWORD kWriteFlags =
+    PAGE_READWRITE | PAGE_WRITECOPY | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY;
+
+}  // namespace
+
+// ---- MemoryRegion -----------------------------------------------------------------------
+
+bool MemoryRegion::readable() const noexcept {
+    return protect != 0 && (protect & PAGE_NOACCESS) == 0 && (protect & PAGE_GUARD) == 0;
+}
+
+bool MemoryRegion::writable() const noexcept {
+    return readable() && (protect & kWriteFlags) != 0;
+}
+
+bool MemoryRegion::executable() const noexcept {
+    return (protect & kExecuteFlags) != 0;
+}
+
+// ---- Free functions ---------------------------------------------------------------------
+
+std::vector<ProcessInfo> list_processes() {
+    UniqueHandle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
+    if (!valid(snapshot)) throw last_error("CreateToolhelp32Snapshot");
+
+    std::vector<ProcessInfo> result;
+    PROCESSENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    for (BOOL ok = Process32FirstW(snapshot.get(), &entry); ok;
+         ok = Process32NextW(snapshot.get(), &entry)) {
+        if (entry.th32ProcessID == 0) continue;  // "System Idle Process" isn't a real process
+
+        ProcessInfo info;
+        info.pid = entry.th32ProcessID;
+        info.name = entry.szExeFile;
+        UniqueHandle h(OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, entry.th32ProcessID));
+        if (valid(h)) {
+            info.path = image_path(h.get());
+            info.is64bit = is_64bit(h.get());
+        }
+        result.push_back(std::move(info));
+    }
+    return result;
+}
+
+bool enable_debug_privilege() {
+    HANDLE raw = nullptr;
+    if (!OpenProcessToken(GetCurrentProcess(), TOKEN_ADJUST_PRIVILEGES | TOKEN_QUERY, &raw)) {
+        return false;
+    }
+    UniqueHandle token(raw);
+
+    TOKEN_PRIVILEGES privileges{};
+    privileges.PrivilegeCount = 1;
+    privileges.Privileges[0].Attributes = SE_PRIVILEGE_ENABLED;
+    if (!LookupPrivilegeValueW(nullptr, SE_DEBUG_NAME, &privileges.Privileges[0].Luid)) {
+        return false;
+    }
+    if (!AdjustTokenPrivileges(token.get(), FALSE, &privileges, sizeof(privileges), nullptr,
+                               nullptr)) {
+        return false;
+    }
+    // AdjustTokenPrivileges "succeeds" with ERROR_NOT_ALL_ASSIGNED when we're not an administrator.
+    return GetLastError() == ERROR_SUCCESS;
+}
+
+// ---- Process ----------------------------------------------------------------------------
+
+Process Process::open(std::uint32_t pid) {
+    constexpr DWORD access = PROCESS_VM_READ | PROCESS_VM_WRITE | PROCESS_VM_OPERATION |
+                             PROCESS_QUERY_INFORMATION | SYNCHRONIZE;
+    HANDLE handle = OpenProcess(access, FALSE, pid);
+    if (handle == nullptr) throw last_error("OpenProcess");
+
+    Process process;
+    process.handle_ = handle;
+    process.pid_ = pid;
+    process.path_ = image_path(handle);
+    process.name_ = process.path_.empty() ? L"PID " + std::to_wstring(pid) : file_name(process.path_);
+    return process;
+}
+
+Process::~Process() {
+    close();
+}
+
+Process::Process(Process&& other) noexcept
+    : handle_(std::exchange(other.handle_, nullptr)),
+      pid_(std::exchange(other.pid_, 0)),
+      name_(std::move(other.name_)),
+      path_(std::move(other.path_)) {}
+
+Process& Process::operator=(Process&& other) noexcept {
+    if (this != &other) {
+        close();
+        handle_ = std::exchange(other.handle_, nullptr);
+        pid_ = std::exchange(other.pid_, 0);
+        name_ = std::move(other.name_);
+        path_ = std::move(other.path_);
+    }
+    return *this;
+}
+
+void Process::close() noexcept {
+    if (handle_ != nullptr) {
+        CloseHandle(handle_);
+        handle_ = nullptr;
+    }
+}
+
+bool Process::is_running() const noexcept {
+    return handle_ != nullptr && WaitForSingleObject(handle_, 0) == WAIT_TIMEOUT;
+}
+
+std::size_t Process::read(Address address, void* out, std::size_t size) const {
+    if (handle_ == nullptr || size == 0) return 0;
+    SIZE_T done = 0;
+    ReadProcessMemory(handle_, reinterpret_cast<LPCVOID>(address), out, size, &done);
+    return done;
+}
+
+bool Process::write(Address address, const void* data, std::size_t size) {
+    if (handle_ == nullptr || size == 0) return false;
+    auto* target = reinterpret_cast<LPVOID>(address);
+
+    SIZE_T done = 0;
+    if (WriteProcessMemory(handle_, target, data, size, &done) && done == size) return true;
+
+    // The page may be read-only (code or constants). Make it writable just for this write.
+    MEMORY_BASIC_INFORMATION info{};
+    if (VirtualQueryEx(handle_, target, &info, sizeof(info)) != sizeof(info) ||
+        info.State != MEM_COMMIT) {
+        return false;
+    }
+    const bool executable = (info.Protect & kExecuteFlags) != 0;
+    DWORD old_protect = 0;
+    if (!VirtualProtectEx(handle_, target, size,
+                          executable ? PAGE_EXECUTE_READWRITE : PAGE_READWRITE, &old_protect)) {
+        return false;
+    }
+    const BOOL ok = WriteProcessMemory(handle_, target, data, size, &done);
+    DWORD ignored = 0;
+    VirtualProtectEx(handle_, target, size, old_protect, &ignored);
+    if (executable) FlushInstructionCache(handle_, target, size);
+    return ok && done == size;
+}
+
+std::vector<MemoryRegion> Process::regions() const {
+    std::vector<MemoryRegion> result;
+    if (handle_ == nullptr) return result;
+
+    SYSTEM_INFO system{};
+    GetSystemInfo(&system);
+    auto address = reinterpret_cast<Address>(system.lpMinimumApplicationAddress);
+    const auto end = reinterpret_cast<Address>(system.lpMaximumApplicationAddress);
+
+    MEMORY_BASIC_INFORMATION info{};
+    while (address < end &&
+           VirtualQueryEx(handle_, reinterpret_cast<LPCVOID>(address), &info, sizeof(info)) ==
+               sizeof(info)) {
+        const auto base = reinterpret_cast<Address>(info.BaseAddress);
+        if (info.State == MEM_COMMIT) {
+            result.push_back({base, info.RegionSize, info.Protect, info.Type});
+        }
+        const Address next = base + info.RegionSize;
+        if (next <= address) break;  // wrapped around; stop rather than loop forever
+        address = next;
+    }
+    return result;
+}
+
+std::vector<ModuleInfo> Process::modules() const {
+    std::vector<ModuleInfo> result;
+    if (handle_ == nullptr) return result;
+
+    // The snapshot can fail with ERROR_BAD_LENGTH while the target is loading DLLs; retry.
+    UniqueHandle snapshot;
+    for (int attempt = 0; attempt < 5; ++attempt) {
+        snapshot.reset(CreateToolhelp32Snapshot(TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid_));
+        if (valid(snapshot) || GetLastError() != ERROR_BAD_LENGTH) break;
+    }
+    if (!valid(snapshot)) return result;
+
+    MODULEENTRY32W entry{};
+    entry.dwSize = sizeof(entry);
+    for (BOOL ok = Module32FirstW(snapshot.get(), &entry); ok;
+         ok = Module32NextW(snapshot.get(), &entry)) {
+        result.push_back({entry.szModule, entry.szExePath,
+                          reinterpret_cast<Address>(entry.modBaseAddr), entry.modBaseSize});
+    }
+    return result;
+}
+
+}  // namespace mmod

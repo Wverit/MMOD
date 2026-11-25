@@ -1,0 +1,56 @@
+// MMOD test target: a tiny console "game" whose values you can change with the keyboard.
+// Use it to practise scans in MMOD: note a value, change it here, then scan for the new value.
+
+#include <windows.h>
+#include <conio.h>
+
+#include <cstdint>
+#include <cstdio>
+
+namespace {
+
+struct Player {
+    std::int32_t health = 100;
+    float stamina = 75.5f;
+    double gold = 1234.5;
+    std::int64_t xp = 9'000'000'000;
+    char name[32] = "MMOD_TEST_PLAYER";
+};
+
+// Heap-allocated like a real game object, so its address changes on every run.
+Player* g_player = new Player;
+
+void print() {
+    const Player& p = *g_player;
+    std::printf("\n  MMOD test target   PID %lu\n", GetCurrentProcessId());
+    std::printf("  ------------------------------------------------------------\n");
+    std::printf("  health  (int32)   %-14d  at 0x%p\n", p.health, static_cast<const void*>(&p.health));
+    std::printf("  stamina (float)   %-14.2f  at 0x%p\n", p.stamina, static_cast<const void*>(&p.stamina));
+    std::printf("  gold    (double)  %-14.2f  at 0x%p\n", p.gold, static_cast<const void*>(&p.gold));
+    std::printf("  xp      (int64)   %-14lld  at 0x%p\n", p.xp, static_cast<const void*>(&p.xp));
+    std::printf("  name    (text)    %-14s  at 0x%p\n", p.name, static_cast<const void*>(p.name));
+    std::printf("  ------------------------------------------------------------\n");
+    std::printf("  [d] take 7 damage  [h] heal 5  [s] use 2.25 stamina  [g] +100 gold\n");
+    std::printf("  [x] +1 xp  [r] show values  [q] quit\n");
+}
+
+}  // namespace
+
+int main() {
+    SetConsoleTitleW(L"MMOD test target");
+    print();
+    for (;;) {
+        Player& p = *g_player;
+        switch (_getch()) {
+            case 'd': p.health -= 7; break;
+            case 'h': p.health += 5; break;
+            case 's': p.stamina -= 2.25f; break;
+            case 'g': p.gold += 100.0; break;
+            case 'x': p.xp += 1; break;
+            case 'r': break;
+            case 'q': return 0;
+            default: continue;
+        }
+        print();
+    }
+}
