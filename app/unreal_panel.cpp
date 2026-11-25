@@ -147,6 +147,26 @@ UnrealPanel::UnrealPanel(QWidget* parent) : QWidget(parent) {
         if (!tree_->itemAt(pos)) return;
         QMenu menu(this);
         menu.addAction(tr("Add to address list"), this, &UnrealPanel::addSelectedToList)->setEnabled(addButton_->isEnabled());
+        // Where the selected field (or object) is in memory right now.
+        const auto it = nodes_.find(tree_->itemAt(pos));
+        std::optional<mmod::Address> at;
+        int size = 4;
+        if (it != nodes_.end() && process_) {
+            at = mmod::resolve(*process_, modules_, it->second.path);
+            if (it->second.kind == Kind::Field) {
+                if (const auto t = valueTypeOf(it->second.property)) size = std::clamp(t->second, 1, 8);
+            }
+        }
+        menu.addSeparator();
+        auto* browse = menu.addAction(tr("Browse memory here"), this, [this, at] { emit browseMemoryRequested(*at); });
+        auto* writes = menu.addAction(tr("Find out what writes to this field"), this,
+                                      [this, at, size] { emit watchRequested(*at, size, mmod::WatchKind::Writes); });
+        auto* accesses = menu.addAction(tr("Find out what accesses this field"), this,
+                                        [this, at, size] { emit watchRequested(*at, size, mmod::WatchKind::Accesses); });
+        browse->setEnabled(at.has_value());
+        const bool field = it != nodes_.end() && it->second.kind == Kind::Field && at.has_value();
+        writes->setEnabled(field);
+        accesses->setEnabled(field);
         menu.exec(tree_->viewport()->mapToGlobal(pos));
     });
     connect(addButton_, &QPushButton::clicked, this, &UnrealPanel::addSelectedToList);

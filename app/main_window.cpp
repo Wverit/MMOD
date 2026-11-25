@@ -1,5 +1,9 @@
 #include "main_window.hpp"
 
+#include "access_watch_dialog.hpp"
+#include "hex_view.hpp"
+#include "memory_panel.hpp"
+
 #include <QAction>
 #include <QActionGroup>
 #include <QApplication>
@@ -150,6 +154,18 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         autoShowUnreal_ = false;
     });
     connect(addressPanel_->model(), &AddressListModel::modifiedChanged, this, &MainWindow::updateTitle);
+    connect(unrealPanel_, &UnrealPanel::ready, this, [this] { memoryPanel_->setReader(unrealPanel_->reader()); });
+    connect(memoryPanel_, &MemoryPanel::logMessage, this, &MainWindow::log);
+    connect(memoryPanel_, &MemoryPanel::addRequested, addressPanel_, &AddressListPanel::addPath);
+    connect(memoryPanel_, &MemoryPanel::watchRequested, this,
+            [this](mmod::Address at, int size, mmod::WatchKind kind) { startAccessWatch(at, size, kind); });
+    auto watch = [this](quint64 at, int size, mmod::WatchKind kind) { startAccessWatch(at, size, kind); };
+    connect(addressPanel_, &AddressListPanel::browseMemoryRequested, this, &MainWindow::showMemory);
+    connect(addressPanel_, &AddressListPanel::watchRequested, this, watch);
+    connect(scanPanel_, &ScanPanel::browseMemoryRequested, this, &MainWindow::showMemory);
+    connect(scanPanel_, &ScanPanel::watchRequested, this, watch);
+    connect(unrealPanel_, &UnrealPanel::browseMemoryRequested, this, &MainWindow::showMemory);
+    connect(unrealPanel_, &UnrealPanel::watchRequested, this, watch);
 
     for (int i = 0; i < tabs_->count(); ++i) {
         auto* shortcut = new QAction(this);
@@ -199,6 +215,8 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     assistantPanel_->assistant()->stop();
     scanPanel_->setProcess(nullptr);
     unrealPanel_->setProcess(nullptr, {});
+    if (watchDialog_) watchDialog_->close();
+    memoryPanel_->setProcess(nullptr, {});
     if (pointerDialog_) pointerDialog_->setProcess(nullptr);
     QSettings settings;
     settings.setValue("window/geometry", saveGeometry());
@@ -276,6 +294,11 @@ void MainWindow::buildDocks() {
     unrealPanel_ = new UnrealPanel(this);
     unrealPanel_->setObjectName(QStringLiteral("unrealPanel"));
     tabs_->addTab(unrealPanel_, tr("Unreal"));
+
+    // Memory viewer and disassembly
+    memoryPanel_ = new MemoryPanel(this);
+    memoryPanel_->setObjectName(QStringLiteral("memoryPanel"));
+    tabs_->addTab(memoryPanel_, tr("Memory"));
 
     // Address list
     addressPanel_ = new AddressListPanel(this);
@@ -764,6 +787,7 @@ bool MainWindow::attachTo(std::uint32_t pid, bool interactive, QString* error) {
     scanPanel_->setProcess(&*process_);
     refreshModules();
     unrealPanel_->setProcess(&*process_, mmod::ModuleMap(process_->modules()));
+    memoryPanel_->setProcess(&*process_, mmod::ModuleMap(process_->modules()));
     assistantPanel_->toolbox()->setProcess(&*process_, mmod::ModuleMap(process_->modules()));
     agentSession_->setTarget(&*process_, mmod::ModuleMap(process_->modules()));
     // Go to the scanner; if this turns out to be an Unreal game, the Unreal tab follows.
@@ -794,6 +818,8 @@ void MainWindow::detach() {
     scanPanel_->setProcess(nullptr);
     addressPanel_->setProcess(nullptr, {});
     unrealPanel_->setProcess(nullptr, {});
+    if (watchDialog_) watchDialog_->close();
+    memoryPanel_->setProcess(nullptr, {});
     assistantPanel_->assistant()->stop();  // a tool may be using the process
     assistantPanel_->toolbox()->setProcess(nullptr, {});
     agentSession_->setTarget(nullptr, {});
@@ -828,6 +854,7 @@ void MainWindow::refreshModules() {
     scanPanel_->setModules(map);
     addressPanel_->setProcess(&*process_, map);
     unrealPanel_->setModules(map);
+    memoryPanel_->setModules(map);
     assistantPanel_->toolbox()->setModules(map);
     if (agentSession_) agentSession_->setModules(map);
 }
@@ -888,6 +915,44 @@ void MainWindow::checkProcessAlive() {
         refreshModules();
         if (moduleModel_->rowCount() != count) updateOverview();
     }
+}
+
+}  // namespace mmod::app
+
+namespace mmod::app {
+
+void MainWindow::showMemory(quint64 address) {
+    if (!process_) return;
+    memoryPanel_->showMemory(address);
+    tabs_->setCurrentWidget(memoryPanel_);
+}
+
+AccessWatchDialog* MainWindow::startAccessWatch(quint64 address, int size, mmod::WatchKind kind) {
+    if (!process_) return nullptr;
+    // Windows allows one debugger per game, so one watch at a time.
+    if (watchDialog_) watchDialog_->close();
+    auto* dialog = new AccessWatchDialog(process_->pid(), mmod::ModuleMap(process_->modules()), address, size, kind, this);
+    connect(dialog, &AccessWatchDialog::logMessage, this, &MainWindow::log);
+    connect(dialog, &AccessWatchDialog::showCodeRequested, this, [this](mmod::Address at) {
+        memoryPanel_->showCode(at);
+        tabs_->setCurrentWidget(memoryPanel_);
+    });
+    connect(dialog, &AccessWatchDialog::disableRequested, this, [this, dialog](mmod::Address at) {
+        const auto answer = QMessageBox::question(
+            dialog, tr("Disable instruction"),
+            tr("Replace the instruction at this address with NOPs?\n\nThe game stops doing whatever it does (for "
+               "example, draining the value) until you restore it in the Memory tab or restart the game. It can "
+               "also make the game misbehave or crash."));
+        if (answer != QMessageBox::Yes) return;
+        QString error;
+        if (!memoryPanel_->disableInstruction(at, &error)) QMessageBox::warning(dialog, tr("Disable instruction"), error);
+        memoryPanel_->showCode(at);
+    });
+    if (!dialog->started()) log(tr("Couldn't watch %1: %2").arg(formatAddress(address), dialog->startError()));
+    else log(tr("Watching %1 (%2).").arg(formatAddress(address), QString::fromUtf8(mmod::to_string(kind).data(), static_cast<qsizetype>(mmod::to_string(kind).size()))));
+    watchDialog_ = dialog;
+    dialog->show();
+    return dialog;
 }
 
 }  // namespace mmod::app

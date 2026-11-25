@@ -19,6 +19,12 @@ qt_add_library(mmod_app STATIC
     theme.hpp
     main_window.cpp
     main_window.hpp
+    memory_panel.cpp
+    memory_panel.hpp
+    hex_view.cpp
+    hex_view.hpp
+    access_watch_dialog.cpp
+    access_watch_dialog.hpp
     pointer_scan_dialog.cpp
     pointer_scan_dialog.hpp
     project_file.cpp

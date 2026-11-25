@@ -676,6 +676,14 @@ void AddressListPanel::showContextMenu(const QPoint& position) {
             if (const auto at = model_->resolve(entry)) emit pointerScanRequested(*at, entry.type, entry.length);
         });
         pointerScan->setEnabled(model_->resolve(e).has_value());
+        const auto at = model_->resolve(e);
+        const int size = std::clamp(e.length, 1, 8);
+        auto* browse = menu.addAction(tr("Browse memory here"), this, [this, at] { emit browseMemoryRequested(*at); });
+        auto* writes = menu.addAction(tr("Find out what writes to this address"), this,
+                                      [this, at, size] { emit watchRequested(*at, size, mmod::WatchKind::Writes); });
+        auto* accesses = menu.addAction(tr("Find out what accesses this address"), this,
+                                        [this, at, size] { emit watchRequested(*at, size, mmod::WatchKind::Accesses); });
+        for (auto* a : {browse, writes, accesses}) a->setEnabled(at.has_value());
         menu.addSeparator();
         menu.addAction(tr("Delete"), this, &AddressListPanel::deleteSelected);
         menu.addSeparator();

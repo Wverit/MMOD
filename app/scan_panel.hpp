@@ -6,6 +6,7 @@
 
 #include <memory>
 
+#include <mmod/core/debugger.hpp>
 #include <mmod/core/scanner.hpp>
 
 class QCheckBox;
@@ -43,6 +44,9 @@ signals:
     void logMessage(const QString& message);
     // The user chose results to keep (double-click, button or context menu).
     void addToAddressList(const QList<quint64>& addresses, mmod::ValueType type, int length);
+    // Right-click "Browse memory" and "Find out what writes/accesses this address".
+    void browseMemoryRequested(quint64 address);
+    void watchRequested(quint64 address, int size, mmod::WatchKind kind);
 
 private:
     void addSelectedToList();

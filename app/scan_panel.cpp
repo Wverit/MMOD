@@ -282,6 +282,14 @@ void ScanPanel::showContextMenu(const QPoint& position) {
         QApplication::clipboard()->setText(
             formatAddress(results_->item(row, 0)->data(kAddressRole).toULongLong()));
     });
+    menu.addSeparator();
+    const quint64 at = results_->item(row, 0)->data(kAddressRole).toULongLong();
+    const int size = static_cast<int>(std::clamp<std::size_t>(scanner_ ? scanner_->value_size() : 4, 1, 8));
+    menu.addAction(tr("Browse memory here"), this, [this, at] { emit browseMemoryRequested(at); });
+    menu.addAction(tr("Find out what writes to this address"), this,
+                   [this, at, size] { emit watchRequested(at, size, mmod::WatchKind::Writes); });
+    menu.addAction(tr("Find out what accesses this address"), this,
+                   [this, at, size] { emit watchRequested(at, size, mmod::WatchKind::Accesses); });
     menu.exec(results_->viewport()->mapToGlobal(position));
 }
 

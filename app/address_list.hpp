@@ -9,6 +9,7 @@
 
 #include <optional>
 
+#include <mmod/core/debugger.hpp>
 #include <mmod/core/pointer.hpp>
 #include <mmod/core/process.hpp>
 #include <mmod/core/value.hpp>
@@ -125,6 +126,9 @@ public:
 signals:
     // "Pointer scan for this address" chosen in the context menu.
     void pointerScanRequested(quint64 address, mmod::ValueType type, int length);
+    // Right-click "Browse memory" and "Find out what writes/accesses this address".
+    void browseMemoryRequested(quint64 address);
+    void watchRequested(quint64 address, int size, mmod::WatchKind kind);
 
 signals:
     void logMessage(const QString& message);

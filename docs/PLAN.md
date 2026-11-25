@@ -62,7 +62,7 @@ mmod/
 
 ## Milestones
 
-Status: milestones 1–4 are done, plus selectable UI themes, pointer entries and the pointer
+Status: milestones 1–7 are done, plus selectable UI themes, pointer entries and the pointer
 scanner (moved up from milestone 8). Milestone 4 was verified on MISERY (UE 5.4) on 2026-11-25:
 names at `+0x7D07400`, objects at `+0x7DBE160`, GWorld at `+0x7F3E2A0`; survival stats in
 `BP_PlayerInventory_C` (e.g. `CurrentHealth` at `+0x9E8`).
@@ -85,9 +85,11 @@ names at `+0x7D07400`, objects at `+0x7DBE160`, GWorld at `+0x7F3E2A0`; survival
    - Search objects by name and class.
 5. **AI assistant (first version):** chat panel; Claude can search objects,
    read memory and run scans through tools (see below).
-6. **Memory viewer:** hex view with a disassembly view (Zydis) beside it.
-7. **"What touches this address":** hardware breakpoints through the Windows
-   debugging API, to find the code that reads or writes a value.
+6. **Memory viewer (done):** the Memory tab: a live hex view and a disassembly
+   view (Zydis) beside it; disable an instruction (NOPs) and restore it.
+7. **"What touches this address" (done):** hardware breakpoints (DR0) through
+   the Windows debugging API, to find the code that reads or writes a value.
+   One watch per game at a time; detaching leaves the game running.
 8. **Pointer scanner:** stable paths that still work after the game restarts.
 9. **Data dissector:** define and save named structs with typed fields over a
    memory region; compare two snapshots or struct states and highlight the

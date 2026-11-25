@@ -3,7 +3,20 @@
 A fast, modern game-modding and runtime-analysis tool for Windows x64, for single-player and
 offline games. See [docs/PLAN.md](docs/PLAN.md) for the full plan and milestones.
 
-**Status:** milestone 5 (AI assistant) built; milestones 1–4 done.
+**Status:** milestones 1–7 done (6: memory viewer and disassembly, 7: what writes/accesses
+an address).
+
+- **Memory tab:** a live hex view (bytes that just changed light up) beside the game's code as
+  instructions. The address box takes plain addresses, `Game.exe+offset`, pointer chains and
+  Unreal paths like `player.PlayerInventory.CurrentHealth`. Double-click a byte to edit it;
+  double-click a jump or call to follow it. Right-click an instruction to **disable** it
+  (replace it with NOPs, so the game stops, say, draining hunger) and later restore it.
+- **What writes / accesses this address:** right-click an entry in the address list, a scan
+  result, an Unreal field or a byte in the hex view. A window lists every instruction that
+  touches it, with hit counts and the CPU registers, live. It uses a CPU hardware breakpoint
+  through the Windows debugging API. The game keeps running, and stopping detaches cleanly.
+  Agents get the same through `read_memory`, `disassemble`, `watch_access` and
+  `disable_instruction`.
 
 - **Assistant tab:** chat with Claude, which uses MMOD's tools on the attached game: Unreal
   search and browsing by name, reading values, memory scans, adding to the address list.
@@ -33,7 +46,7 @@ offline games. See [docs/PLAN.md](docs/PLAN.md) for the full plan and milestones
 - **Projects:** save the address list as a `.mmod` file per game (File menu, recent projects).
 - **Themes:** View > Theme: Windows 11, Fusion Dark, Fusion Light, Midnight and Ember.
 
-Next: the memory viewer and disassembly (milestone 6).
+Next: the data dissector (milestone 9).
 
 ### MISERY quick reference
 

@@ -1,6 +1,6 @@
 # Checks (or with -DUPDATE=ON, rewrites) docs/CLI.md against `mmod-cli docs`.
 # Used by the update_cli_docs target and the cli_docs_current test.
-execute_process(COMMAND "${CLI}" docs OUTPUT_VARIABLE generated RESULT_VARIABLE result)
+execute_process(COMMAND "${CLI}" docs OUTPUT_VARIABLE generated RESULT_VARIABLE result ENCODING UTF-8)
 if(NOT result EQUAL 0)
     message(FATAL_ERROR "mmod-cli docs failed (${result})")
 endif()

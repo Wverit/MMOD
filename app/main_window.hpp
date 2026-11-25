@@ -2,11 +2,13 @@
 
 #include <QList>
 #include <QMainWindow>
+#include <QPointer>
 #include <QString>
 
 #include <cstdint>
 #include <optional>
 
+#include <mmod/core/debugger.hpp>
 #include <mmod/core/process.hpp>
 #include <mmod/core/value.hpp>
 
@@ -27,9 +29,11 @@ class QTimer;
 
 namespace mmod::app {
 
+class AccessWatchDialog;
 class AddressListPanel;
 class AgentActivityPanel;
 class AssistantPanel;
+class MemoryPanel;
 class PointerScanDialog;
 class ScanPanel;
 class UnrealPanel;
@@ -64,6 +68,11 @@ public:
     // Opens the pointer scanner, optionally aimed at an address.
     PointerScanDialog* showPointerScanner(quint64 target = 0, mmod::ValueType type = mmod::ValueType::Int32,
                                           int length = 4);
+
+    // The Memory tab at an address, and "find out what writes/accesses this address".
+    void showMemory(quint64 address);
+    AccessWatchDialog* startAccessWatch(quint64 address, int size, mmod::WatchKind kind);
+    MemoryPanel* memoryPanel() const { return memoryPanel_; }
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -107,11 +116,13 @@ private:
     QString lastProcessName_;  // saved in the project so it can suggest what to attach to
     int aliveTicks_ = 0;
 
-    QTabWidget* tabs_ = nullptr;     // Processes | Scanner | Unreal | Assistant
+    QTabWidget* tabs_ = nullptr;     // Processes | Scanner | Unreal | Memory | Assistant
     bool autoShowUnreal_ = false;    // switch to Unreal once it's recognised after attaching
     ScanPanel* scanPanel_ = nullptr;
     AddressListPanel* addressPanel_ = nullptr;
     UnrealPanel* unrealPanel_ = nullptr;
+    MemoryPanel* memoryPanel_ = nullptr;
+    QPointer<AccessWatchDialog> watchDialog_;
     AssistantPanel* assistantPanel_ = nullptr;
     PointerScanDialog* pointerDialog_ = nullptr;  // created on first use
     AgentActivityPanel* agentPanel_ = nullptr;

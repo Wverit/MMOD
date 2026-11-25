@@ -31,6 +31,12 @@ target_compile_definitions(mmod_gui_tests PRIVATE
     MMOD_TEST_TARGET_PATH="$<TARGET_FILE:mmod_test_target>")
 add_dependencies(mmod_gui_tests mmod_test_target mmod)  # mmod's post-build copies the Qt DLLs
 
+# Memory tab + "what writes to this address" window.
+qt_add_executable(mmod_memory_tests gui/test_memory_panel.cpp)
+target_link_libraries(mmod_memory_tests PRIVATE mmod_app Qt6::Test)
+target_compile_definitions(mmod_memory_tests PRIVATE MMOD_TEST_TARGET_PATH="$<TARGET_FILE:mmod_test_target>")
+add_dependencies(mmod_memory_tests mmod_test_target mmod)
+
 # Assistant tests: a scripted stand-in for the Claude API (no network, no key).
 qt_add_executable(mmod_ai_tests gui/test_assistant.cpp)
 target_link_libraries(mmod_ai_tests PRIVATE mmod_app Qt6::Test)
@@ -63,6 +69,12 @@ target_compile_definitions(mmod_agent_window_tests PRIVATE
     MMOD_CLI_PATH="$<TARGET_FILE:mmod_cli>")
 add_dependencies(mmod_agent_window_tests mmod_test_target mmod_cli)
 
+add_test(NAME memory_panel COMMAND mmod_memory_tests)
+set_tests_properties(memory_panel PROPERTIES
+    TIMEOUT 90
+    ENVIRONMENT_MODIFICATION
+        "PATH=path_list_prepend:${_qt_bin};QT_QPA_PLATFORM=set:offscreen;QT_PLUGIN_PATH=set:${_qt_bin}/../plugins"
+)
 add_test(NAME ai_assistant COMMAND mmod_ai_tests)
 set_tests_properties(ai_assistant PROPERTIES
     TIMEOUT 90
