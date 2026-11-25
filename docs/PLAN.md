@@ -62,6 +62,8 @@ mmod/
 
 ## Milestones
 
+Status: milestones 1 and 2 are done (2026-11-24).
+
 1. **Skeleton:** Qt main window with docking panels, a process list, attach to
    a game, the core library kept separate from the UI, and a test-target program.
 2. **Memory scanner:**

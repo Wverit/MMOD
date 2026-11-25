@@ -9,6 +9,7 @@
 #include <mmod/core/process.hpp>
 
 class QAction;
+class QCheckBox;
 class QDockWidget;
 class QLabel;
 class QLineEdit;
@@ -19,6 +20,8 @@ class QTableView;
 class QTimer;
 
 namespace mmod::app {
+
+class ScanPanel;
 
 class MainWindow final : public QMainWindow {
     Q_OBJECT
@@ -34,7 +37,6 @@ protected:
 
 private:
     void buildActions();
-    void buildCentral();
     void buildDocks();
     void buildMenus();
     void buildToolbar();
@@ -51,9 +53,12 @@ private:
 
     std::optional<mmod::Process> process_;
 
+    ScanPanel* scanPanel_ = nullptr;
+
     QStandardItemModel* processModel_ = nullptr;
     QSortFilterProxyModel* processProxy_ = nullptr;
     QTableView* processView_ = nullptr;
+    QCheckBox* hideSystemCheck_ = nullptr;
 
     QStandardItemModel* moduleModel_ = nullptr;
     QSortFilterProxyModel* moduleProxy_ = nullptr;
@@ -67,7 +72,6 @@ private:
     QLabel* overviewPath_ = nullptr;
     QLabel* overviewModules_ = nullptr;
     QLabel* overviewMemory_ = nullptr;
-    QLabel* overviewHint_ = nullptr;
     QLabel* statusLabel_ = nullptr;
 
     QAction* attachAction_ = nullptr;

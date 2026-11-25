@@ -3,6 +3,7 @@
 #include <windows.h>
 #include <tlhelp32.h>
 
+#include <cwctype>
 #include <memory>
 #include <system_error>
 #include <utility>
@@ -36,6 +37,19 @@ std::wstring image_path(HANDLE process) {
 std::wstring file_name(const std::wstring& path) {
     const auto slash = path.find_last_of(L"\\/");
     return slash == std::wstring::npos ? path : path.substr(slash + 1);
+}
+
+std::wstring lower(std::wstring s) {
+    for (wchar_t& c : s) c = static_cast<wchar_t>(std::towlower(c));
+    return s;
+}
+
+// e.g. L"c:\windows\"
+std::wstring windows_folder() {
+    wchar_t buffer[MAX_PATH] = {};
+    const UINT n = GetWindowsDirectoryW(buffer, MAX_PATH);
+    if (n == 0 || n >= MAX_PATH) return L"c:\\windows\\";
+    return lower(std::wstring(buffer, n)) + L"\\";
 }
 
 bool is_64bit(HANDLE process) {
@@ -73,6 +87,7 @@ std::vector<ProcessInfo> list_processes() {
     UniqueHandle snapshot(CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0));
     if (!valid(snapshot)) throw last_error("CreateToolhelp32Snapshot");
 
+    const std::wstring windows = windows_folder();
     std::vector<ProcessInfo> result;
     PROCESSENTRY32W entry{};
     entry.dwSize = sizeof(entry);
@@ -88,6 +103,9 @@ std::vector<ProcessInfo> list_processes() {
             info.path = image_path(h.get());
             info.is64bit = is_64bit(h.get());
         }
+        DWORD session = 0;
+        info.is_system = !ProcessIdToSessionId(info.pid, &session) || session == 0 ||
+                         info.path.empty() || lower(info.path).starts_with(windows);
         result.push_back(std::move(info));
     }
     return result;

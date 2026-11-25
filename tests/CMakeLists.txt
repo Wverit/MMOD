@@ -8,6 +8,8 @@ FetchContent_MakeAvailable(Catch2)
 
 add_executable(mmod_core_tests
     test_process.cpp
+    test_scanner.cpp
+    test_value.cpp
 )
 target_link_libraries(mmod_core_tests PRIVATE mmod::core Catch2::Catch2WithMain)
 # With _UNICODE defined (see the top-level CMakeLists), Catch2's main is wmain().
@@ -17,9 +19,7 @@ include(Catch)
 catch_discover_tests(mmod_core_tests)
 
 # GUI test: drives a real MainWindow against MMOD-TestTarget.exe.
-find_package(Qt6 REQUIRED COMPONENTS Widgets Test)
 qt_add_executable(mmod_gui_tests gui/test_main_window.cpp)
-set_target_properties(mmod_gui_tests PROPERTIES AUTOMOC ON)
 target_link_libraries(mmod_gui_tests PRIVATE mmod_app Qt6::Test)
 target_compile_definitions(mmod_gui_tests PRIVATE
     MMOD_TEST_TARGET_PATH="$<TARGET_FILE:mmod_test_target>")

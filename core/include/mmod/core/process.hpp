@@ -17,6 +17,9 @@ struct ProcessInfo {
     std::wstring name;  // executable file name, e.g. L"MISERY-Win64-Shipping.exe"
     std::wstring path;  // full path; empty when Windows won't tell us (protected processes)
     bool is64bit = true;
+    // A Windows component or background service (session 0, or a program in the Windows
+    // folder), as opposed to a program the user started. Games are never "system".
+    bool is_system = false;
 };
 
 // A DLL or EXE loaded in the attached process.

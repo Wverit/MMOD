@@ -1,0 +1,87 @@
+#pragma once
+
+#include <QFutureWatcher>
+#include <QString>
+#include <QWidget>
+
+#include <memory>
+
+#include <mmod/core/scanner.hpp>
+
+class QCheckBox;
+class QComboBox;
+class QFormLayout;
+class QLabel;
+class QLineEdit;
+class QProgressBar;
+class QPushButton;
+class QTableWidget;
+class QTimer;
+
+namespace mmod::app {
+
+// The memory scanner: scan controls on the right, results on the left.
+class ScanPanel final : public QWidget {
+    Q_OBJECT
+
+public:
+    explicit ScanPanel(QWidget* parent = nullptr);
+    ~ScanPanel() override;
+
+    // The process to scan, or nullptr when detached. Cancels a running scan and clears results.
+    void setProcess(mmod::Process* process);
+
+    bool isScanning() const { return scanning_; }
+
+    // Most rows the results table shows; the count label gives the full total.
+    static constexpr int kMaxShown = 2000;
+
+signals:
+    void logMessage(const QString& message);
+
+private:
+    struct Outcome {
+        mmod::ScanStats stats;
+        QString error;
+    };
+
+    void firstOrNewScan();
+    void startScan(bool first);
+    void finishScan();
+    void cancelRunningScan();
+    void updateControls();
+    void updateScanTypes();
+    void fillResults();
+    void refreshValues();
+    void editValue(int row);
+    mmod::ValueType valueType() const;
+    mmod::ScanType scanType() const;
+
+    mmod::Process* process_ = nullptr;
+    std::unique_ptr<mmod::Scanner> scanner_;
+    mmod::ScanProgress progress_;
+    QFutureWatcher<Outcome>* watcher_ = nullptr;
+    bool scanning_ = false;
+    bool ignoreFinish_ = false;  // the finished signal of a scan cancelled by setProcess()
+
+    QLabel* hintLabel_ = nullptr;
+    QLabel* countLabel_ = nullptr;
+    QTableWidget* results_ = nullptr;
+    QPushButton* firstButton_ = nullptr;
+    QPushButton* nextButton_ = nullptr;
+    QFormLayout* form_ = nullptr;
+    QLineEdit* valueEdit_ = nullptr;
+    QLineEdit* value2Edit_ = nullptr;
+    QComboBox* scanTypeCombo_ = nullptr;
+    QComboBox* valueTypeCombo_ = nullptr;
+    QCheckBox* alignedCheck_ = nullptr;
+    QCheckBox* writableCheck_ = nullptr;
+    QCheckBox* mappedCheck_ = nullptr;
+    QProgressBar* progressBar_ = nullptr;
+    QPushButton* cancelButton_ = nullptr;
+    QLabel* statsLabel_ = nullptr;
+    QTimer* progressTimer_ = nullptr;
+    QTimer* refreshTimer_ = nullptr;
+};
+
+}  // namespace mmod::app

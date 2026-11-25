@@ -2,6 +2,7 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QCheckBox>
 #include <QCloseEvent>
 #include <QDateTime>
 #include <QDockWidget>
@@ -28,6 +29,9 @@
 
 #include <system_error>
 
+#include "format.hpp"
+#include "scan_panel.hpp"
+
 namespace mmod::app {
 namespace {
 
@@ -35,19 +39,6 @@ namespace {
 // PID, address and size sort numerically while the cell shows formatted text.
 constexpr int kSortRole = Qt::UserRole + 1;
 constexpr int kPidRole = Qt::UserRole + 2;
-
-QString hex(quint64 value) {
-    return QStringLiteral("0x") +
-           QStringLiteral("%1").arg(value, 16, 16, QLatin1Char('0')).toUpper();
-}
-
-QString formatSize(quint64 bytes) {
-    constexpr double kib = 1024.0;
-    if (bytes >= (1ull << 30)) return QString::number(bytes / (kib * kib * kib), 'f', 2) + " GB";
-    if (bytes >= (1ull << 20)) return QString::number(bytes / (kib * kib), 'f', 1) + " MB";
-    if (bytes >= (1ull << 10)) return QString::number(bytes / kib, 'f', 0) + " KB";
-    return QString::number(bytes) + " B";
-}
 
 QStandardItem* cell(const QString& text, const QVariant& sortKey) {
     auto* item = new QStandardItem(text);
@@ -90,11 +81,16 @@ QLabel* valueLabel(const QString& objectName) {
 }  // namespace
 
 MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
-    resize(1280, 800);
+    resize(1440, 900);
     setDockOptions(AnimatedDocks | AllowTabbedDocks | AllowNestedDocks);
 
     buildActions();
-    buildCentral();
+
+    scanPanel_ = new ScanPanel(this);
+    scanPanel_->setObjectName(QStringLiteral("scanPanel"));
+    connect(scanPanel_, &ScanPanel::logMessage, this, &MainWindow::log);
+    setCentralWidget(scanPanel_);
+
     buildDocks();
     buildMenus();
     buildToolbar();
@@ -107,14 +103,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     aliveTimer_->setInterval(1000);
     connect(aliveTimer_, &QTimer::timeout, this, &MainWindow::checkProcessAlive);
 
-    // Give the side panels room for their columns; the middle area needs less for now.
-    resizeDocks({docks_[0], docks_[1]}, {460, 560}, Qt::Horizontal);
-    resizeDocks({docks_[3]}, {220}, Qt::Vertical);
-
     defaultState_ = saveState();
     QSettings settings;
     restoreGeometry(settings.value("window/geometry").toByteArray());
     restoreState(settings.value("window/state").toByteArray());
+    hideSystemCheck_->setChecked(settings.value("processes/hideSystem", true).toBool());
 
     updateTitle();
     updateOverview();
@@ -127,9 +120,11 @@ void MainWindow::log(const QString& message) {
 }
 
 void MainWindow::closeEvent(QCloseEvent* event) {
+    scanPanel_->setProcess(nullptr);  // stop a running scan before the process handle goes away
     QSettings settings;
     settings.setValue("window/geometry", saveGeometry());
     settings.setValue("window/state", saveState());
+    settings.setValue("processes/hideSystem", hideSystemCheck_->isChecked());
     QMainWindow::closeEvent(event);
 }
 
@@ -153,41 +148,6 @@ void MainWindow::buildActions() {
     connect(detachAction_, &QAction::triggered, this, &MainWindow::detach);
 }
 
-void MainWindow::buildCentral() {
-    auto* central = new QWidget(this);
-    auto* layout = new QVBoxLayout(central);
-    layout->setContentsMargins(16, 16, 16, 16);
-
-    auto* title = new QLabel(tr("<h2>Attached process</h2>"));
-    layout->addWidget(title);
-
-    auto* form = new QFormLayout;
-    overviewName_ = valueLabel(QStringLiteral("overviewName"));
-    overviewPid_ = valueLabel(QStringLiteral("overviewPid"));
-    overviewPath_ = valueLabel(QStringLiteral("overviewPath"));
-    overviewPath_->setWordWrap(true);
-    overviewModules_ = valueLabel(QStringLiteral("overviewModules"));
-    overviewMemory_ = valueLabel(QStringLiteral("overviewMemory"));
-    form->addRow(tr("Name:"), overviewName_);
-    form->addRow(tr("PID:"), overviewPid_);
-    form->addRow(tr("Path:"), overviewPath_);
-    form->addRow(tr("Modules:"), overviewModules_);
-    form->addRow(tr("Memory:"), overviewMemory_);
-    layout->addLayout(form);
-
-    overviewHint_ = new QLabel(
-        tr("Pick a process in the Processes panel, then press Attach or double-click it. "
-           "The memory scanner arrives in milestone 2."));
-    overviewHint_->setObjectName(QStringLiteral("overviewHint"));
-    overviewHint_->setWordWrap(true);
-    overviewHint_->setForegroundRole(QPalette::PlaceholderText);
-    layout->addSpacing(12);
-    layout->addWidget(overviewHint_);
-    layout->addStretch();
-
-    setCentralWidget(central);
-}
-
 void MainWindow::buildDocks() {
     auto makeDock = [this](const QString& title, const QString& name, QWidget* widget,
                            Qt::DockWidgetArea area) {
@@ -199,7 +159,7 @@ void MainWindow::buildDocks() {
         return dock;
     };
 
-    // Processes
+    // Processes (left), with a filter for Windows components and services
     processModel_ = new QStandardItemModel(0, 4, this);
     processModel_->setHorizontalHeaderLabels({tr("Name"), tr("PID"), tr("Arch"), tr("Path")});
     processProxy_ = makeProxy(processModel_, this);
@@ -212,8 +172,45 @@ void MainWindow::buildDocks() {
     connect(processView_, &QTableView::doubleClicked, this, &MainWindow::attachSelected);
     connect(processView_->selectionModel(), &QItemSelectionModel::selectionChanged, this,
             [this] { attachAction_->setEnabled(selectedPid().has_value()); });
-    makeDock(tr("Processes"), QStringLiteral("processesDock"), processView_,
-             Qt::LeftDockWidgetArea);
+
+    hideSystemCheck_ = new QCheckBox(tr("Hide Windows components and services"));
+    hideSystemCheck_->setObjectName(QStringLiteral("hideSystemCheck"));
+    hideSystemCheck_->setChecked(true);
+    connect(hideSystemCheck_, &QCheckBox::toggled, this, &MainWindow::refreshProcesses);
+
+    auto* processesWidget = new QWidget(this);
+    auto* processesLayout = new QVBoxLayout(processesWidget);
+    processesLayout->setContentsMargins(0, 0, 0, 0);
+    processesLayout->setSpacing(4);
+    processesLayout->addWidget(hideSystemCheck_);
+    processesLayout->addWidget(processView_, 1);
+    auto* processesDock = makeDock(tr("Processes"), QStringLiteral("processesDock"),
+                                   processesWidget, Qt::LeftDockWidgetArea);
+
+    // Address list (filled in milestone 3)
+    auto* addresses = new QTableWidget(0, 4, this);
+    addresses->setHorizontalHeaderLabels({tr("Description"), tr("Address"), tr("Type"), tr("Value")});
+    addresses->horizontalHeader()->setStretchLastSection(true);
+    addresses->verticalHeader()->hide();
+    addresses->setToolTip(tr("Saved addresses appear here (coming in milestone 3)."));
+    auto* addressDock = makeDock(tr("Address List"), QStringLiteral("addressListDock"), addresses,
+                                 Qt::BottomDockWidgetArea);
+
+    // Summary of the attached process
+    auto* overview = new QWidget(this);
+    auto* form = new QFormLayout(overview);
+    overviewName_ = valueLabel(QStringLiteral("overviewName"));
+    overviewPid_ = valueLabel(QStringLiteral("overviewPid"));
+    overviewPath_ = valueLabel(QStringLiteral("overviewPath"));
+    overviewModules_ = valueLabel(QStringLiteral("overviewModules"));
+    overviewMemory_ = valueLabel(QStringLiteral("overviewMemory"));
+    form->addRow(tr("Name:"), overviewName_);
+    form->addRow(tr("PID:"), overviewPid_);
+    form->addRow(tr("Path:"), overviewPath_);
+    form->addRow(tr("Modules:"), overviewModules_);
+    form->addRow(tr("Memory:"), overviewMemory_);
+    auto* processDock = makeDock(tr("Process"), QStringLiteral("processDock"), overview,
+                                 Qt::BottomDockWidgetArea);
 
     // Modules of the attached process
     moduleModel_ = new QStandardItemModel(0, 4, this);
@@ -225,15 +222,7 @@ void MainWindow::buildDocks() {
     moduleView_->setColumnWidth(1, 150);
     moduleView_->setColumnWidth(2, 80);
     moduleView_->sortByColumn(0, Qt::AscendingOrder);  // Qt's default indicator is descending
-    makeDock(tr("Modules"), QStringLiteral("modulesDock"), moduleView_, Qt::RightDockWidgetArea);
-
-    // Address list (filled in milestone 3)
-    auto* addresses = new QTableWidget(0, 4, this);
-    addresses->setHorizontalHeaderLabels({tr("Description"), tr("Address"), tr("Type"), tr("Value")});
-    addresses->horizontalHeader()->setStretchLastSection(true);
-    addresses->verticalHeader()->hide();
-    addresses->setToolTip(tr("Saved addresses appear here (coming in milestone 3)."));
-    auto* addressDock = makeDock(tr("Address List"), QStringLiteral("addressListDock"), addresses,
+    auto* modulesDock = makeDock(tr("Modules"), QStringLiteral("modulesDock"), moduleView_,
                                  Qt::BottomDockWidgetArea);
 
     // Log
@@ -243,8 +232,13 @@ void MainWindow::buildDocks() {
     log_->setMaximumBlockCount(5000);
     auto* logDock = makeDock(tr("Log"), QStringLiteral("logDock"), log_, Qt::BottomDockWidgetArea);
 
-    tabifyDockWidget(addressDock, logDock);
+    tabifyDockWidget(addressDock, processDock);
+    tabifyDockWidget(processDock, modulesDock);
+    tabifyDockWidget(modulesDock, logDock);
     logDock->raise();
+
+    resizeDocks({processesDock}, {400}, Qt::Horizontal);
+    resizeDocks({logDock}, {230}, Qt::Vertical);
 }
 
 void MainWindow::buildMenus() {
@@ -312,10 +306,12 @@ void MainWindow::refreshProcesses() {
         return;
     }
 
+    const bool hideSystem = hideSystemCheck_->isChecked();
     processModel_->setRowCount(0);
     QFileIconProvider iconProvider;
     QHash<QString, QIcon> icons;
     for (const auto& p : processes) {
+        if (hideSystem && p.is_system) continue;
         const QString name = QString::fromStdWString(p.name);
         const QString path = QString::fromStdWString(p.path);
 
@@ -342,7 +338,10 @@ void MainWindow::refreshProcesses() {
             }
         }
     }
-    log(tr("Found %1 processes.").arg(processes.size()));
+    log(hideSystem ? tr("Found %1 processes (%2 shown; Windows components and services hidden).")
+                         .arg(processes.size())
+                         .arg(processModel_->rowCount())
+                   : tr("Found %1 processes.").arg(processes.size()));
 }
 
 std::optional<std::uint32_t> MainWindow::selectedPid() const {
@@ -379,6 +378,7 @@ void MainWindow::attachTo(std::uint32_t pid) {
 
     detach();
     process_.emplace(std::move(opened));
+    scanPanel_->setProcess(&*process_);
     refreshModules();
     updateOverview();
     updateTitle();
@@ -398,6 +398,7 @@ void MainWindow::detach() {
     log(tr("Detached from %1 (PID %2).")
             .arg(QString::fromStdWString(process_->name()))
             .arg(process_->pid()));
+    scanPanel_->setProcess(nullptr);  // must stop using the handle before it closes
     process_.reset();
     aliveTimer_->stop();
     moduleModel_->setRowCount(0);
@@ -415,7 +416,7 @@ void MainWindow::refreshModules() {
         const QString path = QString::fromStdWString(m.path);
         moduleModel_->appendRow({
             cell(name, name.toLower()),
-            cell(hex(m.base), static_cast<qulonglong>(m.base)),
+            cell(formatAddress(m.base), static_cast<qulonglong>(m.base)),
             cell(formatSize(m.size), static_cast<qulonglong>(m.size)),
             cell(path, path.toLower()),
         });
@@ -423,7 +424,6 @@ void MainWindow::refreshModules() {
 }
 
 void MainWindow::updateOverview() {
-    overviewHint_->setVisible(!process_);
     if (!process_) {
         for (auto* label : {overviewName_, overviewPid_, overviewPath_, overviewModules_,
                             overviewMemory_}) {

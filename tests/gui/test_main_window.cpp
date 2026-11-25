@@ -3,19 +3,24 @@
 
 #include <QAbstractItemModel>
 #include <QAction>
+#include <QCheckBox>
+#include <QComboBox>
 #include <QCoreApplication>
 #include <QDir>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QProcess>
+#include <QPushButton>
 #include <QRegularExpression>
 #include <QTableView>
+#include <QTableWidget>
 #include <QtTest>
 
 #include <cstdint>
 
 #include <mmod/core/process.hpp>
+#include <mmod/core/scanner.hpp>
 
 #include "main_window.hpp"
 
@@ -24,7 +29,7 @@ class MainWindowTest : public QObject {
 
 private slots:
     void initTestCase();
-    void attachSearchReadWriteAndDetectExit();
+    void attachScanAndDetectExit();
     void cleanupTestCase();
 
 private:
@@ -34,6 +39,24 @@ private:
     std::uint32_t pid_ = 0;
     mmod::Address healthAt_ = 0;
 };
+
+namespace {
+
+// Row of `address` in the scan results table, or -1.
+int resultRow(QTableWidget* table, mmod::Address address) {
+    for (int r = 0; r < table->rowCount(); ++r) {
+        if (table->item(r, 0)->data(Qt::UserRole + 1).toULongLong() == address) return r;
+    }
+    return -1;
+}
+
+void selectScanType(QComboBox* combo, mmod::ScanType type) {
+    const int index = combo->findData(static_cast<int>(type));
+    QVERIFY2(index >= 0, "scan type not offered");
+    combo->setCurrentIndex(index);
+}
+
+}  // namespace
 
 void MainWindowTest::initTestCase() {
     // Keep the test's saved window layout separate from the real app's.
@@ -57,14 +80,15 @@ void MainWindowTest::initTestCase() {
     healthAt_ = static_cast<mmod::Address>(match.captured(2).toULongLong(nullptr, 16));
 }
 
-void MainWindowTest::attachSearchReadWriteAndDetectExit() {
+void MainWindowTest::attachScanAndDetectExit() {
     mmod::app::MainWindow window;
-    window.resize(1280, 800);
+    window.resize(1440, 900);
     window.show();
     QVERIFY(QTest::qWaitForWindowExposed(&window));
 
     auto* search = window.findChild<QLineEdit*>(QStringLiteral("searchBox"));
     auto* processes = window.findChild<QTableView*>(QStringLiteral("processView"));
+    auto* hideSystem = window.findChild<QCheckBox*>(QStringLiteral("hideSystemCheck"));
     auto* modules = window.findChild<QTableView*>(QStringLiteral("moduleView"));
     auto* attach = window.findChild<QAction*>(QStringLiteral("attachAction"));
     auto* detach = window.findChild<QAction*>(QStringLiteral("detachAction"));
@@ -72,19 +96,36 @@ void MainWindowTest::attachSearchReadWriteAndDetectExit() {
     auto* memory = window.findChild<QLabel*>(QStringLiteral("overviewMemory"));
     auto* status = window.findChild<QLabel*>(QStringLiteral("statusLabel"));
     auto* log = window.findChild<QPlainTextEdit*>(QStringLiteral("logView"));
-    auto* hint = window.findChild<QLabel*>(QStringLiteral("overviewHint"));
-    QVERIFY(search && processes && modules && attach && detach && name && memory && status && log &&
-            hint);
-    QVERIFY(hint->isVisible());
+    auto* hint = window.findChild<QLabel*>(QStringLiteral("attachHint"));
+    auto* valueEdit = window.findChild<QLineEdit*>(QStringLiteral("scanValueEdit"));
+    auto* scanType = window.findChild<QComboBox*>(QStringLiteral("scanTypeCombo"));
+    auto* valueType = window.findChild<QComboBox*>(QStringLiteral("valueTypeCombo"));
+    auto* firstScan = window.findChild<QPushButton*>(QStringLiteral("firstScanButton"));
+    auto* nextScan = window.findChild<QPushButton*>(QStringLiteral("nextScanButton"));
+    auto* results = window.findChild<QTableWidget*>(QStringLiteral("scanResultsTable"));
+    auto* count = window.findChild<QLabel*>(QStringLiteral("scanCountLabel"));
+    auto* stats = window.findChild<QLabel*>(QStringLiteral("scanStatsLabel"));
+    QVERIFY(search && processes && hideSystem && modules && attach && detach && name && memory &&
+            status && log && hint && valueEdit && scanType && valueType && firstScan && nextScan &&
+            results && count && stats);
 
-    // Before attaching: nothing selected, nothing to detach.
+    // ---- Before attaching ----
+    QVERIFY(hint->isVisible());
     QVERIFY(!attach->isEnabled());
     QVERIFY(!detach->isEnabled());
+    QVERIFY(!firstScan->isEnabled());
     QCOMPARE(window.windowTitle(), QStringLiteral("MMOD"));
-    QVERIFY(processes->model()->rowCount() > 10);
+
+    // Hiding Windows components and services shortens the list, but keeps the test target.
+    QVERIFY(hideSystem->isChecked());
+    const int shown = processes->model()->rowCount();
+    hideSystem->setChecked(false);
+    const int all = processes->model()->rowCount();
+    QVERIFY2(all > shown, qPrintable(QStringLiteral("%1 shown vs %2 total").arg(shown).arg(all)));
+    hideSystem->setChecked(true);
     screenshot(&window, QStringLiteral("1-started"));
 
-    // Search narrows the process list to the test target.
+    // ---- Search and attach ----
     search->setText(QStringLiteral("MMOD-TestTarget"));
     int row = -1;
     for (int r = 0; r < processes->model()->rowCount(); ++r) {
@@ -93,58 +134,96 @@ void MainWindowTest::attachSearchReadWriteAndDetectExit() {
         if (processes->model()->index(r, 1).data().toString() == QString::number(pid_)) row = r;
     }
     QVERIFY2(row >= 0, "The test target is missing from the filtered process list");
-
-    // Select it and attach.
     processes->selectRow(row);
     QVERIFY(attach->isEnabled());
-    screenshot(&window, QStringLiteral("2-searched"));
     attach->trigger();
 
     QVERIFY(window.windowTitle().contains(QStringLiteral("MMOD-TestTarget.exe")));
     QVERIFY(window.windowTitle().contains(QString::number(pid_)));
     QVERIFY(detach->isEnabled());
+    QVERIFY(!hint->isVisible());
     QCOMPARE(name->text(), QStringLiteral("MMOD-TestTarget.exe"));
     QVERIFY(memory->text().contains(QStringLiteral("committed")));
     QVERIFY(status->text().contains(QStringLiteral("Attached")));
     QVERIFY(log->toPlainText().contains(QStringLiteral("Attached to MMOD-TestTarget.exe")));
-    QVERIFY(!hint->isVisible());
 
-    // The search box also filters modules; with it cleared, all modules show.
+    // The search box also filters modules, which are sorted A to Z.
     search->clear();
     const int moduleCount = modules->model()->rowCount();
     QVERIFY(moduleCount > 2);
-    QCOMPARE(modules->model()->index(0, 0).data().toString().isEmpty(), false);
-    search->setText(QStringLiteral("kernel32"));
-    QCOMPARE(modules->model()->rowCount(), 1);
-    search->clear();
-    QCOMPARE(modules->model()->rowCount(), moduleCount);
-
-    // Modules are sorted A to Z by name.
     for (int r = 1; r < moduleCount; ++r) {
         const QString previous = modules->model()->index(r - 1, 0).data().toString();
         const QString current = modules->model()->index(r, 0).data().toString();
         QVERIFY2(previous.compare(current, Qt::CaseInsensitive) <= 0,
                  qPrintable(previous + " should come before " + current));
     }
-    screenshot(&window, QStringLiteral("3-attached"));
+    search->setText(QStringLiteral("kernel32"));
+    QCOMPARE(modules->model()->rowCount(), 1);
+    search->clear();
 
-    // Read and write the target's health from outside, through the core library.
-    {
-        auto p = mmod::Process::open(pid_);
-        QCOMPARE(p.read<std::int32_t>(healthAt_).value_or(-1), 100);
-        QVERIFY(p.write<std::int32_t>(healthAt_, 555));
-        QCOMPARE(p.read<std::int32_t>(healthAt_).value_or(-1), 555);
-    }
+    // ---- Scan for health = 100 ----
+    QVERIFY(firstScan->isEnabled());
+    QVERIFY(!nextScan->isEnabled());
+    QCOMPARE(valueType->currentText(), QStringLiteral("4 Bytes"));
+    valueEdit->setText(QStringLiteral("100"));
+    selectScanType(scanType, mmod::ScanType::Exact);
+    firstScan->click();
+    QTRY_VERIFY_WITH_TIMEOUT(nextScan->isEnabled(), 20000);  // enabled once the scan is done
+    QVERIFY2(resultRow(results, healthAt_) >= 0, qPrintable(stats->text()));
+    QVERIFY(count->text().startsWith(QStringLiteral("Found:")));
+    QCOMPARE(firstScan->text(), QStringLiteral("New Scan"));
+    QVERIFY(!valueType->isEnabled());  // fixed for the scan session
+    const int firstCount = results->rowCount();
+    screenshot(&window, QStringLiteral("2-first-scan"));
 
-    // When the target exits, MMOD notices within about a second and detaches.
+    // The game "takes damage": 100 -> 93. Decreased value keeps health.
+    auto process = mmod::Process::open(pid_);
+    QVERIFY(process.write<std::int32_t>(healthAt_, 93));
+    selectScanType(scanType, mmod::ScanType::Decreased);
+    QVERIFY(!valueEdit->isEnabled());  // no value needed
+    nextScan->click();
+    QTRY_VERIFY_WITH_TIMEOUT(nextScan->isEnabled(), 20000);
+    QVERIFY(resultRow(results, healthAt_) >= 0);
+    QVERIFY(results->rowCount() <= firstCount);
+
+    // Exact 93 narrows it further.
+    selectScanType(scanType, mmod::ScanType::Exact);
+    valueEdit->setText(QStringLiteral("93"));
+    nextScan->click();
+    QTRY_VERIFY_WITH_TIMEOUT(nextScan->isEnabled(), 20000);
+    row = resultRow(results, healthAt_);
+    QVERIFY(row >= 0);
+    QCOMPARE(results->item(row, 1)->text(), QStringLiteral("93"));
+
+    // Live values: change it in the game and the Value column follows; Previous stays.
+    QVERIFY(process.write<std::int32_t>(healthAt_, 50));
+    QTRY_COMPARE_WITH_TIMEOUT(results->item(row, 1)->text(), QStringLiteral("50"), 3000);
+    QCOMPARE(results->item(row, 2)->text(), QStringLiteral("93"));
+    screenshot(&window, QStringLiteral("3-narrowed"));
+
+    // Bad input shows a message instead of scanning.
+    valueEdit->setText(QStringLiteral("lots"));
+    nextScan->click();
+    QTRY_VERIFY_WITH_TIMEOUT(nextScan->isEnabled(), 20000);
+    QVERIFY(stats->text().contains(QStringLiteral("not a whole number")));
+    QVERIFY(resultRow(results, healthAt_) >= 0);  // results kept
+
+    // New Scan clears the results and unlocks the value type.
+    firstScan->click();
+    QCOMPARE(results->rowCount(), 0);
+    QCOMPARE(firstScan->text(), QStringLiteral("First Scan"));
+    QVERIFY(valueType->isEnabled());
+
+    // ---- When the target exits, MMOD notices within about a second ----
     target_.kill();
     QVERIFY(target_.waitForFinished(5000));
     QTRY_COMPARE_WITH_TIMEOUT(window.windowTitle(), QStringLiteral("MMOD"), 5000);
     QCOMPARE(name->text(), QStringLiteral("—"));
     QCOMPARE(modules->model()->rowCount(), 0);
     QVERIFY(!detach->isEnabled());
-    QVERIFY(log->toPlainText().contains(QStringLiteral("has exited")));
+    QVERIFY(!firstScan->isEnabled());
     QVERIFY(hint->isVisible());
+    QVERIFY(log->toPlainText().contains(QStringLiteral("has exited")));
     screenshot(&window, QStringLiteral("4-target-exited"));
 }
 
@@ -159,7 +238,7 @@ void MainWindowTest::screenshot(QWidget* widget, const QString& name) {
     const QString dir = qEnvironmentVariable("MMOD_SCREENSHOT_DIR");
     if (dir.isEmpty()) return;
     QDir().mkpath(dir);
-    QTest::qWait(100);  // let pending paints finish
+    QTest::qWait(150);  // let pending paints finish
     QVERIFY(widget->grab().save(QDir(dir).filePath(name + QStringLiteral(".png"))));
 }
 

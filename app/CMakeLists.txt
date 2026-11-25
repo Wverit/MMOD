@@ -1,13 +1,13 @@
-find_package(Qt6 6.5 REQUIRED COMPONENTS Widgets)
-qt_standard_project_setup()
-
 # The UI lives in a library so the GUI tests can create a real MainWindow.
 qt_add_library(mmod_app STATIC
+    format.hpp
     main_window.cpp
     main_window.hpp
+    scan_panel.cpp
+    scan_panel.hpp
 )
 target_include_directories(mmod_app PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(mmod_app PUBLIC mmod::core Qt6::Widgets)
+target_link_libraries(mmod_app PUBLIC mmod::core Qt6::Widgets Qt6::Concurrent)
 
 qt_add_executable(mmod WIN32
     main.cpp

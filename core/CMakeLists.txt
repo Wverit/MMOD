@@ -2,6 +2,8 @@
 # and used by the UI, Lua scripts and the AI assistant alike.
 add_library(mmod_core STATIC
     src/process.cpp
+    src/scanner.cpp
+    src/value.cpp
 )
 add_library(mmod::core ALIAS mmod_core)
 

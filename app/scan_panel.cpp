@@ -1,0 +1,454 @@
+#include "scan_panel.hpp"
+
+#include <QCheckBox>
+#include <QComboBox>
+#include <QFormLayout>
+#include <QGroupBox>
+#include <QHBoxLayout>
+#include <QHeaderView>
+#include <QInputDialog>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMessageBox>
+#include <QProgressBar>
+#include <QPushButton>
+#include <QTableWidget>
+#include <QTimer>
+#include <QVBoxLayout>
+#include <QtConcurrent/QtConcurrentRun>
+
+#include <cstring>
+#include <stdexcept>
+#include <vector>
+
+#include "format.hpp"
+
+namespace mmod::app {
+namespace {
+
+constexpr int kAddressRole = Qt::UserRole + 1;   // on the Address cell: the address
+constexpr int kPreviousRole = Qt::UserRole + 2;  // on the Previous cell: the bytes
+
+struct ScanTypeInfo {
+    mmod::ScanType type;
+    const char* label;
+};
+
+const ScanTypeInfo kScanTypes[] = {
+    {mmod::ScanType::Exact, QT_TRANSLATE_NOOP("ScanPanel", "Exact value")},
+    {mmod::ScanType::Bigger, QT_TRANSLATE_NOOP("ScanPanel", "Bigger than…")},
+    {mmod::ScanType::Smaller, QT_TRANSLATE_NOOP("ScanPanel", "Smaller than…")},
+    {mmod::ScanType::Between, QT_TRANSLATE_NOOP("ScanPanel", "Value between…")},
+    {mmod::ScanType::Unknown, QT_TRANSLATE_NOOP("ScanPanel", "Unknown initial value")},
+    {mmod::ScanType::Increased, QT_TRANSLATE_NOOP("ScanPanel", "Increased value")},
+    {mmod::ScanType::IncreasedBy, QT_TRANSLATE_NOOP("ScanPanel", "Increased value by…")},
+    {mmod::ScanType::Decreased, QT_TRANSLATE_NOOP("ScanPanel", "Decreased value")},
+    {mmod::ScanType::DecreasedBy, QT_TRANSLATE_NOOP("ScanPanel", "Decreased value by…")},
+    {mmod::ScanType::Changed, QT_TRANSLATE_NOOP("ScanPanel", "Changed value")},
+    {mmod::ScanType::Unchanged, QT_TRANSLATE_NOOP("ScanPanel", "Unchanged value")},
+};
+
+struct ValueTypeInfo {
+    mmod::ValueType type;
+    const char* label;
+};
+
+const ValueTypeInfo kValueTypes[] = {
+    {mmod::ValueType::Int8, QT_TRANSLATE_NOOP("ScanPanel", "Byte")},
+    {mmod::ValueType::Int16, QT_TRANSLATE_NOOP("ScanPanel", "2 Bytes")},
+    {mmod::ValueType::Int32, QT_TRANSLATE_NOOP("ScanPanel", "4 Bytes")},
+    {mmod::ValueType::Int64, QT_TRANSLATE_NOOP("ScanPanel", "8 Bytes")},
+    {mmod::ValueType::Float, QT_TRANSLATE_NOOP("ScanPanel", "Float")},
+    {mmod::ValueType::Double, QT_TRANSLATE_NOOP("ScanPanel", "Double")},
+    {mmod::ValueType::Text, QT_TRANSLATE_NOOP("ScanPanel", "Text")},
+    {mmod::ValueType::Text16, QT_TRANSLATE_NOOP("ScanPanel", "Text (UTF-16)")},
+    {mmod::ValueType::Bytes, QT_TRANSLATE_NOOP("ScanPanel", "Array of bytes")},
+};
+
+QString formatValue(mmod::ValueType type, const std::vector<std::byte>& bytes) {
+    return QString::fromStdString(mmod::format_value(type, bytes));
+}
+
+QByteArray toByteArray(const std::vector<std::byte>& bytes) {
+    return QByteArray(reinterpret_cast<const char*>(bytes.data()), static_cast<qsizetype>(bytes.size()));
+}
+
+}  // namespace
+
+ScanPanel::ScanPanel(QWidget* parent) : QWidget(parent) {
+    auto* root = new QHBoxLayout(this);
+    root->setContentsMargins(8, 8, 8, 8);
+
+    // ---- Results (left) ----
+    auto* left = new QVBoxLayout;
+    hintLabel_ = new QLabel(tr("Attach to a process to start scanning: pick one in the Processes "
+                               "panel, then press Attach or double-click it."));
+    hintLabel_->setObjectName(QStringLiteral("attachHint"));
+    hintLabel_->setWordWrap(true);
+    hintLabel_->setForegroundRole(QPalette::PlaceholderText);
+    countLabel_ = new QLabel;
+    countLabel_->setObjectName(QStringLiteral("scanCountLabel"));
+
+    results_ = new QTableWidget(0, 3, this);
+    results_->setObjectName(QStringLiteral("scanResultsTable"));
+    results_->setHorizontalHeaderLabels({tr("Address"), tr("Value"), tr("Previous")});
+    results_->setSelectionBehavior(QAbstractItemView::SelectRows);
+    results_->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    results_->setAlternatingRowColors(true);
+    results_->setWordWrap(false);
+    results_->verticalHeader()->hide();
+    results_->verticalHeader()->setDefaultSectionSize(22);
+    results_->horizontalHeader()->setStretchLastSection(true);
+    results_->setColumnWidth(0, 170);
+    results_->setColumnWidth(1, 150);
+    results_->setToolTip(tr("Double-click a result to change its value."));
+
+    left->addWidget(hintLabel_);
+    left->addWidget(countLabel_);
+    left->addWidget(results_, 1);
+    root->addLayout(left, 1);
+
+    // ---- Controls (right) ----
+    auto* controls = new QWidget(this);
+    controls->setFixedWidth(330);
+    auto* column = new QVBoxLayout(controls);
+    column->setContentsMargins(8, 0, 0, 0);
+
+    auto* buttons = new QHBoxLayout;
+    firstButton_ = new QPushButton(tr("First Scan"));
+    firstButton_->setObjectName(QStringLiteral("firstScanButton"));
+    nextButton_ = new QPushButton(tr("Next Scan"));
+    nextButton_->setObjectName(QStringLiteral("nextScanButton"));
+    buttons->addWidget(firstButton_);
+    buttons->addWidget(nextButton_);
+    column->addLayout(buttons);
+
+    form_ = new QFormLayout;
+    valueEdit_ = new QLineEdit;
+    valueEdit_->setObjectName(QStringLiteral("scanValueEdit"));
+    valueEdit_->setPlaceholderText(tr("e.g. 100"));
+    value2Edit_ = new QLineEdit;
+    value2Edit_->setObjectName(QStringLiteral("scanValue2Edit"));
+    scanTypeCombo_ = new QComboBox;
+    scanTypeCombo_->setObjectName(QStringLiteral("scanTypeCombo"));
+    valueTypeCombo_ = new QComboBox;
+    valueTypeCombo_->setObjectName(QStringLiteral("valueTypeCombo"));
+    for (const auto& info : kValueTypes) {
+        valueTypeCombo_->addItem(tr(info.label), static_cast<int>(info.type));
+    }
+    valueTypeCombo_->setCurrentIndex(valueTypeCombo_->findData(static_cast<int>(mmod::ValueType::Int32)));
+    form_->addRow(tr("Value:"), valueEdit_);
+    form_->addRow(tr("and:"), value2Edit_);
+    form_->addRow(tr("Scan type:"), scanTypeCombo_);
+    form_->addRow(tr("Value type:"), valueTypeCombo_);
+    column->addLayout(form_);
+
+    auto* options = new QGroupBox(tr("Memory to scan"));
+    auto* optionsLayout = new QVBoxLayout(options);
+    alignedCheck_ = new QCheckBox(tr("Fast scan (aligned values only)"));
+    alignedCheck_->setChecked(true);
+    alignedCheck_->setToolTip(tr("Only look at addresses that are a multiple of the value's size. "
+                                 "Much faster, and games almost always store values this way."));
+    writableCheck_ = new QCheckBox(tr("Writable memory only"));
+    writableCheck_->setChecked(true);
+    writableCheck_->setToolTip(tr("Skip code and constants, which game values never live in."));
+    mappedCheck_ = new QCheckBox(tr("Include memory-mapped files"));
+    optionsLayout->addWidget(alignedCheck_);
+    optionsLayout->addWidget(writableCheck_);
+    optionsLayout->addWidget(mappedCheck_);
+    column->addWidget(options);
+
+    auto* progressRow = new QHBoxLayout;
+    progressBar_ = new QProgressBar;
+    progressBar_->setRange(0, 1000);
+    progressBar_->setTextVisible(false);
+    cancelButton_ = new QPushButton(tr("Cancel"));
+    cancelButton_->setObjectName(QStringLiteral("cancelScanButton"));
+    progressRow->addWidget(progressBar_, 1);
+    progressRow->addWidget(cancelButton_);
+    column->addLayout(progressRow);
+
+    statsLabel_ = new QLabel;
+    statsLabel_->setObjectName(QStringLiteral("scanStatsLabel"));
+    statsLabel_->setWordWrap(true);
+    column->addWidget(statsLabel_);
+    column->addStretch();
+    root->addWidget(controls);
+
+    // ---- Behaviour ----
+    watcher_ = new QFutureWatcher<Outcome>(this);
+    progressTimer_ = new QTimer(this);
+    progressTimer_->setInterval(100);
+    refreshTimer_ = new QTimer(this);
+    refreshTimer_->setInterval(500);
+
+    connect(firstButton_, &QPushButton::clicked, this, &ScanPanel::firstOrNewScan);
+    connect(nextButton_, &QPushButton::clicked, this, [this] { startScan(false); });
+    connect(cancelButton_, &QPushButton::clicked, this, [this] { progress_.cancel = true; });
+    connect(valueEdit_, &QLineEdit::returnPressed, this, [this] {
+        if (nextButton_->isEnabled()) {
+            startScan(false);
+        } else if (firstButton_->isEnabled() && !(scanner_ && scanner_->has_results())) {
+            startScan(true);
+        }
+    });
+    connect(scanTypeCombo_, &QComboBox::currentIndexChanged, this, &ScanPanel::updateControls);
+    connect(valueTypeCombo_, &QComboBox::currentIndexChanged, this, &ScanPanel::updateScanTypes);
+    connect(results_, &QTableWidget::cellDoubleClicked, this, [this](int row, int) { editValue(row); });
+    connect(watcher_, &QFutureWatcher<Outcome>::finished, this, &ScanPanel::finishScan);
+    connect(progressTimer_, &QTimer::timeout, this, [this] {
+        const auto total = progress_.total.load();
+        progressBar_->setValue(total ? static_cast<int>(progress_.done.load() * 1000 / total) : 0);
+    });
+    connect(refreshTimer_, &QTimer::timeout, this, &ScanPanel::refreshValues);
+    refreshTimer_->start();
+
+    fillResults();
+    updateScanTypes();
+}
+
+ScanPanel::~ScanPanel() {
+    cancelRunningScan();
+}
+
+void ScanPanel::cancelRunningScan() {
+    if (!scanning_) return;
+    progress_.cancel = true;
+    watcher_->waitForFinished();
+    ignoreFinish_ = true;  // its finished signal is still queued
+    scanning_ = false;
+    progressTimer_->stop();
+}
+
+void ScanPanel::setProcess(mmod::Process* process) {
+    cancelRunningScan();
+    scanner_.reset();
+    process_ = process;
+    if (process_) scanner_ = std::make_unique<mmod::Scanner>(*process_);
+    statsLabel_->clear();
+    fillResults();
+    updateScanTypes();
+}
+
+mmod::ValueType ScanPanel::valueType() const {
+    return static_cast<mmod::ValueType>(valueTypeCombo_->currentData().toInt());
+}
+
+mmod::ScanType ScanPanel::scanType() const {
+    const QVariant selected = scanTypeCombo_->currentData();
+    return selected.isValid() ? static_cast<mmod::ScanType>(selected.toInt()) : mmod::ScanType::Exact;
+}
+
+void ScanPanel::firstOrNewScan() {
+    if (scanner_ && scanner_->has_results()) {
+        // "New Scan": forget the results and start over.
+        scanner_->reset();
+        statsLabel_->clear();
+        fillResults();
+        updateScanTypes();
+        emit logMessage(tr("Started a new scan."));
+        return;
+    }
+    startScan(true);
+}
+
+void ScanPanel::startScan(bool first) {
+    if (!scanner_ || scanning_) return;
+
+    const mmod::ScanRequest request{scanType(), valueEdit_->text().toStdString(),
+                                    value2Edit_->text().toStdString()};
+    mmod::ScanOptions options;
+    options.aligned = alignedCheck_->isChecked();
+    options.writable_only = writableCheck_->isChecked();
+    options.include_mapped = mappedCheck_->isChecked();
+    const mmod::ValueType type = valueType();
+
+    progress_.done = 0;
+    progress_.total = 0;
+    progress_.cancel = false;
+    scanning_ = true;
+    ignoreFinish_ = false;
+    statsLabel_->setStyleSheet({});
+    statsLabel_->setText(tr("Scanning…"));
+    progressBar_->setValue(0);
+    progressTimer_->start();
+    updateControls();
+
+    mmod::Scanner* scanner = scanner_.get();
+    mmod::ScanProgress* progress = &progress_;
+    watcher_->setFuture(QtConcurrent::run([=]() -> Outcome {
+        Outcome outcome;
+        try {
+            outcome.stats = first ? scanner->first_scan(type, request, options, progress)
+                                  : scanner->next_scan(request, progress);
+        } catch (const std::exception& e) {
+            outcome.error = QString::fromUtf8(e.what());
+        }
+        return outcome;
+    }));
+}
+
+void ScanPanel::finishScan() {
+    if (ignoreFinish_) {
+        ignoreFinish_ = false;
+        return;
+    }
+    progressTimer_->stop();
+    scanning_ = false;
+
+    const Outcome outcome = watcher_->result();
+    if (!outcome.error.isEmpty()) {
+        statsLabel_->setStyleSheet(QStringLiteral("color: #e5534b;"));
+        statsLabel_->setText(outcome.error);
+        emit logMessage(tr("Scan not started: %1").arg(outcome.error));
+    } else if (outcome.stats.cancelled) {
+        statsLabel_->setText(tr("Scan cancelled."));
+        emit logMessage(tr("Scan cancelled."));
+    } else {
+        const auto& s = outcome.stats;
+        QString summary = tr("%L1 found. Scanned %2 in %3 s.")
+                              .arg(s.matches)
+                              .arg(formatSize(s.bytes_scanned))
+                              .arg(s.seconds, 0, 'f', 2);
+        if (s.seconds >= 0.05) {  // speed is meaningless for tiny scans
+            summary.chop(1);
+            summary += tr(" (%1/s).").arg(formatSize(static_cast<quint64>(s.bytes_scanned / s.seconds)));
+        }
+        statsLabel_->setText(summary);
+        emit logMessage(tr("Scan (%1, %2): %3")
+                            .arg(scanTypeCombo_->currentText(), valueTypeCombo_->currentText(), summary));
+    }
+    fillResults();
+    updateScanTypes();
+}
+
+void ScanPanel::updateScanTypes() {
+    const bool next = scanner_ && scanner_->has_results();
+    const mmod::ValueType type = next ? scanner_->value_type() : valueType();
+    const QVariant keep = scanTypeCombo_->currentData();
+
+    scanTypeCombo_->blockSignals(true);
+    scanTypeCombo_->clear();
+    for (const auto& info : kScanTypes) {
+        const bool allowed = (next ? mmod::allowed_in_next_scan(info.type)
+                                   : mmod::allowed_in_first_scan(info.type)) &&
+                             mmod::allowed_for_type(type, info.type);
+        if (allowed) scanTypeCombo_->addItem(tr(info.label), static_cast<int>(info.type));
+    }
+    const int index = scanTypeCombo_->findData(keep);
+    scanTypeCombo_->setCurrentIndex(index >= 0 ? index : 0);
+    scanTypeCombo_->blockSignals(false);
+    updateControls();
+}
+
+void ScanPanel::updateControls() {
+    const bool attached = process_ != nullptr;
+    const bool hasResults = scanner_ && scanner_->has_results();
+    const bool idle = attached && !scanning_;
+    const mmod::ScanType type = scanType();
+
+    hintLabel_->setVisible(!attached);
+    firstButton_->setText(hasResults ? tr("New Scan") : tr("First Scan"));
+    firstButton_->setEnabled(idle);
+    nextButton_->setEnabled(idle && hasResults);
+    valueEdit_->setEnabled(idle && mmod::needs_value(type));
+    form_->setRowVisible(1, mmod::needs_second_value(type));
+    value2Edit_->setEnabled(idle);
+    scanTypeCombo_->setEnabled(idle);
+    // The value type and memory options are fixed for a scan session, as in other scanners.
+    valueTypeCombo_->setEnabled(idle && !hasResults);
+    alignedCheck_->setEnabled(idle && !hasResults);
+    writableCheck_->setEnabled(idle && !hasResults);
+    mappedCheck_->setEnabled(idle && !hasResults);
+    progressBar_->setVisible(scanning_);
+    cancelButton_->setVisible(scanning_);
+}
+
+void ScanPanel::fillResults() {
+    results_->setRowCount(0);
+    const quint64 total = scanner_ ? scanner_->count() : 0;
+    if (!scanner_ || !scanner_->has_results()) {
+        countLabel_->setText(process_ ? tr("Enter a value and press First Scan.") : QString());
+        return;
+    }
+    countLabel_->setText(total > kMaxShown
+                             ? tr("Found: %L1 (showing the first %L2)").arg(total).arg(kMaxShown)
+                             : tr("Found: %L1").arg(total));
+
+    const auto type = scanner_->value_type();
+    const auto hits = scanner_->results(kMaxShown);
+    results_->setRowCount(static_cast<int>(hits.size()));
+    for (int row = 0; row < static_cast<int>(hits.size()); ++row) {
+        const auto& hit = hits[static_cast<std::size_t>(row)];
+        auto* address = new QTableWidgetItem(formatAddress(hit.address));
+        address->setData(kAddressRole, static_cast<qulonglong>(hit.address));
+        auto* previous = new QTableWidgetItem(formatValue(type, hit.previous));
+        previous->setData(kPreviousRole, toByteArray(hit.previous));
+        results_->setItem(row, 0, address);
+        results_->setItem(row, 1, new QTableWidgetItem(previous->text()));
+        results_->setItem(row, 2, previous);
+    }
+    refreshValues();
+}
+
+void ScanPanel::refreshValues() {
+    if (!process_ || !scanner_ || !scanner_->has_results() || results_->rowCount() == 0) return;
+
+    // Only the rows on screen.
+    int first = results_->rowAt(0);
+    int last = results_->rowAt(results_->viewport()->height() - 1);
+    if (first < 0) first = 0;
+    if (last < 0) last = results_->rowCount() - 1;
+
+    const auto type = scanner_->value_type();
+    const std::size_t size = scanner_->value_size();
+    std::vector<std::byte> bytes(size);
+    for (int row = first; row <= last; ++row) {
+        const auto address = static_cast<mmod::Address>(results_->item(row, 0)->data(kAddressRole).toULongLong());
+        auto* cell = results_->item(row, 1);
+        QString text = QStringLiteral("??");
+        bool changed = false;
+        if (process_->read(address, bytes.data(), size) == size) {
+            text = formatValue(type, bytes);
+            const QByteArray previous = results_->item(row, 2)->data(kPreviousRole).toByteArray();
+            changed = previous != toByteArray(bytes);
+        }
+        if (cell->text() != text) cell->setText(text);
+        cell->setForeground(changed ? QBrush(QColor(0xe5, 0x53, 0x4b)) : QBrush());
+    }
+}
+
+void ScanPanel::editValue(int row) {
+    if (!process_ || !scanner_ || !scanner_->has_results()) return;
+    const auto address = static_cast<mmod::Address>(results_->item(row, 0)->data(kAddressRole).toULongLong());
+    const auto type = scanner_->value_type();
+
+    bool ok = false;
+    const QString text = QInputDialog::getText(
+        this, tr("Change value"), tr("New value for %1:").arg(formatAddress(address)),
+        QLineEdit::Normal, results_->item(row, 1)->text(), &ok);
+    if (!ok) return;
+
+    mmod::ParsedValue value;
+    try {
+        value = mmod::parse_value(type, text.toStdString());
+    } catch (const std::invalid_argument& e) {
+        QMessageBox::warning(this, tr("Change value"), QString::fromUtf8(e.what()));
+        return;
+    }
+    if (value.has_wildcards()) {
+        QMessageBox::warning(this, tr("Change value"), tr("Wildcards (??) can't be written."));
+        return;
+    }
+    if (process_->write(address, value.bytes.data(), value.bytes.size())) {
+        emit logMessage(tr("Wrote %1 to %2.").arg(text, formatAddress(address)));
+    } else {
+        emit logMessage(tr("Could not write to %1.").arg(formatAddress(address)));
+        QMessageBox::warning(this, tr("Change value"),
+                             tr("Could not write to %1. The memory may have been freed.")
+                                 .arg(formatAddress(address)));
+    }
+    refreshValues();
+}
+
+}  // namespace mmod::app

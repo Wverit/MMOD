@@ -3,8 +3,11 @@
 A fast, modern game-modding and runtime-analysis tool for Windows x64, for single-player and
 offline games. See [docs/PLAN.md](docs/PLAN.md) for the full plan and milestones.
 
-**Status:** milestone 1 (skeleton). You can list processes, attach to one, and see its modules
-and memory. The memory scanner is next.
+**Status:** milestone 2 (memory scanner) done. You can attach to a process and scan its memory:
+exact, bigger/smaller, between and unknown-initial-value first scans, then increased/decreased
+(by), changed/unchanged next scans, for 1/2/4/8-byte integers, floats, doubles, text, UTF-16
+text and byte patterns with `??` wildcards. Scans use every CPU core (about 10 GB/s on the
+development PC). The address list is next.
 
 ## Building
 
@@ -43,6 +46,13 @@ You can also open the folder in Visual Studio (**File > Open > Folder**). It rea
 1. Run `build\debug\bin\MMOD-TestTarget.exe`. It prints its values and their addresses.
 2. Run `build\debug\bin\MMOD.exe`, type `MMOD-Test` in the search box, and double-click the
    test target to attach.
-3. The Modules panel lists everything loaded in it, and the main area shows its memory totals.
+3. Type `100` in Value and press **First Scan** (value type 4 Bytes).
+4. Press `d` in the test target (health drops by 7), choose **Decreased value**, press
+   **Next Scan**. Repeat until one address is left; it should match the address the target
+   prints for health.
+5. Double-click the result to change the value, then press `r` in the target to see it.
+
+The speed benchmark (1 GB buffer) is skipped by default; run it with
+`build\release\bin\mmod_core_tests.exe "[benchmark]"`.
 
 Some processes can only be opened when MMOD runs as administrator.
