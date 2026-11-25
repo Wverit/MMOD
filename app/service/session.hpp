@@ -108,6 +108,8 @@ private:
     QTimer* freezeTimer_ = nullptr;
     QTimer* aliveTimer_ = nullptr;
     int aliveTicks_ = 0;
+    bool busy_ = false;  // a command is running (scans and watches let events through meanwhile)
+    QString busyWith_;
 };
 
 }  // namespace mmod::app::service

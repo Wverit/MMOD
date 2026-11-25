@@ -33,7 +33,7 @@ struct ToolResult {
 
 // A change to the game the AI wants to make; shown to the user for approval first.
 struct Change {
-    enum class Kind { Write, Freeze };
+    enum class Kind { Write, Freeze, Patch };  // Patch: replace an instruction with NOPs
     Kind kind = Kind::Write;
     mmod::PointerPath path;
     mmod::ValueType type = mmod::ValueType::Int32;
@@ -93,6 +93,12 @@ private:
     };
 
     std::optional<Target> resolveTarget(const QJsonObject& input, QString* error) const;
+    // Any address: an Unreal path (object or field of any type) or an address text.
+    std::optional<mmod::Address> resolveAddress(const QString& text, QString* error) const;
+    QString where(mmod::Address address) const;  // "0x... (Module.exe+0x...)"
+    ToolResult readMemory(const QJsonObject& input) const;
+    ToolResult disassembleAt(const QJsonObject& input) const;
+    ToolResult watchAccess(const QJsonObject& input);
     QString readText(const Target& target) const;
     ToolResult getContext() const;
     ToolResult findObjects(const QJsonObject& input) const;

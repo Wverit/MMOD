@@ -246,3 +246,49 @@ Adds the value to the address list and freezes it (MMOD keeps writing it back, e
 | `type` | string: int8, int16, int32, int64, float, double | no | Needed for addresses; Unreal paths know their type |
 | `value` | string | no | Value to hold; default is the current value |
 
+### read_memory
+
+Hex dump of memory at an address or Unreal path (objects and fields of any type), with text. Either an Unreal path (player.PlayerInventory.CurrentHealth, world..., object:N...) or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
+
+`mmod-cli read_memory <target> [length=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `length` | integer | no | Bytes to show; default 64, at most 512 |
+| `target` | string | yes | Where to start |
+
+### disassemble
+
+Shows the game's machine code at an address as x86-64 instructions (Intel syntax), with module+offset for each. Use it on addresses found by watch_access.
+
+`mmod-cli disassemble <target> [count=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `count` | integer | no | Instructions; default 20, at most 80 |
+| `target` | string | yes | Code address, e.g. Game.exe+1A2B0 or 7FF61234ABCD |
+
+### watch_access
+
+Finds the game code that writes (or reads, or runs) a value: watches it with a CPU breakpoint for a few seconds while the game runs and lists each instruction and how often it hit. Ask the user to make the value change in the game during the watch (for hunger, just wait). Only one watch per game at a time. Either an Unreal path (player.PlayerInventory.CurrentHealth, world..., object:N...) or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
+
+`mmod-cli watch_access <target> [kind=…] [seconds=…] [type=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `kind` | string: writes, accesses, executes | no | Default writes |
+| `seconds` | integer | no | How long to watch; default 5, 1 to 30 |
+| `target` | string | yes | The value (or, for executes, the code address) |
+| `type` | string: int8, int16, int32, int64, float, double | no | Size of the value for addresses; Unreal paths know it |
+
+### disable_instruction
+
+Disables one instruction in the game's code by replacing it with NOPs, e.g. the one that drains hunger (found with watch_access). The user is asked to approve it first; undo restores the original bytes. Changes game behaviour until the game restarts.
+
+`mmod-cli disable_instruction <address> <reason>`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `address` | string | yes | Address of the instruction, e.g. Game.exe+1A2B0 |
+| `reason` | string | yes | One sentence for the user explaining the change |
+

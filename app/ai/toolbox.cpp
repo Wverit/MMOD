@@ -7,7 +7,12 @@
 #include <stdexcept>
 #include <vector>
 
+#include <mmod/core/debugger.hpp>
+#include <mmod/core/disasm.hpp>
 #include <mmod/core/unreal_path.hpp>
+
+#include <chrono>
+#include <thread>
 
 #include "../address_list.hpp"
 #include "../format.hpp"
@@ -85,9 +90,15 @@ QString pathText(const mmod::PointerPath& path) {
 }  // namespace
 
 QString Change::summary() const {
-    const QString what = kind == Kind::Write ? QObject::tr("Change %1 from %2 to %3").arg(target, currentText, valueText)
-                                             : QObject::tr("Freeze %1 at %2 (it is %3 now)").arg(target, valueText, currentText);
-    return what;
+    switch (kind) {
+        case Kind::Write: return QObject::tr("Change %1 from %2 to %3").arg(target, currentText, valueText);
+        case Kind::Freeze: return QObject::tr("Freeze %1 at %2 (it is %3 now)").arg(target, valueText, currentText);
+        case Kind::Patch:
+            return QObject::tr("Disable the instruction at %1 (%2) by replacing it with %3 NOPs")
+                .arg(target, currentText)
+                .arg(bytes.size());
+    }
+    return {};
 }
 
 // ---- Definitions ----------------------------------------------------------------------------
@@ -163,16 +174,46 @@ QJsonArray Toolbox::definitions() {
                               {"description", stringProp("Address list label, e.g. Health")},
                               {"reason", stringProp("One sentence for the user explaining the change")}},
                              {"target", "description", "reason"})));
+    tools.append(tool("read_memory",
+                      "Hex dump of memory at an address or Unreal path (objects and fields of any type), with text. "
+                      + kTargetHelp,
+                      schema({{"target", stringProp("Where to start")},
+                              {"length", intProp("Bytes to show; default 64, at most 512")}},
+                             {"target"})));
+    tools.append(tool("disassemble",
+                      "Shows the game's machine code at an address as x86-64 instructions (Intel syntax), with "
+                      "module+offset for each. Use it on addresses found by watch_access.",
+                      schema({{"target", stringProp("Code address, e.g. Game.exe+1A2B0 or 7FF61234ABCD")},
+                              {"count", intProp("Instructions; default 20, at most 80")}},
+                             {"target"})));
+    tools.append(tool("watch_access",
+                      "Finds the game code that writes (or reads, or runs) a value: watches it with a CPU breakpoint "
+                      "for a few seconds while the game runs and lists each instruction and how often it hit. Ask the "
+                      "user to make the value change in the game during the watch (for hunger, just wait). Only one "
+                      "watch per game at a time. " + kTargetHelp,
+                      schema({{"target", stringProp("The value (or, for executes, the code address)")},
+                              {"kind", enumProp({"writes", "accesses", "executes"}, "Default writes")},
+                              {"seconds", intProp("How long to watch; default 5, 1 to 30")},
+                              {"type", enumProp(kNumberTypes, "Size of the value for addresses; Unreal paths know it")}},
+                             {"target"})));
+    tools.append(tool("disable_instruction",
+                      "Disables one instruction in the game's code by replacing it with NOPs, e.g. the one that "
+                      "drains hunger (found with watch_access). The user is asked to approve it first; undo restores "
+                      "the original bytes. Changes game behaviour until the game restarts.",
+                      schema({{"address", stringProp("Address of the instruction, e.g. Game.exe+1A2B0")},
+                              {"reason", stringProp("One sentence for the user explaining the change")}},
+                             {"address", "reason"})));
     return tools;
 }
 
 bool Toolbox::needsApproval(const QString& name) {
-    return name == QLatin1String("write_value") || name == QLatin1String("freeze_value");
+    return name == QLatin1String("write_value") || name == QLatin1String("freeze_value") ||
+           name == QLatin1String("disable_instruction");
 }
 
 bool Toolbox::runsInBackground(const QString& name) {
     return name == QLatin1String("scan_first") || name == QLatin1String("scan_next") ||
-           name == QLatin1String("unreal_find_objects");
+           name == QLatin1String("unreal_find_objects") || name == QLatin1String("watch_access");
 }
 
 void Toolbox::setProcess(mmod::Process* process, const mmod::ModuleMap& modules) {
@@ -201,6 +242,9 @@ ToolResult Toolbox::run(const ToolCall& call) {
         if (n == "scan_next") return scan(call.input, false);
         if (n == "scan_results") return scanResults(call.input);
         if (n == "add_to_address_list") return addToAddressList(call.input);
+        if (n == "read_memory") return readMemory(call.input);
+        if (n == "disassemble") return disassembleAt(call.input);
+        if (n == "watch_access") return watchAccess(call.input);
     } catch (const std::exception& e) {
         return {QString::fromUtf8(e.what()), true};
     }
@@ -464,6 +508,132 @@ ToolResult Toolbox::addToAddressList(const QJsonObject& input) {
                 .arg(description, pathText(target->path), readText(*target))};
 }
 
+// ---- Memory, code and watching ----------------------------------------------------------------
+
+QString Toolbox::where(mmod::Address address) const {
+    QString text = formatAddress(address);
+    if (const auto* module = modules_.find(address)) {
+        text += QStringLiteral(" (%1)").arg(formatModuleOffset(QString::fromStdWString(module->name), address - module->base));
+    }
+    return text;
+}
+
+std::optional<mmod::Address> Toolbox::resolveAddress(const QString& raw, QString* error) const {
+    const QString text = raw.trimmed();
+    if (text.isEmpty()) {
+        *error = "Missing address.";
+        return std::nullopt;
+    }
+    if (isUnrealPath(text)) {
+        if (!reader_) {
+            *error = "This isn't an Unreal Engine game (or it hasn't been recognised yet).";
+            return std::nullopt;
+        }
+        std::string problem;
+        const auto found = mmod::unreal::resolve_path(*reader_, *process_, modules_, text.toStdString(), &problem);
+        if (!found) {
+            *error = QString::fromStdString(problem);
+            return std::nullopt;
+        }
+        if (found->is_object) return found->object;
+        const auto at = mmod::resolve(*process_, modules_, found->path);
+        if (!at) *error = text + " can't be followed right now.";
+        return at;
+    }
+    AddressEntry e;
+    if (!parseAddressText(text, &e.module, &e.offset, &e.offsets)) {
+        *error = "'" + text + "' isn't an address or Unreal path. " + kTargetHelp;
+        return std::nullopt;
+    }
+    const auto at = mmod::resolve(*process_, modules_, e.path());
+    if (!at) *error = addressText(e) + " can't be followed right now (module not loaded, or a null pointer).";
+    return at;
+}
+
+ToolResult Toolbox::readMemory(const QJsonObject& input) const {
+    QString error;
+    const auto at = resolveAddress(input.value("target").toString(), &error);
+    if (!at) return {error, true};
+    const int length = std::clamp(input.value("length").toInt(64), 1, 512);
+    QStringList lines{QStringLiteral("%1 bytes at %2:").arg(length).arg(where(*at))};
+    for (int row = 0; row < length; row += 16) {
+        const int n = std::min(16, length - row);
+        std::uint8_t bytes[16];
+        const bool ok = process_->read(*at + row, bytes, static_cast<std::size_t>(n)) == static_cast<std::size_t>(n);
+        QString hexText;
+        QString ascii;
+        for (int i = 0; i < n; ++i) {
+            hexText += ok ? QStringLiteral("%1 ").arg(bytes[i], 2, 16, QLatin1Char('0')).toUpper() : QStringLiteral("?? ");
+            ascii += ok && bytes[i] >= 32 && bytes[i] < 127 ? QChar(bytes[i]) : QChar('.');
+        }
+        lines << QStringLiteral("  %1  %2 %3").arg(formatAddress(*at + row)).arg(hexText, -48).arg(ascii);
+    }
+    return {lines.join('\n')};
+}
+
+ToolResult Toolbox::disassembleAt(const QJsonObject& input) const {
+    QString error;
+    const auto at = resolveAddress(input.value("target").toString(), &error);
+    if (!at) return {error, true};
+    const int count = std::clamp(input.value("count").toInt(20), 1, 80);
+    const auto code = mmod::disassemble(*process_, *at, static_cast<std::size_t>(count));
+    if (code.empty()) return {"There's no readable code at " + where(*at) + ".", true};
+    QStringList lines{QStringLiteral("Code at %1:").arg(where(*at))};
+    for (const auto& i : code) {
+        QString bytes;
+        for (int b = 0; b < i.length; ++b) bytes += QStringLiteral("%1 ").arg(i.bytes[b], 2, 16, QLatin1Char('0')).toUpper();
+        QString line = QStringLiteral("  %1  %2 %3").arg(where(i.address)).arg(bytes, -24).arg(QString::fromStdString(i.text));
+        if (i.target) line += QStringLiteral("    ; -> %1").arg(where(*i.target));
+        lines << line;
+    }
+    return {lines.join('\n')};
+}
+
+ToolResult Toolbox::watchAccess(const QJsonObject& input) {
+    QString error;
+    const auto at = resolveAddress(input.value("target").toString(), &error);
+    if (!at) return {error, true};
+    // The value's size (Unreal paths know it; addresses use `type`, default 4 bytes).
+    std::size_t size = 4;
+    {
+        QJsonObject withType = input;
+        if (!withType.contains("type")) withType["type"] = "int32";
+        QString ignored;
+        if (const auto target = resolveTarget(withType, &ignored)) size = static_cast<std::size_t>(target->length);
+    }
+    const QString kindText = input.value("kind").toString("writes");
+    const mmod::WatchKind kind = kindText == "accesses"   ? mmod::WatchKind::Accesses
+                                 : kindText == "executes" ? mmod::WatchKind::Executes
+                                                          : mmod::WatchKind::Writes;
+    const int seconds = std::clamp(input.value("seconds").toInt(5), 1, 30);
+
+    std::string problem;
+    auto watcher = mmod::AccessWatcher::start(process_->pid(), *at, size, kind, &problem);
+    if (!watcher) return {QString::fromStdString(problem), true};
+    scanProgress_.cancel = false;
+    for (int waited = 0; waited < seconds * 10 && watcher->running() && !scanProgress_.cancel; ++waited) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    watcher->stop();
+
+    const auto hits = watcher->hits();
+    QString text = QStringLiteral("Watched %1 for %2 s (%3): %4 hits")
+                       .arg(where(*at))
+                       .arg(seconds)
+                       .arg(QString::fromUtf8(mmod::to_string(kind).data()))
+                       .arg(watcher->total());
+    if (const QString p = QString::fromStdString(watcher->problem()); !p.isEmpty()) text += " (" + p + ")";
+    if (hits.empty()) {
+        text += kind == mmod::WatchKind::Executes ? ". That code didn't run." : ". Nothing touched it; make it change in the game while watching.";
+        return {text};
+    }
+    text += QStringLiteral(" from %1 instruction(s):").arg(hits.size());
+    for (const auto& h : hits) {
+        text += QStringLiteral("\n  %1  %2x  %3").arg(where(h.instruction)).arg(h.count).arg(QString::fromStdString(h.text));
+    }
+    return {text};
+}
+
 // ---- Changes ----------------------------------------------------------------------------------
 
 std::variant<ToolResult, Change> Toolbox::prepare(const ToolCall& call) {
@@ -475,6 +645,24 @@ std::variant<ToolResult, Change> Toolbox::prepare(const ToolCall& call) {
     }
     if (!process_) return ToolResult{"Not attached to a game.", true};
     QString error;
+
+    if (call.name == "disable_instruction") {
+        const auto address = resolveAddress(call.input.value("address").toString(), &error);
+        if (!address) return ToolResult{error, true};
+        const auto code = mmod::disassemble(*process_, *address, 1);
+        if (code.empty()) return ToolResult{"There's no valid instruction at " + where(*address) + ".", true};
+        Change change;
+        change.kind = Change::Kind::Patch;
+        change.path = {L"", *address, {}};
+        change.type = mmod::ValueType::Bytes;
+        change.bytes = QByteArray(code[0].length, '\x90');  // NOP
+        change.target = where(*address);
+        change.currentText = QString::fromStdString(code[0].text);
+        change.valueText = QStringLiteral("NOP x%1").arg(code[0].length);
+        change.reason = call.input.value("reason").toString().trimmed();
+        return change;
+    }
+
     const auto target = resolveTarget(call.input, &error);
     if (!target) return ToolResult{error, true};
 
@@ -529,6 +717,10 @@ ToolResult Toolbox::apply(const Change& change) {
         return {"The write to " + change.target + " failed.", true};
     }
     undo_.push_back({change.path, previous, false, change.target});
+    if (change.kind == Change::Kind::Patch) {
+        return {QStringLiteral("Approved and done: the instruction at %1 (%2) is disabled. Undo restores it.")
+                    .arg(change.target, change.currentText)};
+    }
     return {QStringLiteral("Approved and done: %1 changed from %2 to %3.").arg(change.target, change.currentText, change.valueText)};
 }
 

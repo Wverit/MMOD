@@ -50,6 +50,7 @@ private slots:
     void initTestCase();
     void offlineCommandsAndParity();
     void sessionAcrossCommands();
+    void stopHungerDraining();
     void usageAndErrors();
     void mcpServer();
     void cleanupTestCase();
@@ -58,6 +59,8 @@ private:
     QProcess target_;
     std::uint32_t pid_ = 0;
     mmod::Address unrealHealthAt_ = 0;
+    mmod::Address hungerAt_ = 0;
+    mmod::Address hungerCode_ = 0;
 };
 
 void CliTest::initTestCase() {
@@ -75,6 +78,49 @@ void CliTest::initTestCase() {
     const auto match = line.match(output);
     QVERIFY2(match.hasMatch(), qPrintable(output));
     unrealHealthAt_ = static_cast<mmod::Address>(match.captured(1).toULongLong(nullptr, 16));
+    const auto hunger = QRegularExpression(QStringLiteral(R"(hunger\s+\(int32\)\s+-?\d+\s+at 0x([0-9A-Fa-f]+).*code at 0x([0-9A-Fa-f]+))"))
+                            .match(output);
+    QVERIFY2(hunger.hasMatch(), qPrintable(output));
+    hungerAt_ = static_cast<mmod::Address>(hunger.captured(1).toULongLong(nullptr, 16));
+    hungerCode_ = static_cast<mmod::Address>(hunger.captured(2).toULongLong(nullptr, 16));
+}
+
+// The whole "stop hunger from draining" flow an agent would run: watch, read the code, disable
+// the instruction, check, undo.
+void CliTest::stopHungerDraining() {
+    auto process = mmod::Process::open(pid_);
+    auto drains = [&] {
+        const auto a = process.read<std::int32_t>(hungerAt_).value_or(0);
+        QTest::qWait(250);
+        return process.read<std::int32_t>(hungerAt_).value_or(0) < a;
+    };
+    const QString hunger = QString::number(hungerAt_, 16);
+    cli({"stop"});  // a fresh session: earlier tests left a project with a frozen value open
+    QVERIFY(cli({"attach", QString::number(pid_)}).exit == 0);
+
+    Run r = cli({"read_memory", hunger, "length=16"});
+    QVERIFY2(r.exit == 0 && r.out.contains("16 bytes at"), qPrintable(r.out + r.err));
+    r = cli({"disassemble", QString::number(hungerCode_, 16), "count=5"});
+    QVERIFY2(r.exit == 0 && r.out.contains("MMOD-TestTarget.exe+0x") && r.out.contains("dword ptr [rcx]"), qPrintable(r.out + r.err));
+
+    QVERIFY(drains());
+    r = cli({"watch_access", hunger, "seconds=1"});
+    QVERIFY2(r.exit == 0 && r.out.contains("from 1 instruction"), qPrintable(r.out + r.err));
+    // "  0x... (MMOD-TestTarget.exe+0x1234)  50x  mov dword ptr [rcx], eax"
+    const auto hit = QRegularExpression(QStringLiteral(R"(\((MMOD-TestTarget\.exe\+0x[0-9A-F]+)\)\s+\d+x)")).match(r.out);
+    QVERIFY2(hit.hasMatch(), qPrintable(r.out));
+    QVERIFY(drains());  // the watch detached cleanly
+
+    r = cli({"disable_instruction", hit.captured(1), "Stop hunger draining"});
+    QVERIFY2(r.exit == 0 && r.out.contains("is disabled"), qPrintable(r.out + r.err));
+    QVERIFY(!drains());
+    r = cli({"disassemble", hit.captured(1), "count=1"});
+    QVERIFY2(r.out.contains("nop"), qPrintable(r.out));
+
+    QCOMPARE(cli({"undo"}).exit, 0);
+    QVERIFY(drains());
+    QCOMPARE(cli({"detach"}).exit, 0);
+    cli({"stop"});
 }
 
 void CliTest::offlineCommandsAndParity() {

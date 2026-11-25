@@ -2,6 +2,10 @@
 
 #include <QDir>
 #include <QElapsedTimer>
+#include <QEventLoop>
+#include <QFutureWatcher>
+#include <QScopeGuard>
+#include <QtConcurrent/QtConcurrentRun>
 #include <QFileInfo>
 #include <QStringList>
 #include <QTimer>
@@ -59,7 +63,7 @@ QJsonArray Session::allToolDefinitions() {
 
 bool Session::isReadOnly(const QString& tool) {
     static const QStringList readOnly{"list_processes", "get_context", "unreal_find_objects", "unreal_describe",
-                                      "read_value", "scan_results"};
+                                      "read_value", "scan_results", "read_memory", "disassemble"};
     return readOnly.contains(tool);
 }
 
@@ -121,6 +125,14 @@ bool Session::hasFrozenValues() const {
 
 QJsonObject Session::handle(const QJsonObject& request) {
     const QString name = request.value("tool").toString();
+    if (busy_) {
+        // Another agent command is still running (a scan or watch); one at a time.
+        return {{"ok", true}, {"result", "MMOD is busy with another agent command (" + busyWith_ + "). Try again shortly."},
+                {"is_error", true}};
+    }
+    busy_ = true;
+    busyWith_ = name;
+    const auto done = qScopeGuard([this] { busy_ = false; });
     const QJsonObject input = request.value("input").toObject();
     const QString client = request.value("client").toString(QStringLiteral("agent"));
     emit activityStarted(client, name, input);
@@ -162,6 +174,17 @@ ai::ToolResult Session::call(const QString& name, const QJsonObject& input) {
         auto result = toolbox_.apply(std::get<ai::Change>(prepared));
         result.content.replace(QStringLiteral("Approved and done: "), QStringLiteral("Done: "));
         return result;
+    }
+    if (ai::Toolbox::runsInBackground(name)) {
+        // Scans and watches take a while: run them off this thread and keep handling events, so
+        // MMOD's window stays responsive (and keeps freezing values) meanwhile.
+        auto future = QtConcurrent::run([this, toolCall] { return toolbox_.run(toolCall); });
+        QFutureWatcher<ai::ToolResult> watcher;
+        QEventLoop loop;
+        connect(&watcher, &QFutureWatcher<ai::ToolResult>::finished, &loop, &QEventLoop::quit);
+        watcher.setFuture(future);
+        if (!future.isFinished()) loop.exec();
+        return future.result();
     }
     return toolbox_.run(toolCall);
 }

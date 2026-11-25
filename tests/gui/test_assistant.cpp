@@ -224,7 +224,7 @@ void AssistantTest::requestShapeAndFullToolLoop() {
     QCOMPARE(fake_->sent.size(), 4);
     const QJsonObject first = fake_->sent[0];
     QCOMPARE(first.value("model").toString(), QStringLiteral("claude-opus-5-5"));
-    QCOMPARE(first.value("tools").toArray().size(), 10);
+    QCOMPARE(first.value("tools").toArray().size(), ai::Toolbox::definitions().size());
     QCOMPARE(first.value("fallbacks").toString(), QStringLiteral("default"));
     QCOMPARE(first.value("thinking").toObject().value("type").toString(), QStringLiteral("adaptive"));
     QVERIFY(first.contains("cache_control"));
