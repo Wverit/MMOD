@@ -38,6 +38,7 @@ public:
     void setModules(const mmod::ModuleMap& modules) { modules_ = modules; }
 
     bool isReady() const { return reader_ != nullptr; }
+    std::shared_ptr<mmod::unreal::Reader> reader() const { return reader_; }
     void showPlayer();
     void showWorld();
 

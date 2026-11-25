@@ -41,6 +41,7 @@
 #include <system_error>
 
 #include "address_list.hpp"
+#include "assistant_panel.hpp"
 #include "format.hpp"
 #include "pointer_scan_dialog.hpp"
 #include "scan_panel.hpp"
@@ -126,7 +127,9 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
             [this](quint64 address, mmod::ValueType type, int length) { showPointerScanner(address, type, length); });
     connect(unrealPanel_, &UnrealPanel::addPath, addressPanel_, &AddressListPanel::addPath);
     connect(unrealPanel_, &UnrealPanel::logMessage, this, &MainWindow::log);
+    connect(assistantPanel_, &AssistantPanel::logMessage, this, &MainWindow::log);
     connect(unrealPanel_, &UnrealPanel::ready, this, [this] {
+        assistantPanel_->toolbox()->setReader(unrealPanel_->reader());
         if (autoShowUnreal_ && tabs_->currentWidget() == scanPanel_) tabs_->setCurrentWidget(unrealPanel_);
         autoShowUnreal_ = false;
     });
@@ -171,6 +174,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
         return;
     }
     // Stop background work before the process handle goes away.
+    assistantPanel_->assistant()->stop();
     scanPanel_->setProcess(nullptr);
     unrealPanel_->setProcess(nullptr, {});
     if (pointerDialog_) pointerDialog_->setProcess(nullptr);
@@ -253,6 +257,12 @@ void MainWindow::buildDocks() {
 
     // Address list
     addressPanel_ = new AddressListPanel(this);
+
+    // AI assistant
+    assistantPanel_ = new AssistantPanel(this);
+    assistantPanel_->setObjectName(QStringLiteral("assistantPanel"));
+    assistantPanel_->toolbox()->setAddressList(addressPanel_);
+    tabs_->addTab(assistantPanel_, tr("Assistant"));
     auto* addressDock = makeDock(tr("Address List"), QStringLiteral("addressListDock"), addressPanel_,
                                  Qt::BottomDockWidgetArea);
 
@@ -629,6 +639,7 @@ void MainWindow::attachTo(std::uint32_t pid) {
     scanPanel_->setProcess(&*process_);
     refreshModules();
     unrealPanel_->setProcess(&*process_, mmod::ModuleMap(process_->modules()));
+    assistantPanel_->toolbox()->setProcess(&*process_, mmod::ModuleMap(process_->modules()));
     // Go to the scanner; if this turns out to be an Unreal game, the Unreal tab follows.
     tabs_->setCurrentWidget(scanPanel_);
     autoShowUnreal_ = true;
@@ -656,6 +667,8 @@ void MainWindow::detach() {
     scanPanel_->setProcess(nullptr);
     addressPanel_->setProcess(nullptr, {});
     unrealPanel_->setProcess(nullptr, {});
+    assistantPanel_->assistant()->stop();  // a tool may be using the process
+    assistantPanel_->toolbox()->setProcess(nullptr, {});
     if (pointerDialog_) pointerDialog_->setProcess(nullptr);  // keeps its results for a rescan
     process_.reset();
     aliveTimer_->stop();
@@ -687,6 +700,7 @@ void MainWindow::refreshModules() {
     scanPanel_->setModules(map);
     addressPanel_->setProcess(&*process_, map);
     unrealPanel_->setModules(map);
+    assistantPanel_->toolbox()->setModules(map);
 }
 
 void MainWindow::updateOverview() {

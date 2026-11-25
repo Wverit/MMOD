@@ -22,7 +22,7 @@ add_compile_definitions(UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN)
 option(MMOD_BUILD_TESTS "Build the MMOD unit tests" ON)
 
 # Found once here so every subdirectory (app, tests) sees the same Qt targets.
-set(_mmod_qt_components Widgets Concurrent)
+set(_mmod_qt_components Widgets Concurrent Network)
 if(MMOD_BUILD_TESTS)
     list(APPEND _mmod_qt_components Test)
 endif()

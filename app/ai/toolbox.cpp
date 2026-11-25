@@ -1,0 +1,542 @@
+#include "toolbox.hpp"
+
+#include <QJsonDocument>
+#include <QStringList>
+
+#include <algorithm>
+#include <stdexcept>
+#include <vector>
+
+#include <mmod/core/unreal_path.hpp>
+
+#include "../address_list.hpp"
+#include "../format.hpp"
+
+namespace mmod::app::ai {
+namespace {
+
+constexpr std::size_t kHitsInline = 20;     // results shown after a scan
+constexpr std::size_t kMaxHits = 200;       // most results one call returns
+constexpr int kMaxObjects = 200;
+constexpr int kDefaultFields = 150;
+constexpr int kMaxValueChars = 100;
+
+QJsonObject schema(const QJsonObject& properties, const QStringList& required = {}) {
+    QJsonObject s{{"type", "object"}, {"properties", properties}};
+    if (!required.isEmpty()) s["required"] = QJsonArray::fromStringList(required);
+    return s;
+}
+
+QJsonObject stringProp(const QString& description) {
+    return {{"type", "string"}, {"description", description}};
+}
+
+QJsonObject enumProp(const QStringList& values, const QString& description) {
+    return {{"type", "string"}, {"enum", QJsonArray::fromStringList(values)}, {"description", description}};
+}
+
+QJsonObject intProp(const QString& description) {
+    return {{"type", "integer"}, {"description", description}};
+}
+
+QJsonObject tool(const QString& name, const QString& description, const QJsonObject& inputSchema) {
+    return {{"name", name}, {"description", description}, {"input_schema", inputSchema}};
+}
+
+const QStringList kNumberTypes{"int8", "int16", "int32", "int64", "float", "double"};
+const QStringList kScanValueTypes{"int8", "int16", "int32", "int64", "float", "double", "text", "text16", "bytes"};
+
+const QString kTargetHelp =
+    "Either an Unreal path (player.PlayerInventory.CurrentHealth, world..., object:N...) or an "
+    "address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.";
+
+std::optional<mmod::ScanType> scanTypeFrom(const QString& text) {
+    for (int i = 0; i <= static_cast<int>(mmod::ScanType::Unchanged); ++i) {
+        const auto t = static_cast<mmod::ScanType>(i);
+        if (QString::fromUtf8(mmod::to_string(t).data()) == text) return t;
+    }
+    return std::nullopt;
+}
+
+bool isUnrealPath(const QString& text) {
+    const QString t = text.trimmed().toLower();
+    return t == "player" || t == "world" || t.startsWith("player.") || t.startsWith("world.") || t.startsWith("object:");
+}
+
+QString clip(QString text) {
+    if (text.size() > kMaxValueChars) text = text.left(kMaxValueChars) + QStringLiteral("…");
+    return text;
+}
+
+QString shortType(const mmod::unreal::Property& p, const mmod::unreal::Reader& reader) {
+    QString t = QString::fromStdString(p.type);
+    if (t.endsWith(QLatin1String("Property"))) t.chop(8);
+    if (p.is_object() && p.object_class) t += QStringLiteral("<%1>").arg(QString::fromStdString(reader.object_name(p.object_class)));
+    if (p.is_struct() && p.struct_type) t = QStringLiteral("Struct<%1>").arg(QString::fromStdString(reader.object_name(p.struct_type)));
+    return t;
+}
+
+QString pathText(const mmod::PointerPath& path) {
+    AddressEntry e;
+    e.setPath(path);
+    return addressText(e);
+}
+
+}  // namespace
+
+QString Change::summary() const {
+    const QString what = kind == Kind::Write ? QObject::tr("Change %1 from %2 to %3").arg(target, currentText, valueText)
+                                             : QObject::tr("Freeze %1 at %2 (it is %3 now)").arg(target, valueText, currentText);
+    return what;
+}
+
+// ---- Definitions ----------------------------------------------------------------------------
+
+QJsonArray Toolbox::definitions() {
+    QJsonArray tools;
+    tools.append(tool("get_context",
+                      "What MMOD is attached to right now: the game process, whether it's an Unreal Engine game "
+                      "(and the player's class), the user's address list with current values, and the scanner state. "
+                      "Call this first.",
+                      schema({})));
+    tools.append(tool("unreal_find_objects",
+                      "Unreal Engine games only. Finds live objects whose name contains `query` (case-insensitive), "
+                      "e.g. 'Inventory', 'Health'. Returns object numbers usable as object:N paths.",
+                      schema({{"query", stringProp("Part of the object name")},
+                              {"max_results", intProp("Default 50, at most 200")}},
+                             {"query"})));
+    tools.append(tool("unreal_describe",
+                      "Unreal Engine games only. Lists the fields of whatever an Unreal path leads to, with types, "
+                      "offsets and live values. Paths: 'player' (the local player's character), 'world', 'object:N', "
+                      "followed by field names, e.g. 'player.PlayerInventory'; 'Field[2]' picks an array element. "
+                      "Use `filter` to show only fields whose name contains a word (e.g. 'health').",
+                      schema({{"path", stringProp("e.g. player, player.PlayerInventory, world.GameState")},
+                              {"filter", stringProp("Only fields whose name or type contains this (case-insensitive)")},
+                              {"max_fields", intProp("Default 150")}},
+                             {"path"})));
+    tools.append(tool("read_value", "Reads a value right now. " + kTargetHelp,
+                      schema({{"target", stringProp("What to read")},
+                              {"type", enumProp(kNumberTypes, "Needed for addresses; Unreal paths know their type")}},
+                             {"target"})));
+    tools.append(tool("scan_first",
+                      "Starts a new memory scan of the game's writable memory (replaces earlier results). Use it to "
+                      "find a value shown on screen when there's no Unreal path. 'unknown' remembers everything to "
+                      "compare later. Returns the match count and the first matches.",
+                      schema({{"value_type", enumProp(kScanValueTypes, "How the value is stored; games mostly use int32 or float")},
+                              {"scan_type", enumProp({"exact", "bigger", "smaller", "between", "unknown"}, "How to compare")},
+                              {"value", stringProp("The value (not needed for unknown)")},
+                              {"value2", stringProp("Upper bound for between")}},
+                             {"value_type", "scan_type"})));
+    tools.append(tool("scan_next",
+                      "Narrows the current scan after the value changed in the game. Ask the user to change it first "
+                      "(e.g. take damage), then compare: exact, increased, decreased, increased_by, decreased_by, "
+                      "changed, unchanged, bigger, smaller, between.",
+                      schema({{"scan_type", enumProp({"exact", "bigger", "smaller", "between", "increased", "increased_by",
+                                                       "decreased", "decreased_by", "changed", "unchanged"},
+                                                      "How to compare with the previous scan")},
+                              {"value", stringProp("Needed for exact, bigger, smaller, between, *_by")},
+                              {"value2", stringProp("Upper bound for between")}},
+                             {"scan_type"})));
+    tools.append(tool("scan_results", "Lists current scan results (address and current value).",
+                      schema({{"max_results", intProp("Default 50, at most 200")}})));
+    tools.append(tool("add_to_address_list",
+                      "Adds a value to the user's address list with a description, so they can watch, edit and "
+                      "freeze it. Unreal paths are saved as stable pointer chains. " + kTargetHelp,
+                      schema({{"target", stringProp("What to add")},
+                              {"type", enumProp(kNumberTypes, "Needed for addresses; Unreal paths know their type")},
+                              {"description", stringProp("Short label, e.g. Health")}},
+                             {"target", "description"})));
+    tools.append(tool("write_value",
+                      "Changes a value in the game. The user is asked to approve it first; read the current value "
+                      "before proposing a change. " + kTargetHelp,
+                      schema({{"target", stringProp("What to change")},
+                              {"type", enumProp(kNumberTypes, "Needed for addresses; Unreal paths know their type")},
+                              {"value", stringProp("The new value")},
+                              {"reason", stringProp("One sentence for the user explaining the change")}},
+                             {"target", "value", "reason"})));
+    tools.append(tool("freeze_value",
+                      "Adds the value to the address list and freezes it (MMOD keeps writing it back, e.g. infinite "
+                      "health). The user is asked to approve it first. " + kTargetHelp,
+                      schema({{"target", stringProp("What to freeze")},
+                              {"type", enumProp(kNumberTypes, "Needed for addresses; Unreal paths know their type")},
+                              {"value", stringProp("Value to hold; default is the current value")},
+                              {"description", stringProp("Address list label, e.g. Health")},
+                              {"reason", stringProp("One sentence for the user explaining the change")}},
+                             {"target", "description", "reason"})));
+    return tools;
+}
+
+bool Toolbox::needsApproval(const QString& name) {
+    return name == QLatin1String("write_value") || name == QLatin1String("freeze_value");
+}
+
+bool Toolbox::runsInBackground(const QString& name) {
+    return name == QLatin1String("scan_first") || name == QLatin1String("scan_next") ||
+           name == QLatin1String("unreal_find_objects");
+}
+
+void Toolbox::setProcess(mmod::Process* process, const mmod::ModuleMap& modules) {
+    process_ = process;
+    modules_ = modules;
+    scanner_ = process ? std::make_unique<mmod::Scanner>(*process) : nullptr;
+    if (!process) reader_.reset();
+    undo_.clear();  // undo entries belong to that process
+}
+
+// ---- Running --------------------------------------------------------------------------------
+
+ToolResult Toolbox::run(const ToolCall& call) {
+    const QString& n = call.name;
+    if (n == "get_context") return getContext();
+    if (!process_) return {"Not attached to a game. Ask the user to pick their game in the Processes tab.", true};
+    try {
+        if (n == "unreal_find_objects") return findObjects(call.input);
+        if (n == "unreal_describe") return describe(call.input);
+        if (n == "read_value") return readValue(call.input);
+        if (n == "scan_first") return scan(call.input, true);
+        if (n == "scan_next") return scan(call.input, false);
+        if (n == "scan_results") return scanResults(call.input);
+        if (n == "add_to_address_list") return addToAddressList(call.input);
+    } catch (const std::exception& e) {
+        return {QString::fromUtf8(e.what()), true};
+    }
+    return {QStringLiteral("Unknown tool %1.").arg(n), true};
+}
+
+std::optional<Toolbox::Target> Toolbox::resolveTarget(const QJsonObject& input, QString* error) const {
+    const QString text = input.value("target").toString().trimmed();
+    if (text.isEmpty()) {
+        *error = "Missing target.";
+        return std::nullopt;
+    }
+    Target t;
+    if (isUnrealPath(text)) {
+        if (!reader_) {
+            *error = "This isn't an Unreal Engine game (or MMOD hasn't finished recognising it), so Unreal paths "
+                     "don't work. Use an address instead.";
+            return std::nullopt;
+        }
+        std::string problem;
+        const auto found = mmod::unreal::resolve_path(*reader_, *process_, modules_, text.toStdString(), &problem);
+        if (!found) {
+            *error = QString::fromStdString(problem);
+            return std::nullopt;
+        }
+        if (found->is_object) {
+            *error = text + " is an object, not a value. Pick one of its fields (unreal_describe lists them).";
+            return std::nullopt;
+        }
+        const auto type = mmod::unreal::value_type_of(found->property);
+        if (!type) {
+            *error = QStringLiteral("%1 is a %2; only numbers and booleans can be read or changed this way.")
+                         .arg(text, QString::fromStdString(found->property.type));
+            return std::nullopt;
+        }
+        t.path = mmod::unreal::value_path(*found);
+        t.type = type->first;
+        t.length = type->second;
+        t.label = QString::fromStdString(found->description);
+        return t;
+    }
+
+    AddressEntry e;
+    if (!parseAddressText(text, &e.module, &e.offset, &e.offsets)) {
+        *error = "'" + text + "' isn't an Unreal path or an address. " + kTargetHelp;
+        return std::nullopt;
+    }
+    const auto type = mmod::value_type_from_string(input.value("type").toString().toStdString());
+    if (!type || !mmod::is_numeric(*type)) {
+        *error = "Give a type (int8, int16, int32, int64, float or double) for an address.";
+        return std::nullopt;
+    }
+    t.path = e.path();
+    t.type = *type;
+    t.length = static_cast<int>(mmod::fixed_size(*type));
+    t.label = addressText(e);
+    return t;
+}
+
+QString Toolbox::readText(const Target& target) const {
+    const auto at = mmod::resolve(*process_, modules_, target.path);
+    if (!at) return QStringLiteral("(can't be followed right now)");
+    std::vector<std::byte> bytes(static_cast<std::size_t>(target.length));
+    if (process_->read(*at, bytes.data(), bytes.size()) != bytes.size()) return QStringLiteral("(unreadable)");
+    return QString::fromStdString(mmod::format_value(target.type, bytes));
+}
+
+ToolResult Toolbox::getContext() const {
+    QStringList out;
+    if (!process_) {
+        out << "Not attached to any game. The user picks their game in MMOD's Processes tab.";
+    } else {
+        out << QStringLiteral("Attached to %1 (PID %2).").arg(QString::fromStdWString(process_->name())).arg(process_->pid());
+        if (reader_) {
+            QString player = "no player right now";
+            if (const auto pawn = reader_->player_pawn()) {
+                player = QStringLiteral("player %1 (class %2)")
+                             .arg(QString::fromStdString(reader_->object_name(pawn)),
+                                  QString::fromStdString(reader_->class_name(pawn)));
+            }
+            out << QStringLiteral("Unreal Engine 5 game: %1 objects, world %2, %3. Unreal paths work.")
+                       .arg(reader_->object_count())
+                       .arg(QString::fromStdString(reader_->object_name(reader_->world())), player);
+        } else {
+            out << "Not recognised as an Unreal Engine 5 game (or still being checked): use the memory scanner.";
+        }
+    }
+    if (addressList_) {
+        const auto* model = addressList_->model();
+        out << QStringLiteral("Address list (%1 entries):").arg(model->rowCount());
+        for (int r = 0; r < model->rowCount() && r < 50; ++r) {
+            const auto& e = model->entry(r);
+            const QString value = model->index(r, AddressListModel::ValueColumn).data().toString();
+            out << QStringLiteral("  %1. %2 | %3 | %4 | %5%6")
+                       .arg(r + 1)
+                       .arg(e.description.isEmpty() ? QStringLiteral("(no description)") : e.description, addressText(e),
+                            typeLabel(e.type, e.length), value, e.frozen ? QStringLiteral(" | frozen") : QString());
+        }
+    }
+    if (scanner_ && scanner_->has_results()) {
+        out << QStringLiteral("Your scan: %1 results (%2).")
+                   .arg(scanner_->count())
+                   .arg(QString::fromUtf8(mmod::to_string(scanner_->value_type()).data()));
+    } else {
+        out << "Your scan: none yet.";
+    }
+    out << (writesAllowed_ ? "Changes to the game: allowed, each one approved by the user."
+                           : "Changes to the game: switched OFF by the user. You can read and scan, but write_value "
+                             "and freeze_value will be refused.");
+    return {out.join('\n')};
+}
+
+ToolResult Toolbox::findObjects(const QJsonObject& input) const {
+    if (!reader_) return {"Not an Unreal Engine game (or not recognised yet).", true};
+    const QString query = input.value("query").toString().trimmed();
+    const int max = std::clamp(input.value("max_results").toInt(50), 1, kMaxObjects);
+    const auto found = reader_->find_objects(query.toStdString(), static_cast<std::size_t>(max));
+    QStringList out{QStringLiteral("%1 objects matching '%2'%3:")
+                        .arg(found.size())
+                        .arg(query, found.size() >= static_cast<std::size_t>(max) ? " (limit reached)" : "")};
+    for (const auto& o : found) {
+        out << QStringLiteral("  object:%1  %2  (class %3)")
+                   .arg(o.index)
+                   .arg(QString::fromStdString(reader_->path_name(o.address)), QString::fromStdString(o.class_name));
+    }
+    return {out.join('\n')};
+}
+
+ToolResult Toolbox::describe(const QJsonObject& input) const {
+    if (!reader_) return {"Not an Unreal Engine game (or not recognised yet).", true};
+    const QString pathText = input.value("path").toString().trimmed();
+    std::string problem;
+    const auto target = mmod::unreal::resolve_path(*reader_, *process_, modules_, pathText.toStdString(), &problem);
+    if (!target) return {QString::fromStdString(problem), true};
+
+    // What to list: an object's class, an object field's target, or a struct's members.
+    mmod::Address container = 0;
+    mmod::Address type = 0;
+    QString header;
+    if (target->is_object) {
+        container = target->object;
+        type = reader_->class_of(container);
+    } else if (target->property.type == "ObjectProperty") {
+        const auto field = mmod::resolve(*process_, modules_, target->path);
+        container = field ? process_->read<mmod::Address>(*field).value_or(0) : 0;
+        if (!container) return {QString::fromStdString(target->description) + " is null right now."};
+        type = reader_->class_of(container);
+    } else if (target->property.is_struct()) {
+        container = mmod::resolve(*process_, modules_, target->path).value_or(0);
+        type = target->property.struct_type;
+        header = QStringLiteral("%1 is a struct %2:").arg(QString::fromStdString(target->description),
+                                                          QString::fromStdString(reader_->object_name(type)));
+    } else {
+        const auto at = mmod::resolve(*process_, modules_, target->path);
+        const QString value = at ? QString::fromStdString(reader_->format_value(*at - target->property.offset, target->property))
+                                 : QStringLiteral("(can't be followed)");
+        const bool addable = mmod::unreal::value_type_of(target->property).has_value();
+        return {QStringLiteral("%1: %2 = %3%4")
+                    .arg(QString::fromStdString(target->description), shortType(target->property, *reader_), clip(value),
+                         addable ? "  (readable/writable number)" : "")};
+    }
+    if (header.isEmpty()) {
+        QStringList chain;
+        for (mmod::Address c = type; c; c = reader_->super_of(c)) chain << QString::fromStdString(reader_->object_name(c));
+        header = QStringLiteral("%1 -> %2 (class %3)")
+                     .arg(QString::fromStdString(target->description), QString::fromStdString(reader_->object_name(container)),
+                          chain.join(" : "));
+    }
+
+    const QString filter = input.value("filter").toString().trimmed();
+    const int max = std::clamp(input.value("max_fields").toInt(kDefaultFields), 1, 400);
+    const auto props = reader_->properties(type);
+    QStringList lines;
+    int matched = 0;
+    for (const auto& p : props) {
+        const QString name = QString::fromStdString(p.name);
+        const QString t = shortType(p, *reader_);
+        if (!filter.isEmpty() && !name.contains(filter, Qt::CaseInsensitive) && !t.contains(filter, Qt::CaseInsensitive)) continue;
+        if (++matched > max) continue;
+        const QString value = clip(QString::fromStdString(reader_->format_value(container, p)));
+        QString note;
+        if (mmod::unreal::value_type_of(p)) note = "  [number]";
+        else if (p.type == "ObjectProperty" || p.is_struct() || p.is_array()) note = "  [has fields]";
+        lines << QStringLiteral("  0x%1 %2: %3 = %4%5").arg(p.offset, 0, 16).arg(name, t, value, note);
+    }
+    QString summary = QStringLiteral("%1 fields").arg(props.size());
+    if (!filter.isEmpty()) summary += QStringLiteral(", %1 matching '%2'").arg(matched).arg(filter);
+    if (matched > max) summary += QStringLiteral(", showing the first %1").arg(max);
+    return {header + "\n" + summary + ":\n" + lines.join('\n')};
+}
+
+ToolResult Toolbox::readValue(const QJsonObject& input) const {
+    QString error;
+    const auto target = resolveTarget(input, &error);
+    if (!target) return {error, true};
+    return {QStringLiteral("%1 = %2 (%3)").arg(target->label, readText(*target),
+                                                QString::fromUtf8(mmod::to_string(target->type).data()))};
+}
+
+QString Toolbox::formatHits(std::size_t max) const {
+    QStringList out;
+    const auto type = scanner_->value_type();
+    const auto size = scanner_->value_size();
+    std::vector<std::byte> bytes(size);
+    for (const auto& hit : scanner_->results(max)) {
+        QString value = QStringLiteral("??");
+        if (process_->read(hit.address, bytes.data(), size) == size) value = QString::fromStdString(mmod::format_value(type, bytes));
+        QString where = formatAddress(hit.address);
+        if (const auto* module = modules_.find(hit.address)) {
+            where += QStringLiteral(" (%1)").arg(formatModuleOffset(QString::fromStdWString(module->name), hit.address - module->base));
+        }
+        out << QStringLiteral("  %1 = %2").arg(where, clip(value));
+    }
+    return out.join('\n');
+}
+
+ToolResult Toolbox::scan(const QJsonObject& input, bool first) {
+    const auto scanType = scanTypeFrom(input.value("scan_type").toString());
+    if (!scanType) return {"Unknown scan_type.", true};
+    mmod::ScanRequest request{*scanType, input.value("value").toString().toStdString(),
+                              input.value("value2").toString().toStdString()};
+    scanProgress_.cancel = false;
+    mmod::ScanStats stats;
+    if (first) {
+        const auto type = mmod::value_type_from_string(input.value("value_type").toString().toStdString());
+        if (!type) return {"Unknown value_type.", true};
+        stats = scanner_->first_scan(*type, request, {}, &scanProgress_);
+    } else {
+        if (!scanner_->has_results()) return {"There's no scan to narrow yet; use scan_first.", true};
+        stats = scanner_->next_scan(request, &scanProgress_);
+    }
+    if (stats.cancelled) return {"The scan was cancelled.", true};
+    QString text = QStringLiteral("%1 matches.").arg(stats.matches);
+    if (stats.matches > 0) {
+        text += QStringLiteral(" First %1:\n").arg(std::min<std::uint64_t>(stats.matches, kHitsInline)) + formatHits(kHitsInline);
+    }
+    if (stats.matches > 1000) text += "\nToo many to check one by one: ask the user to change the value in the game, then scan_next.";
+    return {text};
+}
+
+ToolResult Toolbox::scanResults(const QJsonObject& input) const {
+    if (!scanner_ || !scanner_->has_results()) return {"No scan results.", true};
+    const auto max = static_cast<std::size_t>(std::clamp(input.value("max_results").toInt(50), 1, static_cast<int>(kMaxHits)));
+    return {QStringLiteral("%1 results, showing up to %2:\n").arg(scanner_->count()).arg(max) + formatHits(max)};
+}
+
+ToolResult Toolbox::addToAddressList(const QJsonObject& input) {
+    if (!addressList_) return {"The address list isn't available.", true};
+    QString error;
+    const auto target = resolveTarget(input, &error);
+    if (!target) return {error, true};
+    const QString description = input.value("description").toString().trimmed();
+    addressList_->addPath(target->path, target->type, target->length, description.isEmpty() ? target->label : description);
+    return {QStringLiteral("Added '%1' (%2, now %3) to the address list.")
+                .arg(description, pathText(target->path), readText(*target))};
+}
+
+// ---- Changes ----------------------------------------------------------------------------------
+
+std::variant<ToolResult, Change> Toolbox::prepare(const ToolCall& call) {
+    if (!writesAllowed_) {
+        return ToolResult{"The user has switched off changes to the game. Tell them what you'd change instead.", true};
+    }
+    if (!process_) return ToolResult{"Not attached to a game.", true};
+    QString error;
+    const auto target = resolveTarget(call.input, &error);
+    if (!target) return ToolResult{error, true};
+
+    Change change;
+    change.kind = call.name == "freeze_value" ? Change::Kind::Freeze : Change::Kind::Write;
+    change.path = target->path;
+    change.type = target->type;
+    change.target = target->label;
+    change.currentText = readText(*target);
+    change.description = call.input.value("description").toString().trimmed();
+    change.reason = call.input.value("reason").toString().trimmed();
+    QString value = call.input.value("value").toString().trimmed();
+    if (value.isEmpty()) {
+        if (change.kind == Change::Kind::Write) return ToolResult{"Missing value.", true};
+        value = change.currentText;  // freeze at the current value
+    }
+    try {
+        const auto parsed = mmod::parse_value(target->type, value.toStdString());
+        change.bytes = QByteArray(reinterpret_cast<const char*>(parsed.bytes.data()), static_cast<qsizetype>(parsed.bytes.size()));
+    } catch (const std::invalid_argument& e) {
+        return ToolResult{QString::fromUtf8(e.what()), true};
+    }
+    change.valueText = value;
+    if (!mmod::resolve(*process_, modules_, change.path)) return ToolResult{change.target + " can't be followed right now.", true};
+    return change;
+}
+
+ToolResult Toolbox::apply(const Change& change) {
+    const auto at = mmod::resolve(*process_, modules_, change.path);
+    if (!at) return {change.target + " can't be followed any more.", true};
+    QByteArray previous(change.bytes.size(), '\0');
+    process_->read(*at, previous.data(), static_cast<std::size_t>(previous.size()));
+
+    if (change.kind == Change::Kind::Freeze) {
+        if (!addressList_) return {"The address list isn't available.", true};
+        // Write first: the new entry reads its value when added, and freezing holds what it read.
+        if (!process_->write(*at, change.bytes.constData(), static_cast<std::size_t>(change.bytes.size()))) {
+            return {"Couldn't write to " + change.target + ".", true};
+        }
+        auto* model = addressList_->model();
+        addressList_->addPath(change.path, change.type, change.bytes.size(),
+                              change.description.isEmpty() ? change.target : change.description);
+        const int row = model->rowCount() - 1;
+        if (!model->setData(model->index(row, AddressListModel::FreezeColumn), Qt::Checked, Qt::CheckStateRole)) {
+            return {"Couldn't freeze " + change.target + ".", true};
+        }
+        undo_.push_back({change.path, previous, true, change.target});
+        return {QStringLiteral("Approved and done: %1 is frozen at %2 (address list row %3).")
+                    .arg(change.target, change.valueText).arg(row + 1)};
+    }
+    if (!process_->write(*at, change.bytes.constData(), static_cast<std::size_t>(change.bytes.size()))) {
+        return {"The write to " + change.target + " failed.", true};
+    }
+    undo_.push_back({change.path, previous, false, change.target});
+    return {QStringLiteral("Approved and done: %1 changed from %2 to %3.").arg(change.target, change.currentText, change.valueText)};
+}
+
+QString Toolbox::undoLast() {
+    if (undo_.empty() || !process_) return {};
+    const UndoEntry entry = undo_.back();
+    undo_.pop_back();
+    if (entry.addedFrozenEntry && addressList_) {
+        // Remove the frozen entry the AI added (the newest one with this path).
+        auto* model = addressList_->model();
+        for (int r = model->rowCount() - 1; r >= 0; --r) {
+            if (model->entry(r).path() == entry.path && model->entry(r).frozen) {
+                model->removeRows(r, 1);
+                break;
+            }
+        }
+    }
+    if (const auto at = mmod::resolve(*process_, modules_, entry.path)) {
+        process_->write(*at, entry.previous.constData(), static_cast<std::size_t>(entry.previous.size()));
+    }
+    return entry.label;
+}
+
+}  // namespace mmod::app::ai

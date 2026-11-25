@@ -1,0 +1,211 @@
+#include "mmod/core/unreal_path.hpp"
+
+#include <cctype>
+#include <charconv>
+#include <vector>
+
+namespace mmod::unreal {
+namespace {
+
+PointerPath with_offset(PointerPath path, std::int64_t delta) {
+    if (path.offsets.empty()) {
+        path.base += static_cast<Address>(delta);
+    } else {
+        path.offsets.back() += delta;
+    }
+    return path;
+}
+
+PointerPath deref(PointerPath path) {
+    path.offsets.push_back(0);
+    return path;
+}
+
+bool equals_ignore_case(std::string_view a, std::string_view b) {
+    if (a.size() != b.size()) return false;
+    for (std::size_t i = 0; i < a.size(); ++i) {
+        if (std::tolower(static_cast<unsigned char>(a[i])) != std::tolower(static_cast<unsigned char>(b[i]))) {
+            return false;
+        }
+    }
+    return true;
+}
+
+// Splits "A.B[2].C" into segments. Field names can contain spaces, so only '.' separates.
+std::vector<std::string> split(std::string_view text) {
+    std::vector<std::string> out;
+    std::string current;
+    for (const char c : text) {
+        if (c == '.') {
+            out.push_back(current);
+            current.clear();
+        } else {
+            current += c;
+        }
+    }
+    out.push_back(current);
+    for (auto& s : out) {
+        while (!s.empty() && std::isspace(static_cast<unsigned char>(s.front()))) s.erase(s.begin());
+        while (!s.empty() && std::isspace(static_cast<unsigned char>(s.back()))) s.pop_back();
+    }
+    return out;
+}
+
+bool fail(std::string* error, std::string message) {
+    if (error) *error = std::move(message);
+    return false;
+}
+
+}  // namespace
+
+std::optional<std::pair<ValueType, int>> value_type_of(const Property& p) {
+    const std::string& t = p.type;
+    if (t == "Int8Property" || t == "ByteProperty" || t == "BoolProperty") return std::pair{ValueType::Int8, 1};
+    if (t == "EnumProperty" && p.element_size == 1) return std::pair{ValueType::Int8, 1};
+    if (t == "Int16Property" || t == "UInt16Property") return std::pair{ValueType::Int16, 2};
+    if (t == "IntProperty" || t == "UInt32Property") return std::pair{ValueType::Int32, 4};
+    if (t == "Int64Property" || t == "UInt64Property") return std::pair{ValueType::Int64, 8};
+    if (t == "FloatProperty") return std::pair{ValueType::Float, 4};
+    if (t == "DoubleProperty") return std::pair{ValueType::Double, 8};
+    return std::nullopt;
+}
+
+PointerPath value_path(const PathTarget& target) {
+    if (!target.is_object && target.property.type == "BoolProperty") {
+        return with_offset(target.path, target.property.bool_byte_offset);
+    }
+    return target.path;
+}
+
+std::optional<PathTarget> resolve_path(const Reader& reader, const Process& process, const ModuleMap& modules,
+                                       std::string_view text, std::string* error) {
+    const auto segments = split(text);
+    if (segments.empty() || segments.front().empty()) {
+        fail(error, "Empty path. Start with player, world or object:N.");
+        return std::nullopt;
+    }
+
+    PathTarget t;
+    t.is_object = true;
+    const std::string& root = segments.front();
+    const ModuleInfo& main = reader.main_module();
+    if (equals_ignore_case(root, "player")) {
+        std::vector<std::int64_t> offsets;
+        if (!reader.player_pawn(&offsets)) {
+            fail(error, "There's no player character right now (in a menu or loading?).");
+            return std::nullopt;
+        }
+        t.path = {main.name, reader.gworld() - main.base, offsets};
+    } else if (equals_ignore_case(root, "world")) {
+        if (!reader.gworld()) {
+            fail(error, "GWorld wasn't found in this game.");
+            return std::nullopt;
+        }
+        t.path = {main.name, reader.gworld() - main.base, {0}};
+    } else if (root.rfind("object:", 0) == 0) {
+        std::int32_t index = -1;
+        const char* first = root.data() + 7;
+        const auto [end, ec] = std::from_chars(first, root.data() + root.size(), index);
+        const Address object = ec == std::errc{} && end == root.data() + root.size() ? reader.object_at(index) : 0;
+        if (!object) {
+            fail(error, "There's no object " + root.substr(7) + ".");
+            return std::nullopt;
+        }
+        t.path = {L"", object, {}};
+    } else {
+        fail(error, "Paths start with player, world or object:N (not '" + root + "').");
+        return std::nullopt;
+    }
+    t.description = root;
+
+    // `struct_type`: when the current field is a struct we've entered, its UScriptStruct.
+    Address struct_type = 0;
+    for (std::size_t i = 1; i < segments.size(); ++i) {
+        std::string name = segments[i];
+        std::optional<std::int64_t> index;
+        if (const auto open = name.find('['); open != std::string::npos && name.back() == ']') {
+            std::int64_t value = 0;
+            const auto [end, ec] = std::from_chars(name.data() + open + 1, name.data() + name.size() - 1, value);
+            if (ec != std::errc{} || value < 0) {
+                fail(error, "Bad index in '" + name + "'.");
+                return std::nullopt;
+            }
+            index = value;
+            name = name.substr(0, open);
+            while (!name.empty() && std::isspace(static_cast<unsigned char>(name.back()))) name.pop_back();
+        }
+
+        // Step into what the current target holds.
+        Address container_type = 0;
+        PointerPath container = t.path;
+        if (t.is_object) {
+            const auto object = resolve(process, modules, t.path);
+            if (!object || !reader.is_object(*object)) {
+                fail(error, t.description + " can't be followed right now.");
+                return std::nullopt;
+            }
+            container_type = reader.class_of(*object);
+        } else if (t.property.type == "ObjectProperty") {
+            container = deref(t.path);
+            const auto object = resolve(process, modules, container);
+            if (!object || !*object || !reader.is_object(*object)) {
+                fail(error, t.description + " is null right now.");
+                return std::nullopt;
+            }
+            container_type = reader.class_of(*object);
+        } else if (struct_type) {
+            container_type = struct_type;
+        } else {
+            fail(error, t.description + " is a " + t.property.type + ", which has no fields.");
+            return std::nullopt;
+        }
+
+        std::optional<Property> found = reader.find_property(container_type, name);
+        if (!found) {
+            for (const auto& p : reader.properties(container_type)) {
+                if (equals_ignore_case(p.name, name)) found = p;
+            }
+        }
+        if (!found) {
+            fail(error, "No field '" + name + "' in " + reader.object_name(container_type) + " (at " + t.description + ").");
+            return std::nullopt;
+        }
+
+        t.is_object = false;
+        t.property = *found;
+        t.path = with_offset(container, found->offset);
+        t.description += "." + found->name;
+        struct_type = found->is_struct() ? found->struct_type : 0;
+
+        if (index) {
+            if (found->is_array() && found->inner) {
+                // TArray { T* Data; int32 Num; int32 Max; }: read Data, add index * size.
+                const auto at = resolve(process, modules, t.path);
+                const std::int32_t count = at ? process.read<std::int32_t>(*at + 8).value_or(0) : 0;
+                if (*index >= count) {
+                    fail(error, t.description + " has " + std::to_string(count) + " items.");
+                    return std::nullopt;
+                }
+                Property inner = reader.read_property(found->inner);
+                inner.offset = 0;
+                inner.name = found->name + "[" + std::to_string(*index) + "]";
+                t.path.offsets.push_back(*index * inner.element_size);
+                t.property = inner;
+                struct_type = inner.is_struct() ? inner.struct_type : 0;
+            } else if (found->array_dim > 1 && *index < found->array_dim) {
+                t.path = with_offset(t.path, *index * found->element_size);
+            } else {
+                fail(error, t.description + " isn't an array.");
+                return std::nullopt;
+            }
+            t.description += "[" + std::to_string(*index) + "]";
+        }
+    }
+
+    if (t.is_object) {
+        t.object = resolve(process, modules, t.path).value_or(0);
+    }
+    return t;
+}
+
+}  // namespace mmod::unreal

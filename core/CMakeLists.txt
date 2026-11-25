@@ -5,6 +5,7 @@ add_library(mmod_core STATIC
     src/process.cpp
     src/scanner.cpp
     src/unreal.cpp
+    src/unreal_path.cpp
     src/value.cpp
 )
 add_library(mmod::core ALIAS mmod_core)

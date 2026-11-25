@@ -3,7 +3,13 @@
 A fast, modern game-modding and runtime-analysis tool for Windows x64, for single-player and
 offline games. See [docs/PLAN.md](docs/PLAN.md) for the full plan and milestones.
 
-**Status:** milestone 4 (Unreal Engine browser and pointers) done.
+**Status:** milestone 5 (AI assistant) built; milestones 1–4 done.
+
+- **Assistant tab:** chat with Claude, which uses MMOD's tools on the attached game: Unreal
+  search and browsing by name, reading values, memory scans, adding to the address list.
+  Every change to the game (write or freeze) waits for your approval, a switch turns AI changes
+  off, and Undo reverts them. Needs your own Claude API key (Assistant > Settings; stored in
+  Windows Credential Manager). The tab shows a running token and cost estimate.
 
 - **Unreal browser:** attaches to Unreal Engine 5 games (verified on MISERY, UE 5.4) and lists
   objects, classes and fields by name with live values. Start from the Player, the World, or
@@ -21,7 +27,7 @@ offline games. See [docs/PLAN.md](docs/PLAN.md) for the full plan and milestones
 - **Projects:** save the address list as a `.mmod` file per game (File menu, recent projects).
 - **Themes:** View > Theme: Windows 11, Fusion Dark, Fusion Light, Midnight and Ember.
 
-The AI assistant is next.
+Next: the memory viewer and disassembly (milestone 6).
 
 ### MISERY quick reference
 

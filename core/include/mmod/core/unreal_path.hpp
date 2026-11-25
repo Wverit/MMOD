@@ -1,0 +1,41 @@
+#pragma once
+
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+
+#include "mmod/core/pointer.hpp"
+#include "mmod/core/unreal.hpp"
+#include "mmod/core/value.hpp"
+
+namespace mmod::unreal {
+
+// Where a dotted Unreal path leads, e.g. "player.PlayerInventory.CurrentHealth".
+//
+// Paths start at a root:
+//   player        the local player's pawn (stable pointer chain from GWorld)
+//   world         the current UWorld (stable pointer chain from GWorld)
+//   object:N      object number N in the object list (absolute address; changes on restart)
+// followed by field names. Object fields are followed automatically, struct fields are entered,
+// and "Field[3]" picks an array element.
+struct PathTarget {
+    // Object targets: resolves to the object. Field targets: resolves to the field's address.
+    PointerPath path;
+    bool is_object = false;
+    Address object = 0;   // object targets: the object right now
+    Property property;    // field targets: the field
+    std::string description;  // the path as resolved, e.g. "player.PlayerInventory.CurrentHealth"
+};
+
+std::optional<PathTarget> resolve_path(const Reader& reader, const Process& process, const ModuleMap& modules,
+                                       std::string_view path, std::string* error = nullptr);
+
+// The ValueType and byte length used to read/write/freeze a property, if it's a plain number or
+// bool (bools are handled as their whole byte; see Property::bool_mask).
+std::optional<std::pair<ValueType, int>> value_type_of(const Property& property);
+
+// The pointer path adjusted to a property's value: for a BoolProperty, the byte holding its bit.
+PointerPath value_path(const PathTarget& target);
+
+}  // namespace mmod::unreal

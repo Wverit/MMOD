@@ -26,6 +26,7 @@ class QTimer;
 namespace mmod::app {
 
 class AddressListPanel;
+class AssistantPanel;
 class PointerScanDialog;
 class ScanPanel;
 class UnrealPanel;
@@ -83,11 +84,12 @@ private:
     QString lastProcessName_;  // saved in the project so it can suggest what to attach to
     int aliveTicks_ = 0;
 
-    QTabWidget* tabs_ = nullptr;     // Processes | Scanner | Unreal
+    QTabWidget* tabs_ = nullptr;     // Processes | Scanner | Unreal | Assistant
     bool autoShowUnreal_ = false;    // switch to Unreal once it's recognised after attaching
     ScanPanel* scanPanel_ = nullptr;
     AddressListPanel* addressPanel_ = nullptr;
     UnrealPanel* unrealPanel_ = nullptr;
+    AssistantPanel* assistantPanel_ = nullptr;
     PointerScanDialog* pointerDialog_ = nullptr;  // created on first use
 
     QStandardItemModel* processModel_ = nullptr;

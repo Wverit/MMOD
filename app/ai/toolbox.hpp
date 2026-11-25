@@ -1,0 +1,111 @@
+#pragma once
+
+#include <QByteArray>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QList>
+#include <QString>
+
+#include <memory>
+#include <optional>
+#include <variant>
+
+#include <mmod/core/pointer.hpp>
+#include <mmod/core/scanner.hpp>
+#include <mmod/core/unreal.hpp>
+
+namespace mmod::app {
+class AddressListPanel;
+}
+
+namespace mmod::app::ai {
+
+struct ToolCall {
+    QString id;
+    QString name;
+    QJsonObject input;
+};
+
+struct ToolResult {
+    QString content;
+    bool isError = false;
+};
+
+// A change to the game the AI wants to make; shown to the user for approval first.
+struct Change {
+    enum class Kind { Write, Freeze };
+    Kind kind = Kind::Write;
+    mmod::PointerPath path;
+    mmod::ValueType type = mmod::ValueType::Int32;
+    QByteArray bytes;       // the new value
+    QString target;         // as the AI named it, e.g. "player.PlayerInventory.CurrentHealth"
+    QString valueText;      // the new value as text
+    QString currentText;    // the value right now
+    QString description;    // freeze: the address list label
+    QString reason;         // why, in the AI's words
+    QString summary() const;
+};
+
+// MMOD's tools for the assistant: what they are (JSON schemas for the API) and running them.
+// Reads are safe on a worker thread for the tools in runsInBackground(); everything else runs on
+// the UI thread. Changes to the game go through prepare() -> user approval -> apply().
+class Toolbox {
+public:
+    static QJsonArray definitions();
+    static bool needsApproval(const QString& tool);     // write_value, freeze_value
+    static bool runsInBackground(const QString& tool);  // slow, read-only: scans and object search
+
+    void setProcess(mmod::Process* process, const mmod::ModuleMap& modules);
+    void setModules(const mmod::ModuleMap& modules) { modules_ = modules; }
+    void setReader(std::shared_ptr<mmod::unreal::Reader> reader) { reader_ = std::move(reader); }
+    void setAddressList(AddressListPanel* panel) { addressList_ = panel; }
+    void setWritesAllowed(bool allowed) { writesAllowed_ = allowed; }
+    bool writesAllowed() const { return writesAllowed_; }
+
+    ToolResult run(const ToolCall& call);
+    // Checks a write/freeze request. Returns an error result, or the change to show the user.
+    std::variant<ToolResult, Change> prepare(const ToolCall& call);
+    ToolResult apply(const Change& change);
+
+    // Undo the AI's changes, newest first. Returns what was undone.
+    int undoCount() const { return static_cast<int>(undo_.size()); }
+    QString undoLast();
+
+    void cancelScan() { scanProgress_.cancel = true; }
+
+private:
+    struct Target {
+        mmod::PointerPath path;
+        mmod::ValueType type = mmod::ValueType::Int32;
+        int length = 4;
+        QString label;
+    };
+    struct UndoEntry {
+        mmod::PointerPath path;
+        QByteArray previous;
+        bool addedFrozenEntry = false;
+        QString label;
+    };
+
+    std::optional<Target> resolveTarget(const QJsonObject& input, QString* error) const;
+    QString readText(const Target& target) const;
+    ToolResult getContext() const;
+    ToolResult findObjects(const QJsonObject& input) const;
+    ToolResult describe(const QJsonObject& input) const;
+    ToolResult readValue(const QJsonObject& input) const;
+    ToolResult scan(const QJsonObject& input, bool first);
+    ToolResult scanResults(const QJsonObject& input) const;
+    ToolResult addToAddressList(const QJsonObject& input);
+    QString formatHits(std::size_t max) const;
+
+    mmod::Process* process_ = nullptr;
+    mmod::ModuleMap modules_;
+    std::shared_ptr<mmod::unreal::Reader> reader_;
+    AddressListPanel* addressList_ = nullptr;
+    std::unique_ptr<mmod::Scanner> scanner_;
+    mmod::ScanProgress scanProgress_;
+    bool writesAllowed_ = true;
+    std::vector<UndoEntry> undo_;
+};
+
+}  // namespace mmod::app::ai

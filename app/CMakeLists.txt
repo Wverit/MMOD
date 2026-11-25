@@ -2,6 +2,16 @@
 qt_add_library(mmod_app STATIC
     address_list.cpp
     address_list.hpp
+    ai/assistant.cpp
+    ai/assistant.hpp
+    ai/credentials.cpp
+    ai/credentials.hpp
+    ai/toolbox.cpp
+    ai/toolbox.hpp
+    ai/transport.cpp
+    ai/transport.hpp
+    assistant_panel.cpp
+    assistant_panel.hpp
     format.hpp
     theme.cpp
     theme.hpp
@@ -15,7 +25,7 @@ qt_add_library(mmod_app STATIC
     unreal_panel.hpp
 )
 target_include_directories(mmod_app PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(mmod_app PUBLIC mmod::core Qt6::Widgets Qt6::Concurrent)
+target_link_libraries(mmod_app PUBLIC mmod::core Qt6::Widgets Qt6::Concurrent Qt6::Network advapi32)
 
 qt_add_executable(mmod WIN32
     main.cpp

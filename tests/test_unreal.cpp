@@ -4,6 +4,7 @@
 
 #include <mmod/core/pointer.hpp>
 #include <mmod/core/unreal.hpp>
+#include <mmod/core/unreal_path.hpp>
 
 #include <windows.h>
 
@@ -130,4 +131,71 @@ TEST_CASE("the Unreal reader follows GWorld to the player and reads its fields")
     CHECK(reader->format_value(pawn + stats.offset, inner[1]) == "1234.5");
 
     CHECK(std::is_sorted(props.begin(), props.end(), [](const auto& a, const auto& b) { return a.offset < b.offset; }));
+}
+
+TEST_CASE("Unreal paths resolve fields, structs, objects and errors") {
+    using mmod::unreal::resolve_path;
+    TestTarget target;
+    auto process = mmod::Process::open(target.pid());
+    mmod::ModuleMap modules;
+    auto reader = attach(process, &modules);
+    const Address pawn = reader->player_pawn();
+    REQUIRE(pawn != 0);
+
+    std::string error;
+    auto player = resolve_path(*reader, process, modules, "player", &error);
+    REQUIRE(player);
+    CHECK(player->is_object);
+    CHECK(player->object == pawn);
+    CHECK(player->path.module == reader->main_module().name);  // stable: from GWorld
+
+    auto health = resolve_path(*reader, process, modules, "player.Health", &error);
+    REQUIRE(health);
+    CHECK_FALSE(health->is_object);
+    CHECK(health->property.type == "FloatProperty");
+    CHECK(health->description == "player.Health");
+    CHECK(mmod::resolve(process, modules, health->path) == pawn + 0x400);
+    CHECK(mmod::unreal::value_type_of(health->property) == std::pair{mmod::ValueType::Float, 4});
+
+    // Case-insensitive names, struct fields.
+    auto level = resolve_path(*reader, process, modules, "Player.stats.level", &error);
+    REQUIRE(level);
+    CHECK(level->description == "Player.Stats.Level");
+    CHECK(mmod::resolve(process, modules, level->path) == pawn + 0x430);
+
+    // Bools: the value path points at the byte holding the bit.
+    auto god = resolve_path(*reader, process, modules, "player.bGodMode", &error);
+    REQUIRE(god);
+    CHECK(mmod::resolve(process, modules, mmod::unreal::value_path(*god)) == pawn + 0x414);
+
+    // Following object pointers and array elements from the world.
+    auto world_pawn = resolve_path(*reader, process, modules,
+                                   "world.OwningGameInstance.LocalPlayers[0].PlayerController.AcknowledgedPawn", &error);
+    REQUIRE(world_pawn);
+    const auto field = mmod::resolve(process, modules, world_pawn->path);
+    REQUIRE(field);
+    CHECK(process.read<Address>(*field) == pawn);
+    auto world_health = resolve_path(*reader, process, modules,
+                                     "world.OwningGameInstance.LocalPlayers[0].PlayerController.AcknowledgedPawn.Health", &error);
+    REQUIRE(world_health);
+    CHECK(mmod::resolve(process, modules, world_health->path) == pawn + 0x400);
+
+    // By object number (absolute).
+    const auto found = reader->find_objects("BP_TestCharacter_C_0", 1);
+    REQUIRE(found.size() == 1);
+    auto by_index = resolve_path(*reader, process, modules, "object:" + std::to_string(found[0].index) + ".Ammo", &error);
+    REQUIRE(by_index);
+    CHECK(by_index->path.module.empty());
+    CHECK(mmod::resolve(process, modules, by_index->path) == pawn + 0x410);
+
+    // Errors explain themselves.
+    CHECK_FALSE(resolve_path(*reader, process, modules, "player.Nope", &error));
+    CHECK(error.find("No field 'Nope'") != std::string::npos);
+    CHECK_FALSE(resolve_path(*reader, process, modules, "enemy.Health", &error));
+    CHECK(error.find("start with player") != std::string::npos);
+    CHECK_FALSE(resolve_path(*reader, process, modules, "player.Health.Value", &error));
+    CHECK_FALSE(resolve_path(*reader, process, modules, "world.OwningGameInstance.LocalPlayers[5]", &error));
+    CHECK(error.find("has 1 items") != std::string::npos);
+    CHECK_FALSE(resolve_path(*reader, process, modules, "player.RootComponent.Anything", &error));
+    CHECK(error.find("null") != std::string::npos);
 }
