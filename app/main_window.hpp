@@ -18,6 +18,7 @@
 class QAction;
 class QCheckBox;
 class QDockWidget;
+class QDoubleSpinBox;
 class QLabel;
 class QLineEdit;
 class QMenu;
@@ -141,6 +142,9 @@ private:
     service::Server* agentServer_ = nullptr;
     QAction* agentAccessAction_ = nullptr;
     QAction* followAgentsAction_ = nullptr;  // the tabs show what agents do
+    QWidget* speedBox_ = nullptr;            // toolbar: the game's speed (Unreal games)
+    QDoubleSpinBox* speedSpin_ = nullptr;
+    void refreshGameSpeed();
     void followAgent(const service::Activity& activity);
     qint64 lastAgentCommand_ = 0;  // ms since epoch; to bring the panel forward after a quiet spell
 

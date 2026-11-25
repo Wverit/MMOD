@@ -226,6 +226,14 @@ QJsonArray Toolbox::definitions() {
                               {"seconds", intProp("How long to wait between the snapshots; default 5, 1 to 30")},
                               {"size", intProp("Bytes to compare when there's no Unreal layout; default 256, at most 4096")}},
                              {"target"})));
+    tools.append(tool("set_game_speed",
+                      "Unreal Engine games only. Makes the whole game run faster or slower (the world's time "
+                      "dilation, like Unreal's slomo command): 1 is normal, 2 twice as fast, 0.5 half speed; 0.01 to "
+                      "20. Everything speeds up, including timers such as hunger. Resets when a new map loads. The "
+                      "user is asked to approve it first; undo puts the old speed back. Single-player only.",
+                      schema({{"speed", QJsonObject{{"type", "number"}, {"description", "e.g. 2 or 0.5"}}},
+                              {"reason", stringProp("One sentence for the user explaining the change")}},
+                             {"speed", "reason"})));
     tools.append(tool("assemble",
                       "Assembles x86-64 instructions (Intel syntax, one per line) as Auto Assembler code: numbers are "
                       "hex unless written #decimal, and symbols like Game.exe+1A2B0 work. Returns the bytes and how "
@@ -270,6 +278,7 @@ QJsonArray Toolbox::definitions() {
 
 bool Toolbox::needsApproval(const QString& name) {
     return name == QLatin1String("write_value") || name == QLatin1String("freeze_value") || name == QLatin1String("run_script") ||
+           name == QLatin1String("set_game_speed") ||
            name == QLatin1String("disable_instruction");
 }
 
@@ -405,6 +414,9 @@ ToolResult Toolbox::getContext() const {
             out << QStringLiteral("Unreal Engine 5 game: %1 objects, world %2, %3. Unreal paths work.")
                        .arg(reader_->object_count())
                        .arg(QString::fromStdString(reader_->object_name(reader_->world())), player);
+            if (const auto speed = mmod::unreal::game_speed(*reader_, *process_, modules_)) {
+                out << QStringLiteral("Game speed: %1x (set_game_speed changes it).").arg(*speed);
+            }
         } else {
             out << "Not recognised as an Unreal Engine 5 game (or still being checked): use the memory scanner.";
         }
@@ -991,7 +1003,19 @@ std::variant<ToolResult, Change> Toolbox::prepare(const ToolCall& call) {
         return change;
     }
 
-    const auto target = resolveTarget(call.input, &error);
+    QJsonObject input = call.input;
+    if (call.name == "set_game_speed") {
+        // The world's time dilation (see mmod::unreal::kGameSpeedPath).
+        if (!reader_) return ToolResult{"The game speed can only be set in Unreal Engine games.", true};
+        const QJsonValue given = input.value("speed");
+        bool ok = given.isDouble();
+        const double wanted = given.isString() ? given.toString().toDouble(&ok) : given.toDouble();
+        if (!ok) return ToolResult{"speed must be a number, e.g. 2 or 0.5.", true};
+        const double speed = std::clamp(wanted, double(mmod::unreal::kMinGameSpeed), double(mmod::unreal::kMaxGameSpeed));
+        input["target"] = QString::fromUtf8(mmod::unreal::kGameSpeedPath.data(), static_cast<qsizetype>(mmod::unreal::kGameSpeedPath.size()));
+        input["value"] = QString::number(speed);
+    }
+    const auto target = resolveTarget(input, &error);
     if (!target) return ToolResult{error, true};
 
     Change change;
@@ -1000,9 +1024,9 @@ std::variant<ToolResult, Change> Toolbox::prepare(const ToolCall& call) {
     change.type = target->type;
     change.target = target->label;
     change.currentText = readText(*target);
-    change.description = call.input.value("description").toString().trimmed();
-    change.reason = call.input.value("reason").toString().trimmed();
-    QString value = call.input.value("value").toString().trimmed();
+    change.description = input.value("description").toString().trimmed();
+    change.reason = input.value("reason").toString().trimmed();
+    QString value = input.value("value").toString().trimmed();
     if (value.isEmpty()) {
         if (change.kind == Change::Kind::Write) return ToolResult{"Missing value.", true};
         value = change.currentText;  // freeze at the current value

@@ -224,6 +224,14 @@ bool buildInput(const QJsonObject& tool, const QStringList& args, QJsonObject* i
                 return false;
             }
             input->insert(key, n);
+        } else if (type == "number") {
+            bool ok = false;
+            const double n = value.toDouble(&ok);
+            if (!ok) {
+                *error = QStringLiteral("%1 must be a number.").arg(key);
+                return false;
+            }
+            input->insert(key, n);
         } else if (type == "boolean") {
             const QString v = value.toLower();
             if (v != "true" && v != "false" && v != "on" && v != "off" && v != "1" && v != "0") {

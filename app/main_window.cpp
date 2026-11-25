@@ -2,6 +2,8 @@
 
 #include "access_watch_dialog.hpp"
 #include "dissect_panel.hpp"
+
+#include <mmod/core/unreal_path.hpp>
 #include "scripts_panel.hpp"
 #include "hex_view.hpp"
 #include "memory_panel.hpp"
@@ -13,6 +15,9 @@
 #include <QCloseEvent>
 #include <QDateTime>
 #include <QDir>
+#include <QSizePolicy>
+#include <QPushButton>
+#include <QDoubleSpinBox>
 #include <QDockWidget>
 #include <QFile>
 #include <QFileDialog>
@@ -159,6 +164,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(unrealPanel_, &UnrealPanel::ready, this, [this] {
         memoryPanel_->setReader(unrealPanel_->reader());
         dissectPanel_->setReader(unrealPanel_->reader());
+        refreshGameSpeed();
     });
     connect(dissectPanel_, &DissectPanel::logMessage, this, &MainWindow::log);
     connect(scriptsPanel_, &ScriptsPanel::logMessage, this, &MainWindow::log);
@@ -484,6 +490,45 @@ void MainWindow::buildToolbar() {
         processProxy_->setFilterFixedString(text);
         moduleProxy_->setFilterFixedString(text);
     });
+
+    // The game's speed (Unreal games: the world's time dilation).
+    auto* spacer = new QWidget(toolbar);
+    spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
+    toolbar->addWidget(spacer);
+    speedBox_ = new QWidget(toolbar);
+    speedBox_->setObjectName(QStringLiteral("gameSpeedBox"));
+    auto* speedLayout = new QHBoxLayout(speedBox_);
+    speedLayout->setContentsMargins(0, 0, 8, 0);
+    speedLayout->addWidget(new QLabel(tr("Game speed:")));
+    speedSpin_ = new QDoubleSpinBox(speedBox_);
+    speedSpin_->setObjectName(QStringLiteral("gameSpeedSpin"));
+    speedSpin_->setRange(mmod::unreal::kMinGameSpeed, mmod::unreal::kMaxGameSpeed);
+    speedSpin_->setDecimals(2);
+    speedSpin_->setSingleStep(0.25);
+    speedSpin_->setSuffix(QStringLiteral("x"));
+    speedSpin_->setValue(1.0);
+    speedSpin_->setKeyboardTracking(false);
+    speedSpin_->setToolTip(tr("How fast the whole game runs (Unreal's time dilation): 1x is normal, 2x twice as "
+                              "fast, 0.5x half speed. It resets when a new map loads. Single-player only."));
+    auto* normal = new QPushButton(tr("Normal"), speedBox_);
+    normal->setObjectName(QStringLiteral("gameSpeedNormalButton"));
+    speedLayout->addWidget(speedSpin_);
+    speedLayout->addWidget(normal);
+    toolbar->addWidget(speedBox_);
+    speedBox_->hide();
+    connect(normal, &QPushButton::clicked, this, [this] { speedSpin_->setValue(1.0); });
+    connect(speedSpin_, &QDoubleSpinBox::valueChanged, this, [this](double value) {
+        if (!speedSpin_->property("userChange").toBool()) return;  // set by refreshGameSpeed()
+        const auto reader = unrealPanel_->reader();
+        if (!process_ || !reader) return;
+        std::string error;
+        if (mmod::unreal::set_game_speed(*reader, *process_, mmod::ModuleMap(process_->modules()), static_cast<float>(value), &error)) {
+            log(tr("Game speed set to %1x.").arg(value));
+        } else {
+            log(tr("Couldn't set the game speed: %1").arg(QString::fromStdString(error)));
+        }
+    });
+    speedSpin_->setProperty("userChange", true);
 
     auto* focusSearch = new QAction(this);
     focusSearch->setShortcut(QKeySequence::Find);
@@ -898,6 +943,7 @@ void MainWindow::detach() {
     memoryPanel_->setProcess(nullptr, {});
     dissectPanel_->setProcess(nullptr, {});
     scriptsPanel_->setProcess(nullptr, {});
+    if (speedBox_) speedBox_->hide();
     assistantPanel_->assistant()->stop();  // a tool may be using the process
     assistantPanel_->toolbox()->setProcess(nullptr, {});
     agentSession_->setTarget(nullptr, {});
@@ -995,6 +1041,7 @@ void MainWindow::checkProcessAlive() {
         refreshModules();
         if (moduleModel_->rowCount() != count) updateOverview();
     }
+    refreshGameSpeed();
 }
 
 }  // namespace mmod::app
@@ -1086,6 +1133,27 @@ bool MainWindow::showDissect(const QString& text, QString* error) {
     }
     tabs_->setCurrentWidget(dissectPanel_);
     return true;
+}
+
+}  // namespace mmod::app
+
+namespace mmod::app {
+
+// Shows the game's current speed (it can change: the game, an agent, a new map).
+void MainWindow::refreshGameSpeed() {
+    const auto reader = unrealPanel_->reader();
+    if (!process_ || !reader) {
+        speedBox_->hide();
+        return;
+    }
+    const auto speed = mmod::unreal::game_speed(*reader, *process_, mmod::ModuleMap(process_->modules()));
+    speedBox_->setVisible(speed.has_value());
+    if (!speed || speedSpin_->hasFocus()) return;
+    if (std::abs(speedSpin_->value() - *speed) > 0.001) {
+        speedSpin_->setProperty("userChange", false);
+        speedSpin_->setValue(*speed);
+        speedSpin_->setProperty("userChange", true);
+    }
 }
 
 }  // namespace mmod::app

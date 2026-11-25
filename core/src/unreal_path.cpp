@@ -259,4 +259,42 @@ std::vector<StructField> struct_fields(const Reader& reader, Address strukt) {
     return out;
 }
 
+std::optional<float> game_speed(const Reader& reader, const Process& process, const ModuleMap& modules, std::string* error) {
+    const auto target = resolve_path(reader, process, modules, kGameSpeedPath, error);
+    if (!target) return std::nullopt;
+    const auto at = resolve(process, modules, target->path);
+    if (!at) {
+        if (error) *error = "The world settings can't be followed right now (loading?).";
+        return std::nullopt;
+    }
+    return process.read<float>(*at);
+}
+
+bool set_game_speed(const Reader& reader, Process& process, const ModuleMap& modules, float speed, std::string* error) {
+    speed = std::clamp(speed, kMinGameSpeed, kMaxGameSpeed);
+    const auto target = resolve_path(reader, process, modules, kGameSpeedPath, error);
+    if (!target) return false;
+    const auto at = resolve(process, modules, target->path);
+    if (!at) {
+        if (error) *error = "The world settings can't be followed right now (loading?).";
+        return false;
+    }
+    // The engine clamps the result to [MinGlobalTimeDilation, MaxGlobalTimeDilation].
+    const Address settings = *at - static_cast<Address>(target->property.offset);
+    const Address cls = reader.class_of(settings);
+    if (const auto lo = reader.find_property(cls, "MinGlobalTimeDilation")) {
+        const Address p = settings + static_cast<Address>(lo->offset);
+        if (process.read<float>(p).value_or(0) > speed) process.write<float>(p, speed);
+    }
+    if (const auto hi = reader.find_property(cls, "MaxGlobalTimeDilation")) {
+        const Address p = settings + static_cast<Address>(hi->offset);
+        if (process.read<float>(p).value_or(kMaxGameSpeed) < speed) process.write<float>(p, speed);
+    }
+    if (!process.write<float>(*at, speed)) {
+        if (error) *error = "The write failed.";
+        return false;
+    }
+    return true;
+}
+
 }  // namespace mmod::unreal

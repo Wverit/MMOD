@@ -181,6 +181,14 @@ const FakeUnreal& build_fake_unreal() {
     std::uint8_t* controller_class = make_class("PlayerController", actor, 0x800);
     std::uint8_t* world_class = make_class("World", object_class, 0x900);
     add_property(world_class, "OwningGameInstance", "ObjectProperty", 0x1D8, 8, game_instance_class);
+    // World -> PersistentLevel -> WorldSettings, whose TimeDilation is the game's speed.
+    std::uint8_t* world_settings_class = make_class("WorldSettings", actor, 0x400);
+    add_property(world_settings_class, "TimeDilation", "FloatProperty", 0x3C0, 4);
+    add_property(world_settings_class, "MinGlobalTimeDilation", "FloatProperty", 0x3C4, 4);
+    add_property(world_settings_class, "MaxGlobalTimeDilation", "FloatProperty", 0x3C8, 4);
+    std::uint8_t* level_class = make_class("Level", object_class, 0x400);
+    add_property(level_class, "WorldSettings", "ObjectProperty", 0x298, 8, world_settings_class);
+    add_property(world_class, "PersistentLevel", "ObjectProperty", 0x30, 8, level_class);
     std::uint8_t* local_player_prop = allocate(0x90);  // the array's element type
     put<void*>(local_player_prop, kFieldClass, field_class("ObjectProperty"));
     put<std::uint32_t>(local_player_prop, kFieldName, name("LocalPlayers"));
@@ -247,6 +255,13 @@ const FakeUnreal& build_fake_unreal() {
     std::uint8_t* controller = object("PlayerController_0", controller_class, world, 0x800);
     std::uint8_t* pawn = object("BP_TestCharacter_C_0", character, world, 0x500);
     put<void*>(world, 0x1D8, game_instance);
+    std::uint8_t* level = object("PersistentLevel", level_class, world, 0x400);
+    std::uint8_t* settings = object("WorldSettings", world_settings_class, level, 0x400);
+    put<void*>(world, 0x30, level);
+    put<void*>(level, 0x298, settings);
+    put<float>(settings, 0x3C0, 1.0f);
+    put<float>(settings, 0x3C4, 0.0001f);
+    put<float>(settings, 0x3C8, 20.0f);
     auto** players = static_cast<std::uint8_t**>(std::calloc(4, sizeof(void*)));
     players[0] = local_player;
     put<void*>(game_instance, 0x38, players);

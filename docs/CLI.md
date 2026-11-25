@@ -306,6 +306,17 @@ Finds which fields of a structure change over a few seconds: snapshots it, waits
 | `size` | integer | no | Bytes to compare when there's no Unreal layout; default 256, at most 4096 |
 | `target` | string | yes | The structure, e.g. player.PlayerInventory or an address |
 
+### set_game_speed
+
+Unreal Engine games only. Makes the whole game run faster or slower (the world's time dilation, like Unreal's slomo command): 1 is normal, 2 twice as fast, 0.5 half speed; 0.01 to 20. Everything speeds up, including timers such as hunger. Resets when a new map loads. The user is asked to approve it first; undo puts the old speed back. Single-player only.
+
+`mmod-cli set_game_speed <speed> <reason>`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `reason` | string | yes | One sentence for the user explaining the change |
+| `speed` | number | yes | e.g. 2 or 0.5 |
+
 ### assemble
 
 Assembles x86-64 instructions (Intel syntax, one per line) as Auto Assembler code: numbers are hex unless written #decimal, and symbols like Game.exe+1A2B0 work. Returns the bytes and how they disassemble. Changes nothing.

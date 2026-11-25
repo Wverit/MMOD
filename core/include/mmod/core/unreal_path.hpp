@@ -36,6 +36,19 @@ std::optional<PathTarget> resolve_path(const Reader& reader, const Process& proc
 // bool (bools are handled as their whole byte; see Property::bool_mask).
 std::optional<std::pair<ValueType, int>> value_type_of(const Property& property);
 
+// The game's speed: the current world's time dilation (what Unreal's "slomo" command sets),
+// 1 = normal, 2 = twice as fast, 0.5 = half speed. It's per world, so it resets when a new map
+// loads.
+inline constexpr std::string_view kGameSpeedPath = "world.PersistentLevel.WorldSettings.TimeDilation";
+inline constexpr float kMinGameSpeed = 0.01f;
+inline constexpr float kMaxGameSpeed = 20.0f;
+std::optional<float> game_speed(const Reader& reader, const Process& process, const ModuleMap& modules,
+                                 std::string* error = nullptr);
+// Sets it (clamped to kMinGameSpeed..kMaxGameSpeed), widening the engine's own limits
+// (Min/MaxGlobalTimeDilation) if they'd clamp it.
+bool set_game_speed(const Reader& reader, Process& process, const ModuleMap& modules, float speed,
+                    std::string* error = nullptr);
+
 // A class's or struct's fields as a dissector layout, named and typed by the engine: numbers and
 // bools by value, object references as pointers, everything else as bytes. Inherited fields too.
 std::vector<StructField> struct_fields(const Reader& reader, Address strukt);

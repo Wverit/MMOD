@@ -132,6 +132,14 @@ void CliTest::stopHungerDraining() {
     QVERIFY2(r.exit == 0 && r.out.contains("Pin hunger"), qPrintable(r.out + r.err));
     QVERIFY(drains());
 
+    // Game speed (Unreal time dilation): set, shown in the context, undone.
+    r = cli({"set_game_speed", "2", "Testing the speed"});
+    QVERIFY2(r.exit == 0, qPrintable(r.out + r.err));
+    const Run context = cli({"get_context"});
+    QVERIFY2(context.out.contains("Game speed: 2x"), qPrintable(context.out + context.err));
+    QVERIFY(cli({"undo"}).exit == 0);
+    QVERIFY(cli({"get_context"}).out.contains("Game speed: 1x"));
+
     r = cli({"disassemble", QString::number(hungerCode_, 16), "count=12"});
     QVERIFY2(r.exit == 0 && r.out.contains("MMOD-TestTarget.exe+0x") && r.out.contains("dword ptr [rcx]"), qPrintable(r.out + r.err));
 

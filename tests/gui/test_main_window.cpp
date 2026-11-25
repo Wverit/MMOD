@@ -7,6 +7,7 @@
 #include <QComboBox>
 #include <QCoreApplication>
 #include <QDir>
+#include <QDoubleSpinBox>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPlainTextEdit>
@@ -27,6 +28,7 @@
 
 #include <mmod/core/process.hpp>
 #include <mmod/core/scanner.hpp>
+#include <mmod/core/unreal_path.hpp>
 
 #include "address_list.hpp"
 #include "format.hpp"
@@ -341,6 +343,23 @@ void MainWindowTest::attachScanAndDetectExit() {
     QTreeWidgetItem* level = childNamed(statsItem, QStringLiteral("Level"));
     QVERIFY(level);
     QTRY_COMPARE_WITH_TIMEOUT(level->text(1), QStringLiteral("7"), 2000);
+
+    // The game speed box appears for Unreal games, and works both ways.
+    auto* speedSpin = window.findChild<QDoubleSpinBox*>(QStringLiteral("gameSpeedSpin"));
+    auto* speedBox = window.findChild<QWidget*>(QStringLiteral("gameSpeedBox"));
+    QVERIFY(speedSpin && speedBox);
+    QTRY_VERIFY_WITH_TIMEOUT(!speedBox->isHidden(), 3000);
+    QCOMPARE(speedSpin->value(), 1.0);
+    {
+        auto reader = window.findChild<mmod::app::UnrealPanel*>(QStringLiteral("unrealPanel"))->reader();
+        const mmod::ModuleMap modules(process.modules());
+        speedSpin->setValue(2.0);  // as if typed
+        QCOMPARE(mmod::unreal::game_speed(*reader, process, modules).value_or(0), 2.0f);
+        QVERIFY(mmod::unreal::set_game_speed(*reader, process, modules, 0.5f));  // changed elsewhere
+        QTRY_COMPARE_WITH_TIMEOUT(speedSpin->value(), 0.5, 3000);
+        window.findChild<QPushButton*>(QStringLiteral("gameSpeedNormalButton"))->click();
+        QCOMPARE(mmod::unreal::game_speed(*reader, process, modules).value_or(0), 1.0f);
+    }
 
     // Values can be changed right in the tree (inside a struct, too).
     auto* unrealPanel = window.findChild<mmod::app::UnrealPanel*>(QStringLiteral("unrealPanel"));

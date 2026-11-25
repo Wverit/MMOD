@@ -231,3 +231,27 @@ TEST_CASE("Unreal paths resolve fields, structs, objects and errors") {
     CHECK_FALSE(resolve_path(*reader, process, modules, "player.RootComponent.Anything", &error));
     CHECK(error.find("null") != std::string::npos);
 }
+
+TEST_CASE("the game speed is the world's time dilation") {
+    TestTarget target;
+    auto process = mmod::Process::open(target.pid());
+    mmod::ModuleMap modules;
+    auto reader = attach(process, &modules);
+    std::string error;
+    REQUIRE(mmod::unreal::game_speed(*reader, process, modules, &error) == 1.0f);
+    REQUIRE(mmod::unreal::set_game_speed(*reader, process, modules, 2.5f, &error));
+    CHECK(mmod::unreal::game_speed(*reader, process, modules) == 2.5f);
+    // Out of range: clamped to MMOD's limits.
+    REQUIRE(mmod::unreal::set_game_speed(*reader, process, modules, 50.0f, &error));
+    CHECK(mmod::unreal::game_speed(*reader, process, modules) == mmod::unreal::kMaxGameSpeed);
+    REQUIRE(mmod::unreal::set_game_speed(*reader, process, modules, 0.0f, &error));
+    CHECK(mmod::unreal::game_speed(*reader, process, modules) == mmod::unreal::kMinGameSpeed);
+    // The engine's own limit is widened when it would clamp the new speed.
+    const auto max = mmod::unreal::resolve_path(*reader, process, modules, "world.PersistentLevel.WorldSettings.MaxGlobalTimeDilation");
+    REQUIRE(max);
+    const Address maxAt = *mmod::resolve(process, modules, max->path);
+    REQUIRE(process.write<float>(maxAt, 4.0f));
+    REQUIRE(mmod::unreal::set_game_speed(*reader, process, modules, 8.0f, &error));
+    CHECK(process.read<float>(maxAt) == 8.0f);
+    REQUIRE(mmod::unreal::set_game_speed(*reader, process, modules, 1.0f, &error));
+}
