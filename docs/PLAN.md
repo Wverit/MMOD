@@ -1,0 +1,159 @@
+# MMOD — Plan
+
+A fast, modern game-modding tool for single-player and offline games. It takes the
+strengths of Cheat Engine (live memory tools), Ghidra (deep analysis) and dnSpy
+(readable code) and makes it easy to *find* what matters: the app understands the
+game's engine, has one search box for everything, and has an AI assistant that can
+run the hunt for you.
+
+## Goals
+
+- **Fast:** native C++20, scans spread across every CPU core.
+- **Easy to find things:** engine-aware object browsing, one search box for
+  everything, an AI assistant.
+- **Trustworthy:** no bundled installers or adware, no kernel driver.
+- **Scope:** Windows x64, single-player and offline play only. MMOD does not try
+  to get around anti-cheat and is not meant for use in online sessions with
+  other players.
+
+## First target game: MISERY
+
+- Unreal Engine 5, Steam app 2119830.
+- Main program: `MISERY-Win64-Shipping.exe`
+  (`C:\Program Files (x86)\Steam\steamapps\common\MISERY\MISERY\Binaries\Win64\`).
+- No anti-cheat files found in the install.
+- It supports 1–10 player online co-op, so MMOD is used in **solo or offline
+  sessions only**.
+
+Because MISERY is an Unreal game, the Unreal object browser moves up the
+milestone list: listing objects by name (`BP_PlayerCharacter → Health`) is far
+faster than hunting for values by trial and error.
+
+## Stack
+
+| Part | Choice |
+|---|---|
+| Language | C++20, MSVC (Visual Studio 2022) |
+| Build | CMake + Ninja, libraries through vcpkg |
+| UI | Qt 6 Widgets, dockable panels (LGPL, linked dynamically) |
+| Disassembly | Zydis |
+| Scripting | Lua 5.4 through sol2 |
+| Logging / tests | spdlog / Catch2 |
+| Networking (AI) | Qt Network (`QNetworkAccessManager`) |
+| Later | Ghidra decompiler (C++ library), ILSpy decompiler (for Unity games) |
+
+## Architecture
+
+```
+mmod/
+  core/       engine: processes, memory read/write, scanning, debugging
+              (no Qt dependency; tested on its own)
+  engines/    engine plugins: unreal/ first, then unity_mono/, unity_il2cpp/
+  ai/         AI assistant: Claude API client, tool definitions, approval gate
+  scripting/  Lua bindings for core + engines
+  app/        Qt UI: panels, search, project files
+  tests/      unit tests + a small test-target program with known values
+```
+
+- `core` exposes a clean C++ API. The UI, Lua scripts and the AI assistant all
+  use the same API, so whatever one can do, the others can too.
+- Everything the tool finds (addresses, objects, notes) goes into a **project
+  file** per game, which the search box and the AI can read.
+
+## Milestones
+
+1. **Skeleton:** Qt main window with docking panels, a process list, attach to
+   a game, the core library kept separate from the UI, and a test-target program.
+2. **Memory scanner:**
+   - first and next scans: exact value, changed/unchanged, increased/decreased,
+     unknown starting value
+   - value types: int8 to int64, float, double, text, byte patterns with
+     wildcards
+   - scans run on every CPU core
+3. **Address list:** save, edit, freeze and label addresses, saved in the
+   project file.
+4. **Unreal Engine browser (for MISERY):**
+   - Find the engine's object table (GUObjectArray) and name table
+     (FNamePool) using byte-pattern signatures.
+   - List every object, its class and its fields (with offsets) by name.
+   - Read live values and add them to the address list in one click.
+   - Search objects by name and class.
+5. **AI assistant (first version):** chat panel; Claude can search objects,
+   read memory and run scans through tools (see below).
+6. **Memory viewer:** hex view with a disassembly view (Zydis) beside it.
+7. **"What touches this address":** hardware breakpoints through the Windows
+   debugging API, to find the code that reads or writes a value.
+8. **Pointer scanner:** stable paths that still work after the game restarts.
+9. **Data dissector:** define and save named structs with typed fields over a
+   memory region; compare two snapshots or struct states and highlight the
+   offsets that changed.
+10. **Assembler and Auto Assembler:** assemble x86/x64 instructions; run Auto
+    Assembler-style scripts (`alloc`, `label`, injection points,
+    enable/disable sections) kept as script entries in the project.
+11. **Lua scripting:** bindings for memory, scanning, dissector structs and
+    scripts/hooks, with class-like helpers, error logging and starter
+    scripts.
+12. **Speedhack:** speed the game up or slow it down by hooking its timing
+    functions (for single-player use).
+13. **Other engines:** Unity (.NET/Mono): classes, fields and methods, with
+    Mono helpers available to Lua and Auto Assembler. Then Unity IL2CPP.
+14. **Static analysis:** open files on disk, Ghidra's decompiler.
+
+**Not planned:** the packet inspection/editing and hypervisor (DBVM-style)
+modules from the original spec (`Prompt #1.txt`). Packet editing targets
+online games, and a hypervisor's main use is hiding from anti-cheat. Both are
+outside MMOD's single-player scope.
+
+## AI assistant
+
+**What it does:** you describe a goal in plain words ("find my stamina", "what
+controls how fast hunger drops?") and the assistant drives MMOD's own tools to
+find the answer.
+
+**Example:** *"Find my health."*
+1. It searches Unreal objects for health-like fields on the player character.
+2. It reads their live values and asks you to take some damage.
+3. It reads the values again, confirms which one changed and adds it to the
+   address list with a label.
+4. If the engine browser can't find it, it falls back to value scans
+   ("decreased by about 15"), asking you to act in the game between scans.
+
+**How it works:**
+- MMOD calls the Claude API directly over HTTPS (Qt Network). There is no
+  official C++ SDK, so it sends plain JSON to `POST /v1/messages`, with
+  streaming.
+- The app runs the tool loop itself: Claude asks for a tool, MMOD runs it
+  locally against the game, sends the result back, and repeats until done.
+- Model: `claude-opus-5-5` by default (can be changed in Settings), with
+  adaptive thinking and refusal fallbacks.
+- Tools Claude can call (a first set):
+  - **read-only (no approval needed):** `search_objects`, `get_object_fields`,
+    `read_value`, `list_address_list`
+  - **scans (asks you to act in the game):** `start_scan`, `next_scan`,
+    `get_scan_results`, `ask_user`
+  - **changes to the game (need your approval):** `write_value`,
+    `freeze_value`, `add_to_address_list`
+- **Safety rules for changes:**
+  - Before any write, freeze or script activation, MMOD shows the address, the
+    current value, the proposed value and why the AI wants the change, and
+    waits for you to approve it.
+  - A switch turns AI writes off entirely.
+  - Every AI scan and write is logged, and recent AI edits can be undone.
+  - Scan results sent to the AI are capped (for example the first 200 matches
+    plus a count), and unreadable memory is skipped without errors.
+- Your API key is stored in Windows Credential Manager, never in the project
+  file or the repo.
+- What gets sent to Anthropic: object and field names, values and scan
+  summaries. Never whole memory dumps. Each response shows its token use and
+  cost.
+
+## Things to know
+
+- **Antivirus:** any tool that reads another program's memory can be flagged.
+  MMOD gets built from source on this machine, which avoids most of it.
+- **Game updates:** a MISERY patch can move addresses and object layouts. The
+  engine browser and signature scans keep working where raw addresses would
+  break.
+- **Unreal versions:** UE5 changed some internal layouts (FName storage,
+  property classes). The browser detects the engine version and picks layouts
+  to match.
