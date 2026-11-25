@@ -1,0 +1,42 @@
+#pragma once
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <optional>
+#include <span>
+#include <string>
+#include <vector>
+
+#include "mmod/core/process.hpp"
+
+namespace mmod {
+
+// One decoded x86-64 instruction.
+struct Instruction {
+    Address address = 0;
+    std::uint8_t length = 0;
+    std::array<std::uint8_t, 15> bytes{};
+    std::string text;                 // Intel syntax, e.g. "mov dword ptr [rcx+0x9E8], eax"
+    bool is_branch = false;           // jmp, jcc, call, ret
+    std::optional<Address> target;    // where a direct jmp/jcc/call goes
+    bool writes_memory = false;       // has a memory operand it writes
+    bool reads_memory = false;        // has a memory operand it reads
+
+    std::vector<std::uint8_t> byte_vector() const { return {bytes.begin(), bytes.begin() + length}; }
+};
+
+// Decodes one instruction from `code`, as if it were at `address` (so relative targets and
+// RIP-relative operands come out as absolute addresses). nullopt if it isn't valid code.
+std::optional<Instruction> decode(std::span<const std::uint8_t> code, Address address);
+
+// Decodes up to `count` instructions starting at `address` in the process. Stops early at
+// unreadable memory or invalid code.
+std::vector<Instruction> disassemble(const Process& process, Address address, std::size_t count);
+
+// The instruction that ends exactly at `address` (i.e. the one before it), found by decoding
+// forward from a little earlier. x86 code can't be decoded backwards reliably, so this picks the
+// decoding that lines up; nullopt if none does.
+std::optional<Instruction> instruction_before(const Process& process, Address address);
+
+}  // namespace mmod

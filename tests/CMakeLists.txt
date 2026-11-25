@@ -7,6 +7,7 @@ FetchContent_Declare(Catch2
 FetchContent_MakeAvailable(Catch2)
 
 add_executable(mmod_core_tests
+    test_debugger.cpp
     test_pointer.cpp
     test_process.cpp
     test_scanner.cpp

@@ -24,6 +24,26 @@ struct Player {
 // Heap-allocated like a real game object, so its address changes on every run.
 Player* g_player = new Player;
 
+// Hunger drains on its own, from game code on a timer: a known instruction for MMOD's
+// "what writes to this address" and "disable instruction" features (and their tests).
+struct Survival {
+    volatile std::int32_t hunger = 1'000'000;
+};
+Survival* g_survival = new Survival;
+
+__declspec(noinline) void drain_hunger(Survival* survival) {
+    survival->hunger = survival->hunger - 1;
+}
+
+void start_hunger_thread() {
+    CreateThread(nullptr, 0, [](void*) -> DWORD {
+        for (;;) {
+            drain_hunger(g_survival);
+            Sleep(20);
+        }
+    }, nullptr, 0, nullptr);
+}
+
 void print() {
     const Player& p = *g_player;
     std::printf("\n  MMOD test target   PID %lu\n", GetCurrentProcessId());
@@ -36,6 +56,9 @@ void print() {
     const FakeUnreal& ue = build_fake_unreal();
     std::printf("  unreal health (float) %-10.2f  at 0x%p  (BP_TestCharacter_C_0.Health)\n", *ue.health,
                 static_cast<const void*>(ue.health));
+    std::printf("  hunger  (int32)   %-14d  at 0x%p  (drained 50x/s by code at 0x%p)\n",
+                static_cast<int>(g_survival->hunger), static_cast<const void*>(const_cast<std::int32_t*>(&g_survival->hunger)),
+                reinterpret_cast<const void*>(&drain_hunger));
     std::printf("  ------------------------------------------------------------\n");
     std::printf("  [d] take 7 damage  [h] heal 5  [s] use 2.25 stamina  [g] +100 gold\n");
     std::printf("  [x] +1 xp  [u] unreal health -10  [r] show values  [q] quit\n");
@@ -46,6 +69,7 @@ void print() {
 
 int main() {
     SetConsoleTitleW(L"MMOD test target");
+    start_hunger_thread();
     print();
     for (;;) {
         // Poll instead of blocking, so it idles quietly when started without a console.
