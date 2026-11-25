@@ -44,6 +44,7 @@ public:
 signals:
     void addPath(const mmod::PointerPath& path, mmod::ValueType type, int length, const QString& description);
     void logMessage(const QString& message);
+    void ready();  // Unreal Engine was found in the attached game
 
 private:
     enum class Kind { Object, Field };

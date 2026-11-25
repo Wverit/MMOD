@@ -450,6 +450,8 @@ void ScanPanel::fillResults() {
         results_->setItem(row, 1, new QTableWidgetItem(previous->text()));
         results_->setItem(row, 2, previous);
     }
+    results_->resizeColumnToContents(0);
+    results_->setColumnWidth(0, std::max(results_->columnWidth(0), 180));
     refreshValues();
 }
 

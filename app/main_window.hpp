@@ -19,6 +19,7 @@ class QMenu;
 class QPlainTextEdit;
 class QSortFilterProxyModel;
 class QStandardItemModel;
+class QTabWidget;
 class QTableView;
 class QTimer;
 
@@ -82,6 +83,8 @@ private:
     QString lastProcessName_;  // saved in the project so it can suggest what to attach to
     int aliveTicks_ = 0;
 
+    QTabWidget* tabs_ = nullptr;     // Processes | Scanner | Unreal
+    bool autoShowUnreal_ = false;    // switch to Unreal once it's recognised after attaching
     ScanPanel* scanPanel_ = nullptr;
     AddressListPanel* addressPanel_ = nullptr;
     UnrealPanel* unrealPanel_ = nullptr;

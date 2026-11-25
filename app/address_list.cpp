@@ -175,7 +175,7 @@ QVariant AddressListModel::data(const QModelIndex& index, int role) const {
             if (role == Qt::ToolTipRole) return tr("Freeze: keep writing this value back");
             break;
         case DescriptionColumn:
-            if (role == Qt::DisplayRole || role == Qt::EditRole) return e.description;
+            if (role == Qt::DisplayRole || role == Qt::EditRole || role == Qt::ToolTipRole) return e.description;
             break;
         case AddressColumn:
             if (role == Qt::DisplayRole || role == Qt::EditRole) return addressText(e);
@@ -185,7 +185,7 @@ QVariant AddressListModel::data(const QModelIndex& index, int role) const {
             if (role == Qt::ToolTipRole) {
                 const auto at = resolve(e);
                 if (e.isPointer()) {
-                    return at ? tr("Pointer: currently points to %1").arg(formatAddress(*at))
+                    return at ? tr("%1\nPointer: currently points to %2").arg(addressText(e), formatAddress(*at))
                               : tr("Pointer: can't be followed right now (not attached, or a pointer on the way is null)");
                 }
                 if (!e.module.isEmpty()) {
@@ -538,6 +538,16 @@ AddressListPanel::AddressListPanel(QWidget* parent) : QWidget(parent) {
     view_->setColumnWidth(AddressListModel::AddressColumn, 440);
     view_->setColumnWidth(AddressListModel::TypeColumn, 100);
     layout->addWidget(view_, 1);
+
+    // Fit Description and Address to their contents when entries arrive (within limits).
+    auto fitColumns = [this] {
+        for (const int column : {int(AddressListModel::DescriptionColumn), int(AddressListModel::AddressColumn)}) {
+            view_->resizeColumnToContents(column);
+            view_->setColumnWidth(column, std::clamp(view_->columnWidth(column), 180, 640));
+        }
+    };
+    connect(model_, &QAbstractItemModel::rowsInserted, this, fitColumns);
+    connect(model_, &QAbstractItemModel::modelReset, this, fitColumns);
 
     auto* deleteAction = new QAction(tr("Delete"), view_);
     deleteAction->setShortcut(QKeySequence::Delete);

@@ -13,6 +13,7 @@
 #include <QFileIconProvider>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QHBoxLayout>
 #include <QHash>
 #include <QHeaderView>
 #include <QIcon>
@@ -30,6 +31,8 @@
 #include <QStandardItemModel>
 #include <QStandardPaths>
 #include <QStatusBar>
+#include <QTabBar>
+#include <QTabWidget>
 #include <QTableView>
 #include <QTimer>
 #include <QToolBar>
@@ -52,6 +55,7 @@ namespace {
 constexpr int kSortRole = Qt::UserRole + 1;
 constexpr int kPidRole = Qt::UserRole + 2;
 constexpr int kMaxRecent = 8;
+constexpr int kLayoutVersion = 2;  // bump when the docks change, so old saved layouts are dropped
 constexpr auto kProjectFilter = "MMOD projects (*.mmod);;All files (*)";
 
 QStandardItem* cell(const QString& text, const QVariant& sortKey) {
@@ -100,10 +104,17 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
 
     buildActions();
 
+    // The main work areas are full-width tabs; Processes and Unreal are added in buildDocks().
+    tabs_ = new QTabWidget(this);
+    tabs_->setObjectName(QStringLiteral("mainTabs"));
+    tabs_->setDocumentMode(true);
     scanPanel_ = new ScanPanel(this);
     scanPanel_->setObjectName(QStringLiteral("scanPanel"));
     connect(scanPanel_, &ScanPanel::logMessage, this, &MainWindow::log);
-    setCentralWidget(scanPanel_);
+    tabs_->addTab(scanPanel_, tr("Scanner"));
+    setCentralWidget(tabs_);
+    // Picking a tab yourself cancels the automatic switch to Unreal after attaching.
+    connect(tabs_->tabBar(), &QTabBar::tabBarClicked, this, [this] { autoShowUnreal_ = false; });
 
     buildDocks();
     buildMenus();
@@ -115,7 +126,19 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
             [this](quint64 address, mmod::ValueType type, int length) { showPointerScanner(address, type, length); });
     connect(unrealPanel_, &UnrealPanel::addPath, addressPanel_, &AddressListPanel::addPath);
     connect(unrealPanel_, &UnrealPanel::logMessage, this, &MainWindow::log);
+    connect(unrealPanel_, &UnrealPanel::ready, this, [this] {
+        if (autoShowUnreal_ && tabs_->currentWidget() == scanPanel_) tabs_->setCurrentWidget(unrealPanel_);
+        autoShowUnreal_ = false;
+    });
     connect(addressPanel_->model(), &AddressListModel::modifiedChanged, this, &MainWindow::updateTitle);
+
+    for (int i = 0; i < tabs_->count(); ++i) {
+        auto* shortcut = new QAction(this);
+        shortcut->setShortcut(QKeySequence(Qt::CTRL | static_cast<Qt::Key>(Qt::Key_1 + i)));
+        connect(shortcut, &QAction::triggered, this, [this, i] { tabs_->setCurrentIndex(i); });
+        addAction(shortcut);
+        tabs_->setTabToolTip(i, tr("Ctrl+%1").arg(i + 1));
+    }
 
     statusLabel_ = new QLabel(tr("Not attached"));
     statusLabel_->setObjectName(QStringLiteral("statusLabel"));
@@ -125,10 +148,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     aliveTimer_->setInterval(1000);
     connect(aliveTimer_, &QTimer::timeout, this, &MainWindow::checkProcessAlive);
 
-    defaultState_ = saveState();
+    defaultState_ = saveState(kLayoutVersion);
     QSettings settings;
     restoreGeometry(settings.value("window/geometry").toByteArray());
-    restoreState(settings.value("window/state").toByteArray());
+    restoreState(settings.value("window/state").toByteArray(), kLayoutVersion);  // older layouts are ignored
     hideSystemCheck_->setChecked(settings.value("processes/hideSystem", true).toBool());
 
     updateRecentMenu();
@@ -153,7 +176,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     if (pointerDialog_) pointerDialog_->setProcess(nullptr);
     QSettings settings;
     settings.setValue("window/geometry", saveGeometry());
-    settings.setValue("window/state", saveState());
+    settings.setValue("window/state", saveState(kLayoutVersion));
     settings.setValue("processes/hideSystem", hideSystemCheck_->isChecked());
     QMainWindow::closeEvent(event);
 }
@@ -210,17 +233,23 @@ void MainWindow::buildDocks() {
 
     auto* processesWidget = new QWidget(this);
     auto* processesLayout = new QVBoxLayout(processesWidget);
-    processesLayout->setContentsMargins(0, 0, 0, 0);
-    processesLayout->setSpacing(4);
-    processesLayout->addWidget(hideSystemCheck_);
+    processesLayout->setContentsMargins(8, 8, 8, 8);
+    processesLayout->setSpacing(6);
+    auto* processesHint = new QLabel(tr("Double-click a game to attach to it."));
+    processesHint->setForegroundRole(QPalette::PlaceholderText);
+    auto* processesTop = new QHBoxLayout;
+    processesTop->addWidget(hideSystemCheck_);
+    processesTop->addStretch();
+    processesTop->addWidget(processesHint);
+    processesLayout->addLayout(processesTop);
     processesLayout->addWidget(processView_, 1);
-    auto* processesDock = makeDock(tr("Processes"), QStringLiteral("processesDock"),
-                                   processesWidget, Qt::LeftDockWidgetArea);
+    tabs_->insertTab(0, processesWidget, tr("Processes"));
+    tabs_->setCurrentIndex(0);
 
-    // Unreal Engine browser (right)
+    // Unreal Engine browser
     unrealPanel_ = new UnrealPanel(this);
     unrealPanel_->setObjectName(QStringLiteral("unrealPanel"));
-    auto* unrealDock = makeDock(tr("Unreal"), QStringLiteral("unrealDock"), unrealPanel_, Qt::RightDockWidgetArea);
+    tabs_->addTab(unrealPanel_, tr("Unreal"));
 
     // Address list
     addressPanel_ = new AddressListPanel(this);
@@ -268,8 +297,7 @@ void MainWindow::buildDocks() {
     tabifyDockWidget(modulesDock, logDock);
     addressDock->raise();
 
-    resizeDocks({processesDock, unrealDock}, {360, 560}, Qt::Horizontal);
-    resizeDocks({addressDock}, {260}, Qt::Vertical);
+    resizeDocks({addressDock}, {280}, Qt::Vertical);
 }
 
 void MainWindow::buildMenus() {
@@ -309,7 +337,7 @@ void MainWindow::buildMenus() {
     view->addSeparator();
     for (auto* dock : docks_) view->addAction(dock->toggleViewAction());
     view->addSeparator();
-    view->addAction(tr("&Reset layout"), this, [this] { restoreState(defaultState_); });
+    view->addAction(tr("&Reset layout"), this, [this] { restoreState(defaultState_, kLayoutVersion); });
 
     auto* help = menuBar()->addMenu(tr("&Help"));
     help->addAction(tr("&About MMOD"), this, [this] {
@@ -548,6 +576,7 @@ void MainWindow::refreshProcesses() {
         });
     }
 
+    processView_->resizeColumnsToContents();
     if (keep) {
         for (int row = 0; row < processProxy_->rowCount(); ++row) {
             if (processProxy_->index(row, 0).data(kPidRole).toUInt() == *keep) {
@@ -600,6 +629,9 @@ void MainWindow::attachTo(std::uint32_t pid) {
     scanPanel_->setProcess(&*process_);
     refreshModules();
     unrealPanel_->setProcess(&*process_, mmod::ModuleMap(process_->modules()));
+    // Go to the scanner; if this turns out to be an Unreal game, the Unreal tab follows.
+    tabs_->setCurrentWidget(scanPanel_);
+    autoShowUnreal_ = true;
     if (pointerDialog_) pointerDialog_->setProcess(&*process_);
     updateOverview();
     updateTitle();
@@ -635,6 +667,7 @@ void MainWindow::detach() {
 }
 
 void MainWindow::refreshModules() {
+    const int previousCount = moduleModel_->rowCount();
     moduleModel_->setRowCount(0);
     if (!process_) return;
     const mmod::ModuleMap map(process_->modules());
@@ -648,6 +681,9 @@ void MainWindow::refreshModules() {
             cell(path, path.toLower()),
         });
     }
+    // Fit the columns when the list changes (not on every periodic refresh, which would undo
+    // a column the user resized).
+    if (moduleModel_->rowCount() != previousCount) moduleView_->resizeColumnsToContents();
     scanPanel_->setModules(map);
     addressPanel_->setProcess(&*process_, map);
     unrealPanel_->setModules(map);

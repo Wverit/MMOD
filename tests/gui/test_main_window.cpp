@@ -21,6 +21,7 @@
 
 #include <QFile>
 #include <QSpinBox>
+#include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTreeWidget>
 
@@ -130,12 +131,15 @@ void MainWindowTest::attachScanAndDetectExit() {
     auto* results = window.findChild<QTableWidget*>(QStringLiteral("scanResultsTable"));
     auto* count = window.findChild<QLabel*>(QStringLiteral("scanCountLabel"));
     auto* stats = window.findChild<QLabel*>(QStringLiteral("scanStatsLabel"));
+    auto* tabs = window.findChild<QTabWidget*>(QStringLiteral("mainTabs"));
+    QVERIFY(tabs);
+    QCOMPARE(tabs->currentIndex(), 0);  // starts on Processes
     QVERIFY(search && processes && hideSystem && modules && attach && detach && name && memory &&
             status && log && hint && valueEdit && scanType && valueType && firstScan && nextScan &&
             results && count && stats);
 
     // ---- Before attaching ----
-    QVERIFY(hint->isVisible());
+    QVERIFY(!hint->isHidden());
     QVERIFY(!attach->isEnabled());
     QVERIFY(!detach->isEnabled());
     QVERIFY(!firstScan->isEnabled());
@@ -165,8 +169,11 @@ void MainWindowTest::attachScanAndDetectExit() {
 
     QVERIFY(window.windowTitle().contains(QStringLiteral("MMOD-TestTarget.exe")));
     QVERIFY(window.windowTitle().contains(QString::number(pid_)));
+    QCOMPARE(tabs->currentWidget()->objectName(), QStringLiteral("scanPanel"));  // attaching opens the scanner
+    // ...and once the target is recognised as an Unreal game, the Unreal tab.
+    QTRY_COMPARE_WITH_TIMEOUT(tabs->currentWidget()->objectName(), QStringLiteral("unrealPanel"), 20000);
     QVERIFY(detach->isEnabled());
-    QVERIFY(!hint->isVisible());
+    QVERIFY(hint->isHidden());
     QCOMPARE(name->text(), QStringLiteral("MMOD-TestTarget.exe"));
     QVERIFY(memory->text().contains(QStringLiteral("committed")));
     QVERIFY(status->text().contains(QStringLiteral("Attached")));
@@ -224,6 +231,7 @@ void MainWindowTest::attachScanAndDetectExit() {
     QVERIFY(process.write<std::int32_t>(healthAt_, 50));
     QTRY_COMPARE_WITH_TIMEOUT(results->item(row, 1)->text(), QStringLiteral("50"), 3000);
     QCOMPARE(results->item(row, 2)->text(), QStringLiteral("93"));
+    tabs->setCurrentWidget(window.findChild<QWidget*>(QStringLiteral("scanPanel")));
     screenshot(&window, QStringLiteral("3-narrowed"));
 
     // ---- Address list ----
@@ -330,6 +338,7 @@ void MainWindowTest::attachScanAndDetectExit() {
     QTreeWidgetItem* level = childNamed(statsItem, QStringLiteral("Level"));
     QVERIFY(level);
     QTRY_COMPARE_WITH_TIMEOUT(level->text(1), QStringLiteral("7"), 2000);
+    tabs->setCurrentWidget(window.findChild<QWidget*>(QStringLiteral("unrealPanel")));
     screenshot(&window, QStringLiteral("6-unreal-browser"));
 
     // Add Health: it becomes a pointer from GWorld, not a fixed address.
@@ -364,7 +373,7 @@ void MainWindowTest::attachScanAndDetectExit() {
     // Search by name.
     unrealSearch->setText(QStringLiteral("testchar"));
     unrealFind->click();
-    QTRY_VERIFY_WITH_TIMEOUT(unrealResults->isVisible() && unrealResults->rowCount() == 2, 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(!unrealResults->isHidden() && unrealResults->rowCount() == 2, 10000);
 
     // ---- Pointer scanner: the target keeps its player in a static pointer -> health at +0 ----
     auto* dialog = window.showPointerScanner(healthAt_, mmod::ValueType::Int32, 4);
@@ -436,7 +445,7 @@ void MainWindowTest::attachScanAndDetectExit() {
     QCOMPARE(modules->model()->rowCount(), 0);
     QVERIFY(!detach->isEnabled());
     QVERIFY(!firstScan->isEnabled());
-    QVERIFY(hint->isVisible());
+    QVERIFY(!hint->isHidden());
     QVERIFY(log->toPlainText().contains(QStringLiteral("has exited")));
     screenshot(&window, QStringLiteral("5-target-exited"));
 }
@@ -531,6 +540,7 @@ void MainWindowTest::liveGame() {
         }
     }
     QTest::qWait(600);
+    QCOMPARE(window.findChild<QTabWidget*>(QStringLiteral("mainTabs"))->currentWidget()->objectName(), QStringLiteral("unrealPanel"));
     screenshot(&window, QStringLiteral("live-game"));
 }
 

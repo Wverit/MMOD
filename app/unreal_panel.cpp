@@ -13,6 +13,8 @@
 #include <QVBoxLayout>
 #include <QtConcurrent/QtConcurrentRun>
 
+#include <algorithm>
+
 #include "format.hpp"
 #include "theme.hpp"
 
@@ -98,9 +100,9 @@ UnrealPanel::UnrealPanel(QWidget* parent) : QWidget(parent) {
     tree_ = new QTreeWidget(this);
     tree_->setObjectName(QStringLiteral("unrealTree"));
     tree_->setHeaderLabels({tr("Name"), tr("Value"), tr("Type"), tr("Offset")});
-    tree_->setColumnWidth(NameColumn, 230);
-    tree_->setColumnWidth(ValueColumn, 160);
-    tree_->setColumnWidth(TypeColumn, 150);
+    tree_->setColumnWidth(NameColumn, 320);
+    tree_->setColumnWidth(ValueColumn, 280);
+    tree_->setColumnWidth(TypeColumn, 260);
     tree_->setAlternatingRowColors(true);
     tree_->setUniformRowHeights(true);
     tree_->setContextMenuPolicy(Qt::CustomContextMenu);
@@ -217,6 +219,7 @@ void UnrealPanel::finishAttach() {
                                                : tr("(not found)")));
     refreshTimer_->start();
     updateControls();
+    emit ready();
 }
 
 void UnrealPanel::showPlayer() {
@@ -295,6 +298,8 @@ QTreeWidgetItem* UnrealPanel::addFieldItem(QTreeWidgetItem* parent, const mmod::
     auto* item = new QTreeWidgetItem(parent);
     item->setText(NameColumn, QString::fromStdString(property.name));
     item->setText(TypeColumn, typeText(property, *reader_));
+    item->setToolTip(NameColumn, item->text(NameColumn));
+    item->setToolTip(TypeColumn, item->text(TypeColumn));
     item->setText(OffsetColumn, QStringLiteral("0x") + QString::number(property.offset, 16).toUpper());
     if (expandable(property)) item->setChildIndicatorPolicy(QTreeWidgetItem::ShowIndicator);
     nodes_[item] = Node{Kind::Field, path, property, false};
@@ -349,6 +354,9 @@ void UnrealPanel::populate(QTreeWidgetItem* item) {
     }
     if (item->childCount() == 0) item->setChildIndicatorPolicy(QTreeWidgetItem::DontShowIndicator);
     refreshValues();
+    // Fit the name column to what's shown, within reason.
+    tree_->resizeColumnToContents(NameColumn);
+    tree_->setColumnWidth(NameColumn, std::clamp(tree_->columnWidth(NameColumn), 240, 520));
 }
 
 void UnrealPanel::refreshValues() {
@@ -367,7 +375,10 @@ void UnrealPanel::refreshValues() {
         } else {
             text = tr("(can't be followed)");
         }
-        if (item->text(ValueColumn) != text) item->setText(ValueColumn, text);
+        if (item->text(ValueColumn) != text) {
+            item->setText(ValueColumn, text);
+            item->setToolTip(ValueColumn, text);
+        }
     }
 }
 
