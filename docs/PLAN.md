@@ -90,7 +90,8 @@ names at `+0x7D07400`, objects at `+0x7DBE160`, GWorld at `+0x7F3E2A0`; survival
 7. **"What touches this address" (done):** hardware breakpoints (DR0) through
    the Windows debugging API, to find the code that reads or writes a value.
    One watch per game at a time; detaching leaves the game running.
-8. **Pointer scanner:** stable paths that still work after the game restarts.
+8. **Pointer scanner (done):** stable paths that still work after the game restarts;
+   results save to .mmodptr files for rescanning later.
 9. **Data dissector (done):** the Dissect tab: define and save named structs
    with typed fields over a memory region (guessed, or from Unreal's
    reflection); compare two snapshots and highlight the fields that changed.
