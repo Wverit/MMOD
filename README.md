@@ -30,14 +30,21 @@ an address).
   terminals and AI agents (`mmod-cli attach MISERY`, `mmod-cli describe player filter=health`,
   or `mmod-cli mcp` as an MCP server). Agent commands run inside MMOD's window (opening it if
   needed), so you can watch them: the **Agent Activity** panel lists every command and result,
-  with changes to the game highlighted. See [docs/CLI.md](docs/CLI.md), which is generated from
+  with changes to the game highlighted, and the Scanner, Unreal and Memory tabs follow along (an
+  agent's scan lands in the Scanner tab, where you can continue it; Tools > Follow agents in the
+  tabs turns the tab switching off). See [docs/CLI.md](docs/CLI.md), which is generated from
   the tool definitions and checked by a test, so it stays current.
 
 - **Unreal browser:** attaches to Unreal Engine 5 games (verified on MISERY, UE 5.4) and lists
   objects, classes and fields by name with live values. Start from the Player, the World, or
-  a search; fields added to the address list keep the pointer chain from GWorld.
+  a search; fields added to the address list keep the pointer chain from GWorld. Double-click a
+  value to change it. Arrays, maps and sets expand into their entries; map keys that are enums
+  show their names (`MovementSpeeds` → `[Standard Sprinting] = 600`), and paths can use them:
+  `player.PlayerInventory.MovementSpeeds[Standard Sprinting]`. Strings (FString, FName, FText)
+  show as text, and FString fields can be added to the address list.
 - **Pointers:** address list entries can be pointer chains (`Game.exe+0x7F3E2A0 → 1D8 → 38`).
-  Tools > Pointer Scanner finds chains to any address and rescans after a restart.
+  Tools > Pointer Scanner finds chains to any address, saves them to a `.mmodptr` file, and
+  rescans them after a restart.
 
 - **Scanner:** exact, bigger/smaller, between and unknown-initial-value first scans, then
   increased/decreased (by), changed/unchanged next scans, for 1/2/4/8-byte integers, floats,

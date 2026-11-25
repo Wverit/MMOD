@@ -6,6 +6,7 @@
 #include <QList>
 #include <QString>
 
+#include <functional>
 #include <memory>
 #include <optional>
 #include <variant>
@@ -56,6 +57,9 @@ public:
     static bool runsInBackground(const QString& tool);  // slow, read-only: scans and object search
 
     void setProcess(mmod::Process* process, const mmod::ModuleMap& modules);
+    // Use someone else's scanner (MMOD's Scanner tab), so scans show up there and can be
+    // continued from either side. `busy` says why a scan can't start now (empty: it can).
+    void shareScanner(std::shared_ptr<mmod::Scanner> scanner, std::function<QString()> busy);
     void setModules(const mmod::ModuleMap& modules) { modules_ = modules; }
     void setReader(std::shared_ptr<mmod::unreal::Reader> reader) { reader_ = std::move(reader); }
     void setAddressList(AddressListModel* model) { addressList_ = model; }
@@ -113,7 +117,8 @@ private:
     mmod::ModuleMap modules_;
     std::shared_ptr<mmod::unreal::Reader> reader_;
     AddressListModel* addressList_ = nullptr;
-    std::unique_ptr<mmod::Scanner> scanner_;
+    std::shared_ptr<mmod::Scanner> scanner_;
+    std::function<QString()> scanBusy_;  // non-empty: why scans can't run right now
     mmod::ScanProgress scanProgress_;
     bool writesAllowed_ = true;
     Frontend frontend_ = Frontend::App;

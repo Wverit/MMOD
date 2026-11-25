@@ -33,6 +33,7 @@
 #include "main_window.hpp"
 #include "pointer_scan_dialog.hpp"
 #include "theme.hpp"
+#include "unreal_panel.hpp"
 
 class MainWindowTest : public QObject {
     Q_OBJECT
@@ -340,8 +341,47 @@ void MainWindowTest::attachScanAndDetectExit() {
     QTreeWidgetItem* level = childNamed(statsItem, QStringLiteral("Level"));
     QVERIFY(level);
     QTRY_COMPARE_WITH_TIMEOUT(level->text(1), QStringLiteral("7"), 2000);
+
+    // Values can be changed right in the tree (inside a struct, too).
+    auto* unrealPanel = window.findChild<mmod::app::UnrealPanel*>(QStringLiteral("unrealPanel"));
+    QVERIFY(unrealPanel && unrealPanel->isEditable(level) && unrealPanel->isEditable(healthItem));
+    QVERIFY(!unrealPanel->isEditable(statsItem));  // a struct, not a number
+    QString editError;
+    QVERIFY2(unrealPanel->setValue(level, QStringLiteral("9"), &editError), qPrintable(editError));
+    QCOMPARE(level->text(1), QStringLiteral("9"));
+    QVERIFY(unrealPanel->setValue(healthItem, QStringLiteral("50.25"), &editError));
+    QCOMPARE(process.read<float>(unrealHealthAt_).value_or(0), 50.25f);
+    QVERIFY(!unrealPanel->setValue(level, QStringLiteral("lots"), &editError));
+    QVERIFY(!editError.isEmpty());
+    QVERIFY(unrealPanel->setValue(level, QStringLiteral("7"), &editError));
+    QVERIFY(unrealPanel->setValue(healthItem, QStringLiteral("87.5"), &editError));
+    QCOMPARE(healthItem->text(1), QStringLiteral("87.5"));
+
+    // Maps expand into their entries (named by key, skipping freed slots); text shows as text.
+    QTreeWidgetItem* speeds = childNamed(pawn, QStringLiteral("Speeds"));
+    QVERIFY(speeds);
+    QTRY_COMPARE_WITH_TIMEOUT(speeds->text(1), QStringLiteral("3 items"), 2000);
+    speeds->setExpanded(true);
+    QCOMPARE(speeds->childCount(), 3);
+    QCOMPARE(speeds->child(0)->text(0), QStringLiteral("[Walking]"));  // enum keys by name
+    QCOMPARE(speeds->child(2)->text(0), QStringLiteral("[Crawling]"));
+    QTRY_COMPARE_WITH_TIMEOUT(speeds->child(1)->text(1), QStringLiteral("600"), 2000);
+    QVERIFY(unrealPanel->isEditable(speeds->child(2)));  // a map value can be changed too
+    QTRY_COMPARE_WITH_TIMEOUT(childNamed(pawn, QStringLiteral("Title"))->text(1), QString::fromUtf8("\"Wanderer \xC3\x9C\""), 2000);
+    QCOMPARE(childNamed(pawn, QStringLiteral("PlayerName"))->text(1), QStringLiteral("\"Tester\""));
     tabs->setCurrentWidget(window.findChild<QWidget*>(QStringLiteral("unrealPanel")));
     screenshot(&window, QStringLiteral("6-unreal-browser"));
+
+    // A string field goes into the address list as UTF-16 text at the string's characters.
+    tree->setCurrentItem(childNamed(pawn, QStringLiteral("PlayerName")));
+    QVERIFY(unrealAdd->isEnabled());
+    unrealAdd->click();
+    {
+        const int nameRow = addresses->rowCount() - 1;
+        QCOMPARE(addresses->entry(nameRow).type, mmod::ValueType::Text16);
+        QTRY_COMPARE_WITH_TIMEOUT(cellText(nameRow, Model::ValueColumn), QStringLiteral("Tester"), 2000);
+        QVERIFY(addresses->removeRows(nameRow, 1));
+    }
 
     // Add Health: it becomes a pointer from GWorld, not a fixed address.
     tree->setCurrentItem(statsItem);
@@ -411,6 +451,21 @@ void MainWindowTest::attachScanAndDetectExit() {
     QTRY_VERIFY_WITH_TIMEOUT(rescanPointers->isEnabled(), 30000);
     QVERIFY(pointerResults->rowCount() >= 1);
     QVERIFY(pointerStatus->text().contains(QStringLiteral("still lead")));
+
+    // Results save to a file and load back (to rescan after restarting the game).
+    {
+        QTemporaryDir ptrDir;
+        const QString file = ptrDir.filePath(QStringLiteral("health.mmodptr"));
+        const auto saved = dialog->resultCount();
+        QString ptrError;
+        QVERIFY2(dialog->saveResults(file, &ptrError), qPrintable(ptrError));
+        QVERIFY(dialog->loadResults(file, &ptrError));
+        QCOMPARE(dialog->resultCount(), saved);
+        QVERIFY(pointerStatus->text().contains(QStringLiteral("Loaded")));
+        rescanPointers->click();
+        QTRY_VERIFY_WITH_TIMEOUT(rescanPointers->isEnabled(), 30000);
+        QVERIFY(pointerStatus->text().contains(QStringLiteral("still lead")));
+    }
     dialog->close();
     const int expectedRows = addresses->rowCount();
 
@@ -540,6 +595,22 @@ void MainWindowTest::liveGame() {
             auto* c = field->child(i);
             qInfo().noquote() << " " << c->text(3) << c->text(0) << "|" << c->text(2) << "|" << c->text(1);
         }
+    }
+    // Optional: MMOD_LIVE_MAP=Component.MapField expands a map and prints its entries.
+    const QString mapSpec = qEnvironmentVariable("MMOD_LIVE_MAP");
+    if (!mapSpec.isEmpty()) {
+        QTreeWidgetItem* component = childNamed(pawn, mapSpec.section('.', 0, 0));
+        QVERIFY(component);
+        component->setExpanded(true);
+        QTreeWidgetItem* map = childNamed(component, mapSpec.section('.', 1));
+        QVERIFY(map);
+        map->setExpanded(true);
+        QTest::qWait(800);
+        qInfo().noquote() << "map" << mapSpec << map->text(1) << "children" << map->childCount();
+        for (int i = 0; i < map->childCount(); ++i) {
+            qInfo().noquote() << "  " << map->child(i)->text(0) << "=" << map->child(i)->text(1) << map->child(i)->text(2);
+        }
+        QVERIFY(map->childCount() > 0);
     }
     QTest::qWait(600);
     QCOMPARE(window.findChild<QTabWidget*>(QStringLiteral("mainTabs"))->currentWidget()->objectName(), QStringLiteral("unrealPanel"));

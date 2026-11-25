@@ -32,6 +32,11 @@ public:
     void setProcess(mmod::Process* process);
     void setTarget(quint64 address, mmod::ValueType type, int length);
     bool isScanning() const { return scanning_; }
+
+    // Results to and from a .mmodptr file, for rescanning in a later session.
+    bool saveResults(const QString& path, QString* error = nullptr);
+    bool loadResults(const QString& path, QString* error = nullptr);
+    std::size_t resultCount() const { return scanner_ ? scanner_->results().size() : kept_.size(); }
     static constexpr int kMaxShown = 5000;
 
 signals:
@@ -68,6 +73,8 @@ private:
     QPushButton* rescanButton_ = nullptr;
     QPushButton* cancelButton_ = nullptr;
     QPushButton* addButton_ = nullptr;
+    QPushButton* saveButton_ = nullptr;
+    QPushButton* loadButton_ = nullptr;
     QProgressBar* progressBar_ = nullptr;
     QLabel* statusLabel_ = nullptr;
     QTableWidget* results_ = nullptr;

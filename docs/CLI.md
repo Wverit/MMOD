@@ -151,7 +151,7 @@ Unreal Engine games only. Finds live objects whose name contains `query` (case-i
 
 ### unreal_describe
 
-Unreal Engine games only. Lists the fields of whatever an Unreal path leads to, with types, offsets and live values. Paths: 'player' (the local player's character), 'world', 'object:N', followed by field names, e.g. 'player.PlayerInventory'; 'Field[2]' picks an array element. Use `filter` to show only fields whose name contains a word (e.g. 'health').
+Unreal Engine games only. Lists the fields of whatever an Unreal path leads to, with types, offsets and live values. Paths: 'player' (the local player's character), 'world', 'object:N', followed by field names, e.g. 'player.PlayerInventory'; 'Field[2]' picks an array element and 'Map[Key]' a map entry (keys as describe lists them). Use `filter` to show only fields whose name contains a word (e.g. 'health').
 
 `mmod-cli unreal_describe <path> [filter=…] [max_fields=…]`
 
@@ -163,7 +163,7 @@ Unreal Engine games only. Lists the fields of whatever an Unreal path leads to, 
 
 ### read_value
 
-Reads a value right now. Either an Unreal path (player.PlayerInventory.CurrentHealth, world..., object:N...) or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
+Reads a value right now. Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...) or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
 
 `mmod-cli read_value <target> [type=…]`
 
@@ -209,7 +209,7 @@ Lists current scan results (address and current value).
 
 ### add_to_address_list
 
-Adds a value to the user's address list with a description, so they can watch, edit and freeze it. Unreal paths are saved as stable pointer chains. Either an Unreal path (player.PlayerInventory.CurrentHealth, world..., object:N...) or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
+Adds a value to the user's address list with a description, so they can watch, edit and freeze it. Unreal paths are saved as stable pointer chains. Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...) or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
 
 `mmod-cli add_to_address_list <target> <description> [type=…]`
 
@@ -221,7 +221,7 @@ Adds a value to the user's address list with a description, so they can watch, e
 
 ### write_value
 
-Changes a value in the game. The user is asked to approve it first; read the current value before proposing a change. Either an Unreal path (player.PlayerInventory.CurrentHealth, world..., object:N...) or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
+Changes a value in the game. The user is asked to approve it first; read the current value before proposing a change. Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...) or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
 
 `mmod-cli write_value <target> <value> <reason> [type=…]`
 
@@ -234,7 +234,7 @@ Changes a value in the game. The user is asked to approve it first; read the cur
 
 ### freeze_value
 
-Adds the value to the address list and freezes it (MMOD keeps writing it back, e.g. infinite health). The user is asked to approve it first. Either an Unreal path (player.PlayerInventory.CurrentHealth, world..., object:N...) or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
+Adds the value to the address list and freezes it (MMOD keeps writing it back, e.g. infinite health). The user is asked to approve it first. Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...) or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
 
 `mmod-cli freeze_value <target> <description> <reason> [type=…] [value=…]`
 
@@ -248,7 +248,7 @@ Adds the value to the address list and freezes it (MMOD keeps writing it back, e
 
 ### read_memory
 
-Hex dump of memory at an address or Unreal path (objects and fields of any type), with text. Either an Unreal path (player.PlayerInventory.CurrentHealth, world..., object:N...) or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
+Hex dump of memory at an address or Unreal path (objects and fields of any type), with text. Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...) or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
 
 `mmod-cli read_memory <target> [length=…]`
 
@@ -270,7 +270,7 @@ Shows the game's machine code at an address as x86-64 instructions (Intel syntax
 
 ### watch_access
 
-Finds the game code that writes (or reads, or runs) a value: watches it with a CPU breakpoint for a few seconds while the game runs and lists each instruction and how often it hit. Ask the user to make the value change in the game during the watch (for hunger, just wait). Only one watch per game at a time. Each instruction comes with where it was called from; when the instruction is shared code (memcpy in a runtime DLL, common in Unreal Blueprint games) the callers are the interesting part, and freeze_value is usually the better fix. Either an Unreal path (player.PlayerInventory.CurrentHealth, world..., object:N...) or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
+Finds the game code that writes (or reads, or runs) a value: watches it with a CPU breakpoint for a few seconds while the game runs and lists each instruction and how often it hit. Ask the user to make the value change in the game during the watch (for hunger, just wait). Only one watch per game at a time. Each instruction comes with where it was called from; when the instruction is shared code (memcpy in a runtime DLL, common in Unreal Blueprint games) the callers are the interesting part, and freeze_value is usually the better fix. Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...) or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
 
 `mmod-cli watch_access <target> [kind=…] [seconds=…] [type=…]`
 

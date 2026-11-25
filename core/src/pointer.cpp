@@ -1,5 +1,11 @@
 #include "mmod/core/pointer.hpp"
 
+#include <cstdio>
+
+#include <sstream>
+
+#include <fstream>
+
 #include <windows.h>
 
 #include <algorithm>
@@ -261,6 +267,140 @@ PointerScanStats PointerScanner::rescan(Address target, ScanProgress* progress) 
     stats.results = results_.size();
     stats.seconds = seconds_since(start);
     return stats;
+}
+
+// ---- Saving and loading results ---------------------------------------------------------
+
+namespace {
+
+std::string to_utf8(const std::wstring& text) {
+    if (text.empty()) return {};
+    const int n = WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0, nullptr, nullptr);
+    std::string out(static_cast<std::size_t>(n), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), n, nullptr, nullptr);
+    return out;
+}
+
+std::wstring from_utf8(const std::string& text) {
+    if (text.empty()) return {};
+    const int n = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
+    std::wstring out(static_cast<std::size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), n);
+    return out;
+}
+
+std::string hex_text(std::uint64_t value) {
+    char buffer[24];
+    std::snprintf(buffer, sizeof(buffer), "%llX", static_cast<unsigned long long>(value));
+    return buffer;
+}
+
+bool parse_hex(std::string_view text, std::int64_t* out) {
+    bool negative = false;
+    if (!text.empty() && text.front() == '-') {
+        negative = true;
+        text.remove_prefix(1);
+    }
+    if (text.size() > 2 && text[0] == '0' && (text[1] == 'x' || text[1] == 'X')) text.remove_prefix(2);
+    if (text.empty() || text.size() > 16) return false;
+    std::uint64_t value = 0;
+    for (const char c : text) {
+        int digit = -1;
+        if (c >= '0' && c <= '9') digit = c - '0';
+        if (c >= 'a' && c <= 'f') digit = c - 'a' + 10;
+        if (c >= 'A' && c <= 'F') digit = c - 'A' + 10;
+        if (digit < 0) return false;
+        value = value * 16 + static_cast<std::uint64_t>(digit);
+    }
+    *out = negative ? -static_cast<std::int64_t>(value) : static_cast<std::int64_t>(value);
+    return true;
+}
+
+}  // namespace
+
+bool save_pointer_file(const std::filesystem::path& file, const PointerFile& data, std::string* error) {
+    std::ofstream out(file, std::ios::binary | std::ios::trunc);
+    if (!out) {
+        if (error) *error = "Couldn't create " + file.string();
+        return false;
+    }
+    out << "# MMOD pointer scan results v1\n";
+    out << "# target " << hex_text(data.target) << " type " << (data.value_type.empty() ? "int32" : data.value_type) << "\n";
+    for (const auto& p : data.paths) {
+        if (!p.module.empty()) out << to_utf8(p.module) << '+';
+        out << hex_text(p.base);
+        for (const auto o : p.offsets) out << ' ' << (o < 0 ? "-" + hex_text(static_cast<std::uint64_t>(-o)) : hex_text(static_cast<std::uint64_t>(o)));
+        out << '\n';
+    }
+    out.flush();
+    if (!out) {
+        if (error) *error = "Couldn't write " + file.string();
+        return false;
+    }
+    return true;
+}
+
+std::optional<PointerFile> load_pointer_file(const std::filesystem::path& file, std::string* error) {
+    std::ifstream in(file, std::ios::binary);
+    if (!in) {
+        if (error) *error = "Couldn't open " + file.string();
+        return std::nullopt;
+    }
+    PointerFile data;
+    std::string line;
+    int number = 0;
+    bool header = false;
+    while (std::getline(in, line)) {
+        ++number;
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        if (line.empty()) continue;
+        if (line[0] == '#') {
+            if (line.rfind("# MMOD pointer scan results", 0) == 0) header = true;
+            if (line.rfind("# target ", 0) == 0) {
+                std::istringstream fields(line.substr(9));
+                std::string target, word, type;
+                fields >> target >> word >> type;
+                std::int64_t t = 0;
+                if (parse_hex(target, &t)) data.target = static_cast<Address>(t);
+                if (word == "type") data.value_type = type;
+            }
+            continue;
+        }
+        if (!header) {
+            if (error) *error = "This isn't an MMOD pointer scan file.";
+            return std::nullopt;
+        }
+        // "Module name.exe+BASE off off": the module (which may contain spaces) ends at the '+'.
+        PointerPath path;
+        const auto plus = line.rfind('+');
+        if (plus != std::string::npos) {
+            path.module = from_utf8(line.substr(0, plus));
+            line = line.substr(plus + 1);
+        }
+        std::istringstream fields(line);
+        std::string base;
+        fields >> base;
+        std::int64_t value = 0;
+        if (!parse_hex(base, &value) || value < 0) {
+            if (error) *error = "Line " + std::to_string(number) + " isn't a pointer chain.";
+            return std::nullopt;
+        }
+        path.base = static_cast<Address>(value);
+        std::string offset;
+        while (fields >> offset) {
+            if (!parse_hex(offset, &value)) {
+                if (error) *error = "Line " + std::to_string(number) + " has a bad offset: " + offset;
+                return std::nullopt;
+            }
+            path.offsets.push_back(value);
+        }
+        data.paths.push_back(std::move(path));
+    }
+    if (!header) {
+        if (error) *error = "This isn't an MMOD pointer scan file.";
+        return std::nullopt;
+    }
+    return data;
 }
 
 }  // namespace mmod

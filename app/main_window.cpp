@@ -386,6 +386,12 @@ void MainWindow::buildMenus() {
     connect(agentAccessAction_, &QAction::toggled, this, [this](bool on) {
         if (on != agentAccess()) setAgentAccess(on);
     });
+    followAgentsAction_ = tools->addAction(tr("&Follow agents in the tabs"));
+    followAgentsAction_->setObjectName(QStringLiteral("followAgentsAction"));
+    followAgentsAction_->setToolTip(tr("Switch to the Scanner, Unreal or Memory tab to show what an agent is doing"));
+    followAgentsAction_->setCheckable(true);
+    followAgentsAction_->setChecked(QSettings().value("agents/follow", true).toBool());
+    connect(followAgentsAction_, &QAction::toggled, this, [](bool on) { QSettings().setValue("agents/follow", on); });
 
     auto* view = menuBar()->addMenu(tr("&View"));
     auto* themeMenu = view->addMenu(tr("&Theme"));
@@ -562,6 +568,9 @@ void MainWindow::agentCommandStarted(const QString& client, const QString& tool,
     }
     lastAgentCommand_ = now;
     agentPanel_->commandStarted(client, tool, input);
+    if (tool == QLatin1String("scan_first") || tool == QLatin1String("scan_next")) {
+        if (scanPanel_->busyReason().isEmpty()) scanPanel_->externalScanStarted(tr("An agent (%1)").arg(client));
+    }
     statusBar()->showMessage(tr("Agent (%1): %2 %3…").arg(client, tool, describeInput(input)));
     statusBar()->repaint();
 }
@@ -569,6 +578,7 @@ void MainWindow::agentCommandStarted(const QString& client, const QString& tool,
 void MainWindow::agentCommandFinished(const service::Activity& activity) {
     lastAgentCommand_ = QDateTime::currentMSecsSinceEpoch();
     agentPanel_->commandFinished(activity);
+    followAgent(activity);
     log(tr("Agent (%1): %2 %3 → %4%5")
             .arg(activity.client, activity.tool, describeInput(activity.input), activity.result.section('\n', 0, 0))
             .arg(activity.isError ? tr(" [problem]") : QString()));
@@ -790,6 +800,8 @@ bool MainWindow::attachTo(std::uint32_t pid, bool interactive, QString* error) {
     memoryPanel_->setProcess(&*process_, mmod::ModuleMap(process_->modules()));
     assistantPanel_->toolbox()->setProcess(&*process_, mmod::ModuleMap(process_->modules()));
     agentSession_->setTarget(&*process_, mmod::ModuleMap(process_->modules()));
+    // Agents scan with the Scanner tab's scanner, so their scans show up there.
+    agentSession_->shareScanner(scanPanel_->sharedScanner(), [this] { return scanPanel_->busyReason(); });
     // Go to the scanner; if this turns out to be an Unreal game, the Unreal tab follows.
     tabs_->setCurrentWidget(scanPanel_);
     autoShowUnreal_ = true;
@@ -953,6 +965,35 @@ AccessWatchDialog* MainWindow::startAccessWatch(quint64 address, int size, mmod:
     watchDialog_ = dialog;
     dialog->show();
     return dialog;
+}
+
+}  // namespace mmod::app
+
+namespace mmod::app {
+
+// Shows in the tabs what an agent just did: its scans in Scanner, the objects it browsed in
+// Unreal, the memory and code it read in Memory. Tools > Follow Agents in the Tabs turns the tab
+// switching off (scan results still land in the Scanner tab, which shares the agent's scanner).
+void MainWindow::followAgent(const service::Activity& activity) {
+    const QString& tool = activity.tool;
+    const bool follow = followAgentsAction_ && followAgentsAction_->isChecked() && !activity.isError;
+    if (tool == QLatin1String("scan_first") || tool == QLatin1String("scan_next")) {
+        if (activity.isError && activity.result.contains(QStringLiteral("Scanner tab"))) return;  // refused: user's scan
+        scanPanel_->externalScanFinished(tr("an agent (%1)").arg(activity.client), activity.result.section('\n', 0, 0));
+        if (follow) tabs_->setCurrentWidget(scanPanel_);
+        return;
+    }
+    if (!follow || !process_) return;
+    if (tool == QLatin1String("unreal_describe")) {
+        if (unrealPanel_->showPath(activity.input.value("path").toString())) tabs_->setCurrentWidget(unrealPanel_);
+    } else if (tool == QLatin1String("unreal_find_objects")) {
+        unrealPanel_->searchFor(activity.input.value("query").toString());
+        tabs_->setCurrentWidget(unrealPanel_);
+    } else if (tool == QLatin1String("read_memory") || tool == QLatin1String("disassemble")) {
+        if (memoryPanel_->goTo(activity.input.value("target").toString())) tabs_->setCurrentWidget(memoryPanel_);
+    } else if (tool == QLatin1String("disable_instruction")) {
+        if (memoryPanel_->goTo(activity.input.value("address").toString())) tabs_->setCurrentWidget(memoryPanel_);
+    }
 }
 
 }  // namespace mmod::app

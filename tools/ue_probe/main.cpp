@@ -82,6 +82,35 @@ int wmain(int argc, wchar_t** argv) {
             if (++shown >= 80) break;
         }
     }
+    if (argc >= 3 && pawn && std::wstring(argv[2]).rfind(L"map:", 0) == 0) {
+        // Raw dump of a map field on a pawn component, e.g. map:PlayerInventory.MovementSpeeds
+        std::string spec;
+        for (wchar_t* c = argv[2] + 4; *c; ++c) spec += static_cast<char>(*c);
+        const auto dot = spec.find('.');
+        const auto component = reader->find_property(reader->class_of(pawn), spec.substr(0, dot));
+        if (!component) return 1;
+        const Address obj = process.read<Address>(pawn + component->offset).value_or(0);
+        const auto p = reader->find_property(reader->class_of(obj), spec.substr(dot + 1));
+        if (!p) return 1;
+        auto dump = [&](const char* label, Address at, int bytes) {
+            std::printf("%s at %llX:\n", label, static_cast<unsigned long long>(at));
+            for (int row = 0; row < bytes; row += 16) {
+                std::printf("  +%03X ", row);
+                for (int i = 0; i < 16; ++i) std::printf(" %02X", process.read<std::uint8_t>(at + row + i).value_or(0));
+                std::printf("\n");
+            }
+        };
+        std::printf("%s: %s, offset 0x%X, size %d\n", p->name.c_str(), p->type.c_str(), p->offset, p->element_size);
+        dump("FProperty", p->field, 0xB0);
+        const Address key = process.read<Address>(p->field + reader->layout().property_extra).value_or(0);
+        const Address value = process.read<Address>(p->field + reader->layout().property_extra + 8).value_or(0);
+        if (key) std::printf("key prop: %s %s size %d\n", reader->read_property(key).name.c_str(), reader->read_property(key).type.c_str(), reader->read_property(key).element_size);
+        if (value) std::printf("value prop: %s %s size %d\n", reader->read_property(value).name.c_str(), reader->read_property(value).type.c_str(), reader->read_property(value).element_size);
+        dump("TMap", obj + p->offset, 0x50);
+        const Address data = process.read<Address>(obj + p->offset).value_or(0);
+        dump("elements", data, 0x100);
+        return 0;
+    }
     if (argc >= 3 && pawn && std::wstring(argv[2]).rfind(L"field:", 0) == 0) {
         // Dump the object a pawn field points to, e.g. field:BP_CharacterComponent
         std::string field;

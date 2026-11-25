@@ -8,6 +8,8 @@
 
 #include <algorithm>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 
 using mmod::Address;
@@ -114,4 +116,35 @@ TEST_CASE("a cancelled pointer scan reports it") {
     const auto stats = scanner.scan(0x1000, {}, &progress);
     CHECK(stats.cancelled);
     CHECK(scanner.results().empty());
+}
+
+TEST_CASE("pointer scan results save to a file and load back") {
+    const auto file = std::filesystem::temp_directory_path() / "mmod-test-pointers.mmodptr";
+    mmod::PointerFile data;
+    data.target = 0x1F2A3B4C5D0;
+    data.value_type = "double";
+    data.paths = {{L"MISERY-Win64-Shipping.exe", 0x7F3E2A0, {0x1D8, 0x38, 0, 0x30, 0x338, 0x8E0, 0x9E8}},
+                  {L"My Game.exe", 0x10, {-0x20, 8}},
+                  {L"", 0x7FF600001000, {}}};
+    std::string error;
+    REQUIRE(mmod::save_pointer_file(file, data, &error));
+    const auto loaded = mmod::load_pointer_file(file, &error);
+    INFO(error);
+    REQUIRE(loaded);
+    CHECK(loaded->paths == data.paths);
+    CHECK(loaded->target == data.target);
+    CHECK(loaded->value_type == "double");
+
+    // Not a pointer file, or a damaged line: a clear error, no results.
+    {
+        std::ofstream(file) << "hello\n";
+    }
+    CHECK_FALSE(mmod::load_pointer_file(file, &error));
+    CHECK(error.find("isn't an MMOD pointer scan file") != std::string::npos);
+    {
+        std::ofstream(file) << "# MMOD pointer scan results v1\nGame.exe+10 1D8 zz\n";
+    }
+    CHECK_FALSE(mmod::load_pointer_file(file, &error));
+    CHECK(error.find("Line 2") != std::string::npos);
+    std::filesystem::remove(file);
 }

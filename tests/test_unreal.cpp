@@ -130,6 +130,25 @@ TEST_CASE("the Unreal reader follows GWorld to the player and reads its fields")
     CHECK(reader->format_value(pawn + stats.offset, inner[0]) == "7");
     CHECK(reader->format_value(pawn + stats.offset, inner[1]) == "1234.5");
 
+    // FText (non-ASCII comes out as UTF-8).
+    CHECK(reader->format_value(pawn, get("Title")) == "\"Wanderer \xC3\x9C\"");
+
+    // TMap<uint8, double> with a freed slot: 3 entries, in slots 0, 1 and 3.
+    const auto speeds = get("Speeds");
+    REQUIRE(speeds.is_map());
+    CHECK(reader->read_property(speeds.map_key).type == "ByteProperty");
+    CHECK(reader->read_property(speeds.map_value).type == "DoubleProperty");
+    CHECK(speeds.map_value_offset == 8);
+    CHECK(speeds.map_stride == 0x18);
+    CHECK(reader->format_value(pawn, speeds) == "3 items");
+    CHECK(reader->used_slots(pawn + speeds.offset, 100) == std::vector<std::int32_t>{0, 1, 3});
+    CHECK(reader->used_slots(pawn + speeds.offset, 2) == std::vector<std::int32_t>{0, 1});
+    const auto key = reader->read_property(speeds.map_key);
+    REQUIRE(key.enum_type != 0);
+    CHECK(reader->enum_name(key.enum_type, 2) == "Running");
+    CHECK(reader->enum_name(key.enum_type, 5) == "Crawling");
+    CHECK(reader->enum_name(key.enum_type, 3).empty());
+
     CHECK(std::is_sorted(props.begin(), props.end(), [](const auto& a, const auto& b) { return a.offset < b.offset; }));
 }
 
@@ -162,6 +181,19 @@ TEST_CASE("Unreal paths resolve fields, structs, objects and errors") {
     REQUIRE(level);
     CHECK(level->description == "Player.Stats.Level");
     CHECK(mmod::resolve(process, modules, level->path) == pawn + 0x430);
+
+    // Map entries by key (enum keys by name, any case); missing keys list the ones there are.
+    auto crawling = resolve_path(*reader, process, modules, "player.Speeds[crawling]", &error);
+    INFO(error);
+    REQUIRE(crawling);
+    CHECK(crawling->property.type == "DoubleProperty");
+    CHECK(crawling->description == "player.Speeds[Crawling]");
+    const auto entries = process.read<Address>(pawn + 0x440).value_or(0);
+    CHECK(mmod::resolve(process, modules, crawling->path) == entries + 3 * 0x18 + 8);  // slot 3
+    CHECK(process.read<double>(*mmod::resolve(process, modules, crawling->path)) == 100.0);
+    CHECK_FALSE(resolve_path(*reader, process, modules, "player.Speeds[Flying]", &error));
+    CHECK(error.find("Keys: Walking, Running, Crawling") != std::string::npos);
+    CHECK_FALSE(resolve_path(*reader, process, modules, "player.Health[Walking]", &error));
 
     // Bools: the value path points at the byte holding the bit.
     auto god = resolve_path(*reader, process, modules, "player.bGodMode", &error);

@@ -37,6 +37,14 @@ public:
 
     bool isScanning() const { return scanning_; }
 
+    // The scanner, shared with agents working in this window: their scans show up here.
+    std::shared_ptr<mmod::Scanner> sharedScanner() const { return scanner_; }
+    // Someone else (an agent) is scanning with the shared scanner, or just finished.
+    void externalScanStarted(const QString& who);
+    void externalScanFinished(const QString& who, const QString& summary);
+    // Why a scan by someone else can't start now ("" if it can).
+    QString busyReason() const;
+
     // Most rows the results table shows; the count label gives the full total.
     static constexpr int kMaxShown = 2000;
 
@@ -70,7 +78,8 @@ private:
 
     mmod::Process* process_ = nullptr;
     mmod::ModuleMap modules_;
-    std::unique_ptr<mmod::Scanner> scanner_;
+    std::shared_ptr<mmod::Scanner> scanner_;
+    bool externalBusy_ = false;
     mmod::ScanProgress progress_;
     QFutureWatcher<Outcome>* watcher_ = nullptr;
     bool scanning_ = false;

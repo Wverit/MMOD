@@ -16,7 +16,10 @@
 #include <QStatusBar>
 #include <QTableView>
 #include <QTableWidget>
+#include <QPushButton>
+#include <QTabWidget>
 #include <QTemporaryDir>
+#include <QTreeWidget>
 #include <QtTest>
 
 #include <memory>
@@ -24,7 +27,9 @@
 #include <mmod/core/process.hpp>
 
 #include "address_list.hpp"
+#include "hex_view.hpp"
 #include "main_window.hpp"
+#include "memory_panel.hpp"
 #include "service/server.hpp"
 
 using namespace mmod::app;
@@ -46,6 +51,7 @@ private slots:
     void initTestCase();
     void windowTakesOverFromHiddenService();
     void agentCommandsShowInTheWindow();
+    void tabsFollowAgents();
     void accessCanBeSwitchedOff();
     void cleanupTestCase();
 
@@ -197,6 +203,55 @@ void AgentWindowTest::agentCommandsShowInTheWindow() {
     // detach: the window detaches.
     QCOMPARE(cli({"detach"}).exit, 0);
     QVERIFY(!window_->windowTitle().contains("MMOD-TestTarget.exe"));
+}
+
+// The Scanner, Unreal and Memory tabs show what an agent does; the Scanner tab shares its scanner.
+void AgentWindowTest::tabsFollowAgents() {
+    auto* tabs = window_->findChild<QTabWidget*>(QStringLiteral("mainTabs"));
+    auto* follow = window_->findChild<QAction*>(QStringLiteral("followAgentsAction"));
+    auto* results = window_->findChild<QTableWidget*>(QStringLiteral("scanResultsTable"));
+    auto* nextScan = window_->findChild<QPushButton*>(QStringLiteral("nextScanButton"));
+    auto* tree = window_->findChild<QTreeWidget*>(QStringLiteral("unrealTree"));
+    auto* hex = window_->findChild<HexView*>(QStringLiteral("memoryHexView"));
+    QVERIFY(tabs && follow && results && nextScan && tree && hex);
+    follow->setChecked(true);
+    QVERIFY(cli({"attach", QString::number(pid_)}).exit == 0);
+    tabs->setCurrentIndex(0);
+
+    // An agent's scan lands in the Scanner tab, and the user can carry on from it.
+    auto process = mmod::Process::open(pid_);
+    QVERIFY(process.write<float>(unrealHealthAt_, 87.5f));
+    Run r = cli({"scan_first", "float", "exact", "value=87.5"});
+    QVERIFY2(r.exit == 0, qPrintable(r.out + r.err));
+    QCOMPARE(tabs->currentWidget()->objectName(), QStringLiteral("scanPanel"));
+    bool found = false;
+    for (int row = 0; row < results->rowCount(); ++row) {
+        found = found || results->item(row, 0)->data(Qt::UserRole + 1).toULongLong() == unrealHealthAt_;
+    }
+    QVERIFY2(found, "the agent's scan results aren't in the Scanner tab");
+    QVERIFY(nextScan->isEnabled());
+
+    // unreal_describe shows the object in the Unreal tab.
+    tabs->setCurrentIndex(0);
+    r = cli({"describe", "player", "filter=health"});
+    QVERIFY(r.exit == 0);
+    QCOMPARE(tabs->currentWidget()->objectName(), QStringLiteral("unrealPanel"));
+    QCOMPARE(tree->topLevelItemCount(), 1);
+    QVERIFY2(tree->topLevelItem(0)->text(0).contains(QStringLiteral("player")), qPrintable(tree->topLevelItem(0)->text(0)));
+
+    // read_memory shows the memory in the Memory tab.
+    r = cli({"read_memory", "player.Health", "length=16"});
+    QVERIFY(r.exit == 0);
+    QCOMPARE(tabs->currentWidget()->objectName(), QStringLiteral("memoryPanel"));
+    QCOMPARE(hex->selectedAddress(), unrealHealthAt_);
+
+    // With following off, the tab stays put (scan results still arrive).
+    follow->setChecked(false);
+    tabs->setCurrentIndex(0);
+    QVERIFY(cli({"describe", "world"}).exit == 0);
+    QCOMPARE(tabs->currentIndex(), 0);
+    follow->setChecked(true);
+    QCOMPARE(cli({"detach"}).exit, 0);
 }
 
 void AgentWindowTest::accessCanBeSwitchedOff() {

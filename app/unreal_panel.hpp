@@ -42,6 +42,13 @@ public:
     std::shared_ptr<mmod::unreal::Reader> reader() const { return reader_; }
     void showPlayer();
     void showWorld();
+    // Shows the object an Unreal path leads to (for a field, the object holding it).
+    bool showPath(const QString& path);
+    // Runs a search as if typed into the search box.
+    void searchFor(const QString& text);
+    // Writes a new value to a number or bool field shown in the tree (bools: true/false/1/0).
+    bool setValue(QTreeWidgetItem* item, const QString& text, QString* error = nullptr);
+    bool isEditable(QTreeWidgetItem* item) const;
 
 signals:
     void addPath(const mmod::PointerPath& path, mmod::ValueType type, int length, const QString& description);
@@ -76,6 +83,7 @@ private:
     void populate(QTreeWidgetItem* item);
     void refreshValues();
     void addSelectedToList();
+    void editValue(QTreeWidgetItem* item);
     void updateControls();
     QString describe(QTreeWidgetItem* item) const;
     std::optional<std::pair<mmod::ValueType, int>> valueTypeOf(const mmod::unreal::Property& property) const;

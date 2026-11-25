@@ -206,6 +206,38 @@ const FakeUnreal& build_fake_unreal() {
     put<std::uint8_t>(god, kExtra + 3, 2);  // FieldMask
     add_property(character, "PlayerName", "StrProperty", 0x418, 16);
     add_property(character, "Stats", "StructProperty", 0x430, 8, stats_struct);
+    // TMap<uint8, double> Speeds, laid out like UE 5.4's FMapProperty (as seen in MISERY).
+    std::uint8_t* speeds = add_property(character, "Speeds", "MapProperty", 0x440, 0x50);
+    std::uint8_t* speed_key = allocate(0x90);
+    put<void*>(speed_key, kFieldClass, field_class("ByteProperty"));
+    put<std::uint32_t>(speed_key, kFieldName, name("Speeds_Key"));
+    put<std::int32_t>(speed_key, kElementSize, 1);
+    // Its keys are an enum: UEnum with Names (TArray<TPair<FName, int64>>) at +0x40.
+    std::uint8_t* enum_class = make_class("Enum", object_class, 0x60);
+    std::uint8_t* speed_enum = object("ETestSpeed", enum_class, g_package, 0x60);
+    std::uint8_t* enum_names = allocate(3 * 16);
+    const std::pair<const char*, std::int64_t> enum_values[] = {
+        {"ETestSpeed::Walking", 1}, {"ETestSpeed::Running", 2}, {"ETestSpeed::Crawling", 5}};
+    for (int i = 0; i < 3; ++i) {
+        put<std::uint32_t>(enum_names, i * 16, name(enum_values[i].first));
+        put<std::int64_t>(enum_names, i * 16 + 8, enum_values[i].second);
+    }
+    put<void*>(speed_enum, 0x40, enum_names);
+    put<std::int32_t>(speed_enum, 0x48, 3);
+    put<std::int32_t>(speed_enum, 0x4C, 3);
+    put<void*>(speed_key, kExtra, speed_enum);
+    std::uint8_t* speed_value = allocate(0x90);
+    put<void*>(speed_value, kFieldClass, field_class("DoubleProperty"));
+    put<std::uint32_t>(speed_value, kFieldName, name("Speeds_Value"));
+    put<std::int32_t>(speed_value, kElementSize, 8);
+    put<void*>(speeds, kExtra, speed_key);
+    put<void*>(speeds, kExtra + 8, speed_value);
+    put<std::int32_t>(speeds, kExtra + 0x10, 8);     // ValueOffset
+    put<std::int32_t>(speeds, kExtra + 0x14, 0x10);  // HashNextIdOffset
+    put<std::int32_t>(speeds, kExtra + 0x18, 0x14);  // HashIndexOffset
+    put<std::int32_t>(speeds, kExtra + 0x1C, 0x18);  // entry size
+    // FText Title: { ITextData*; uint32 Flags }, the text data holding an FString at +0x28.
+    add_property(character, "Title", "TextProperty", 0x490, 0x10);
 
     // Instances: World -> GameInstance -> LocalPlayers[0] -> PlayerController -> pawn
     std::uint8_t* level_package = object("/Game/Maps/TestMap", package_class, nullptr, 0x80);
@@ -231,6 +263,29 @@ const FakeUnreal& build_fake_unreal() {
     put<FString>(pawn, 0x418, FString{player_name, 7, 7});
     put<std::int32_t>(pawn, 0x430, 7);
     put<float>(pawn, 0x434, 1234.5f);
+
+    // Speeds: 4 slots, slot 2 freed (a removed entry): {1: 250, 2: 600, 5: 100}.
+    std::uint8_t* entries = allocate(4 * 0x18);
+    const std::pair<std::uint8_t, double> speed_entries[] = {{1, 250.0}, {2, 600.0}, {9, 0.0}, {5, 100.0}};
+    for (int i = 0; i < 4; ++i) {
+        put<std::uint8_t>(entries, i * 0x18, speed_entries[i].first);
+        put<double>(entries, i * 0x18 + 8, speed_entries[i].second);
+        put<std::int32_t>(entries, i * 0x18 + 0x10, -1);
+    }
+    put<void*>(pawn, 0x440, entries);
+    put<std::int32_t>(pawn, 0x448, 4);           // Num (slots)
+    put<std::int32_t>(pawn, 0x44C, 4);           // Max
+    put<std::uint32_t>(pawn, 0x450, 0b1011);     // allocation flags: slots 0, 1, 3 used
+    put<std::int32_t>(pawn, 0x468, 4);           // NumBits
+    put<std::int32_t>(pawn, 0x46C, 128);         // MaxBits (inline)
+    put<std::int32_t>(pawn, 0x470, 2);           // FirstFreeIndex
+    put<std::int32_t>(pawn, 0x474, 1);           // NumFreeIndices
+
+    static wchar_t title[] = L"Wanderer Ü";
+    std::uint8_t* text_data = allocate(0x60);
+    put<std::int32_t>(text_data, 0x08, 1);  // reference count
+    put<FString>(text_data, 0x28, FString{title, 11, 11});
+    put<void*>(pawn, 0x490, text_data);
 
     g_fake_gworld = world;
 

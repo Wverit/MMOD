@@ -1,5 +1,7 @@
 #include "mmod/core/unreal_path.hpp"
 
+#include <algorithm>
+
 #include <cctype>
 #include <charconv>
 #include <vector>
@@ -123,14 +125,12 @@ std::optional<PathTarget> resolve_path(const Reader& reader, const Process& proc
     for (std::size_t i = 1; i < segments.size(); ++i) {
         std::string name = segments[i];
         std::optional<std::int64_t> index;
+        std::optional<std::string> key;  // "Field[...]": an array index, or a map key
         if (const auto open = name.find('['); open != std::string::npos && name.back() == ']') {
+            key = name.substr(open + 1, name.size() - open - 2);
             std::int64_t value = 0;
-            const auto [end, ec] = std::from_chars(name.data() + open + 1, name.data() + name.size() - 1, value);
-            if (ec != std::errc{} || value < 0) {
-                fail(error, "Bad index in '" + name + "'.");
-                return std::nullopt;
-            }
-            index = value;
+            const auto [end, ec] = std::from_chars(key->data(), key->data() + key->size(), value);
+            if (ec == std::errc{} && end == key->data() + key->size() && value >= 0) index = value;
             name = name.substr(0, open);
             while (!name.empty() && std::isspace(static_cast<unsigned char>(name.back()))) name.pop_back();
         }
@@ -177,7 +177,30 @@ std::optional<PathTarget> resolve_path(const Reader& reader, const Process& proc
         t.description += "." + found->name;
         struct_type = found->is_struct() ? found->struct_type : 0;
 
-        if (index) {
+        if (key && (found->is_map() || found->is_set())) {
+            // TMap / TSet: find the entry whose key reads as the text in brackets (an enum's
+            // display name, a number, a name or a string; case doesn't matter).
+            const auto at = resolve(process, modules, t.path);
+            const auto entries = at ? reader.map_entries(*at, *found, 4096) : std::vector<MapEntry>{};
+            const auto match = std::find_if(entries.begin(), entries.end(), [&](const MapEntry& e) { return equals_ignore_case(e.key, *key); });
+            if (match == entries.end()) {
+                std::string keys;
+                for (std::size_t k = 0; k < entries.size() && k < 12; ++k) keys += (k ? ", " : "") + entries[k].key;
+                fail(error, t.description + " has no entry '" + *key + "'." + (keys.empty() ? std::string() : " Keys: " + keys + (entries.size() > 12 ? ", ..." : "") + "."));
+                return std::nullopt;
+            }
+            Property value = reader.read_property(found->is_map() ? found->map_value : found->inner);
+            value.offset = 0;
+            value.name = found->name + "[" + match->key + "]";
+            t.path.offsets.push_back(static_cast<std::int64_t>(match->slot) * found->map_stride +
+                                     (found->is_map() ? found->map_value_offset : 0));
+            t.property = value;
+            struct_type = value.is_struct() ? value.struct_type : 0;
+            t.description += "[" + match->key + "]";
+        } else if (key && !index) {
+            fail(error, "Bad index in '" + segments[i] + "' (" + t.description + " isn't a map).");
+            return std::nullopt;
+        } else if (index) {
             if (found->is_array() && found->inner) {
                 // TArray { T* Data; int32 Num; int32 Max; }: read Data, add index * size.
                 const auto at = resolve(process, modules, t.path);

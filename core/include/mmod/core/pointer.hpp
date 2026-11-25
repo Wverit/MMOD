@@ -3,6 +3,8 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <filesystem>
+#include <string>
 #include <optional>
 #include <string>
 #include <vector>
@@ -47,6 +49,18 @@ struct PointerScanStats {
 
 // Finds pointer paths from static addresses (inside a module) to a target address, and
 // narrows them down after the game restarts and the value moves.
+// Pointer scan results saved to a file, so they can be rescanned in a later session.
+// Text, one chain per line: "Module.exe+1A2B0 1D8 38 0" (hex; a base without a module is an
+// absolute address; negative offsets have a leading '-'). Lines starting with '#' are comments;
+// the header records the target address and value type the scan was for.
+struct PointerFile {
+    std::vector<PointerPath> paths;
+    Address target = 0;      // what the scan was for (informational)
+    std::string value_type;  // e.g. "int32" (informational)
+};
+bool save_pointer_file(const std::filesystem::path& file, const PointerFile& data, std::string* error);
+std::optional<PointerFile> load_pointer_file(const std::filesystem::path& file, std::string* error);
+
 class PointerScanner {
 public:
     explicit PointerScanner(const Process& process);

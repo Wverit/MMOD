@@ -378,8 +378,24 @@ Property Reader::read_property(Address field) const {
             p.object_class = read<Address>(extra);
         } else if (p.is_struct()) {
             p.struct_type = read<Address>(extra);
-        } else if (p.type == "ArrayProperty" || p.type == "SetProperty") {
+        } else if (p.type == "ArrayProperty") {
             p.inner = read<Address>(extra);
+        } else if (p.type == "SetProperty") {
+            // FSetProperty: { FProperty* ElementProp; FScriptSetLayout { HashNextIdOffset; HashIndexOffset; Size } }
+            p.inner = read<Address>(extra);
+            p.map_stride = read<std::int32_t>(extra + 0x10);
+        } else if (p.type == "MapProperty") {
+            // FMapProperty: { FProperty* KeyProp; FProperty* ValueProp;
+            //                 FScriptMapLayout { ValueOffset; FScriptSetLayout { HashNextIdOffset; HashIndexOffset; Size } } }
+            // (verified on MISERY, UE 5.4: value offset 8, entry 0x18 for a byte -> double map)
+            p.map_key = read<Address>(extra);
+            p.map_value = read<Address>(extra + 8);
+            p.map_value_offset = read<std::int32_t>(extra + 0x10);
+            p.map_stride = read<std::int32_t>(extra + 0x1C);
+        } else if (p.type == "ByteProperty") {
+            p.enum_type = read<Address>(extra);  // FByteProperty::Enum (null for plain bytes)
+        } else if (p.type == "EnumProperty") {
+            p.enum_type = read<Address>(extra + 8);  // FEnumProperty: { FNumericProperty* Underlying; UEnum* Enum; }
         } else if (p.type == "BoolProperty") {
             // FBoolProperty: { uint8 FieldSize; uint8 ByteOffset; uint8 ByteMask; uint8 FieldMask; }
             p.bool_byte_offset = read<std::uint8_t>(extra + 1);
@@ -435,26 +451,16 @@ std::string Reader::format_value(Address container, const Property& p) const {
     }
     if (t == "EnumProperty") return std::to_string(read<std::uint8_t>(at));
     if (t == "NameProperty") return name(read<std::uint32_t>(at), read<std::uint32_t>(at + 4));
-    if (t == "StrProperty") {
-        // FString = TArray<TCHAR>: { TCHAR* Data; int32 Num; int32 Max; }, Num includes the null.
-        const Address data = read<Address>(at);
-        const std::int32_t num = read<std::int32_t>(at + 8);
-        if (!data || num <= 1 || num > 4096) return "\"\"";
-        std::wstring wide(static_cast<std::size_t>(num - 1), L'\0');
-        process_->read(data, wide.data(), wide.size() * 2);
-        std::string out = "\"";
-        for (wchar_t c : wide) out += c < 128 && c >= 32 ? static_cast<char>(c) : '?';
-        return out + "\"";
-    }
+    if (t == "StrProperty") return "\"" + string_value(at).value_or("") + "\"";
+    if (t == "TextProperty") return "\"" + text_value(at).value_or("") + "\"";
     if (p.is_object()) {
         const Address obj = read<Address>(at);
         if (!obj) return "null";
         if (t != "ObjectProperty" && t != "ClassProperty") return hex(obj);
         return is_object(obj) ? object_name(obj) + " (" + class_name(obj) + ")" : hex(obj);
     }
-    if (t == "ArrayProperty" || t == "SetProperty" || t == "MapProperty") {
-        return std::to_string(read<std::int32_t>(at + 8)) + " items";
-    }
+    if (t == "ArrayProperty") return std::to_string(read<std::int32_t>(at + 8)) + " items";
+    if (t == "SetProperty" || t == "MapProperty") return std::to_string(container_count(at)) + " items";
     if (p.is_struct()) return object_name(p.struct_type);
     return {};
 }
@@ -487,6 +493,112 @@ Address Reader::player_pawn(std::vector<std::int64_t>* offsets) const {
         offsets->assign(path.begin() + 1, path.end());
     }
     return pawn;
+}
+
+// ---- Containers and text ------------------------------------------------------------------
+// TSet / TMap: TSparseArray { TArray Data (ptr, Num, Max); TBitArray AllocationFlags
+// (4 inline dwords at +0x10, heap pointer at +0x20, NumBits +0x28, MaxBits +0x2C);
+// FirstFreeIndex +0x30; NumFreeIndices +0x34 }, then the hash.
+
+std::int32_t Reader::container_count(Address at) const {
+    const std::int32_t num = read<std::int32_t>(at + 8);
+    const std::int32_t free = read<std::int32_t>(at + 0x34);
+    return num >= free && num >= 0 ? num - free : 0;
+}
+
+std::vector<std::int32_t> Reader::used_slots(Address at, std::size_t max) const {
+    std::vector<std::int32_t> out;
+    const std::int32_t num = read<std::int32_t>(at + 8);
+    if (num <= 0 || num > 1'000'000) return out;
+    const std::int32_t max_bits = read<std::int32_t>(at + 0x2C);
+    const Address bits = max_bits > 128 ? read<Address>(at + 0x20) : at + 0x10;
+    std::vector<std::uint32_t> words(static_cast<std::size_t>((num + 31) / 32));
+    if (process_->read(bits, words.data(), words.size() * 4) != words.size() * 4) return out;
+    for (std::int32_t i = 0; i < num && out.size() < max; ++i) {
+        if (words[static_cast<std::size_t>(i / 32)] & (1u << (i % 32))) out.push_back(i);
+    }
+    return out;
+}
+
+std::vector<MapEntry> Reader::map_entries(Address at, const Property& map, std::size_t max) const {
+    std::vector<MapEntry> out;
+    const bool is_map = map.is_map();
+    if (map.map_stride <= 0 || (is_map ? !map.map_key : !map.inner)) return out;
+    Property key = read_property(is_map ? map.map_key : map.inner);
+    key.offset = 0;
+    const Address data = read<Address>(at);
+    for (const std::int32_t slot : used_slots(at, max)) {
+        MapEntry e;
+        e.slot = slot;
+        const Address entry = data + static_cast<Address>(slot) * static_cast<Address>(map.map_stride);
+        e.value = entry + static_cast<Address>(is_map ? map.map_value_offset : 0);
+        if (key.enum_type) e.key = enum_name(key.enum_type, read<std::uint8_t>(entry));
+        if (e.key.empty()) e.key = format_value(entry, key);
+        if (e.key.size() >= 2 && e.key.front() == '"' && e.key.back() == '"') e.key = e.key.substr(1, e.key.size() - 2);
+        out.push_back(std::move(e));
+    }
+    return out;
+}
+
+std::optional<std::string> Reader::string_value(Address at) const {
+    // FString = TArray<TCHAR>: { TCHAR* Data; int32 Num; int32 Max; }, Num includes the null.
+    const Address data = read<Address>(at);
+    const std::int32_t num = read<std::int32_t>(at + 8);
+    const std::int32_t max = read<std::int32_t>(at + 12);
+    if (num == 0 && max == 0) return std::string();
+    if (!data || num < 1 || num > 4096 || max < num) return std::nullopt;
+    std::wstring wide(static_cast<std::size_t>(num), L'\0');
+    if (process_->read(data, wide.data(), wide.size() * 2) != wide.size() * 2 || wide.back() != L'\0') return std::nullopt;
+    wide.pop_back();
+    if (wide.empty()) return std::string();
+    const int n = WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), nullptr, 0, nullptr, nullptr);
+    std::string out(static_cast<std::size_t>(n), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, wide.data(), static_cast<int>(wide.size()), out.data(), n, nullptr, nullptr);
+    return out;
+}
+
+std::optional<std::string> Reader::text_value(Address at) const {
+    // FText (UE 5.4): { TRefCountPtr<ITextData>; uint32 Flags }. The text data object's layout
+    // depends on its history type; its display/source string is an FString in the first few
+    // fields (e.g. +0x28 on MISERY). Take the first thing there that is a valid FString.
+    const Address data = read<Address>(at);
+    if (!data) return std::nullopt;
+    for (Address offset = 0x10; offset <= 0x48; offset += 8) {
+        const Address p = read<Address>(data + offset);
+        const std::int32_t num = read<std::int32_t>(data + offset + 8);
+        if (!p || num < 2 || num > 4096) continue;
+        if (auto s = string_value(data + offset); s && !s->empty()) return s;
+    }
+    return std::string();
+}
+
+std::string Reader::enum_name(Address uenum, std::int64_t value) const {
+    // UEnum (UE 5.4): UField (0x30), FString CppType (0x30), TArray<TPair<FName, int64>> Names (0x40).
+    if (!uenum || !is_object(uenum)) return {};
+    const Address names = read<Address>(uenum + 0x40);
+    const std::int32_t count = read<std::int32_t>(uenum + 0x48);
+    if (!names || count <= 0 || count > 4096) return {};
+    for (std::int32_t i = 0; i < count; ++i) {
+        const Address pair = names + static_cast<Address>(i) * 16;
+        if (read<std::int64_t>(pair + 8) != value) continue;
+        std::string short_name = name(read<std::uint32_t>(pair), read<std::uint32_t>(pair + 4));
+        if (const auto colons = short_name.rfind("::"); colons != std::string::npos) short_name = short_name.substr(colons + 2);
+        // Blueprint enums keep the readable names in DisplayNameMap (TMap<FName, FText>), keyed by
+        // the short name ("NewEnumerator3", while Names holds "E_State::NewEnumerator3").
+        if (const auto display = find_property(class_of(uenum), "DisplayNameMap"); display && display->is_map()) {
+            const Address map = uenum + static_cast<Address>(display->offset);
+            const Address data = read<Address>(map);
+            for (const std::int32_t slot : used_slots(map, 4096)) {
+                const Address entry = data + static_cast<Address>(slot) * static_cast<Address>(display->map_stride);
+                if (name(read<std::uint32_t>(entry), read<std::uint32_t>(entry + 4)) != short_name) continue;
+                if (auto text = text_value(entry + static_cast<Address>(display->map_value_offset)); text && !text->empty()) {
+                    return *text;
+                }
+            }
+        }
+        return short_name;
+    }
+    return {};
 }
 
 }  // namespace mmod::unreal

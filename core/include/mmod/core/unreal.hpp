@@ -51,12 +51,28 @@ struct Property {
     Address object_class = 0;  // ObjectProperty / ClassProperty...: the class it points to
     Address struct_type = 0;   // StructProperty: the struct
     Address inner = 0;         // ArrayProperty / SetProperty: the element property
+    // MapProperty: key and value properties, and the layout of one entry (FScriptMapLayout).
+    // SetProperty: `inner` is the element; set_stride the entry size.
+    Address map_key = 0;
+    Address map_value = 0;
+    std::int32_t map_value_offset = 0;  // from the start of an entry
+    std::int32_t map_stride = 0;        // bytes per entry (sets too)
+    Address enum_type = 0;     // ByteProperty / EnumProperty: the UEnum, if it has one
     std::uint8_t bool_byte_offset = 0;  // BoolProperty: which byte and bit(s)
     std::uint8_t bool_mask = 0;
 
     bool is_object() const;    // a pointer to a UObject
     bool is_struct() const { return type == "StructProperty"; }
     bool is_array() const { return type == "ArrayProperty"; }
+    bool is_map() const { return type == "MapProperty"; }
+    bool is_set() const { return type == "SetProperty"; }
+};
+
+// One entry of a TMap (or TSet: then `value` is the element itself).
+struct MapEntry {
+    std::int32_t slot = 0;  // entry index in the sparse array
+    std::string key;        // the key as text: enum name, number, name or string (no quotes)
+    Address value = 0;      // where the value is now
 };
 
 struct ObjectInfo {
@@ -112,6 +128,21 @@ public:
     std::vector<Property> own_properties(Address strukt) const;
     // Reads one FProperty (e.g. an ArrayProperty's element type, Property::inner).
     Property read_property(Address field) const;
+
+    // TMap / TSet at `at` (the field's address): how many entries, and the indexes of the used
+    // entry slots (entry i is at data + i * map_stride, where data is the pointer at `at`).
+    std::int32_t container_count(Address at) const;
+    std::vector<std::int32_t> used_slots(Address at, std::size_t max) const;
+    // The entries of the TMap / TSet property `map` at `at`, keys as text, in slot order.
+    std::vector<MapEntry> map_entries(Address at, const Property& map, std::size_t max) const;
+    // An FText's display string, if it can be found (the text data's layout varies by engine
+    // version, so this looks for the string inside it). Read-only.
+    std::optional<std::string> text_value(Address at) const;
+    // The name of an enum value, e.g. "Sprinting": a Blueprint enum's display name, or the C++
+    // name without its "EnumName::" prefix. Empty if the value isn't in the enum.
+    std::string enum_name(Address uenum, std::int64_t value) const;
+    // An FString at `at`, as UTF-8 (nullopt if it doesn't look like one).
+    std::optional<std::string> string_value(Address at) const;
     // Including inherited ones, sorted by offset.
     std::vector<Property> properties(Address strukt) const;
     std::optional<Property> find_property(Address strukt, std::string_view name) const;

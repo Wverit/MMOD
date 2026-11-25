@@ -130,6 +130,8 @@ private:
     service::Session* agentSession_ = nullptr;
     service::Server* agentServer_ = nullptr;
     QAction* agentAccessAction_ = nullptr;
+    QAction* followAgentsAction_ = nullptr;  // the tabs show what agents do
+    void followAgent(const service::Activity& activity);
     qint64 lastAgentCommand_ = 0;  // ms since epoch; to bring the panel forward after a quiet spell
 
     QStandardItemModel* processModel_ = nullptr;

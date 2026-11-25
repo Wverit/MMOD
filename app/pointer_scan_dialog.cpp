@@ -7,6 +7,9 @@
 #include <QLabel>
 #include <QLineEdit>
 #include <QProgressBar>
+#include <QDir>
+#include <QFileDialog>
+#include <QMessageBox>
 #include <QPushButton>
 #include <QSpinBox>
 #include <QTableWidget>
@@ -104,6 +107,13 @@ PointerScanDialog::PointerScanDialog(QWidget* parent) : QDialog(parent) {
     auto* bottom = new QHBoxLayout;
     addButton_ = new QPushButton(tr("Add selected to address list"));
     addButton_->setObjectName(QStringLiteral("pointerAddButton"));
+    saveButton_ = new QPushButton(tr("Save results…"));
+    saveButton_->setObjectName(QStringLiteral("pointerSaveButton"));
+    saveButton_->setToolTip(tr("Save the chains to a file, to rescan them after the game restarts"));
+    loadButton_ = new QPushButton(tr("Load results…"));
+    loadButton_->setObjectName(QStringLiteral("pointerLoadButton"));
+    bottom->addWidget(saveButton_);
+    bottom->addWidget(loadButton_);
     bottom->addStretch();
     bottom->addWidget(addButton_);
     layout->addLayout(bottom);
@@ -113,6 +123,20 @@ PointerScanDialog::PointerScanDialog(QWidget* parent) : QDialog(parent) {
     progressTimer_->setInterval(100);
 
     connect(scanButton_, &QPushButton::clicked, this, [this] { start(false); });
+    connect(saveButton_, &QPushButton::clicked, this, [this] {
+        const QString path = QFileDialog::getSaveFileName(this, tr("Save pointer scan results"), QString(),
+                                                          tr("MMOD pointer scans (*.mmodptr)"));
+        if (path.isEmpty()) return;
+        QString error;
+        if (!saveResults(path, &error)) QMessageBox::warning(this, tr("Save results"), error);
+    });
+    connect(loadButton_, &QPushButton::clicked, this, [this] {
+        const QString path = QFileDialog::getOpenFileName(this, tr("Load pointer scan results"), QString(),
+                                                          tr("MMOD pointer scans (*.mmodptr);;All files (*)"));
+        if (path.isEmpty()) return;
+        QString error;
+        if (!loadResults(path, &error)) QMessageBox::warning(this, tr("Load results"), error);
+    });
     connect(rescanButton_, &QPushButton::clicked, this, [this] { start(true); });
     connect(cancelButton_, &QPushButton::clicked, this, [this] { progress_.cancel = true; });
     connect(watcher_, &QFutureWatcher<Outcome>::finished, this, &PointerScanDialog::finish);
@@ -269,6 +293,44 @@ void PointerScanDialog::fillResults() {
     results_->setColumnWidth(0, 300);
 }
 
+bool PointerScanDialog::saveResults(const QString& path, QString* error) {
+    mmod::PointerFile data;
+    data.paths = scanner_ ? scanner_->results() : kept_;
+    data.target = target().value_or(0);
+    data.value_type = std::string(mmod::to_string(static_cast<mmod::ValueType>(typeCombo_->currentData().toInt())));
+    std::string problem;
+    if (!mmod::save_pointer_file(path.toStdWString(), data, &problem)) {
+        if (error) *error = QString::fromStdString(problem);
+        return false;
+    }
+    statusLabel_->setText(tr("Saved %L1 chains to %2.").arg(data.paths.size()).arg(QDir::toNativeSeparators(path)));
+    emit logMessage(statusLabel_->text());
+    return true;
+}
+
+bool PointerScanDialog::loadResults(const QString& path, QString* error) {
+    if (scanning_) return false;
+    std::string problem;
+    auto data = mmod::load_pointer_file(path.toStdWString(), &problem);
+    if (!data) {
+        if (error) *error = QString::fromStdString(problem);
+        return false;
+    }
+    if (const auto type = mmod::value_type_from_string(data->value_type)) {
+        const int index = typeCombo_->findData(static_cast<int>(*type));
+        if (index >= 0) typeCombo_->setCurrentIndex(index);
+    }
+    kept_ = data->paths;
+    if (scanner_) scanner_->set_results(kept_);
+    fillResults();
+    updateControls();
+    statusLabel_->setText(tr("Loaded %L1 chains. Find the value again, enter its address above and press Rescan to "
+                             "keep the chains that still lead to it.")
+                              .arg(kept_.size()));
+    emit logMessage(tr("Pointer scanner: loaded %L1 chains from %2.").arg(kept_.size()).arg(QDir::toNativeSeparators(path)));
+    return true;
+}
+
 void PointerScanDialog::updateControls() {
     const bool idle = process_ && !scanning_;
     const auto& all = scanner_ ? scanner_->results() : kept_;
@@ -280,6 +342,8 @@ void PointerScanDialog::updateControls() {
     cancelButton_->setVisible(scanning_);
     progressBar_->setVisible(scanning_);
     addButton_->setEnabled(!results_->selectionModel()->selectedRows().isEmpty());
+    saveButton_->setEnabled(!scanning_ && !all.empty());
+    loadButton_->setEnabled(!scanning_);
 }
 
 }  // namespace mmod::app

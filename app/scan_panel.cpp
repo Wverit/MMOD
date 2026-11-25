@@ -249,8 +249,36 @@ void ScanPanel::setProcess(mmod::Process* process) {
     scanner_.reset();
     process_ = process;
     if (!process_) modules_ = {};
-    if (process_) scanner_ = std::make_unique<mmod::Scanner>(*process_);
+    externalBusy_ = false;
+    if (process_) scanner_ = std::make_shared<mmod::Scanner>(*process_);
     statsLabel_->clear();
+    fillResults();
+    updateScanTypes();
+}
+
+QString ScanPanel::busyReason() const {
+    if (scanning_) return tr("The user is running a scan in MMOD's Scanner tab; try again when it finishes.");
+    return {};
+}
+
+void ScanPanel::externalScanStarted(const QString& who) {
+    externalBusy_ = true;
+    statsLabel_->setStyleSheet({});
+    statsLabel_->setText(tr("%1 is scanning…").arg(who));
+    updateControls();
+}
+
+void ScanPanel::externalScanFinished(const QString& who, const QString& summary) {
+    externalBusy_ = false;
+    // Show the scan's value type (fixed for the rest of the scan session).
+    if (scanner_ && scanner_->has_results()) {
+        const int index = valueTypeCombo_->findData(static_cast<int>(scanner_->value_type()));
+        if (index >= 0) {
+            const QSignalBlocker block(valueTypeCombo_);
+            valueTypeCombo_->setCurrentIndex(index);
+        }
+    }
+    statsLabel_->setText(tr("Scan by %1: %2").arg(who, summary));
     fillResults();
     updateScanTypes();
 }
@@ -407,7 +435,7 @@ void ScanPanel::updateScanTypes() {
 void ScanPanel::updateControls() {
     const bool attached = process_ != nullptr;
     const bool hasResults = scanner_ && scanner_->has_results();
-    const bool idle = attached && !scanning_;
+    const bool idle = attached && !scanning_ && !externalBusy_;
     const mmod::ScanType type = scanType();
 
     hintLabel_->setVisible(!attached);

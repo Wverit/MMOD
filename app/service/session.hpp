@@ -77,6 +77,9 @@ public:
 
     // Hosted mode: the window's current game (nullptr when detached), its modules and reader.
     void setTarget(mmod::Process* process, const mmod::ModuleMap& modules);
+    void shareScanner(std::shared_ptr<mmod::Scanner> scanner, std::function<QString()> busy) {
+        toolbox_.shareScanner(std::move(scanner), std::move(busy));
+    }
     void setModules(const mmod::ModuleMap& modules);
     void setReader(std::shared_ptr<mmod::unreal::Reader> reader);
 

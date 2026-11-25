@@ -52,7 +52,7 @@ const QStringList kNumberTypes{"int8", "int16", "int32", "int64", "float", "doub
 const QStringList kScanValueTypes{"int8", "int16", "int32", "int64", "float", "double", "text", "text16", "bytes"};
 
 const QString kTargetHelp =
-    "Either an Unreal path (player.PlayerInventory.CurrentHealth, world..., object:N...) or an "
+    "Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...) or an "
     "address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.";
 
 std::optional<mmod::ScanType> scanTypeFrom(const QString& text) {
@@ -119,7 +119,7 @@ QJsonArray Toolbox::definitions() {
     tools.append(tool("unreal_describe",
                       "Unreal Engine games only. Lists the fields of whatever an Unreal path leads to, with types, "
                       "offsets and live values. Paths: 'player' (the local player's character), 'world', 'object:N', "
-                      "followed by field names, e.g. 'player.PlayerInventory'; 'Field[2]' picks an array element. "
+                      "followed by field names, e.g. 'player.PlayerInventory'; 'Field[2]' picks an array element and 'Map[Key]' a map entry (keys as describe lists them). "
                       "Use `filter` to show only fields whose name contains a word (e.g. 'health').",
                       schema({{"path", stringProp("e.g. player, player.PlayerInventory, world.GameState")},
                               {"filter", stringProp("Only fields whose name or type contains this (case-insensitive)")},
@@ -222,9 +222,15 @@ bool Toolbox::runsInBackground(const QString& name) {
 void Toolbox::setProcess(mmod::Process* process, const mmod::ModuleMap& modules) {
     process_ = process;
     modules_ = modules;
-    scanner_ = process ? std::make_unique<mmod::Scanner>(*process) : nullptr;
+    scanner_ = process ? std::make_shared<mmod::Scanner>(*process) : nullptr;
+    scanBusy_ = nullptr;
     if (!process) reader_.reset();
     undo_.clear();  // undo entries belong to that process
+}
+
+void Toolbox::shareScanner(std::shared_ptr<mmod::Scanner> scanner, std::function<QString()> busy) {
+    scanner_ = std::move(scanner);
+    scanBusy_ = std::move(busy);
 }
 
 // ---- Running --------------------------------------------------------------------------------
@@ -438,6 +444,23 @@ ToolResult Toolbox::describe(const QJsonObject& input) const {
         if (mmod::unreal::value_type_of(p)) note = "  [number]";
         else if (p.type == "ObjectProperty" || p.is_struct() || p.is_array()) note = "  [has fields]";
         lines << QStringLiteral("  0x%1 %2: %3 = %4%5").arg(p.offset, 0, 16).arg(name, t, value, note);
+        if (p.is_map() || p.is_set()) {
+            // Show the entries, so they can be used as Field[key] in paths.
+            const auto entries = reader_->map_entries(container + static_cast<mmod::Address>(p.offset), p, 12);
+            if (!entries.empty() && p.is_map()) {
+                auto valueProp = reader_->read_property(p.map_value);
+                valueProp.offset = 0;
+                QStringList shown;
+                for (const auto& e : entries) {
+                    shown << QStringLiteral("[%1] = %2").arg(QString::fromStdString(e.key),
+                                                             clip(QString::fromStdString(reader_->format_value(e.value, valueProp))));
+                }
+                lines << QStringLiteral("      %1%2  (path: %3[key])")
+                             .arg(shown.join(", "))
+                             .arg(reader_->container_count(container + static_cast<mmod::Address>(p.offset)) > 12 ? QStringLiteral(", ...") : QString())
+                             .arg(name);
+            }
+        }
     }
     QString summary = QStringLiteral("%1 fields").arg(props.size());
     if (!filter.isEmpty()) summary += QStringLiteral(", %1 matching '%2'").arg(matched).arg(filter);
@@ -473,6 +496,9 @@ QString Toolbox::formatHits(std::size_t max) const {
 ToolResult Toolbox::scan(const QJsonObject& input, bool first) {
     const auto scanType = scanTypeFrom(input.value("scan_type").toString());
     if (!scanType) return {"Unknown scan_type.", true};
+    if (scanBusy_) {
+        if (const QString why = scanBusy_(); !why.isEmpty()) return {why, true};
+    }
     mmod::ScanRequest request{*scanType, input.value("value").toString().toStdString(),
                               input.value("value2").toString().toStdString()};
     scanProgress_.cancel = false;

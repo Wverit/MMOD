@@ -1,10 +1,14 @@
 #include "unreal_panel.hpp"
 
+#include <mmod/core/unreal_path.hpp>
+
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMenu>
+#include <QMessageBox>
+#include <QInputDialog>
 #include <QPushButton>
 #include <QSplitter>
 #include <QTableWidget>
@@ -51,7 +55,8 @@ QString typeText(const mmod::unreal::Property& p, const mmod::unreal::Reader& re
 }
 
 bool expandable(const mmod::unreal::Property& p) {
-    return p.type == "ObjectProperty" || p.is_struct() || p.is_array();
+    return p.type == "ObjectProperty" || p.is_struct() || p.is_array() || (p.is_map() && p.map_stride > 0) ||
+           (p.is_set() && p.map_stride > 0);
 }
 
 }  // namespace
@@ -140,13 +145,20 @@ UnrealPanel::UnrealPanel(QWidget* parent) : QWidget(parent) {
     });
     connect(tree_, &QTreeWidget::itemExpanded, this, &UnrealPanel::populate);
     connect(tree_, &QTreeWidget::itemSelectionChanged, this, &UnrealPanel::updateControls);
-    connect(tree_, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item) {
-        if (item->childCount() == 0) addSelectedToList();
+    connect(tree_, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item, int column) {
+        // Double-click a value to change it; anywhere else on a field, add it to the address list.
+        if (column == ValueColumn && isEditable(item)) {
+            editValue(item);
+        } else if (item->childCount() == 0) {
+            addSelectedToList();
+        }
     });
     connect(tree_, &QTreeWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
         if (!tree_->itemAt(pos)) return;
         QMenu menu(this);
         menu.addAction(tr("Add to address list"), this, &UnrealPanel::addSelectedToList)->setEnabled(addButton_->isEnabled());
+        auto* clicked = tree_->itemAt(pos);
+        menu.addAction(tr("Change value…"), this, [this, clicked] { editValue(clicked); })->setEnabled(isEditable(clicked));
         // Where the selected field (or object) is in memory right now.
         const auto it = nodes_.find(tree_->itemAt(pos));
         std::optional<mmod::Address> at;
@@ -264,6 +276,82 @@ void UnrealPanel::showWorld() {
             QString::fromStdString(reader_->object_name(reader_->world())));
 }
 
+bool UnrealPanel::showPath(const QString& path) {
+    if (!reader_ || !process_) return false;
+    QString text = path.trimmed();
+    while (!text.isEmpty()) {
+        const auto target = mmod::unreal::resolve_path(*reader_, *process_, modules_, text.toStdString());
+        if (target && target->is_object) {
+            setRoot(target->path, QString::fromStdString(target->description));
+            return true;
+        }
+        const int dot = text.lastIndexOf(QLatin1Char('.'));
+        if (dot < 0) break;
+        text.truncate(dot);  // a field: show the object that holds it
+    }
+    return false;
+}
+
+bool UnrealPanel::isEditable(QTreeWidgetItem* item) const {
+    const auto it = item ? nodes_.find(item) : nodes_.end();
+    return it != nodes_.end() && it->second.kind == Kind::Field && valueTypeOf(it->second.property).has_value() && process_;
+}
+
+bool UnrealPanel::setValue(QTreeWidgetItem* item, const QString& text, QString* error) {
+    auto fail = [&](const QString& why) {
+        if (error) *error = why;
+        return false;
+    };
+    if (!isEditable(item)) return fail(tr("This field can't be edited here."));
+    const auto& node = nodes_.at(item);
+    const auto& property = node.property;
+    const auto at = mmod::resolve(*process_, modules_, node.path);
+    if (!at) return fail(tr("The field can't be followed right now."));
+    if (property.type == "BoolProperty") {
+        const QString t = text.trimmed().toLower();
+        bool on = false;
+        if (t == "true" || t == "1" || t == "yes" || t == "on") {
+            on = true;
+        } else if (!(t == "false" || t == "0" || t == "no" || t == "off")) {
+            return fail(tr("Enter true or false."));
+        }
+        const mmod::Address byte = *at + static_cast<mmod::Address>(property.bool_byte_offset);
+        const auto current = process_->read<std::uint8_t>(byte);
+        if (!current) return fail(tr("Couldn't read the field."));
+        const std::uint8_t mask = property.bool_mask ? property.bool_mask : 0xFF;
+        const std::uint8_t next = on ? static_cast<std::uint8_t>(*current | mask) : static_cast<std::uint8_t>(*current & ~mask);
+        if (!process_->write(byte, next)) return fail(tr("The write failed."));
+    } else {
+        const auto type = valueTypeOf(property);
+        try {
+            const auto parsed = mmod::parse_value(type->first, text.trimmed().toStdString());
+            if (static_cast<int>(parsed.bytes.size()) != type->second) throw std::invalid_argument("Wrong size for this field.");
+            if (!process_->write(*at, parsed.bytes.data(), parsed.bytes.size())) return fail(tr("The write failed."));
+        } catch (const std::invalid_argument& e) {
+            return fail(QString::fromUtf8(e.what()));
+        }
+    }
+    emit logMessage(tr("Set %1 to %2.").arg(describe(item), text.trimmed()));
+    refreshValues();
+    return true;
+}
+
+void UnrealPanel::editValue(QTreeWidgetItem* item) {
+    if (!isEditable(item)) return;
+    bool ok = false;
+    const QString text = QInputDialog::getText(this, tr("Change value"), tr("New value for %1:").arg(describe(item)),
+                                               QLineEdit::Normal, item->text(ValueColumn).section(QLatin1Char(' '), 0, 0), &ok);
+    if (!ok) return;
+    QString error;
+    if (!setValue(item, text, &error)) QMessageBox::warning(this, tr("Change value"), error);
+}
+
+void UnrealPanel::searchFor(const QString& text) {
+    if (!reader_ || searching_) return;
+    searchEdit_->setText(text);
+    search();
+}
+
 void UnrealPanel::search() {
     if (!reader_ || searching_) return;
     searching_ = true;
@@ -373,6 +461,30 @@ void UnrealPanel::populate(QTreeWidgetItem* item) {
             auto* more = new QTreeWidgetItem(item);
             more->setText(NameColumn, tr("… %L1 more").arg(count - kMaxArrayElements));
         }
+    } else if ((node.property.is_map() && node.property.map_key && node.property.map_value) ||
+               (node.property.is_set() && node.property.inner)) {
+        // TMap / TSet: entries live in a sparse array; skip the free slots. A map entry is shown
+        // as its value, named after its key: "[Walking] = 250".
+        const auto at = mmod::resolve(*process_, modules_, node.path);
+        const bool isMap = node.property.is_map();
+        const auto used = at ? reader_->map_entries(*at, node.property, kMaxArrayElements) : std::vector<mmod::unreal::MapEntry>{};
+        auto value = reader_->read_property(isMap ? node.property.map_value : node.property.inner);
+        value.offset = 0;
+        for (const auto& entry : used) {
+            auto element = value;
+            element.name = "[" + entry.key + "]";
+            auto path = node.path;
+            const std::int64_t offset = static_cast<std::int64_t>(entry.slot) * node.property.map_stride +
+                                        (isMap ? node.property.map_value_offset : 0);
+            path.offsets.push_back(offset);
+            QTreeWidgetItem* child = addFieldItem(item, path, element);
+            child->setText(OffsetColumn, QStringLiteral("+0x") + QString::number(offset, 16).toUpper());
+        }
+        const std::int32_t count = at ? reader_->container_count(*at) : 0;
+        if (count > static_cast<std::int32_t>(used.size())) {
+            auto* more = new QTreeWidgetItem(item);
+            more->setText(NameColumn, tr("… %L1 more").arg(count - static_cast<std::int32_t>(used.size())));
+        }
     }
     if (item->childCount() == 0) item->setChildIndicatorPolicy(QTreeWidgetItem::DontShowIndicator);
     refreshValues();
@@ -394,6 +506,10 @@ void UnrealPanel::refreshValues() {
         if (at) {
             const mmod::Address container = *at - static_cast<mmod::Address>(node.property.offset);
             text = QString::fromStdString(reader_->format_value(container, node.property));
+            if (node.property.enum_type && node.property.element_size == 1) {
+                const std::string name = reader_->enum_name(node.property.enum_type, process_->read<std::uint8_t>(*at).value_or(0));
+                if (!name.empty()) text += QStringLiteral(" (%1)").arg(QString::fromStdString(name));
+            }
         } else {
             text = tr("(can't be followed)");
         }
@@ -428,6 +544,15 @@ void UnrealPanel::addSelectedToList() {
     const auto it = item ? nodes_.find(item) : nodes_.end();
     if (it == nodes_.end() || it->second.kind != Kind::Field) return;
     const auto& property = it->second.property;
+    if (property.type == "StrProperty") {
+        // FString: { TCHAR* Data; int32 Num; ... }. The text is at Data; keep its current length.
+        const auto at = mmod::resolve(*process_, modules_, it->second.path);
+        const std::int32_t num = at ? process_->read<std::int32_t>(*at + 8).value_or(0) : 0;
+        auto path = it->second.path;
+        path.offsets.push_back(0);
+        emit addPath(path, mmod::ValueType::Text16, std::clamp((num - 1) * 2, 2, 512), describe(item));
+        return;
+    }
     const auto type = valueTypeOf(property);
     if (!type) return;
     auto path = it->second.path;
@@ -444,7 +569,7 @@ void UnrealPanel::updateControls() {
     auto* item = tree_->currentItem();
     const auto it = item ? nodes_.find(item) : nodes_.end();
     addButton_->setEnabled(it != nodes_.end() && it->second.kind == Kind::Field &&
-                           valueTypeOf(it->second.property).has_value());
+                           (valueTypeOf(it->second.property).has_value() || it->second.property.type == "StrProperty"));
 }
 
 }  // namespace mmod::app
