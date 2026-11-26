@@ -123,7 +123,7 @@ ExportTrainerDialog::ExportTrainerDialog(const AddressListModel& entries, const 
                                                          : Qt::ItemIsEnabled | Qt::ItemIsSelectable);
         auto* keyItem = new QTableWidgetItem(problem.isEmpty() && nextKey <= 12 ? QStringLiteral("F%1").arg(nextKey++) : QString());
         keyItem->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsEditable);
-        keyItem->setToolTip(tr("e.g. F5, Ctrl+Shift+H, Numpad1, Insert. Leave empty for none."));
+        keyItem->setToolTip(tr("e.g. F5, Ctrl+Shift+H, Numpad1, Insert, Minus. Leave empty for none."));
         if (!problem.isEmpty()) {
             for (auto* item : {nameItem, kindItem, valueItem, keyItem}) {
                 item->setFlags(Qt::NoItemFlags);
@@ -164,7 +164,10 @@ ExportTrainerDialog::ExportTrainerDialog(const AddressListModel& entries, const 
     layout->addWidget(table_, 1);
 
     auto* hint = new QLabel(tr("Double-click a name, value or hotkey to change it. Hotkeys work while the trainer is "
-                               "open and the game (or any other window but the trainer's own) is in front."));
+                               "open and the game (or any other window but the trainer's own) is in front, and "
+                               "people can change them in the trainer if a key is taken in their game.\n"
+                               "Test each cheat in the game: some games only redraw a value on screen (a health "
+                               "bar, say) when they change it themselves, so a cheat can work before it shows."));
     hint->setWordWrap(true);
     layout->addWidget(hint);
 

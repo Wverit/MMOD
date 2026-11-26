@@ -242,7 +242,9 @@ end)
 t:stop()            -- or t:setInterval(500), t:isActive()
 
 createHotkey("Ctrl+F5", function() print("pressed") end)   -- also F1-F24, A-Z, 0-9,
--- Numpad0-9, Shift, Alt, Insert, Delete, Home, End, PageUp, PageDown, arrows, Space, Enter...
+-- Numpad0-9, Shift, Alt, Insert, Delete, Home, End, PageUp, PageDown, arrows, Space, Enter,
+-- and the punctuation keys by their US-layout name: Minus, Equals, LeftBracket, RightBracket,
+-- Backslash, Semicolon, Quote, Comma, Period, Slash, Backtick.
 
 function onDisable()  -- runs when the script is unticked (or stopped by undo)
   print("stopping")

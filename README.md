@@ -20,7 +20,9 @@ from disk, 15: standalone trainers).
   later: it then switches everything off and leaves), takes in DLLs the game loads later, and
   switches every cheat off when it's closed or the game exits. Hotkeys work while another window
   (the game) is in front, and beep on each press (high: on, low: off); when two share keys, the
-  longer one wins (Ctrl+F1 doesn't also press F1).
+  longer one wins (Ctrl+F1 doesn't also press F1). If a key is taken in someone's game, they can
+  pick another in the trainer (**Change hotkey…**, or F2); it's kept in
+  `%APPDATA%\MMOD\Trainers`, and **Default** goes back to the trainer's own.
   The trainer's **Licences** button shows the licences of what's built into it. Export warns when a
   script uses things only MMOD's window has (C# paths, the address list, the speedhack). Entries need an address that survives a restart (a
   `Game.exe+offset` address or a pointer chain); plain addresses and C# (Mono) paths can't go in.

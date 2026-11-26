@@ -6,6 +6,7 @@
 #include <cctype>
 #include <cwctype>
 #include <exception>
+#include <fstream>
 
 #include <mmod/core/helper.hpp>
 #include <mmod/core/pointer.hpp>
@@ -41,7 +42,10 @@ bool sameName(const std::wstring& a, const std::wstring& b) {
 Runtime::Runtime(Spec spec) : spec_(std::move(spec)) {
     on_.assign(spec_.cheats.size(), false);
     keyWasDown_.assign(spec_.cheats.size(), true);  // keys already held at start don't count
-    for (const Cheat& c : spec_.cheats) keys_.push_back(c.hotkey.empty() ? std::vector<int>{} : scripting::parse_hotkey(c.hotkey));
+    for (const Cheat& c : spec_.cheats) {
+        keys_.push_back(c.hotkey.empty() ? std::vector<int>{} : scripting::parse_hotkey(c.hotkey));
+        defaults_.push_back(c.hotkey);
+    }
     keyDown_ = [](int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; };
     lua_ = std::make_unique<scripting::LuaEngine>(*this);
     setStatus(State::Waiting, "Waiting for " + utf8(spec_.process) + " to start…");
@@ -276,6 +280,101 @@ void Runtime::freeze() {
         if (process_->read(*at, now.data(), now.size()) == now.size() && now == c.bytes) continue;
         process_->write(*at, c.bytes.data(), c.bytes.size());
     }
+}
+
+bool Runtime::setHotkey(std::size_t index, const std::string& text, std::string* error) {
+    if (index >= keys_.size()) return false;
+    std::vector<int> keys;
+    std::string name;
+    if (!text.empty()) {
+        std::string why;
+        keys = scripting::parse_hotkey(text, &why);
+        if (keys.empty()) {
+            if (error) *error = why;
+            return false;
+        }
+        std::sort(keys.begin(), keys.end());
+        keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
+        name = scripting::hotkey_name(keys);
+        if (name.empty()) name = text;
+        for (std::size_t j = 0; j < keys_.size(); ++j) {
+            std::vector<int> other = keys_[j];
+            std::sort(other.begin(), other.end());
+            other.erase(std::unique(other.begin(), other.end()), other.end());
+            if (j != index && other == keys) {
+                if (error) *error = name + " is already the hotkey for " + spec_.cheats[j].name + ".";
+                return false;
+            }
+        }
+    }
+    keys_[index] = std::move(keys);
+    spec_.cheats[index].hotkey = name;
+    keyWasDown_[index] = true;  // the keys just pressed to choose it don't switch the cheat
+    return true;
+}
+
+std::string Runtime::savedName(std::size_t index) const {
+    std::size_t same = 0;
+    for (std::size_t j = 0; j <= index; ++j) {
+        if (spec_.cheats[j].name == spec_.cheats[index].name) ++same;
+    }
+    return same > 1 ? spec_.cheats[index].name + " #" + std::to_string(same) : spec_.cheats[index].name;
+}
+
+void Runtime::loadHotkeys(const std::filesystem::path& file) {
+    std::ifstream in(file, std::ios::binary);
+    if (!in) return;  // nothing changed yet
+    std::vector<std::pair<std::size_t, std::string>> saved;
+    std::string line;
+    while (std::getline(in, line)) {
+        if (!line.empty() && line.back() == '\r') line.pop_back();
+        const std::size_t tab = line.find('\t');
+        if (line.empty() || tab == std::string::npos) continue;
+        const std::string cheat = line.substr(0, tab);
+        std::string key = line.substr(tab + 1);
+        if (key == "none") key.clear();
+        std::size_t index = keys_.size();
+        for (std::size_t i = 0; i < keys_.size(); ++i) {
+            if (savedName(i) == cheat) index = i;
+        }
+        if (index == keys_.size()) {
+            log("Your hotkey for \"" + cheat + "\" was skipped: this trainer has no cheat by that name.");
+            continue;
+        }
+        saved.emplace_back(index, std::move(key));
+    }
+    // Two cheats may have swapped keys: clear the changed ones first, so neither clashes with the
+    // other's old key.
+    for (const auto& [index, key] : saved) keys_[index].clear();
+    for (const auto& [index, key] : saved) {
+        std::string why;
+        if (setHotkey(index, key, &why)) continue;
+        log("Your hotkey for " + savedName(index) + " was skipped: " + why);
+        if (!setHotkey(index, defaults_[index], nullptr)) setHotkey(index, {}, nullptr);
+    }
+}
+
+bool Runtime::saveHotkeys(const std::filesystem::path& file, std::string* error) const {
+    std::string text;
+    for (std::size_t i = 0; i < keys_.size(); ++i) {
+        const std::string& now = spec_.cheats[i].hotkey;
+        if (now == defaults_[i]) continue;
+        text += savedName(i) + "\t" + (now.empty() ? std::string("none") : now) + "\n";
+    }
+    std::error_code ec;
+    if (text.empty()) {
+        std::filesystem::remove(file, ec);  // back to the trainer's own hotkeys
+        return true;
+    }
+    std::filesystem::create_directories(file.parent_path(), ec);
+    std::ofstream out(file, std::ios::binary | std::ios::trunc);
+    out << text;
+    out.close();
+    if (!out) {
+        if (error) *error = "Couldn't save your hotkeys to " + utf8(file.wstring()) + ".";
+        return false;
+    }
+    return true;
 }
 
 bool Runtime::checkHotkeys() {

@@ -1790,17 +1790,75 @@ Memory.__tostring = function(self) return string.format("memory at 0x%X", self.a
 
 // ---- hotkeys ----
 
-std::vector<int> parse_hotkey(std::string_view text, std::string* error) {
-    static const std::pair<const char*, int> kNames[] = {
-        {"ctrl", VK_CONTROL},   {"control", VK_CONTROL}, {"shift", VK_SHIFT},     {"alt", VK_MENU},
-        {"space", VK_SPACE},    {"enter", VK_RETURN},    {"return", VK_RETURN},   {"tab", VK_TAB},
-        {"esc", VK_ESCAPE},     {"escape", VK_ESCAPE},   {"backspace", VK_BACK},  {"insert", VK_INSERT},
-        {"ins", VK_INSERT},     {"delete", VK_DELETE},   {"del", VK_DELETE},      {"home", VK_HOME},
-        {"end", VK_END},        {"pageup", VK_PRIOR},    {"pagedown", VK_NEXT},   {"up", VK_UP},
-        {"down", VK_DOWN},      {"left", VK_LEFT},       {"right", VK_RIGHT},     {"capslock", VK_CAPITAL},
-        {"numpadadd", VK_ADD},  {"numpadsubtract", VK_SUBTRACT}, {"numpadmultiply", VK_MULTIPLY},
-        {"numpaddivide", VK_DIVIDE}, {"numpaddecimal", VK_DECIMAL}, {"pause", VK_PAUSE},
+namespace {
+
+// Key names for hotkeys, lower case. The first name for a key is the one hotkey_name() writes.
+// The punctuation keys are named after the US layout's key at that place.
+const std::pair<const char*, int> kKeyNames[] = {
+    {"ctrl", VK_CONTROL},   {"control", VK_CONTROL}, {"shift", VK_SHIFT},     {"alt", VK_MENU},
+    {"space", VK_SPACE},    {"enter", VK_RETURN},    {"return", VK_RETURN},   {"tab", VK_TAB},
+    {"esc", VK_ESCAPE},     {"escape", VK_ESCAPE},   {"backspace", VK_BACK},  {"insert", VK_INSERT},
+    {"ins", VK_INSERT},     {"delete", VK_DELETE},   {"del", VK_DELETE},      {"home", VK_HOME},
+    {"end", VK_END},        {"pageup", VK_PRIOR},    {"pagedown", VK_NEXT},   {"up", VK_UP},
+    {"down", VK_DOWN},      {"left", VK_LEFT},       {"right", VK_RIGHT},     {"capslock", VK_CAPITAL},
+    {"numpadadd", VK_ADD},  {"numpadsubtract", VK_SUBTRACT}, {"numpadmultiply", VK_MULTIPLY},
+    {"numpaddivide", VK_DIVIDE}, {"numpaddecimal", VK_DECIMAL}, {"pause", VK_PAUSE},
+    {"minus", VK_OEM_MINUS}, {"equals", VK_OEM_PLUS}, {"leftbracket", VK_OEM_4}, {"rightbracket", VK_OEM_6},
+    {"backslash", VK_OEM_5}, {"semicolon", VK_OEM_1}, {"quote", VK_OEM_7}, {"comma", VK_OEM_COMMA},
+    {"period", VK_OEM_PERIOD}, {"slash", VK_OEM_2}, {"backtick", VK_OEM_3},
+};
+
+// "pageup" -> "PageUp": the written form of a key's first name.
+std::string displayName(const char* name) {
+    static const std::pair<const char*, const char*> kCased[] = {
+        {"pageup", "PageUp"}, {"pagedown", "PageDown"}, {"capslock", "CapsLock"}, {"numpadadd", "NumpadAdd"},
+        {"numpadsubtract", "NumpadSubtract"}, {"numpadmultiply", "NumpadMultiply"}, {"numpaddivide", "NumpadDivide"},
+        {"numpaddecimal", "NumpadDecimal"}, {"leftbracket", "LeftBracket"}, {"rightbracket", "RightBracket"},
     };
+    for (const auto& [from, to] : kCased) {
+        if (std::string_view(name) == from) return to;
+    }
+    std::string out = name;
+    out[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(out[0])));
+    return out;
+}
+
+}  // namespace
+
+std::string hotkey_name(const std::vector<int>& keys) {
+    std::vector<int> order;
+    for (const int modifier : {VK_CONTROL, VK_SHIFT, VK_MENU}) {
+        if (std::find(keys.begin(), keys.end(), modifier) != keys.end()) order.push_back(modifier);
+    }
+    for (const int k : keys) {
+        if (std::find(order.begin(), order.end(), k) == order.end()) order.push_back(k);
+    }
+    std::string out;
+    for (const int k : order) {
+        std::string name;
+        if ((k >= 'A' && k <= 'Z') || (k >= '0' && k <= '9')) {
+            name = std::string(1, static_cast<char>(k));
+        } else if (k >= VK_F1 && k <= VK_F24) {
+            name = "F" + std::to_string(k - VK_F1 + 1);
+        } else if (k >= VK_NUMPAD0 && k <= VK_NUMPAD9) {
+            name = "Numpad" + std::to_string(k - VK_NUMPAD0);
+        } else {
+            for (const auto& [n, code] : kKeyNames) {
+                if (code == k) {
+                    name = displayName(n);
+                    break;
+                }
+            }
+        }
+        if (name.empty()) return {};
+        if (!out.empty()) out += '+';
+        out += name;
+    }
+    return out;
+}
+
+std::vector<int> parse_hotkey(std::string_view text, std::string* error) {
+    const auto& kNames = kKeyNames;
     std::vector<int> keys;
     std::size_t start = 0;
     const std::string all(text);
@@ -1826,7 +1884,7 @@ std::vector<int> parse_hotkey(std::string_view text, std::string* error) {
         if (!vk) {
             if (error) {
                 *error = "Unknown key '" + part + "' in '" + all +
-                         "'. Use names like F5, Ctrl+Shift+H, Numpad1, Insert, PageUp, Space.";
+                         "'. Use names like F5, Ctrl+Shift+H, Numpad1, Insert, PageUp, Space, Minus, Comma.";
             }
             return {};
         }

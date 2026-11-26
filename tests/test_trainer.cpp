@@ -285,6 +285,83 @@ TEST_CASE("a trainer freezes values, runs code changes and Lua, and switches the
     CHECK_FALSE(runtime.isOn(0));
 }
 
+TEST_CASE("hotkey names read back as the same keys, punctuation keys included") {
+    using mmod::scripting::hotkey_name;
+    using mmod::scripting::parse_hotkey;
+    CHECK(hotkey_name({VK_F5, VK_SHIFT, VK_CONTROL}) == "Ctrl+Shift+F5");  // modifiers first
+    CHECK(hotkey_name({VK_MENU, VK_OEM_MINUS}) == "Alt+Minus");
+    CHECK(hotkey_name({VK_PRIOR}) == "PageUp");
+    CHECK(hotkey_name({VK_LBUTTON}).empty());  // no name: can't be a hotkey
+    for (const std::vector<int>& keys : std::vector<std::vector<int>>{
+             {VK_CONTROL, VK_SHIFT, '1'}, {VK_OEM_COMMA}, {VK_MENU, VK_OEM_3}, {VK_NUMPAD7}, {VK_F24}, {VK_OEM_4, VK_OEM_6},
+             {VK_SPACE}, {VK_CONTROL, VK_ADD}}) {
+        const std::string name = hotkey_name(keys);
+        INFO(name);
+        CHECK(parse_hotkey(name) == keys);
+    }
+}
+
+TEST_CASE("people can change a trainer's hotkeys, and the trainer keeps them") {
+    Spec spec;
+    spec.title = "Rebind";
+    spec.process = L"Nothing-here.exe";
+    for (const char* name : {"Health", "Stamina", "Health"}) {
+        Cheat c;
+        c.kind = Cheat::Kind::Lua;
+        c.name = name;
+        c.script = "print('on')";
+        spec.cheats.push_back(c);
+    }
+    spec.cheats[0].hotkey = "F6";
+    spec.cheats[1].hotkey = "Home";
+    const auto file = std::filesystem::temp_directory_path() / "mmod-test-hotkeys" / "Rebind (Nothing-here.exe).txt";
+    std::filesystem::remove_all(file.parent_path());
+
+    {
+        Runtime runtime(spec);
+        std::string error;
+        CHECK(runtime.setHotkey(0, "shift+ctrl+1", &error));
+        CHECK(runtime.spec().cheats[0].hotkey == "Ctrl+Shift+1");  // written the usual way
+        CHECK(runtime.defaultHotkey(0) == "F6");
+        CHECK_FALSE(runtime.setHotkey(1, "Ctrl+Shift+1", &error));  // Health has it
+        CHECK_THAT(error, ContainsSubstring("Health"));
+        CHECK(runtime.spec().cheats[1].hotkey == "Home");           // unchanged
+        CHECK_FALSE(runtime.setHotkey(1, "Ctrl+Banana", &error));
+        CHECK(runtime.setHotkey(1, "", &error));                     // no hotkey
+        CHECK(runtime.setHotkey(2, "Minus", &error));                // the second "Health"
+        REQUIRE(runtime.saveHotkeys(file, &error));
+    }
+    {
+        Runtime runtime(spec);
+        std::vector<std::string> log;
+        runtime.setLog([&](const std::string& text) { log.push_back(text); });
+        runtime.loadHotkeys(file);
+        CHECK(runtime.spec().cheats[0].hotkey == "Ctrl+Shift+1");
+        CHECK(runtime.spec().cheats[1].hotkey.empty());
+        CHECK(runtime.spec().cheats[2].hotkey == "Minus");
+        CHECK(log.empty());
+
+        // The trainer's own hotkeys again: nothing left to keep.
+        for (std::size_t i = 0; i < 3; ++i) REQUIRE(runtime.setHotkey(i, runtime.defaultHotkey(i), nullptr));
+        REQUIRE(runtime.saveHotkeys(file, nullptr));
+        CHECK_FALSE(std::filesystem::exists(file));
+    }
+    {
+        // Two cheats that swapped keys, and a line for a cheat this trainer doesn't have.
+        std::filesystem::create_directories(file.parent_path());
+        std::ofstream(file, std::ios::binary) << "Health\tHome\nStamina\tF6\nGold\tF9\n";
+        Runtime runtime(spec);
+        std::vector<std::string> log;
+        runtime.setLog([&](const std::string& text) { log.push_back(text); });
+        runtime.loadHotkeys(file);
+        CHECK(runtime.spec().cheats[0].hotkey == "Home");
+        CHECK(runtime.spec().cheats[1].hotkey == "F6");
+        REQUIRE(log.size() == 1);
+        CHECK_THAT(log[0], ContainsSubstring("Gold"));
+    }
+    std::filesystem::remove_all(file.parent_path());
+}
+
 TEST_CASE("a trainer takes in DLLs the game loads later, and Ctrl+F1 doesn't also press F1") {
     TestTarget target;
     const std::wstring dll = MMOD_HELPER_PATH_W;

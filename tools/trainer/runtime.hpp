@@ -1,5 +1,6 @@
 #pragma once
 
+#include <filesystem>
 #include <functional>
 #include <memory>
 #include <string>
@@ -49,6 +50,16 @@ public:
     // Switches every cheat off (as when the trainer closes).
     void allOff();
 
+    // Hotkeys can be changed in the trainer: spec().cheats[i].hotkey is the current one ("" for
+    // none), defaultHotkey(i) the one the trainer came with. setHotkey refuses keys it can't read
+    // and a hotkey another cheat already has; false with *error then.
+    const std::string& defaultHotkey(std::size_t index) const { return defaults_.at(index); }
+    bool setHotkey(std::size_t index, const std::string& text, std::string* error);
+    // The changed hotkeys, saved as UTF-8 text: one "cheat name<TAB>hotkey" line each ("none" for
+    // no hotkey). Loading skips (and logs) lines for cheats that aren't there or keys that clash.
+    void loadHotkeys(const std::filesystem::path& file);
+    bool saveHotkeys(const std::filesystem::path& file, std::string* error) const;
+
     // Messages for the log: what happened, what went wrong, what Lua scripts printed.
     void setLog(std::function<void(const std::string&)> log) { log_ = std::move(log); }
     // A hotkey was pressed: the cheat, whether it's on now, and whether switching worked (the
@@ -75,10 +86,12 @@ private:
     void log(const std::string& text);
     void setStatus(State state, std::string text);
     std::string owner(std::size_t index) const;
+    std::string savedName(std::size_t index) const;  // the cheat's name, "#2" added for a second one
 
     Spec spec_;
     std::vector<bool> on_;
     std::vector<std::vector<int>> keys_;  // each cheat's hotkey (virtual-key codes)
+    std::vector<std::string> defaults_;   // the hotkeys the trainer came with
     std::vector<bool> keyWasDown_;
     State state_ = State::Waiting;
     std::string status_;

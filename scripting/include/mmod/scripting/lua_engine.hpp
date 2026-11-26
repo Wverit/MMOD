@@ -268,5 +268,8 @@ private:
 
 // Turns "Ctrl+Shift+F5" into virtual-key codes. Returns empty (and *error) for unknown keys.
 std::vector<int> parse_hotkey(std::string_view text, std::string* error = nullptr);
+// The other way: virtual-key codes as "Ctrl+Shift+F5" (modifiers first), which parse_hotkey reads
+// back. Empty if a key has no name (a mouse button, a media key).
+std::string hotkey_name(const std::vector<int>& keys);
 
 }  // namespace mmod::scripting

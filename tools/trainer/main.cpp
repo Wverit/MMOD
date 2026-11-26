@@ -8,8 +8,12 @@
 
 #include <algorithm>
 #include <memory>
+#include <cstdlib>
+#include <filesystem>
 #include <span>
 #include <string>
+#include <string_view>
+#include <vector>
 
 #include <mmod/core/trainer.hpp>
 #include <mmod/core/value.hpp>
@@ -25,7 +29,7 @@ using mmod::trainer::Runtime;
 
 constexpr UINT_PTR kTimer = 1;
 constexpr UINT kSync = WM_APP + 1;
-enum : int { kList = 100, kLog = 101, kLicences = 102 };
+enum : int { kList = 100, kLog = 101, kLicences = 102, kChangeKey = 103, kNoKey = 104, kDefaultKey = 105, kCancelKey = 106 };
 
 std::wstring wide(const std::string& text) {
     if (text.empty()) return {};
@@ -89,8 +93,36 @@ void showLicences(HWND owner, HINSTANCE instance) {
     MoveWindow(edit, 0, 0, r.right, r.bottom, TRUE);
 }
 
+// Where the hotkeys people change are kept: %APPDATA%\MMOD\Trainers\<title> (<game>).txt, so a
+// trainer keeps them when it's moved or replaced by a newer copy of itself.
+std::filesystem::path hotkeyFile(const mmod::trainer::Spec& spec) {
+    wchar_t appData[MAX_PATH * 2];
+    const DWORD length = GetEnvironmentVariableW(L"APPDATA", appData, static_cast<DWORD>(std::size(appData)));
+    if (length == 0 || length >= std::size(appData)) return {};
+    std::wstring name = wide(spec.title) + L" (" + spec.process + L")";
+    for (wchar_t& ch : name) {
+        if (ch < 32 || std::wstring_view(L"<>:\"/\\|?*").find(ch) != std::wstring_view::npos) ch = L'_';
+    }
+    return std::filesystem::path(appData) / L"MMOD" / L"Trainers" / (name + L".txt");
+}
+
+struct Window;
+
+// The small window that asks for a cheat's new hotkey. Its keys are taken before any control sees
+// them (see Window::chooseHotkey), so Tab, Space and Enter can be hotkeys too.
+struct KeyChooser {
+    Window* owner = nullptr;
+    std::size_t index = 0;
+    HWND hwnd = nullptr;
+    HWND keys = nullptr;
+    HWND note = nullptr;
+    bool done = false;
+};
+
 struct Window {
     std::unique_ptr<Runtime> runtime;
+    std::filesystem::path hotkeys;  // where changed hotkeys are saved; empty: nowhere
+    HWND change = nullptr;
     HWND hwnd = nullptr;
     HWND title = nullptr;
     HWND status = nullptr;
@@ -116,7 +148,7 @@ struct Window {
         big.lfHeight = big.lfHeight * 3 / 2;
         big.lfWeight = FW_SEMIBOLD;
         titleFont = CreateFontIndirectW(&big);
-        for (HWND h : {status, list, log, footer, licences}) SendMessageW(h, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+        for (HWND h : {status, list, log, footer, licences, change}) SendMessageW(h, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
         SendMessageW(title, WM_SETFONT, reinterpret_cast<WPARAM>(titleFont), TRUE);
         ListView_SetColumnWidth(list, 1, px(110));
         ListView_SetColumnWidth(list, 2, px(110));
@@ -142,7 +174,9 @@ struct Window {
         MoveWindow(log, x, y, w, logHeight, TRUE);
         y += logHeight + px(6);
         const int button = px(90);
-        MoveWindow(footer, x, y + px(4), w - button - px(8), footerHeight - px(4), TRUE);
+        const int changeButton = px(120);
+        MoveWindow(change, x, y, changeButton, footerHeight, TRUE);
+        MoveWindow(footer, x + changeButton + px(8), y + px(4), w - changeButton - button - px(16), footerHeight - px(4), TRUE);
         MoveWindow(licences, x + w - button, y, button, footerHeight, TRUE);
         ListView_SetColumnWidth(list, 0, std::max(px(80), w - px(224) - GetSystemMetricsForDpi(SM_CXVSCROLL, dpi)));
     }
@@ -182,10 +216,62 @@ struct Window {
                 value = c.kind == Cheat::Kind::Lua ? L"(Lua script)" : L"(code change)";
             }
             ListView_SetItemText(list, static_cast<int>(i), 1, value.data());
-            std::wstring key = c.hotkey.empty() ? std::wstring(L"—") : wide(c.hotkey);
-            ListView_SetItemText(list, static_cast<int>(i), 2, key.data());
+            showHotkey(i);
         }
     }
+
+    void showHotkey(std::size_t i) {
+        const std::string& key = runtime->spec().cheats[i].hotkey;
+        std::wstring text = key.empty() ? std::wstring(L"—") : wide(key);
+        ListView_SetItemText(list, static_cast<int>(i), 2, text.data());
+    }
+
+    int selected() const { return ListView_GetNextItem(list, -1, LVNI_SELECTED); }
+
+    // A key went down in the chooser: Esc cancels, a modifier waits for the rest, anything else
+    // makes the hotkey (with the modifiers held).
+    void keyDown(KeyChooser& k, int vk) {
+        if (vk == VK_ESCAPE) {
+            k.done = true;
+            return;
+        }
+        if (vk == VK_LCONTROL || vk == VK_RCONTROL) vk = VK_CONTROL;
+        if (vk == VK_LSHIFT || vk == VK_RSHIFT) vk = VK_SHIFT;
+        if (vk == VK_LMENU || vk == VK_RMENU) vk = VK_MENU;
+        std::vector<int> keys;
+        for (const int m : {VK_CONTROL, VK_SHIFT, VK_MENU}) {
+            if (m == vk || (GetKeyState(m) & 0x8000)) keys.push_back(m);
+        }
+        const bool modifier = vk == VK_CONTROL || vk == VK_SHIFT || vk == VK_MENU;
+        if (!modifier) keys.push_back(vk);
+        const std::string name = mmod::scripting::hotkey_name(keys);
+        if (modifier) {
+            SetWindowTextW(k.keys, (wide(name) + L"+…").c_str());
+            return;
+        }
+        if (name.empty()) {
+            SetWindowTextW(k.note, L"That key can't be a hotkey. Try a letter, a number, F1 to F24 or Insert.");
+            return;
+        }
+        SetWindowTextW(k.keys, wide(name).c_str());
+        if (useHotkey(k, name)) k.done = true;
+    }
+
+    bool useHotkey(KeyChooser& k, const std::string& name) {
+        std::string why;
+        if (!runtime->setHotkey(k.index, name, &why)) {
+            SetWindowTextW(k.note, wide(why).c_str());
+            return false;
+        }
+        showHotkey(k.index);
+        const std::string& now = runtime->spec().cheats[k.index].hotkey;
+        addLog(runtime->spec().cheats[k.index].name + ": " + (now.empty() ? std::string("no hotkey now.") : "the hotkey is now " + now + "."));
+        if (!hotkeys.empty() && !runtime->saveHotkeys(hotkeys, &why)) addLog(why);
+        return true;
+    }
+
+    void chooseHotkey(std::size_t index);
+
 
     void create(HINSTANCE instance) {
         title = CreateWindowExW(0, WC_STATICW, wide(runtime->spec().title).c_str(), WS_CHILD | WS_VISIBLE | SS_NOPREFIX,
@@ -213,10 +299,14 @@ struct Window {
                                  WS_CHILD | WS_VISIBLE | SS_NOPREFIX | SS_ENDELLIPSIS, 0, 0, 0, 0, hwnd, nullptr, instance, nullptr);
         licences = CreateWindowExW(0, WC_BUTTONW, L"Licences", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 0, 0, 0, 0,
                                    hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kLicences)), instance, nullptr);
+        change = CreateWindowExW(0, WC_BUTTONW, L"Change hotkey…", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_DISABLED | BS_PUSHBUTTON,
+                                 0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kChangeKey)), instance, nullptr);
         dpi = GetDpiForWindow(hwnd);
         makeFonts();
-        fill();
         runtime->setLog([this](const std::string& text) { addLog(text); });
+        hotkeys = hotkeyFile(runtime->spec());
+        if (!hotkeys.empty()) runtime->loadHotkeys(hotkeys);
+        fill();
         // A sound for each hotkey press: high for on, low for off, the Windows error sound if it
         // didn't work. Beep() waits, so it runs off the window's thread.
         runtime->setHotkeyUsed([](std::size_t, bool on, bool ok) {
@@ -230,13 +320,119 @@ struct Window {
             }, on ? reinterpret_cast<void*>(1) : nullptr, 0, nullptr));
         });
         addLog("Tick a cheat to switch it on, or press its hotkey in the game (hotkeys pause while this window is in front). "
-               "Closing the trainer switches every cheat off. Back up your saves first.");
+               "To use other keys, select a cheat and click Change hotkey. Closing the trainer switches every cheat off. "
+               "Back up your saves first.");
+        addLog("Some games only redraw a value on screen (a health bar, say) when they change it themselves, so a cheat "
+               "can work before you see it: take a hit or use an item and the display catches up.");
         runtime->poll();
         sync();
         layout();
         SetTimer(hwnd, kTimer, 50, nullptr);
     }
 };
+
+LRESULT CALLBACK chooserProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
+    auto* k = reinterpret_cast<KeyChooser*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    switch (message) {
+    case WM_COMMAND:
+        if (!k) break;
+        if (LOWORD(wParam) == kNoKey) {
+            if (k->owner->useHotkey(*k, {})) k->done = true;
+        } else if (LOWORD(wParam) == kDefaultKey) {
+            if (k->owner->useHotkey(*k, k->owner->runtime->defaultHotkey(k->index))) k->done = true;
+        } else if (LOWORD(wParam) == kCancelKey) {
+            k->done = true;
+        }
+        return 0;
+    case WM_CTLCOLORSTATIC:
+        SetBkMode(reinterpret_cast<HDC>(wParam), TRANSPARENT);
+        return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_WINDOW));
+    case WM_CLOSE:
+        if (k) k->done = true;
+        return 0;
+    }
+    return DefWindowProcW(hwnd, message, wParam, lParam);
+}
+
+void Window::chooseHotkey(std::size_t index) {
+    const HINSTANCE instance = reinterpret_cast<HINSTANCE>(GetWindowLongPtrW(hwnd, GWLP_HINSTANCE));
+    static bool registered = false;
+    if (!registered) {
+        WNDCLASSEXW wc{sizeof wc};
+        wc.lpfnWndProc = chooserProc;
+        wc.hInstance = instance;
+        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        wc.hbrBackground = GetSysColorBrush(COLOR_WINDOW);
+        wc.hIcon = LoadIconW(instance, L"IDI_ICON1");
+        wc.lpszClassName = L"MMODTrainerKeys";
+        RegisterClassExW(&wc);
+        registered = true;
+    }
+    const auto& cheat = runtime->spec().cheats[index];
+    KeyChooser k;
+    k.owner = this;
+    k.index = index;
+    RECT ownerRect;
+    GetWindowRect(hwnd, &ownerRect);
+    RECT size{0, 0, px(400), px(170)};
+    AdjustWindowRectExForDpi(&size, WS_POPUP | WS_CAPTION | WS_SYSMENU, FALSE, 0, dpi);
+    const int width = size.right - size.left;
+    const int height = size.bottom - size.top;
+    k.hwnd = CreateWindowExW(0, L"MMODTrainerKeys", L"Change hotkey", WS_POPUP | WS_CAPTION | WS_SYSMENU,
+                             (ownerRect.left + ownerRect.right - width) / 2, (ownerRect.top + ownerRect.bottom - height) / 2,
+                             width, height, hwnd, nullptr, instance, nullptr);
+    if (!k.hwnd) return;
+    SetWindowLongPtrW(k.hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&k));
+    auto label = [&](const std::wstring& text, int y, int h) {
+        HWND l = CreateWindowExW(0, WC_STATICW, text.c_str(), WS_CHILD | WS_VISIBLE | SS_NOPREFIX, px(12), y, px(376), h,
+                                 k.hwnd, nullptr, instance, nullptr);
+        SendMessageW(l, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+        return l;
+    };
+    label(L"Press the new hotkey for " + wide(cheat.name) + L" (Esc cancels).", px(10), px(36));
+    k.keys = label(cheat.hotkey.empty() ? std::wstring(L"(no hotkey yet)") : wide(cheat.hotkey), px(48), px(28));
+    SendMessageW(k.keys, WM_SETFONT, reinterpret_cast<WPARAM>(titleFont), TRUE);
+    k.note = label(L"", px(80), px(36));
+    const std::string& original = runtime->defaultHotkey(index);
+    const std::wstring defaultText = L"Default (" + (original.empty() ? std::wstring(L"none") : wide(original)) + L")";
+    const struct { const wchar_t* text; int id; int x; int w; } buttons[] = {
+        {L"No hotkey", kNoKey, 12, 100}, {defaultText.c_str(), kDefaultKey, 120, 160}, {L"Cancel", kCancelKey, 288, 100}};
+    for (const auto& b : buttons) {
+        HWND button = CreateWindowExW(0, WC_BUTTONW, b.text, WS_CHILD | WS_VISIBLE | BS_PUSHBUTTON, px(b.x), px(126), px(b.w),
+                                      px(30), k.hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(b.id)), instance, nullptr);
+        SendMessageW(button, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+    }
+
+    EnableWindow(hwnd, FALSE);
+    ShowWindow(k.hwnd, SW_SHOW);
+    SetFocus(k.hwnd);
+    // Keys go to the chooser itself, whichever of its controls has the focus, so Space, Enter and
+    // Tab are caught as hotkeys instead of pressing a button.
+    MSG msg{};
+    bool quit = false;
+    while (!k.done) {
+        if (GetMessageW(&msg, nullptr, 0, 0) <= 0) {
+            quit = true;
+            break;
+        }
+        const bool mine = msg.hwnd == k.hwnd || IsChild(k.hwnd, msg.hwnd);
+        if (mine && (msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN)) {
+            if (!(msg.lParam & (1 << 30))) keyDown(k, static_cast<int>(msg.wParam));  // not the key repeating
+            continue;
+        }
+        if (mine && (msg.message == WM_KEYUP || msg.message == WM_SYSKEYUP || msg.message == WM_CHAR ||
+                     msg.message == WM_SYSCHAR)) {
+            continue;
+        }
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+    EnableWindow(hwnd, TRUE);  // before the chooser goes, so Windows gives the focus back here
+    DestroyWindow(k.hwnd);
+    SetForegroundWindow(hwnd);
+    SetFocus(list);
+    if (quit) PostQuitMessage(static_cast<int>(msg.wParam));
+}
 
 LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
     auto* w = reinterpret_cast<Window*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
@@ -276,12 +472,23 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
         break;
     case WM_TIMER:
         if (wParam == kTimer) {
-            w->runtime->setHotkeysEnabled(GetForegroundWindow() != hwnd);
+            // Off while any of the trainer's windows is in front (the hotkey chooser, the licences).
+            DWORD foreground = 0;
+            GetWindowThreadProcessId(GetForegroundWindow(), &foreground);
+            w->runtime->setHotkeysEnabled(foreground != GetCurrentProcessId());
             if (w->runtime->poll()) w->sync();
         }
         return 0;
     case WM_NOTIFY: {
         const auto* header = reinterpret_cast<const NMHDR*>(lParam);
+        if (header->idFrom == kList && header->code == LVN_ITEMCHANGED) {
+            EnableWindow(w->change, w->selected() >= 0);
+        }
+        if (header->idFrom == kList && header->code == LVN_KEYDOWN &&
+            reinterpret_cast<const NMLVKEYDOWN*>(lParam)->wVKey == VK_F2 && w->selected() >= 0) {
+            PostMessageW(hwnd, WM_COMMAND, kChangeKey, 0);
+            return 0;
+        }
         if (header->idFrom == kList && header->code == LVN_ITEMCHANGED && !w->syncing) {
             const auto* change = reinterpret_cast<const NMLISTVIEW*>(lParam);
             const UINT before = change->uOldState & LVIS_STATEIMAGEMASK;
@@ -301,6 +508,10 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
     case WM_COMMAND:
         if (LOWORD(wParam) == kLicences) {
             showLicences(hwnd, reinterpret_cast<HINSTANCE>(GetWindowLongPtrW(hwnd, GWLP_HINSTANCE)));
+            return 0;
+        }
+        if (LOWORD(wParam) == kChangeKey) {
+            if (const int row = w->selected(); row >= 0) w->chooseHotkey(static_cast<std::size_t>(row));
             return 0;
         }
         break;
