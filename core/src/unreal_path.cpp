@@ -297,4 +297,35 @@ bool set_game_speed(const Reader& reader, Process& process, const ModuleMap& mod
     return true;
 }
 
+namespace {
+
+std::optional<Address> characterSpeedAt(const Reader& reader, const Process& process, const ModuleMap& modules,
+                                        std::string* error) {
+    const auto target = resolve_path(reader, process, modules, kCharacterSpeedPath, error);
+    if (!target) return std::nullopt;
+    const auto at = resolve(process, modules, target->path);
+    if (!at && error) *error = "There's no player character right now (loading, or a menu?).";
+    return at;
+}
+
+}  // namespace
+
+std::optional<float> character_speed(const Reader& reader, const Process& process, const ModuleMap& modules,
+                                     std::string* error) {
+    const auto at = characterSpeedAt(reader, process, modules, error);
+    if (!at) return std::nullopt;
+    return process.read<float>(*at);
+}
+
+bool set_character_speed(const Reader& reader, Process& process, const ModuleMap& modules, float speed,
+                         std::string* error) {
+    const auto at = characterSpeedAt(reader, process, modules, error);
+    if (!at) return false;
+    if (!process.write<float>(*at, std::clamp(speed, kMinGameSpeed, kMaxGameSpeed))) {
+        if (error) *error = "The write failed.";
+        return false;
+    }
+    return true;
+}
+
 }  // namespace mmod::unreal

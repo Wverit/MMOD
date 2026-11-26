@@ -1423,6 +1423,35 @@ int l_unrealSetGameSpeed(lua_State* L) {
     return 1;
 }
 
+int l_unrealCharacterSpeed(lua_State* L) {
+    LuaEngine& e = engine(L);
+    unreal::Reader& reader = needReader(L);
+    if (const auto speed = unreal::character_speed(reader, *e.process(), e.modules())) {
+        lua_pushnumber(L, *speed);
+    } else {
+        lua_pushnil(L);
+    }
+    return 1;
+}
+
+// Unlike setGameSpeed, no error when there's no character (a menu, loading): false and the reason,
+// so a timer can keep trying.
+int l_unrealSetCharacterSpeed(lua_State* L) {
+    LuaEngine& e = engine(L);
+    unreal::Reader& reader = needReader(L);
+    const auto speed = static_cast<float>(luaL_checknumber(L, 1));
+    std::string error;
+    const std::string path(unreal::kCharacterSpeedPath);
+    if (const auto at = resolveText(e, path, &error)) e.remember(*at, sizeof(float));
+    if (!unreal::set_character_speed(reader, *e.process(), e.modules(), speed, &error)) {
+        lua_pushboolean(L, false);
+        lua_pushstring(L, error.c_str());
+        return 2;
+    }
+    lua_pushboolean(L, true);
+    return 1;
+}
+
 // ---- address list and structs ----
 
 int listIndexArg(lua_State* L, int index, const std::vector<LuaListEntry>& list) {
@@ -2002,7 +2031,8 @@ LuaEngine::LuaEngine(LuaHost& host) : host_(host) {
         {"isUnreal", safe<l_unrealIsUnreal>}, {"read", safe<l_unrealRead>},       {"write", safe<l_unrealWrite>},
         {"object", safe<l_unrealObject>},     {"address", safe<l_unrealAddress>}, {"find", safe<l_unrealFind>},
         {"fields", safe<l_unrealFields>},     {"gameSpeed", safe<l_unrealGameSpeed>},
-        {"setGameSpeed", safe<l_unrealSetGameSpeed>}, {nullptr, nullptr}};
+        {"setGameSpeed", safe<l_unrealSetGameSpeed>}, {"characterSpeed", safe<l_unrealCharacterSpeed>},
+        {"setCharacterSpeed", safe<l_unrealSetCharacterSpeed>}, {nullptr, nullptr}};
     luaL_newlib(L_, unrealFunctions);
     lua_setglobal(L_, "unreal");
 

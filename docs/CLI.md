@@ -355,13 +355,13 @@ Finds which fields of a structure change over a few seconds: snapshots it, waits
 
 ### set_game_speed
 
-Makes the whole game run faster or slower: 1 is normal, 2 twice as fast, 0.5 half speed; 0.01 to 20. Everything speeds up, including timers such as hunger. Two ways: 'world' (Unreal Engine games only) sets the world's time dilation, like Unreal's slomo command, and resets when a new map loads; 'clock' (the speedhack, any game without anti-cheat) makes the game's clocks run faster or slower through MMOD's in-game helper. 'auto' (default) uses world in Unreal games and clock otherwise. The user is asked to approve it first; undo puts the old speed back. Single-player only.
+Makes the whole game run faster or slower: 1 is normal, 2 twice as fast, 0.5 half speed; 0.01 to 20. Everything speeds up, including timers such as hunger. Two ways: 'world' (Unreal Engine games only) sets the world's time dilation, like Unreal's slomo command, and resets when a new map loads; 'clock' (the speedhack, any game without anti-cheat) makes the game's clocks run faster or slower through MMOD's in-game helper. 'auto' (default) uses world in Unreal games and clock otherwise. 'character' (Unreal only) speeds up just the player character (its own time dilation): it moves and animates faster while the rest of the world, timers included, stays normal; use it for 'make me run faster'. The user is asked to approve it first; undo puts the old speed back. Single-player only.
 
 `mmod-cli set_game_speed <speed> <reason> [method=…]`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
-| `method` | string: auto, world, clock | no | Default auto |
+| `method` | string: auto, world, clock, character | no | Default auto |
 | `reason` | string | yes | One sentence for the user explaining the change |
 | `speed` | number | yes | e.g. 2 or 0.5 |
 

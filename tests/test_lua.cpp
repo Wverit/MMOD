@@ -488,6 +488,16 @@ TEST_CASE("Lua reads and changes Unreal fields by path and through objects") {
     REQUIRE(r.ok);
     CHECK(r.output == std::vector<std::string>{"87.5\tfalse\t1.0"});
 
+    // The character's own speed: set, read back, put back by undo.
+    r = lua.run("print(unreal.characterSpeed()) print(unreal.setCharacterSpeed(2)) "
+                "print(unreal.characterSpeed(), unreal.read('player.CustomTimeDilation'))",
+                "Character");
+    REQUIRE(r.ok);
+    CHECK(r.output == std::vector<std::string>{"1.0", "true", "2.0\t2.0"});
+    lua.undo("Character");
+    r = lua.run("print(unreal.characterSpeed())", "Check");
+    CHECK(r.output == std::vector<std::string>{"1.0"});
+
     // Not an Unreal path.
     r = lua.run("unreal.read('player.Nope')", "Bad");
     CHECK_FALSE(r.ok);

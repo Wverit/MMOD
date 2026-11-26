@@ -49,6 +49,16 @@ std::optional<float> game_speed(const Reader& reader, const Process& process, co
 bool set_game_speed(const Reader& reader, Process& process, const ModuleMap& modules, float speed,
                     std::string* error = nullptr);
 
+// The player character's own speed: its actor's time dilation, on top of the world's. Movement,
+// animations and whatever the character itself updates run faster; the rest of the world doesn't.
+// The character keeps it until it's replaced (death, a new map).
+inline constexpr std::string_view kCharacterSpeedPath = "player.CustomTimeDilation";
+std::optional<float> character_speed(const Reader& reader, const Process& process, const ModuleMap& modules,
+                                     std::string* error = nullptr);
+// Sets it, clamped to kMinGameSpeed..kMaxGameSpeed.
+bool set_character_speed(const Reader& reader, Process& process, const ModuleMap& modules, float speed,
+                         std::string* error = nullptr);
+
 // A class's or struct's fields as a dissector layout, named and typed by the engine: numbers and
 // bools by value, object references as pointers, everything else as bytes. Inherited fields too.
 std::vector<StructField> struct_fields(const Reader& reader, Address strukt);

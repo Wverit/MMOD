@@ -150,6 +150,14 @@ void CliTest::stopHungerDraining() {
     QVERIFY2(context.out.contains("Game speed: 2x"), qPrintable(context.out + context.err));
     QVERIFY(cli({"undo"}).exit == 0);
     QVERIFY(cli({"get_context"}).out.contains("Game speed: 1x"));
+    // Only the character's speed.
+    r = cli({"set_game_speed", "2", "Testing the character's speed", "method=character"});
+    QVERIFY2(r.exit == 0, qPrintable(r.out + r.err));
+    const Run characterContext = cli({"get_context"});
+    QVERIFY2(characterContext.out.contains("Character speed: 2x") && characterContext.out.contains("Game speed: 1x"),
+             qPrintable(characterContext.out + characterContext.err));
+    QVERIFY(cli({"undo"}).exit == 0);
+    QVERIFY(cli({"get_context"}).out.contains("Character speed: 1x"));
 
     // The anti-cheat check is in the context, and the in-game helper loads, answers and goes again.
     QVERIFY(cli({"get_context"}).out.contains("Anti-cheat: None found."));

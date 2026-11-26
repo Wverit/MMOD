@@ -255,3 +255,18 @@ TEST_CASE("the game speed is the world's time dilation") {
     CHECK(process.read<float>(maxAt) == 8.0f);
     REQUIRE(mmod::unreal::set_game_speed(*reader, process, modules, 1.0f, &error));
 }
+
+TEST_CASE("the character's speed is the player's own time dilation") {
+    TestTarget target;
+    auto process = mmod::Process::open(target.pid());
+    mmod::ModuleMap modules;
+    auto reader = attach(process, &modules);
+    std::string error;
+    REQUIRE(mmod::unreal::character_speed(*reader, process, modules, &error) == 1.0f);
+    REQUIRE(mmod::unreal::set_character_speed(*reader, process, modules, 2.0f, &error));
+    CHECK(mmod::unreal::character_speed(*reader, process, modules) == 2.0f);
+    CHECK(mmod::unreal::game_speed(*reader, process, modules) == 1.0f);  // the world's is its own
+    REQUIRE(mmod::unreal::set_character_speed(*reader, process, modules, 100.0f, &error));
+    CHECK(mmod::unreal::character_speed(*reader, process, modules) == mmod::unreal::kMaxGameSpeed);
+    REQUIRE(mmod::unreal::set_character_speed(*reader, process, modules, 1.0f, &error));
+}

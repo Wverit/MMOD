@@ -93,6 +93,8 @@ public:
     // Sets the game's speed: Unreal's world time dilation, or (`clock`, any game) the speedhack.
     // No questions asked (the toolbar asks before the speedhack's first use).
     bool setGameSpeed(double speed, bool clock, QString* error = nullptr);
+    // Unreal games: only the player character's speed (see mmod::unreal::kCharacterSpeedPath).
+    bool setCharacterSpeed(double speed, QString* error = nullptr);
     GameClock* gameClock() const { return gameClock_.get(); }
     // Tools > Test the in-game helper, without the question first. Returns what happened.
     QString testHelper(bool* ok = nullptr);

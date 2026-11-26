@@ -509,7 +509,7 @@ void MemoryPanelTest::luaScripts() {
     QVERIFY(!scripts->isEnabled(broken));
 
     // Every starter script compiles.
-    QCOMPARE(mmod::app::ScriptsPanel::luaStarterNames().size(), 5);
+    QCOMPARE(mmod::app::ScriptsPanel::luaStarterNames().size(), 6);
     for (const auto& name : mmod::app::ScriptsPanel::luaStarterNames()) {
         const auto checked = mmod::scripting::LuaEngine::check(mmod::app::ScriptsPanel::luaStarter(name).toStdString(), "starter");
         QVERIFY2(checked.ok, qPrintable(name + ": " + QString::fromStdString(checked.error)));
@@ -522,6 +522,14 @@ void MemoryPanelTest::luaScripts() {
     QVERIFY(scripts->runConsole(QStringLiteral("unreal.setGameSpeed(2)")));
     QVERIFY(scripts->setEnabled(speed, false, &error));
     QVERIFY(scripts->runConsole(QStringLiteral("assert(unreal.gameSpeed() == 1)")));
+    // The faster-character starter: 2x while ticked, 1x again after.
+    const QString faster = scripts->addScript(QStringLiteral("Faster"), mmod::app::ScriptsPanel::luaStarter(
+                                                                             mmod::app::ScriptsPanel::luaStarterNames().at(1)),
+                                              true);
+    QVERIFY2(scripts->setEnabled(faster, true, &error), qPrintable(error));
+    QTRY_VERIFY_WITH_TIMEOUT(scripts->runConsole(QStringLiteral("assert(unreal.characterSpeed() == 2)")), 3000);
+    QVERIFY(scripts->setEnabled(faster, false, &error));
+    QVERIFY(scripts->runConsole(QStringLiteral("assert(unreal.characterSpeed() == 1)")));
     window.newProject();
 }
 

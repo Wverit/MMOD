@@ -648,9 +648,12 @@ void MainWindow::buildToolbar() {
     speedMethod_->setObjectName(QStringLiteral("gameSpeedMethod"));
     speedMethod_->addItem(tr("World time"));
     speedMethod_->addItem(tr("Game clock"));
+    speedMethod_->addItem(tr("Your character"));
     speedMethod_->setToolTip(tr("World time: Unreal's time dilation (resets when a new map loads).\n"
                                 "Game clock: the speedhack, through MMOD's helper in the game (any game without "
-                                "anti-cheat)."));
+                                "anti-cheat).\n"
+                                "Your character: only the player character moves and animates faster; the world, "
+                                "enemies and timers stay normal (until the character is replaced)."));
     speedMethod_->hide();
     connect(speedMethod_, &QComboBox::currentIndexChanged, this, [this] { refreshGameSpeed(); });
     auto* normal = new QPushButton(tr("Normal"), speedBox_);
@@ -664,6 +667,17 @@ void MainWindow::buildToolbar() {
     connect(speedSpin_, &QDoubleSpinBox::valueChanged, this, [this](double value) {
         if (!speedSpin_->property("userChange").toBool()) return;  // set by refreshGameSpeed()
         if (!process_) return;
+        if (unrealPanel_->reader() && speedMethod_->currentIndex() == 2) {
+            QString error;
+            if (setCharacterSpeed(value, &error)) {
+                log(tr("Your character runs at %1x.").arg(value));
+            } else {
+                log(tr("Couldn't set the character's speed: %1").arg(error));
+                QMessageBox::warning(this, tr("Character speed"), error);
+                refreshGameSpeed();
+            }
+            return;
+        }
         const bool clock = !unrealPanel_->reader() || speedMethod_->currentIndex() == 1;
         if (clock && !clockConfirmed_ && !gameClock_->active() && value != 1.0) {
             const auto answer = QMessageBox::question(
@@ -1406,6 +1420,22 @@ bool MainWindow::setGameSpeed(double speed, bool clock, QString* error) {
     return true;
 }
 
+bool MainWindow::setCharacterSpeed(double speed, QString* error) {
+    const auto reader = process_ ? unrealPanel_->reader() : nullptr;
+    if (!reader) {
+        if (error) *error = process_ ? tr("The character's speed can only be set in Unreal Engine games.") : tr("Attach to a game first.");
+        return false;
+    }
+    std::string problem;
+    if (!mmod::unreal::set_character_speed(*reader, *process_, mmod::ModuleMap(process_->modules()), static_cast<float>(speed),
+                                           &problem)) {
+        if (error) *error = QString::fromStdString(problem);
+        return false;
+    }
+    refreshGameSpeed();
+    return true;
+}
+
 // Shows the game's current speed (it can change: the game, an agent, a new map).
 void MainWindow::refreshGameSpeed() {
     if (!process_) {
@@ -1415,13 +1445,20 @@ void MainWindow::refreshGameSpeed() {
     const auto reader = unrealPanel_->reader();
     speedMethod_->setVisible(reader != nullptr);
     const bool clock = !reader || speedMethod_->currentIndex() == 1;
-    speedSpin_->setToolTip(clock ? tr("How fast the game's clock runs (the speedhack): 1x is normal, 2x twice as fast, "
+    const bool character = reader && speedMethod_->currentIndex() == 2;
+    speedSpin_->setToolTip(character ? tr("How fast your character moves and animates (its own time dilation): 1x is "
+                                          "normal, 2x twice as fast. The world, enemies and timers stay normal. It's "
+                                          "lost when the character is replaced (death, a new map). Single-player only.")
+                           : clock ? tr("How fast the game's clock runs (the speedhack): 1x is normal, 2x twice as fast, "
                                       "0.5x half speed. MMOD's helper goes into the game the first time. Single-player "
                                       "only.")
                                  : tr("How fast the whole game runs (Unreal's time dilation): 1x is normal, 2x twice as "
                                       "fast, 0.5x half speed. It resets when a new map loads. Single-player only."));
     std::optional<double> speed;
-    if (clock) {
+    if (character) {
+        // No character (a menu, loading): show 1x rather than hiding the whole box.
+        speed = mmod::unreal::character_speed(*reader, *process_, mmod::ModuleMap(process_->modules())).value_or(1.0f);
+    } else if (clock) {
         speed = gameClock_->speed();
     } else if (const auto world = mmod::unreal::game_speed(*reader, *process_, mmod::ModuleMap(process_->modules()))) {
         speed = *world;

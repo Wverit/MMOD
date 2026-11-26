@@ -367,6 +367,17 @@ void MainWindowTest::attachScanAndDetectExit() {
         QTRY_COMPARE_WITH_TIMEOUT(speedSpin->value(), 0.5, 3000);
         window.findChild<QPushButton*>(QStringLiteral("gameSpeedNormalButton"))->click();
         QCOMPARE(mmod::unreal::game_speed(*reader, process, speedModules).value_or(0), 1.0f);
+
+        // "Your character": only the player's own speed.
+        auto* method = window.findChild<QComboBox*>(QStringLiteral("gameSpeedMethod"));
+        QVERIFY(method);
+        method->setCurrentIndex(2);
+        speedSpin->setValue(2.0);
+        QCOMPARE(mmod::unreal::character_speed(*reader, process, speedModules).value_or(0), 2.0f);
+        QCOMPARE(mmod::unreal::game_speed(*reader, process, speedModules).value_or(0), 1.0f);
+        window.findChild<QPushButton*>(QStringLiteral("gameSpeedNormalButton"))->click();
+        QCOMPARE(mmod::unreal::character_speed(*reader, process, speedModules).value_or(0), 1.0f);
+        method->setCurrentIndex(0);
     }
 
     // Values can be changed right in the tree (inside a struct, too).

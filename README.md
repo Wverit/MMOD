@@ -134,7 +134,10 @@ from disk, 15: standalone trainers).
   Blueprint script changes through engine code is traced to e.g. `BP_PlayerInventory_C.UpdateHunger`.
 - **Game speed (Unreal games):** the toolbar's Game speed box sets the world's time dilation,
   like Unreal's `slomo` command: 2x runs everything twice as fast, 0.5x at half speed. It resets
-  when a new map loads. Agents get `set_game_speed`.
+  when a new map loads. Agents get `set_game_speed`. **Your character** in the same box speeds up
+  only the player character (its own time dilation): it moves and animates faster while enemies,
+  the world and timers stay normal (agents: `method=character`; Lua: `unreal.setCharacterSpeed`;
+  the "Faster character" Lua starter keeps it on, also in an exported trainer).
   Agents get the same through `read_memory`, `disassemble`, `watch_access` and
   `disable_instruction`.
 

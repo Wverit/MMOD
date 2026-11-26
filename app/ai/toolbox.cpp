@@ -293,11 +293,13 @@ QJsonArray Toolbox::definitions() {
                       "games only) sets the world's time dilation, like Unreal's slomo command, and resets when a new "
                       "map loads; 'clock' (the speedhack, any game without anti-cheat) makes the game's clocks run "
                       "faster or slower through MMOD's in-game helper. 'auto' (default) uses world in Unreal games and "
-                      "clock otherwise. The user is asked to approve it first; undo puts the old speed back. "
-                      "Single-player only.",
+                      "clock otherwise. 'character' (Unreal only) speeds up just the player character (its own time "
+                      "dilation): it moves and animates faster while the rest of the world, timers included, stays "
+                      "normal; use it for 'make me run faster'. The user is asked to approve it first; undo puts the "
+                      "old speed back. Single-player only.",
                       schema({{"speed", QJsonObject{{"type", "number"}, {"description", "e.g. 2 or 0.5"}}},
                               {"reason", stringProp("One sentence for the user explaining the change")},
-                              {"method", enumProp({"auto", "world", "clock"}, "Default auto")}},
+                              {"method", enumProp({"auto", "world", "clock", "character"}, "Default auto")}},
                              {"speed", "reason"})));
     tools.append(tool("assemble",
                       "Assembles x86-64 instructions (Intel syntax, one per line) as Auto Assembler code: numbers are "
@@ -590,6 +592,9 @@ ToolResult Toolbox::getContext() const {
                        .arg(QString::fromStdString(reader_->object_name(reader_->world())), player);
             if (const auto speed = mmod::unreal::game_speed(*reader_, *process_, modules_)) {
                 out << QStringLiteral("Game speed: %1x (set_game_speed changes it).").arg(*speed);
+            }
+            if (const auto speed = mmod::unreal::character_speed(*reader_, *process_, modules_)) {
+                out << QStringLiteral("Character speed: %1x (set_game_speed method=character changes it).").arg(*speed);
             }
         }
         if (mmod::mono::supported(modules_)) {
@@ -1385,7 +1390,9 @@ std::variant<ToolResult, Change> Toolbox::prepare(const ToolCall& call) {
         const double wanted = given.isString() ? given.toString().toDouble(&ok) : given.toDouble();
         if (!ok) return ToolResult{"speed must be a number, e.g. 2 or 0.5.", true};
         const QString method = input.value("method").toString("auto");
-        if (method != "auto" && method != "world" && method != "clock") return ToolResult{"method must be auto, world or clock.", true};
+        if (method != "auto" && method != "world" && method != "clock" && method != "character") {
+            return ToolResult{"method must be auto, world, clock or character.", true};
+        }
         if (method == "clock" || (method == "auto" && !reader_)) {
             // The speedhack (the game's clocks).
             if (!clock_) return ToolResult{"The speedhack isn't available here.", true};
@@ -1402,10 +1409,16 @@ std::variant<ToolResult, Change> Toolbox::prepare(const ToolCall& call) {
             change.reason = input.value("reason").toString().trimmed();
             return change;
         }
-        // The world's time dilation (see mmod::unreal::kGameSpeedPath).
-        if (!reader_) return ToolResult{"The world speed can only be set in Unreal Engine games; use method clock.", true};
+        // The world's time dilation (see mmod::unreal::kGameSpeedPath), or the character's own.
+        const bool character = method == "character";
+        if (!reader_) {
+            return ToolResult{character ? "The character's speed can only be set in Unreal Engine games."
+                                        : "The world speed can only be set in Unreal Engine games; use method clock.",
+                              true};
+        }
         const double speed = std::clamp(wanted, double(mmod::unreal::kMinGameSpeed), double(mmod::unreal::kMaxGameSpeed));
-        input["target"] = QString::fromUtf8(mmod::unreal::kGameSpeedPath.data(), static_cast<qsizetype>(mmod::unreal::kGameSpeedPath.size()));
+        const std::string_view path = character ? mmod::unreal::kCharacterSpeedPath : mmod::unreal::kGameSpeedPath;
+        input["target"] = QString::fromUtf8(path.data(), static_cast<qsizetype>(path.size()));
         input["value"] = QString::number(speed);
     }
     const auto target = resolveTarget(input, &error);

@@ -175,6 +175,7 @@ const FakeUnreal& build_fake_unreal() {
     std::uint8_t* scene_component = make_class("SceneComponent", object_class, 0x200);
     std::uint8_t* actor = make_class("Actor", object_class, 0x2A0);
     add_property(actor, "RootComponent", "ObjectProperty", 0x1A0, 8, scene_component);
+    add_property(actor, "CustomTimeDilation", "FloatProperty", 0x68, 4);  // the actor's own speed
     std::uint8_t* pawn_class = make_class("Pawn", actor, 0x340);
     std::uint8_t* game_instance_class = make_class("GameInstance", object_class, 0x1A0);
     std::uint8_t* local_player_class = make_class("LocalPlayer", object_class, 0x200);
@@ -281,6 +282,7 @@ const FakeUnreal& build_fake_unreal() {
     put<void*>(local_player, 0x30, controller);
     put<void*>(controller, 0x338, pawn);
 
+    put<float>(pawn, 0x68, 1.0f);  // CustomTimeDilation
     put<float>(pawn, 0x400, 87.5f);
     put<double>(pawn, 0x408, 64.25);
     put<std::int32_t>(pawn, 0x410, 30);

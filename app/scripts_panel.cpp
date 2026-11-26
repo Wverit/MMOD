@@ -71,6 +71,18 @@ const Starter kLuaStarters[] = {
      "end\n"
      "\n"
      "print(\"Press F6 in the game to switch the speed.\")\n"},
+    {"Faster character (Unreal)",
+     "-- Your character moves and animates twice as fast; the world, enemies and timers don't.\n"
+     "-- Set again every half second, so it comes back after the character is replaced (death,\n"
+     "-- a new map). Untick the script for normal speed. Works in an exported trainer too.\n"
+     "local speed = 2\n"
+     "\n"
+     "local timer = createTimer(500, function() unreal.setCharacterSpeed(speed) end)\n"
+     "\n"
+     "function onDisable()\n"
+     "  timer:stop()\n"
+     "  if unreal.isUnreal() then unreal.setCharacterSpeed(1) end\n"
+     "end\n"},
     {"Keep a value topped up",
      "-- Keeps a value from dropping below a minimum, checking 10 times a second.\n"
      "-- target: an Unreal path (they know their type) or an address such as \"Game.exe+1A2B0\".\n"

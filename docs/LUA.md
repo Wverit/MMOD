@@ -102,6 +102,7 @@ Methods: `int8 int16 int32 int64 float double (offset)`, `setInt8 … setDouble 
 | `unreal.find(text [, max])` | `{ {name=, class=, path="object:N", address=}, ... }` |
 | `unreal.fields(pathOrObject)` | `{ {name=, type=, offset=}, ... }` |
 | `unreal.gameSpeed()`, `unreal.setGameSpeed(x)` | the world's time dilation, 0.01 to 20 |
+| `unreal.characterSpeed()`, `unreal.setCharacterSpeed(x)` | only the player character's speed (its own time dilation, 0.01 to 20): it moves and animates faster, the world doesn't. nil, or `false, reason`, when there's no character (a menu, loading) |
 
 ```lua
 local player = unreal.object("player")
