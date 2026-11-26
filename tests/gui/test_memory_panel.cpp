@@ -918,6 +918,12 @@ void MemoryPanelTest::screenshots() {
     };
     tabs->setCurrentIndex(0);
     shoot(QStringLiteral("00-start"));
+    window.showGettingStarted();
+    if (auto* guide = window.findChild<QDialog*>(QStringLiteral("gettingStartedDialog"))) {
+        QTest::qWait(400);
+        guide->grab().save(QDir(folder).filePath(QStringLiteral("00-getting-started.png")));
+        guide->close();
+    }
     window.findChild<QAction*>(QStringLiteral("refreshProcessesAction"))->trigger();
     window.findChild<QLineEdit*>(QStringLiteral("searchBox"))->setText(QStringLiteral("MMOD-TestTarget"));
     auto* processes = window.findChild<QTableView*>(QStringLiteral("processView"));
