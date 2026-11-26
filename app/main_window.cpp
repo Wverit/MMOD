@@ -70,6 +70,7 @@
 #include "scan_panel.hpp"
 #include "theme.hpp"
 #include "decompile_panel.hpp"
+#include "function_notes.hpp"
 #include "mono_link.hpp"
 #include "unity_panel.hpp"
 #include "unreal_panel.hpp"
@@ -170,6 +171,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(unityPanel_, &UnityPanel::decompileRequested, this, decompile);
     connect(memoryPanel_, &MemoryPanel::decompileRequested, this, decompile);
     connect(decompilePanel_, &DecompilePanel::logMessage, this, &MainWindow::log);
+    connect(&FunctionNotes::instance(), &FunctionNotes::changed, this, [this] { addressPanel_->model()->setModified(true); });
     // Connected to a Unity game's C# code: address list entries made from Mono paths are found
     // again (they lead somewhere new after the game restarts).
     connect(&MonoLink::instance(), &MonoLink::connected, this, [this](quint32 pid) {
@@ -794,6 +796,7 @@ void MainWindow::newProject() {
     addressPanel_->model()->setEntries({});
     dissectPanel_->loadLayoutsJson({});
     scriptsPanel_->loadScriptsJson({});
+    FunctionNotes::instance().clear();
     projectExtras_ = {};
     addressPanel_->model()->setModified(false);
     projectPath_.clear();
@@ -813,6 +816,8 @@ bool MainWindow::openProject(const QString& path, QString* error) {
         extras.remove(QStringLiteral("structs"));
         scriptsPanel_->loadScriptsJson(extras.value(QStringLiteral("scripts")).toArray());
         extras.remove(QStringLiteral("scripts"));
+        FunctionNotes::instance().fromJson(extras.value(QStringLiteral("functions")).toArray());
+        extras.remove(QStringLiteral("functions"));
         projectExtras_ = extras;
     } else {
         log(problem);
@@ -840,6 +845,7 @@ bool MainWindow::saveProject(const QString& path, QString* error) {
     if (!layouts.isEmpty()) extras[QStringLiteral("structs")] = layouts;
     const QJsonArray scripts = scriptsPanel_->scriptsJson();
     if (!scripts.isEmpty()) extras[QStringLiteral("scripts")] = scripts;
+    if (FunctionNotes::instance().count() > 0) extras[QStringLiteral("functions")] = FunctionNotes::instance().toJson();
     if (!writeProjectFile(path, *addressPanel_->model(), lastProcessName_, &problem, extras)) {
         log(problem);
         if (error) *error = problem;

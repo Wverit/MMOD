@@ -153,6 +153,9 @@ private:
     // Unity (Mono) games: the connection, or null with *error saying how to get one.
     std::shared_ptr<mmod::mono::Client> mono(QString* error) const;
     ToolResult decompileAt(const QJsonObject& input) const;
+    ToolResult findReferences(const QJsonObject& input) const;
+    ToolResult findStrings(const QJsonObject& input) const;
+    ToolResult nameFunction(const QJsonObject& input) const;
     ToolResult monoFindClasses(const QJsonObject& input) const;
     ToolResult monoDescribe(const QJsonObject& input) const;
     ToolResult monoFindObjects(const QJsonObject& input) const;

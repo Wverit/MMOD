@@ -542,3 +542,27 @@ TEST_CASE("Lua reads and changes a Unity game's fields (Mono and IL2CPP)") {
     CHECK(process.read<std::int32_t>(target.address("mono player") + 0x14) == 250);
     client->helper().unload(process, nullptr);
 }
+
+TEST_CASE("Lua finds strings and the code that uses them") {
+    TestTarget target;
+    auto process = mmod::Process::open(target.pid());
+    const mmod::ModuleMap modules(process.modules());
+    TestHost host;
+    LuaEngine lua(host);
+    lua.setTarget(&process, modules, nullptr, nullptr);
+    auto r = lua.run(R"(
+        local found = findStrings("MMOD test target")
+        local title
+        for _, s in ipairs(found) do if s.wide then title = s end end
+        print(title.text)
+        local users = findReferences(title.address)
+        print(#users >= 1, users[1].kind)
+        print(pcall(findStrings, "x", "NoSuchModule.dll"))
+    )", "Strings");
+    INFO(r.error);
+    REQUIRE(r.ok);
+    CHECK(host.saw("MMOD test target"));
+    CHECK(host.saw("true\taddress"));
+    CHECK(std::any_of(host.printed.begin(), host.printed.end(),
+                      [](const auto& p) { return p.second.find("no module called NoSuchModule.dll") != std::string::npos; }));
+}

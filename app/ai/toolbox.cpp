@@ -23,7 +23,9 @@
 #include "../address_list.hpp"
 #include "../game_clock.hpp"
 #include "../lua_runtime.hpp"
+#include "../analysis.hpp"
 #include "../decompile_panel.hpp"
+#include "../function_notes.hpp"
 #include "../mono_link.hpp"
 #include "../format.hpp"
 
@@ -225,6 +227,33 @@ QJsonArray Toolbox::definitions() {
                                                     "mono:Namespace.Class:Method")},
                               {"max_lines", intProp("Default 300")}},
                              {"target"})));
+    tools.append(tool("find_references",
+                      "Finds the game's code that refers to an address: what calls or jumps to a function, and what "
+                      "reads, writes or takes the address of a global value or a string (find_strings gives string "
+                      "addresses). Searches one module's code: by default the one containing the address (calls "
+                      "through its import table count, e.g. who calls Sleep when target is Sleep's address and "
+                      "module is the game's EXE). Each hit shows where it is (module+offset or C# method).",
+                      schema({{"target", stringProp("The function or data, e.g. Game.exe+1A2B0 or mono:Class:Method")},
+                              {"module", stringProp("Which module's code to search, e.g. Game.exe (default: the target's)")},
+                              {"max_results", intProp("Default 100, at most 1000")}},
+                             {"target"})));
+    tools.append(tool("name_function",
+                      "Gives a function of the game a name and an optional note, saved with the project (not a change "
+                      "to the game). The name is used when decompiling it and code that calls it, and in addresses "
+                      "shown by the tools. An empty name and note remove it. Use it to keep track of what you've "
+                      "worked out, e.g. name the function that drains hunger.",
+                      schema({{"target", stringProp("Any address in the function, e.g. Game.exe+1A2B0 or mono:Class:Method")},
+                              {"name", stringProp("e.g. DrainHunger")},
+                              {"note", stringProp("Optional: what it does, how you found it")}},
+                             {"target", "name"})));
+    tools.append(tool("find_strings",
+                      "Lists text strings (ASCII or UTF-16) in a module of the game that contain `text` "
+                      "(case-insensitive), with their addresses; find_references on an address shows the code "
+                      "that uses it. Good for finding the code behind a message, a menu item or a setting name.",
+                      schema({{"text", stringProp("Part of the text (empty: all strings)")},
+                              {"module", stringProp("Module to search, e.g. Game.exe or UnityPlayer.dll (default: the game's EXE)")},
+                              {"max_results", intProp("Default 100, at most 2000")}},
+                             {})));
     tools.append(tool("watch_access",
                       "Finds the game code that writes (or reads, or runs) a value: watches it with a CPU breakpoint "
                       "for a few seconds while the game runs and lists each instruction and how often it hit. Ask the "
@@ -431,6 +460,9 @@ ToolResult Toolbox::run(const ToolCall& call) {
         if (n == "read_memory") return readMemory(call.input);
         if (n == "disassemble") return disassembleAt(call.input);
         if (n == "decompile") return decompileAt(call.input);
+        if (n == "find_references") return findReferences(call.input);
+        if (n == "find_strings") return findStrings(call.input);
+        if (n == "name_function") return nameFunction(call.input);
         if (n == "watch_access") return watchAccess(call.input);
         if (n == "dissect") return dissect(call.input);
         if (n == "assemble") return assembleCode(call.input);
@@ -787,6 +819,10 @@ QString Toolbox::where(mmod::Address address) const {
     }
     if (const auto* module = modules_.find(address)) {
         text += QStringLiteral(" (%1)").arg(formatModuleOffset(QString::fromStdWString(module->name), address - module->base));
+        // A name you (or an agent) gave the function starting here.
+        const auto note = FunctionNotes::instance().find(
+            FunctionNotes::keyForFile(QString::fromStdWString(module->name), static_cast<std::uint32_t>(address - module->base)));
+        if (note && !note->name.isEmpty()) text += QStringLiteral(" [%1]").arg(note->name);
     }
     return text;
 }
@@ -882,6 +918,74 @@ ToolResult Toolbox::decompileAt(const QJsonObject& input) const {
     QString head = QStringLiteral("%1, starting at %2").arg(d.name.isEmpty() ? QStringLiteral("The function") : d.name, where(d.start));
     if (d.start != *at) head += QStringLiteral(" (it contains %1)").arg(where(*at));
     return {head + ":\n" + lines.join('\n')};
+}
+
+ToolResult Toolbox::findReferences(const QJsonObject& input) const {
+    QString error;
+    const auto at = resolveAddress(input.value("target").toString(), &error);
+    if (!at) return {error, true};
+    const auto max = static_cast<std::size_t>(std::clamp(input.value("max_results").toInt(100), 1, 1000));
+    QString searched;
+    const auto refs = findReferencesInGame(*process_, modules_, *at, input.value("module").toString(), max + 1, &searched, &error);
+    if (!error.isEmpty()) return {error, true};
+    if (refs.empty()) {
+        return {QStringLiteral("No code in %1 refers to %2 (direct calls, jumps and RIP-relative operands were searched; "
+                               "code that reaches it through a computed pointer isn't found this way).")
+                    .arg(searched, where(*at))};
+    }
+    QStringList lines{QStringLiteral("%1 place(s) in %2 refer to %3:")
+                          .arg(refs.size() > max ? QStringLiteral("%1+").arg(max) : QString::number(refs.size()), searched, where(*at))};
+    for (std::size_t i = 0; i < refs.size() && i < max; ++i) {
+        lines << QStringLiteral("  %1  %2  %3").arg(where(refs[i].from), QString::fromUtf8(mmod::to_string(refs[i].kind).data()).leftJustified(7),
+                                                    QString::fromStdString(refs[i].text));
+    }
+    lines << "decompile one to see the function it's in.";
+    return {lines.join('\n')};
+}
+
+ToolResult Toolbox::nameFunction(const QJsonObject& input) const {
+    QString error;
+    const auto at = resolveAddress(input.value("target").toString(), &error);
+    if (!at) return {error, true};
+    // The function's start: the C# method, the function table, or the padding before it.
+    mmod::Address start = *at;
+    bool found = false;
+    if (auto client = MonoLink::instance().client(process_->pid())) {
+        if (const auto m = client->method_at(*at)) {
+            start = m->code;
+            found = true;
+        }
+    }
+    if (!found) {
+        if (const auto s = mmod::function_start(*process_, modules_, *at)) start = *s;
+    }
+    const QString key = FunctionNotes::keyFor(*process_, modules_, start);
+    const QString name = input.value("name").toString().trimmed();
+    const QString note = input.value("note").toString().trimmed();
+    FunctionNotes::instance().set(key, {name, note});
+    if (name.isEmpty() && note.isEmpty()) return {QStringLiteral("Removed the name of the function at %1.").arg(key)};
+    return {QStringLiteral("Named the function at %1 (it starts at %2) \"%3\"%4. It's saved with the project.")
+                .arg(where(*at), key, name, note.isEmpty() ? QString() : QStringLiteral(" with a note"))};
+}
+
+ToolResult Toolbox::findStrings(const QJsonObject& input) const {
+    QString error;
+    QString searched;
+    const auto max = static_cast<std::size_t>(std::clamp(input.value("max_results").toInt(100), 1, 2000));
+    const auto found = findStringsInGame(*process_, modules_, input.value("module").toString(), input.value("text").toString(),
+                                         max + 1, &searched, &error);
+    if (!error.isEmpty()) return {error, true};
+    if (found.empty()) return {QStringLiteral("No strings in %1 contain '%2'.").arg(searched, input.value("text").toString())};
+    QStringList lines{QStringLiteral("Strings in %1%2:").arg(searched, input.value("text").toString().isEmpty() ? QString()
+                                                                         : QStringLiteral(" containing '%1'").arg(input.value("text").toString()))};
+    for (std::size_t i = 0; i < found.size() && i < max; ++i) {
+        QString text = QString::fromStdString(found[i].text);
+        if (text.size() > 200) text = text.left(200) + "...";
+        lines << QStringLiteral("  %1  %2\"%3\"").arg(where(found[i].address), found[i].wide ? "L" : "", text);
+    }
+    if (found.size() > max) lines << "  ... more; narrow the text.";
+    lines << "find_references on an address shows the code that uses it.";
+    return {lines.join('\n')};
 }
 
 ToolResult Toolbox::watchAccess(const QJsonObject& input) {

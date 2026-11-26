@@ -279,6 +279,42 @@ Decompiles the game's function containing an address to C (Ghidra's decompiler):
 | `max_lines` | integer | no | Default 300 |
 | `target` | string | yes | Any address in the function: Game.exe+1A2B0, 7FF61234ABCD, mono:Namespace.Class:Method |
 
+### find_references
+
+Finds the game's code that refers to an address: what calls or jumps to a function, and what reads, writes or takes the address of a global value or a string (find_strings gives string addresses). Searches one module's code: by default the one containing the address (calls through its import table count, e.g. who calls Sleep when target is Sleep's address and module is the game's EXE). Each hit shows where it is (module+offset or C# method).
+
+`mmod-cli find_references <target> [max_results=…] [module=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `max_results` | integer | no | Default 100, at most 1000 |
+| `module` | string | no | Which module's code to search, e.g. Game.exe (default: the target's) |
+| `target` | string | yes | The function or data, e.g. Game.exe+1A2B0 or mono:Class:Method |
+
+### name_function
+
+Gives a function of the game a name and an optional note, saved with the project (not a change to the game). The name is used when decompiling it and code that calls it, and in addresses shown by the tools. An empty name and note remove it. Use it to keep track of what you've worked out, e.g. name the function that drains hunger.
+
+`mmod-cli name_function <target> <name> [note=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | e.g. DrainHunger |
+| `note` | string | no | Optional: what it does, how you found it |
+| `target` | string | yes | Any address in the function, e.g. Game.exe+1A2B0 or mono:Class:Method |
+
+### find_strings
+
+Lists text strings (ASCII or UTF-16) in a module of the game that contain `text` (case-insensitive), with their addresses; find_references on an address shows the code that uses it. Good for finding the code behind a message, a menu item or a setting name.
+
+`mmod-cli find_strings [max_results=…] [module=…] [text=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `max_results` | integer | no | Default 100, at most 2000 |
+| `module` | string | no | Module to search, e.g. Game.exe or UnityPlayer.dll (default: the game's EXE) |
+| `text` | string | no | Part of the text (empty: all strings) |
+
 ### watch_access
 
 Finds the game code that writes (or reads, or runs) a value: watches it with a CPU breakpoint for a few seconds while the game runs and lists each instruction and how often it hit. Ask the user to make the value change in the game during the watch (for hunger, just wait). Only one watch per game at a time. Each instruction comes with where it was called from; when the instruction is shared code (memcpy in a runtime DLL, common in Unreal Blueprint games) the callers are the interesting part, and freeze_value is usually the better fix. In Unreal games each instruction also lists the Blueprint functions that were running (e.g. BP_PlayerInventory_C.UpdateHunger). Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...), a Mono path in Unity games after mono_connect (mono:Namespace.Class.staticField.field..., mono:object:<hex>.field; il2cpp: works the same), or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.

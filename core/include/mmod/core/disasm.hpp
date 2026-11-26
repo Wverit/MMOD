@@ -22,6 +22,10 @@ struct Instruction {
     std::optional<Address> target;    // where a direct jmp/jcc/call goes
     bool writes_memory = false;       // has a memory operand it writes
     bool reads_memory = false;        // has a memory operand it reads
+    // The absolute address of a RIP-relative memory operand ([rip+x] reads/writes, and lea's
+    // address), e.g. a global variable, a string or an import slot.
+    std::optional<Address> memory_target;
+    bool takes_address = false;       // lea: memory_target is computed, not read
 
     std::vector<std::uint8_t> byte_vector() const { return {bytes.begin(), bytes.begin() + length}; }
 };

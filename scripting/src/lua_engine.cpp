@@ -20,6 +20,8 @@
 #include <mmod/core/assembler.hpp>
 #include <mmod/core/disasm.hpp>
 #include <mmod/core/mono.hpp>
+#include <mmod/core/pe.hpp>
+#include <mmod/core/xref.hpp>
 #include <mmod/core/pointer.hpp>
 #include <mmod/core/unreal_path.hpp>
 #include <mmod/core/value.hpp>
@@ -1021,6 +1023,85 @@ void pushMonoClass(lua_State* L, mono::Client& client, const mono::ClassInfo& c)
     lua_setfield(L, -2, "methods");
 }
 
+// The module to search: by name (argument `index`), the one holding `around`, or the game's EXE.
+const ModuleInfo* searchModule(lua_State* L, int index, Address around) {
+    LuaEngine& e = engine(L);
+    if (lua_isstring(L, index)) {
+        const std::string wanted = lua_tostring(L, index);
+        for (const auto& m : e.modules().modules()) {
+            std::string name(m.name.begin(), m.name.end());
+            if (_stricmp(name.c_str(), wanted.c_str()) == 0) return &m;
+        }
+        luaL_error(L, "There's no module called %s in the game.", wanted.c_str());
+    }
+    if (around) {
+        if (const auto* m = e.modules().find(around)) return m;
+    }
+    for (const auto& m : e.modules().modules()) {
+        if (m.name == e.process()->name()) return &m;
+    }
+    luaL_error(L, "Couldn't find the game's EXE.");
+    return nullptr;
+}
+
+int l_findReferences(lua_State* L) {
+    LuaEngine& e = engine(L);
+    Process& p = needProcess(L);
+    const Address target = addressArg(L, 1);
+    const ModuleInfo* m = searchModule(L, 2, target);
+    const auto max = static_cast<std::size_t>(std::clamp<lua_Integer>(luaL_optinteger(L, 3, 200), 1, 10000));
+    const auto image = PeImage::from_process(p, m->base);
+    if (!image) luaL_error(L, "Couldn't read the module's headers.");
+    std::vector<Address> slots;
+    for (const auto& imp : image->imports()) {
+        const Address slot = m->base + imp.slot_rva;
+        if (const auto value = p.read<Address>(slot); value && *value == target) slots.push_back(slot);
+    }
+    const auto began = std::chrono::steady_clock::now();
+    const auto refs = find_references(process_reader(p), code_ranges(*image, m->base), target, max, slots);
+    e.extendDeadline(std::chrono::steady_clock::now() - began);
+    lua_createtable(L, static_cast<int>(refs.size()), 0);
+    lua_Integer i = 1;
+    for (const auto& r : refs) {
+        lua_createtable(L, 0, 3);
+        lua_pushinteger(L, static_cast<lua_Integer>(r.from));
+        lua_setfield(L, -2, "address");
+        const auto kind = to_string(r.kind);
+        lua_pushlstring(L, kind.data(), kind.size());
+        lua_setfield(L, -2, "kind");
+        lua_pushlstring(L, r.text.data(), r.text.size());
+        lua_setfield(L, -2, "text");
+        lua_rawseti(L, -2, i++);
+    }
+    return 1;
+}
+
+int l_findStrings(lua_State* L) {
+    LuaEngine& e = engine(L);
+    Process& p = needProcess(L);
+    const std::string text = luaL_optstring(L, 1, "");
+    const ModuleInfo* m = searchModule(L, 2, 0);
+    const auto max = static_cast<std::size_t>(std::clamp<lua_Integer>(luaL_optinteger(L, 3, 500), 1, 100000));
+    const auto image = PeImage::from_process(p, m->base);
+    if (!image) luaL_error(L, "Couldn't read the module's headers.");
+    const auto began = std::chrono::steady_clock::now();
+    const auto found = find_strings(process_reader(p), data_ranges(*image, m->base), 4, text, max);
+    e.extendDeadline(std::chrono::steady_clock::now() - began);
+    lua_createtable(L, static_cast<int>(found.size()), 0);
+    lua_Integer i = 1;
+    for (const auto& s : found) {
+        lua_createtable(L, 0, 3);
+        lua_pushinteger(L, static_cast<lua_Integer>(s.address));
+        lua_setfield(L, -2, "address");
+        lua_pushlstring(L, s.text.data(), s.text.size());
+        lua_setfield(L, -2, "text");
+        lua_pushboolean(L, s.wide);
+        lua_setfield(L, -2, "wide");
+        lua_rawseti(L, -2, i++);
+    }
+    return 1;
+}
+
 int l_decompile(lua_State* L) {
     LuaEngine& e = engine(L);
     const Address at = addressArg(L, 1);
@@ -1848,6 +1929,8 @@ LuaEngine::LuaEngine(LuaHost& host) : host_(host) {
     luaL_newlib(L_, monoFunctions);
     lua_setglobal(L_, "mono");
     lua_register(L_, "decompile", safe<l_decompile>);
+    lua_register(L_, "findReferences", safe<l_findReferences>);
+    lua_register(L_, "findStrings", safe<l_findStrings>);
 
     const luaL_Reg listFunctions[] = {{"count", safe<l_listCount>},         {"get", safe<l_listGet>},
                                       {"getValue", safe<l_listGetValue>},   {"setValue", safe<l_listSetValue>},

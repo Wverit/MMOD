@@ -158,10 +158,15 @@ In Auto Assembler scripts, write a method as a quoted name: `"mono:PlayerHealth:
 | Function | |
 |---|---|
 | `decompile(address)` | the function containing `address` as C (Ghidra's decompiler), or `nil, reason` |
+| `findReferences(address [, module [, max]])` | code that calls, jumps to, reads, writes or takes the address of `address`, searched in one module (default: the one holding `address`): `{ {address=, kind=, text=}, ... }`, kind `"call"`, `"jump"`, `"read"`, `"write"` or `"address"` |
+| `findStrings(text [, module [, max]])` | text strings (ASCII or UTF-16) containing `text` in a module (default: the game's EXE): `{ {address=, text=, wide=}, ... }` |
 
 ```lua
 print(decompile("Game.exe+1A2B0"))                 -- any address inside the function
 print(decompile("mono:PlayerHealth:FixedUpdate"))   -- a C# method in a Unity game
+for _, s in ipairs(findStrings("Game Over")) do     -- the code behind a message
+  for _, r in ipairs(findReferences(s.address)) do print(r.kind, string.format("%X", r.address)) end
+end
 ```
 
 ## Scanning

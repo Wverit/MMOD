@@ -3,6 +3,7 @@
 #include "../lua_runtime.hpp"
 #include "../game_clock.hpp"
 #include "../decompile_panel.hpp"
+#include "../function_notes.hpp"
 #include "../mono_link.hpp"
 
 #include <windows.h>
@@ -76,7 +77,7 @@ bool Session::isReadOnly(const QString& tool) {
                                       "read_value", "scan_results", "read_memory", "disassemble", "dissect",
                                       "watch_changes", "assemble", "check_script", "injection_template", "check_lua",
                                       "mono_find_classes", "mono_describe", "mono_find_objects", "mono_method",
-                                      "decompile"};
+                                      "decompile", "find_references", "find_strings"};
     return readOnly.contains(tool);
 }
 
@@ -337,6 +338,7 @@ ai::ToolResult Session::openProject(const QJsonObject& input) {
     QString error;
     QString processName;
     if (!readProjectFile(path, model_, &processName, &error, &projectExtras_)) return {error, true};
+    FunctionNotes::instance().fromJson(projectExtras_.value(QStringLiteral("functions")).toArray());
     model_->refresh();
     return {QStringLiteral("Opened %1: %2 entries%3.")
                 .arg(QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath()))
@@ -349,6 +351,11 @@ ai::ToolResult Session::saveProject(const QJsonObject& input) {
     if (path.isEmpty()) return {"Give a path.", true};
     if (host_) return host_->hostSaveProject(path);
     QString error;
+    if (FunctionNotes::instance().count() > 0) {
+        projectExtras_[QStringLiteral("functions")] = FunctionNotes::instance().toJson();
+    } else {
+        projectExtras_.remove(QStringLiteral("functions"));
+    }
     if (!writeProjectFile(path, *model_, lastProcessName_, &error, projectExtras_)) return {error, true};
     return {QStringLiteral("Saved %1 entries to %2.").arg(model_->rowCount()).arg(QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath()))};
 }

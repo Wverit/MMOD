@@ -33,6 +33,8 @@ std::string identifier(const std::string& name) {
     return out;
 }
 
+ghidra::Funcdata* renameFunction(ghidra::Architecture& arch, ghidra::Funcdata* fd, const std::string& name);
+
 // The decompiler's view of memory: whatever the CodeSource reads.
 class SourceImage final : public ghidra::LoadImage {
 public:
@@ -197,7 +199,11 @@ void Decompiler::name_function(Address entry, const std::string& name) {
     try {
         const ghidra::Address addr(arch.getDefaultCodeSpace(), entry);
         ghidra::Scope* scope = arch.symboltab->getGlobalScope();
-        if (scope->findFunction(addr)) return;
+        if (ghidra::Funcdata* fd = scope->findFunction(addr)) {
+            // Known already: renamed if the name changed (e.g. you renamed it).
+            if (fd->getName() != identifier(name)) renameFunction(arch, fd, identifier(name));
+            return;
+        }
         scope->addFunction(addr, identifier(name));
     } catch (const ghidra::LowlevelError& e) {
         impl_->errors << "Couldn't name " << name << ": " << e.explain << '\n';
@@ -212,6 +218,23 @@ ghidra::TypeStruct* structNamed(ghidra::Architecture& arch, const std::string& n
         return static_cast<ghidra::TypeStruct*>(t);
     }
     return arch.types->getTypeStruct(name);
+}
+
+// A function's name can't change in place: it's removed and added again under the new name,
+// keeping a signature that was set (set_signature).
+ghidra::Funcdata* renameFunction(ghidra::Architecture& arch, ghidra::Funcdata* fd, const std::string& name) {
+    ghidra::Scope* scope = arch.symboltab->getGlobalScope();
+    const ghidra::Address addr = fd->getAddress();
+    const bool locked = fd->getFuncProto().isInputLocked();
+    ghidra::PrototypePieces pieces;
+    if (locked) fd->getFuncProto().getPieces(pieces);
+    scope->removeSymbol(fd->getSymbol());
+    ghidra::Funcdata* renamed = scope->addFunction(addr, name)->getFunction();
+    if (locked) {
+        pieces.name = name;
+        renamed->getFuncProto().setPieces(pieces);
+    }
+    return renamed;
 }
 
 ghidra::Datatype* typeFrom(ghidra::Architecture& arch, const std::string& text) {
@@ -325,8 +348,12 @@ Result Decompiler::decompile(Address entry, const std::string& name) {
             std::string label = name.empty() ? std::string() : identifier(name);
             if (label.empty()) arch.nameFunction(addr, label);
             fd = scope->addFunction(addr, label)->getFunction();
-        } else if (fd->isProcStarted()) {
-            arch.clearAnalysis(fd);
+        } else {
+            if (!name.empty() && fd->getName() != identifier(name)) {
+                fd = renameFunction(arch, fd, identifier(name));
+            } else if (fd->isProcStarted()) {
+                arch.clearAnalysis(fd);
+            }
         }
         auto* action = arch.allacts.getCurrent();
         action->reset(*fd);

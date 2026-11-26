@@ -21,6 +21,7 @@ add_executable(mmod_core_tests
     test_scanner.cpp
     test_unreal.cpp
     test_value.cpp
+    test_xref.cpp
 )
 target_link_libraries(mmod_core_tests PRIVATE mmod::core mmod::scripting mmod::decompiler Catch2::Catch2WithMain)
 target_compile_definitions(mmod_core_tests PRIVATE

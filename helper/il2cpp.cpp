@@ -86,10 +86,32 @@ constexpr U32 kMethodAbstract = 0x400;
 std::mutex g_lock;
 Api g_api;
 bool g_looked = false;
-std::unordered_set<std::uintptr_t> g_images;
-std::unordered_set<std::uintptr_t> g_classes;
-std::unordered_set<std::uintptr_t> g_methods;
-std::unordered_map<std::uintptr_t, std::unordered_map<U32, void*>> g_byToken;  // image -> token -> class
+// Pointers the helper keeps are stored masked. An IL2CPP object starts with its class pointer, so
+// a plain copy of one in the helper's own memory could pass for an object when MMOD searches the
+// game's memory for objects of that class.
+constexpr std::uintptr_t kMask = 0x5A5A5A5A5A5A5A5Aull;
+inline std::uintptr_t masked(std::uintptr_t p) {
+    return p ^ kMask;
+}
+class PointerSet {
+public:
+    void insert(std::uintptr_t p) { set_.insert(masked(p)); }
+    std::size_t count(std::uintptr_t p) const { return set_.count(masked(p)); }
+    std::vector<std::uintptr_t> values() const {
+        std::vector<std::uintptr_t> out;
+        out.reserve(set_.size());
+        for (const auto v : set_) out.push_back(masked(v));
+        return out;
+    }
+
+private:
+    std::unordered_set<std::uintptr_t> set_;
+};
+
+PointerSet g_images;
+PointerSet g_classes;
+PointerSet g_methods;
+std::unordered_map<std::uintptr_t, std::unordered_map<U32, std::uintptr_t>> g_byToken;  // image -> token -> class (masked)
 // Methods by where their code starts, for method-at: the methods of classes MMOD has looked at,
 // and (once, when that isn't enough) every method of the game's own assemblies.
 std::unordered_map<std::uintptr_t, void*> g_starts;
@@ -321,7 +343,7 @@ std::string types(void* image) {
         const U32 token = g_api.class_get_type_token(klass);
         const std::string name = clean(g_api.class_get_name(klass));
         if (name == "<Module>") continue;
-        byToken[token] = klass;
+        byToken[token] = masked(reinterpret_cast<std::uintptr_t>(klass));
         void* outer = g_api.class_get_declaring_type ? g_api.class_get_declaring_type(klass) : nullptr;
         out += hex(token) + "\t" + clean(g_api.class_get_namespace(klass)) + "\t" + name + "\t" +
                hex(outer ? g_api.class_get_type_token(outer) : 0) + "\t" +
@@ -337,7 +359,7 @@ void indexMethod(void* method) {
 }
 
 void indexKnownMethods() {
-    for (const auto m : g_methods) indexMethod(reinterpret_cast<void*>(m));
+    for (const auto m : g_methods.values()) indexMethod(reinterpret_cast<void*>(m));
 }
 
 // Every method of Assembly-CSharp*.dll (the game's own code), on a thread of its own. It doesn't
@@ -345,21 +367,22 @@ void indexKnownMethods() {
 // it found.
 DWORD WINAPI indexGameCode(void*) {
     void* thread = g_api.thread_attach(g_api.domain_get());
-    std::vector<void*> classes;
+    std::vector<std::uintptr_t> classes;  // masked
     {
         std::lock_guard lock(g_lock);
         for (void* image : images()) {
             if (std::strncmp(g_api.image_get_name(image), "Assembly-CSharp", 15) != 0) continue;
             const std::size_t count = g_api.image_get_class_count(image);
             for (std::size_t i = 0; i < count; ++i) {
-                if (void* klass = g_api.image_get_class(image, i)) classes.push_back(klass);
+                if (void* klass = g_api.image_get_class(image, i)) classes.push_back(masked(reinterpret_cast<std::uintptr_t>(klass)));
             }
         }
     }
     std::vector<std::pair<std::uintptr_t, void*>> found;
     try {
-        for (void* klass : classes) {
+        for (const std::uintptr_t hidden : classes) {
             if (g_stopIndexing) break;
+            void* klass = reinterpret_cast<void*>(masked(hidden));
             if (g_api.class_is_generic && g_api.class_is_generic(klass)) continue;
             void* iter = nullptr;
             while (void* method = g_api.class_get_methods(klass, &iter)) {
@@ -463,7 +486,7 @@ std::string answerLocked(const std::string& request) {
         if (byToken.empty()) types(reinterpret_cast<void*>(a));
         const auto it = byToken.find(static_cast<U32>(b));
         if (it == byToken.end()) return "error no such type";
-        return describe(it->second);
+        return describe(reinterpret_cast<void*>(masked(it->second)));
     }
     if (command == "find") {
         if (args.size() < 2 || !g_api.class_from_name) return "error find needs a namespace and a name";

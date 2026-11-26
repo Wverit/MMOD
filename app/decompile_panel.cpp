@@ -7,6 +7,7 @@
 #include <QFontDatabase>
 #include <QHBoxLayout>
 #include <QHeaderView>
+#include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
@@ -26,7 +27,9 @@
 #include <mmod/core/mono.hpp>
 #include <mmod/decompiler/decompiler.hpp>
 
+#include "analysis.hpp"
 #include "format.hpp"
+#include "function_notes.hpp"
 #include "mono_link.hpp"
 #include "target_text.hpp"
 #include "theme.hpp"
@@ -103,6 +106,9 @@ QString hex(std::uint64_t v) {
 
 // A name for code in the game: the C# method, an export or import, else Module+offset.
 std::string nameInGame(const mmod::Process& process, const mmod::ModuleMap& modules, mmod::Address at) {
+    if (const auto note = FunctionNotes::instance().find(FunctionNotes::keyFor(process, modules, at)); note && !note->name.isEmpty()) {
+        return note->name.toStdString();
+    }
     if (auto client = MonoLink::instance().client(process.pid())) {
         if (const auto m = client->method_at(at); m && m->code == at) return m->name;
     }
@@ -329,6 +335,8 @@ Decompiled decompileInGame(const mmod::Process& process, const mmod::ModuleMap& 
         if (const auto s = mmod::function_start(process, modules, address)) start = *s;
         name = nameInGame(process, modules, start);
     }
+    const auto note = FunctionNotes::instance().find(FunctionNotes::keyFor(process, modules, start));
+    if (note && !note->name.isEmpty()) name = note->name.toStdString();
     // Name the import slots the function calls through, so calls read as Sleep(...).
     {
         const auto bounds = mmod::function_bounds(process, modules, start);
@@ -365,6 +373,7 @@ Decompiled decompileInGame(const mmod::Process& process, const mmod::ModuleMap& 
     const auto r = entry.decompiler->decompile(start, name);
     d.ok = r.ok;
     d.code = QString::fromStdString(r.code).trimmed();
+    if (note && !note->note.isEmpty()) d.code = QStringLiteral("// Note: ") + QString(note->note).replace('\n', QStringLiteral("\n// ")) + "\n" + d.code;
     d.error = QString::fromStdString(r.error);
     d.start = start;
     d.name = QString::fromStdString(name);
@@ -394,6 +403,18 @@ DecompilePanel::DecompilePanel(QWidget* parent) : QWidget(parent) {
     top->addWidget(decompileButton_);
     top->addWidget(openButton_);
     top->addWidget(copy);
+    auto* callers = new QPushButton(tr("Callers"), this);
+    callers->setObjectName(QStringLiteral("decompileCallersButton"));
+    callers->setToolTip(tr("What calls the function shown"));
+    auto* strings = new QPushButton(tr("Strings…"), this);
+    strings->setObjectName(QStringLiteral("decompileStringsButton"));
+    strings->setToolTip(tr("Text in the program (the open file, or the module of the function shown), and the code that uses it"));
+    auto* rename = new QPushButton(tr("Rename…"), this);
+    rename->setObjectName(QStringLiteral("decompileRenameButton"));
+    rename->setToolTip(tr("Give the function shown a name and a note (saved with the project)"));
+    top->addWidget(callers);
+    top->addWidget(strings);
+    top->addWidget(rename);
     layout->addLayout(top);
     whatLabel_ = new QLabel(tr("Decompile a function of the attached game (right-click code in the Memory tab), or open "
                                "a file from disk."),
@@ -430,7 +451,28 @@ DecompilePanel::DecompilePanel(QWidget* parent) : QWidget(parent) {
     view_->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
     new CHighlighter(view_->document());
     splitter->addWidget(fileSide_);
-    splitter->addWidget(view_);
+    auto* right = new QSplitter(Qt::Vertical, splitter);
+    right->addWidget(view_);
+    auto* resultsBox = new QWidget(right);
+    auto* resultsLayout = new QVBoxLayout(resultsBox);
+    resultsLayout->setContentsMargins(0, 0, 0, 0);
+    resultsLabel_ = new QLabel(resultsBox);
+    resultsLabel_->setObjectName(QStringLiteral("decompileResultsLabel"));
+    results_ = new QTreeWidget(resultsBox);
+    results_->setObjectName(QStringLiteral("decompileResults"));
+    results_->setHeaderLabels({tr("Where"), tr("Kind"), tr("Instruction / text")});
+    results_->setRootIsDecorated(false);
+    results_->setUniformRowHeights(true);
+    results_->setColumnWidth(0, 300);
+    results_->setColumnWidth(1, 70);
+    results_->setToolTip(tr("Double-click: a reference decompiles the function it's in; a string lists the code using it"));
+    resultsLayout->addWidget(resultsLabel_);
+    resultsLayout->addWidget(results_, 1);
+    resultsBox->hide();
+    right->addWidget(resultsBox);
+    right->setStretchFactor(0, 3);
+    right->setStretchFactor(1, 1);
+    splitter->addWidget(right);
     splitter->setStretchFactor(1, 3);
     layout->addWidget(splitter, 1);
 
@@ -444,6 +486,37 @@ DecompilePanel::DecompilePanel(QWidget* parent) : QWidget(parent) {
     connect(close, &QPushButton::clicked, this, &DecompilePanel::closeFile);
     connect(copy, &QPushButton::clicked, this, [this] { QApplication::clipboard()->setText(view_->toPlainText()); });
     connect(filterEdit_, &QLineEdit::textChanged, this, &DecompilePanel::fillFunctions);
+    connect(callers, &QPushButton::clicked, this, [this] {
+        QString error;
+        if (showCallers(&error) < 0) QMessageBox::warning(this, tr("Callers"), error);
+    });
+    connect(strings, &QPushButton::clicked, this, [this] {
+        bool ok = false;
+        const QString text = QInputDialog::getText(this, tr("Strings"), tr("Text to look for (empty: all strings):"),
+                                                   QLineEdit::Normal, QString(), &ok);
+        if (!ok) return;
+        QString error;
+        if (showStrings(text, &error) < 0) QMessageBox::warning(this, tr("Strings"), error);
+    });
+    connect(rename, &QPushButton::clicked, this, [this] {
+        if (!shownStart_) return;
+        const auto current = FunctionNotes::instance().find(shownKey());
+        bool ok = false;
+        const QString name = QInputDialog::getText(this, tr("Rename"), tr("Name for this function (empty: no name of yours):"),
+                                                   QLineEdit::Normal, current ? current->name : QString(), &ok);
+        if (!ok) return;
+        const QString note = QInputDialog::getMultiLineText(this, tr("Note"), tr("A note about it (optional):"),
+                                                            current ? current->note : QString(), &ok);
+        if (!ok) return;
+        QString error;
+        renameShown(name, note, &error);
+    });
+    connect(results_, &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem* item) {
+        QString error;
+        if (!openResult(results_->indexOfTopLevelItem(item), &error) && !error.isEmpty()) {
+            QMessageBox::warning(this, tr("Couldn't open it"), error);
+        }
+    });
     connect(functions_, &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem* item) {
         QString error;
         if (!decompileInFile(item->data(0, Qt::UserRole).toULongLong(), &error)) {
@@ -466,6 +539,7 @@ QString DecompilePanel::code() const {
 
 void DecompilePanel::show(const Decompiled& d, const QString& where) {
     shownStart_ = d.start;
+    shownInFile_ = false;
     whatLabel_->setText(where);
     view_->setPlainText(d.ok ? d.code : tr("// Couldn't decompile: %1").arg(d.error));
 }
@@ -556,6 +630,11 @@ bool DecompilePanel::openFile(const QString& path, QString* error) {
     for (const auto& e : file_->exports()) {
         if (!e.name.empty() && e.forward.empty()) fileDecompiler_->name_function(file_->image_base() + e.rva, e.name);
     }
+    // Names you gave functions of this module (in the game or here) apply here too.
+    for (const auto& f : file_->functions()) {
+        const auto note = FunctionNotes::instance().find(FunctionNotes::keyForFile(fileName_, f.start));
+        if (note && !note->name.isEmpty()) fileDecompiler_->name_function(file_->image_base() + f.start, note->name.toStdString());
+    }
     fileSide_->show();
     fillFunctions(filterEdit_->text());
     whatLabel_->setText(tr("%1 (from disk): %n function(s) in its function table, %2 exports, %3 imports. "
@@ -616,22 +695,151 @@ bool DecompilePanel::decompileInFile(mmod::Address address, QString* error) {
     const auto rva = static_cast<std::uint32_t>(address - base);
     mmod::Address start = address;
     if (const auto f = file_->function_at(rva)) start = base + f->start;
-    const std::string name = file_->name_at(static_cast<std::uint32_t>(start - base));
+    std::string name = file_->name_at(static_cast<std::uint32_t>(start - base));
+    const auto note = FunctionNotes::instance().find(FunctionNotes::keyForFile(fileName_, static_cast<std::uint32_t>(start - base)));
+    if (note && !note->name.isEmpty()) name = note->name.toStdString();
     QApplication::setOverrideCursor(Qt::WaitCursor);
     const auto r = fileDecompiler_->decompile(start, name);
     QApplication::restoreOverrideCursor();
     Decompiled d;
     d.ok = r.ok;
     d.code = QString::fromStdString(r.code).trimmed();
+    if (note && !note->note.isEmpty()) d.code = QStringLiteral("// Note: ") + QString(note->note).replace('\n', QStringLiteral("\n// ")) + "\n" + d.code;
     d.error = QString::fromStdString(r.error);
     d.start = start;
     d.name = QString::fromStdString(name);
     show(d, tr("%1 in %2 (from disk) at %3 (+%4)")
                 .arg(d.name.isEmpty() ? QStringLiteral("FUN_%1").arg(hex(start)) : d.name, fileName_, formatAddress(start),
                      hex(start - base)));
+    shownInFile_ = true;
     targetEdit_->setText(formatAddress(start));
     if (!d.ok && error) *error = d.error;
     return d.ok;
+}
+
+void DecompilePanel::showResults(const QString& title, const std::vector<mmod::CodeReference>& refs) {
+    results_->clear();
+    for (const auto& r : refs) {
+        const QString where = shownInFile_ ? formatAddress(r.from) : addressWhere(r.from, modules_);
+        auto* item = new QTreeWidgetItem(results_, {where, QString::fromUtf8(mmod::to_string(r.kind).data()),
+                                                    QString::fromStdString(r.text)});
+        item->setData(0, Qt::UserRole, static_cast<qulonglong>(r.from));
+        item->setData(0, Qt::UserRole + 1, QStringLiteral("ref"));
+    }
+    resultsLabel_->setText(title);
+    results_->parentWidget()->show();
+}
+
+int DecompilePanel::showCallers(QString* error) {
+    if (!shownStart_) {
+        if (error) *error = tr("Decompile a function first.");
+        return -1;
+    }
+    return showReferences(shownStart_, error);
+}
+
+int DecompilePanel::showReferences(mmod::Address address, QString* error) {
+    std::vector<mmod::CodeReference> refs;
+    QString where;
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    if (shownInFile_ && file_) {
+        refs = mmod::find_references(mmod::image_reader(*file_), mmod::code_ranges(*file_, file_->image_base()), address, 1000);
+        where = fileName_;
+    } else if (process_) {
+        QString why;
+        refs = findReferencesInGame(*process_, modules_, address, {}, 1000, &where, &why);
+        if (!why.isEmpty()) {
+            QApplication::restoreOverrideCursor();
+            if (error) *error = why;
+            return -1;
+        }
+    } else {
+        QApplication::restoreOverrideCursor();
+        if (error) *error = tr("Attach to a game or open a file first.");
+        return -1;
+    }
+    QApplication::restoreOverrideCursor();
+    const QString target = shownInFile_ ? formatAddress(address) : addressWhere(address, modules_);
+    showResults(refs.empty() ? tr("Nothing in %1 refers to %2.").arg(where, target)
+                             : tr("%n place(s) in %1 refer to %2:", nullptr, static_cast<int>(refs.size())).arg(where, target),
+                refs);
+    return static_cast<int>(refs.size());
+}
+
+int DecompilePanel::showStrings(const QString& text, QString* error) {
+    std::vector<mmod::FoundString> found;
+    QString where;
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    const bool inFile = file_ && (shownInFile_ || !process_);
+    if (inFile) {
+        found = mmod::find_strings(mmod::image_reader(*file_), mmod::data_ranges(*file_, file_->image_base()), 4,
+                                   text.toStdString(), 5000);
+        where = fileName_;
+    } else if (process_) {
+        QString module;
+        if (shownStart_) {
+            if (const auto* m = modules_.find(shownStart_)) module = QString::fromStdWString(m->name);
+        }
+        QString why;
+        found = findStringsInGame(*process_, modules_, module, text, 5000, &where, &why);
+        if (!why.isEmpty()) {
+            QApplication::restoreOverrideCursor();
+            if (error) *error = why;
+            return -1;
+        }
+    } else {
+        QApplication::restoreOverrideCursor();
+        if (error) *error = tr("Attach to a game or open a file first.");
+        return -1;
+    }
+    QApplication::restoreOverrideCursor();
+    shownInFile_ = inFile;
+    results_->clear();
+    for (const auto& s : found) {
+        const QString at = inFile ? formatAddress(s.address) : addressWhere(s.address, modules_);
+        auto* item = new QTreeWidgetItem(results_, {at, s.wide ? tr("text16") : tr("text"), QString::fromStdString(s.text)});
+        item->setData(0, Qt::UserRole, static_cast<qulonglong>(s.address));
+        item->setData(0, Qt::UserRole + 1, QStringLiteral("string"));
+    }
+    resultsLabel_->setText(tr("%n string(s) in %1%2. Double-click one for the code that uses it.", nullptr,
+                              static_cast<int>(found.size()))
+                               .arg(where, text.isEmpty() ? QString() : tr(" containing '%1'").arg(text)));
+    results_->parentWidget()->show();
+    return static_cast<int>(found.size());
+}
+
+bool DecompilePanel::openResult(int row, QString* error) {
+    auto* item = results_->topLevelItem(row);
+    if (!item) {
+        if (error) *error = tr("No such result.");
+        return false;
+    }
+    const mmod::Address at = item->data(0, Qt::UserRole).toULongLong();
+    if (item->data(0, Qt::UserRole + 1).toString() == QLatin1String("string")) return showReferences(at, error) >= 0;
+    return shownInFile_ ? decompileInFile(at, error) : decompileAt(at, error);
+}
+
+QString DecompilePanel::shownKey() const {
+    if (shownInFile_ && file_) {
+        return FunctionNotes::keyForFile(fileName_, static_cast<std::uint32_t>(shownStart_ - file_->image_base()));
+    }
+    return process_ ? FunctionNotes::keyFor(*process_, modules_, shownStart_) : QString();
+}
+
+bool DecompilePanel::renameShown(const QString& name, const QString& note, QString* error) {
+    if (!shownStart_ || shownKey().isEmpty()) {
+        if (error) *error = tr("Decompile a function first.");
+        return false;
+    }
+    FunctionNotes::instance().set(shownKey(), {name, note});
+    emit logMessage(name.trimmed().isEmpty() ? tr("Removed your name for %1.").arg(shownKey())
+                                             : tr("Named %1 \"%2\".").arg(shownKey(), name.trimmed()));
+    // Show it with the new name.
+    if (shownInFile_) {
+        if (!name.trimmed().isEmpty()) fileDecompiler_->name_function(shownStart_, name.trimmed().toStdString());
+        return decompileInFile(shownStart_, error);
+    }
+    return decompileAt(shownStart_, error);
 }
 
 }  // namespace mmod::app

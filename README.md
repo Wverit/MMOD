@@ -17,7 +17,11 @@ from disk).
   method, export or import (`(*Sleep)(20)`). In Unity games (once connected), C# methods come out
   with their real signature and their class's fields: `void PlayerStats_TakeDamage(PlayerStats *this,
   float amount)` with `this->health = this->health - amount;` instead of raw offsets (IL2CPP
-  methods also show the hidden `MethodInfo *method` parameter). **Open file…** studies an EXE or DLL from disk
+  methods also show the hidden `MethodInfo *method` parameter). **Callers** lists what calls the
+  function shown (direct calls, and calls through import slots), **Strings…** lists a program's
+  text and, for any string, the code that uses it; **Rename…** gives the function your own name
+  and note, saved with the project and used everywhere it's called (names given in a file from
+  disk apply in the running game too, and the other way round). **Open file…** studies an EXE or DLL from disk
   without running it: its functions (entry point, exports, and everything in its function table)
   are listed, and double-clicking one decompiles it. Agents get `decompile`; Lua `decompile(addr)`.
   The decompiler is Ghidra's C++ decompiler (Apache 2.0, from radareorg/ghidra-native), with the

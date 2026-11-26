@@ -3,6 +3,8 @@ qt_add_library(mmod_app STATIC
     address_list.cpp
     address_list.hpp
     agent_activity.cpp
+    analysis.cpp
+    analysis.hpp
     agent_activity.hpp
     ai/assistant.cpp
     ai/assistant.hpp
@@ -15,6 +17,8 @@ qt_add_library(mmod_app STATIC
     assistant_panel.cpp
     assistant_panel.hpp
     format.hpp
+    function_notes.cpp
+    function_notes.hpp
     game_clock.cpp
     game_clock.hpp
     theme.cpp

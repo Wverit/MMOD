@@ -7,6 +7,7 @@
 
 #include <mmod/core/pe.hpp>
 #include <mmod/core/process.hpp>
+#include <mmod/core/xref.hpp>
 
 class QLabel;
 class QLineEdit;
@@ -60,6 +61,17 @@ public:
     bool decompileInFile(mmod::Address address, QString* error = nullptr);
     void closeFile();
     QString code() const;
+    // What calls the function shown (in the game, or the open file). Returns how many were found.
+    int showCallers(QString* error = nullptr);
+    // Strings containing `text` in the open file, or in the game's module holding the shown
+    // function (else the game's EXE). Returns how many were found.
+    int showStrings(const QString& text, QString* error = nullptr);
+    // What uses the data at `address` (e.g. a string from showStrings).
+    int showReferences(mmod::Address address, QString* error = nullptr);
+    // Opens result `row`: a reference decompiles the function it's in; a string lists its users.
+    bool openResult(int row, QString* error = nullptr);
+    // Gives the function shown your name and note (saved with the project), and shows it again.
+    bool renameShown(const QString& name, const QString& note, QString* error = nullptr);
 
 signals:
     void logMessage(const QString& message);
@@ -76,6 +88,9 @@ private:
     QString fileName_;
     std::unique_ptr<mmod::decompiler::Decompiler> fileDecompiler_;
     mmod::Address shownStart_ = 0;
+    bool shownInFile_ = false;
+    void showResults(const QString& title, const std::vector<mmod::CodeReference>& refs);
+    QString shownKey() const;
 
     QLineEdit* targetEdit_ = nullptr;
     QPushButton* decompileButton_ = nullptr;
@@ -85,6 +100,8 @@ private:
     QTreeWidget* functions_ = nullptr;
     QWidget* fileSide_ = nullptr;
     QPlainTextEdit* view_ = nullptr;
+    QLabel* resultsLabel_ = nullptr;
+    QTreeWidget* results_ = nullptr;
 };
 
 }  // namespace mmod::app

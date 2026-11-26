@@ -70,7 +70,7 @@ public:
     // through it read as Sleep(...). Does nothing if the address already has a name.
     void name_code_pointer(Address slot, const std::string& name);
     // Names a function the decompiled code calls (an export, a C# method), so the call reads by
-    // name instead of func_0x... Does nothing if it already has one.
+    // name instead of func_0x... Renames it if it already has a different name.
     void name_function(Address entry, const std::string& name);
     // A struct the decompiled code can use (e.g. a C# class's object layout), so accesses read as
     // this->health. Defined once per name; later calls with the same name change nothing.

@@ -20,6 +20,7 @@
 #include <QElapsedTimer>
 #include <QDoubleSpinBox>
 #include <QTreeWidget>
+#include <QFile>
 #include <QtTest>
 
 #include <cstdint>
@@ -27,6 +28,7 @@
 
 #include <mmod/core/disasm.hpp>
 #include <mmod/core/helper.hpp>
+#include <mmod/core/pe.hpp>
 #include <mmod/core/process.hpp>
 #include <mmod/scripting/lua_engine.hpp>
 
@@ -770,6 +772,40 @@ void MemoryPanelTest::decompileTab() {
     QVERIFY(!panel->decompileText(QStringLiteral("nonsense"), &error));
     QVERIFY(!error.isEmpty());
 
+    // Your name and note for it: shown, saved with the project, and back after reopening it.
+    QVERIFY2(panel->decompileAt(hungerCode_, &error), qPrintable(error));
+    QVERIFY2(panel->renameShown(QStringLiteral("DrainHunger"), QStringLiteral("takes 1 off hunger"), &error), qPrintable(error));
+    QVERIFY2(panel->code().startsWith(QStringLiteral("// Note: takes 1 off hunger")), qPrintable(panel->code()));
+    QVERIFY(panel->code().contains(QStringLiteral("DrainHunger(")));
+    const QString project = QDir::temp().filePath(QStringLiteral("mmod-names-%1.mmod").arg(QCoreApplication::applicationPid()));
+    QVERIFY2(window.saveProject(project, &error), qPrintable(error));
+    window.newProject();
+    QVERIFY(panel->decompileAt(hungerCode_, &error));
+    QVERIFY(!panel->code().contains(QStringLiteral("DrainHunger(")));
+    QVERIFY2(window.openProject(project, &error), qPrintable(error));
+    QFile::remove(project);
+
+    // Who calls it: the hunger thread, which also sleeps (Sleep, through the import table).
+    QVERIFY2(panel->decompileAt(hungerCode_, &error), qPrintable(error));
+    QVERIFY(panel->code().contains(QStringLiteral("DrainHunger(")));
+    QVERIFY2(panel->showCallers(&error) >= 1, qPrintable(error));
+    QVERIFY2(panel->openResult(0, &error), qPrintable(error));
+    QVERIFY2(panel->code().contains(QStringLiteral("Sleep")), qPrintable(panel->code()));
+    QVERIFY2(panel->code().contains(QStringLiteral("DrainHunger(")), qPrintable(panel->code()));  // the call, by your name
+    // The window title, and the code that uses it.
+    QVERIFY2(panel->showStrings(QStringLiteral("MMOD test target"), &error) >= 1, qPrintable(error));
+    auto* results = window.findChild<QTreeWidget*>(QStringLiteral("decompileResults"));
+    int title = -1;
+    for (int i = 0; i < results->topLevelItemCount(); ++i) {
+        if (results->topLevelItem(i)->text(1) == QStringLiteral("text16")) title = i;
+    }
+    QVERIFY(title >= 0);
+    QVERIFY2(panel->openResult(title, &error), qPrintable(error));
+    QVERIFY(results->topLevelItemCount() >= 1);
+    QCOMPARE(results->topLevelItem(0)->text(1), QStringLiteral("address"));
+    QVERIFY2(panel->openResult(0, &error), qPrintable(error));  // the function that sets the title
+    QVERIFY(panel->code().contains(QStringLiteral("SetConsoleTitleW")));
+
     // The practice program from disk.
     QVERIFY2(panel->openFile(QStringLiteral(MMOD_TEST_TARGET_PATH), &error), qPrintable(error));
     auto* list = window.findChild<QTreeWidget*>(QStringLiteral("decompileFunctionList"));
@@ -783,6 +819,17 @@ void MemoryPanelTest::decompileTab() {
         }
     }
     QVERIFY2(sawSleep, "no decompiled function of the practice program calls Sleep by name");
+    // Your name for the hunger function applies in the file too (same module, same offset).
+    const mmod::ModuleMap targetModules(mmod::Process::open(pid_).modules());
+    const auto* exe = targetModules.find(hungerCode_);
+    QVERIFY(exe);
+    const auto fileImage = mmod::PeImage::from_file(QStringLiteral(MMOD_TEST_TARGET_PATH).toStdWString());
+    QVERIFY(fileImage);
+    QVERIFY2(panel->decompileInFile(fileImage->image_base() + (hungerCode_ - exe->base), &error), qPrintable(error));
+    QVERIFY2(panel->code().contains(QStringLiteral("DrainHunger(")), qPrintable(panel->code()));
+    // Strings in the file, and who uses one.
+    QVERIFY(panel->decompileInFile(list->topLevelItem(0)->data(0, Qt::UserRole).toULongLong()));
+    QVERIFY2(panel->showStrings(QStringLiteral("MMOD test target"), &error) >= 1, qPrintable(error));
     window.findChild<QLineEdit*>(QStringLiteral("decompileFilterEdit"))->setText(QStringLiteral("entry"));
     QCOMPARE(list->topLevelItemCount(), 1);
     QVERIFY(!panel->decompileInFile(0x10, &error));

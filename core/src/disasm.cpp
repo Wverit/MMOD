@@ -54,6 +54,14 @@ std::optional<Instruction> decode(std::span<const std::uint8_t> code, Address ad
             if (op.actions & ZYDIS_OPERAND_ACTION_MASK_WRITE) out.writes_memory = true;
             if (op.actions & ZYDIS_OPERAND_ACTION_MASK_READ) out.reads_memory = true;
         }
+        if (op.type == ZYDIS_OPERAND_TYPE_MEMORY && op.mem.base == ZYDIS_REGISTER_RIP &&
+            (op.mem.type == ZYDIS_MEMOP_TYPE_MEM || op.mem.type == ZYDIS_MEMOP_TYPE_AGEN)) {
+            ZyanU64 at = 0;
+            if (ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&raw, &op, address, &at))) {
+                out.memory_target = at;
+                out.takes_address = op.mem.type == ZYDIS_MEMOP_TYPE_AGEN;
+            }
+        }
         if (out.is_branch && !out.target && (op.type == ZYDIS_OPERAND_TYPE_IMMEDIATE && op.imm.is_relative)) {
             ZyanU64 target = 0;
             if (ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&raw, &op, address, &target))) out.target = target;

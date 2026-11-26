@@ -214,9 +214,25 @@ void CliTest::stopHungerDraining() {
     QVERIFY2(hit.hasMatch(), qPrintable(r.out));
     QVERIFY(drains());  // the watch detached cleanly
 
+    // Strings, and the code that uses one (the window title).
+    r = cli({"find_strings", "text=MMOD test target"});
+    const auto titleLine = QRegularExpression(QStringLiteral(R"(\((MMOD-TestTarget\.exe\+0x[0-9A-F]+)\)  L"MMOD test target")")).match(r.out);
+    QVERIFY2(r.exit == 0 && titleLine.hasMatch(), qPrintable(r.out + r.err));
+    r = cli({"find_references", titleLine.captured(1)});
+    QVERIFY2(r.exit == 0 && r.out.contains("address  lea"), qPrintable(r.out + r.err));
+    // Who calls the hunger code.
+    r = cli({"find_references", hit.captured(1)});
+    QVERIFY2(r.exit != 0 || r.out.contains("refer to") || r.out.contains("No code"), qPrintable(r.out + r.err));
+
+    // A name for it, used by decompile and in addresses.
+    r = cli({"name_function", hit.captured(1), "DrainHunger", "note=takes 1 off hunger"});
+    QVERIFY2(r.exit == 0 && r.out.contains("\"DrainHunger\""), qPrintable(r.out + r.err));
+
     // The code that writes, decompiled: one line that takes 1 off.
     r = cli({"decompile", hit.captured(1)});
-    QVERIFY2(r.exit == 0 && r.out.contains("+ -1;") && r.out.contains("starting at"), qPrintable(r.out + r.err));
+    QVERIFY2(r.exit == 0 && r.out.contains("+ -1;") && r.out.contains("starting at") && r.out.contains("DrainHunger(") &&
+                 r.out.contains("// Note: takes 1 off hunger"),
+             qPrintable(r.out + r.err));
 
     r = cli({"disable_instruction", hit.captured(1), "Stop hunger draining"});
     QVERIFY2(r.exit == 0 && r.out.contains("is disabled"), qPrintable(r.out + r.err));
