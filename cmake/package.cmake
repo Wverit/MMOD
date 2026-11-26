@@ -15,7 +15,7 @@ install(CODE "
 
 install(FILES README.md LICENSE NOTICE THIRD_PARTY_NOTICES.txt DESTINATION . COMPONENT mmod)
 # Licence texts: Qt's (kept in the repository) and the fetched libraries' own.
-install(FILES licenses/Qt-LGPL-3.0-only.txt licenses/Qt-GPL-3.0-only.txt DESTINATION licenses COMPONENT mmod)
+install(FILES licenses/Qt-LGPL-3.0-only.txt licenses/Qt-GPL-3.0-only.txt licenses/Ghidra-NOTICE.txt DESTINATION licenses COMPONENT mmod)
 set(_deps ${CMAKE_BINARY_DIR}/_deps)
 install(FILES ${_deps}/ghidra_native-src/LICENSE DESTINATION licenses RENAME ghidra-native-LICENSE.txt COMPONENT mmod)
 install(FILES ${_deps}/zlib-src/LICENSE DESTINATION licenses RENAME zlib-LICENSE.txt COMPONENT mmod)

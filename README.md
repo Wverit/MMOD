@@ -217,6 +217,14 @@ The speed benchmark (1 GB buffer) is skipped by default; run it with
 
 Some processes can only be opened when MMOD runs as administrator.
 
+## Disclaimer
+
+MMOD is an independent project. It isn't affiliated with or endorsed by any game developer or
+publisher, Unity Technologies, Epic Games, the Ghidra project or the NSA; their names are used
+only to say what MMOD works with or includes. Use MMOD on single-player and offline games, follow
+each game's terms, and keep backups of your saves: changing a game's memory can crash it or
+break a save.
+
 ## License
 
 MMOD is licensed under the [Apache License 2.0](LICENSE). Copyright 2026 Wverit (see

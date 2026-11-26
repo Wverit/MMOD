@@ -10,7 +10,10 @@ Qt 6.8.3 (Widgets, Gui, Core, Network, Concurrent, Svg and plugins)
 
 Ghidra decompiler (from radareorg/ghidra-native 0.7.3, Ghidra commit 84782699)
   https://github.com/NationalSecurityAgency/ghidra  https://github.com/radareorg/ghidra-native
-  Apache License 2.0 (licenses/ghidra-native-LICENSE.txt). MMOD changes one line when building
+  Apache License 2.0 (licenses/ghidra-native-LICENSE.txt), with Ghidra's NOTICE
+  (licenses/Ghidra-NOTICE.txt): "This product includes software developed at National Security
+  Agency (https://www.nsa.gov). Portions of this product were created by the U.S. Government and
+  not subject to U.S. copyright protections under 17 U.S.C." MMOD changes one line when building
   it: the SLEIGH scanner reads numbers with std::stoull instead of std::stoul (64-bit constants
   on Windows).
 
