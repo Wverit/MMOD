@@ -37,8 +37,7 @@ from disk).
   paths in `read_value`/`write_value`/`add_to_address_list`. In IL2CPP games paths are shown as
   `il2cpp:...` (either prefix works in either kind of game); the disassembly names C# methods
   from GameAssembly.dll's function tables (the game's own code is indexed in the background the
-  first time it's needed). Tested on Burglin' Gnomes (Mono, solo) and Phasmophobia (IL2CPP,
-  singleplayer, read only).
+  first time it's needed). Tested on a Unity Mono game and a Unity IL2CPP game (solo, offline).
 
 - **Speedhack (any game without anti-cheat):** the toolbar's Game speed box makes the game's
   clocks run faster or slower (0.01x to 20x). MMOD's in-game helper replaces the Windows
@@ -87,8 +86,8 @@ from disk).
   layout (pointers, doubles, floats, integers) that you can retype, rename and save with the
   project. Snapshot A, do something in the game, Snapshot B: the fields that changed are
   highlighted, and "Only changed" filters to them. Double-click a value to change it or a pointer
-  to follow it. Agents get `dissect` and `watch_changes` (on MISERY, watching
-  `player.PlayerInventory` for 5 s finds `CurrentHunger` and `CurrentThirst`).
+  to follow it. Agents get `dissect` and `watch_changes` (e.g. watching an inventory object for a few seconds
+  finds the hunger and thirst values ticking down).
 
 - **Memory tab:** a live hex view (bytes that just changed light up) beside the game's code as
   instructions. The address box takes plain addresses, `Game.exe+offset`, pointer chains and
@@ -117,7 +116,7 @@ from disk).
   off, and Undo reverts them. Needs your own Claude API key (Assistant > Settings; stored in
   Windows Credential Manager). The tab shows a running token and cost estimate.
 - **Command line and MCP server for local agents:** `mmod-cli` exposes the same tools to
-  terminals and AI agents (`mmod-cli attach MISERY`, `mmod-cli describe player filter=health`,
+  terminals and AI agents (`mmod-cli attach MyGame`, `mmod-cli describe player filter=health`,
   or `mmod-cli mcp` as an MCP server). Agent commands run inside MMOD's window (opening it if
   needed), so you can watch them: the **Agent Activity** panel lists every command and result,
   with changes to the game highlighted, and the Scanner, Unreal and Memory tabs follow along (an
@@ -125,7 +124,7 @@ from disk).
   tabs turns the tab switching off). See [docs/CLI.md](docs/CLI.md), which is generated from
   the tool definitions and checked by a test, so it stays current.
 
-- **Unreal browser:** attaches to Unreal Engine 5 games (verified on MISERY, UE 5.4) and lists
+- **Unreal browser:** attaches to Unreal Engine 5 games (verified on a UE 5.4 game) and lists
   objects, classes and fields by name with live values. Start from the Player, the World, or
   a search; fields added to the address list keep the pointer chain from GWorld. Double-click a
   value to change it. Arrays, maps and sets expand into their entries; map keys that are enums
@@ -145,20 +144,6 @@ from disk).
   still work after a restart.
 - **Projects:** save the address list as a `.mmod` file per game (File menu, recent projects).
 - **Themes:** View > Theme: Windows 11, Fusion Dark, Fusion Light, Midnight and Ember.
-
-Next: Lua scripting (milestone 11).
-
-### MISERY quick reference
-
-Survival stats live in the player's inventory component: **Unreal → Player → PlayerInventory**,
-then `CurrentHealth` (Int), `CurrentHunger`, `CurrentThirst`, `CurrentStamina`,
-`CurrentRadiation`, `CurrentInsanity` (Doubles). Use them in solo or offline sessions only.
-
-MISERY's survival logic is Blueprint script, so "what writes" on a stat finds memcpy in
-VCRUNTIME140.dll, called from Unreal's Blueprint VM (`MISERY-Win64-Shipping.exe+0x12B82A6`),
-code that every Blueprint variable goes through. There's no stat-specific instruction to
-disable; freeze the value in the address list instead. `mmod-cli attach MISERY` picks the game
-(`MISERY-Win64-Shipping.exe`), not its launcher.
 
 `tools/ue_probe` (`MMOD-UEProbe.exe <process> [search | class:Name | field:Name]`) is a
 read-only command-line probe for Unreal games, used while developing the reader.
@@ -215,7 +200,7 @@ panel and press **Player** to browse `BP_TestCharacter_C_0` (press `u` in the ta
 its Health).
 
 A read-only check against a real Unreal game runs when `MMOD_LIVE_GAME` is set, e.g.
-`set MMOD_LIVE_GAME=MISERY-Win64-Shipping.exe` then `build\release\bin\mmod_gui_tests.exe liveGame`.
+`set MMOD_LIVE_GAME=MyGame-Win64-Shipping.exe` then `build\release\bin\mmod_gui_tests.exe liveGame`.
 
 The speed benchmark (1 GB buffer) is skipped by default; run it with
 `build\release\bin\mmod_core_tests.exe "[benchmark]"`.
