@@ -79,6 +79,28 @@ TEST_CASE("calls through a named pointer read by name") {
     CHECK_THAT(r.code, ContainsSubstring("Beep"));
 }
 
+TEST_CASE("structs and signatures turn offsets into field names") {
+    auto self = mmod::Process::open(GetCurrentProcessId());
+    const mmod::ModuleMap modules(self.modules());
+    std::string error;
+    auto decompiler = mmod::decompiler::Decompiler::create(mmod::decompiler::process_source(self, modules), languages(), &error);
+    REQUIRE(decompiler);
+    CHECK_FALSE(decompiler->has_struct("Game.Health"));
+    decompiler->define_struct("Game.Health", 8, {{"maximum", 4, "int"}, {"current", 0, "int"}});
+    CHECK(decompiler->has_struct("Game.Health"));
+    decompiler->define_struct("Game.Health", 8, {});  // already defined: unchanged
+    const auto entry = reinterpret_cast<mmod::Address>(&take_damage_for_test);
+    decompiler->set_signature(entry, "Game.Health.TakeDamage", "int", {{"ptr:Game.Health", "this"}, {"int", "amount"}});
+    const auto r = decompiler->decompile(entry);
+    INFO(r.error);
+    REQUIRE(r.ok);
+    INFO(r.code);
+    CHECK_THAT(r.code, ContainsSubstring("Game_Health *this"));
+    CHECK_THAT(r.code, ContainsSubstring("int amount"));
+    CHECK_THAT(r.code, ContainsSubstring("this->current"));
+    CHECK_THAT(r.code, ContainsSubstring("this->maximum"));
+}
+
 TEST_CASE("the decompiler says what's missing") {
     std::string error;
     CHECK_FALSE(mmod::decompiler::Decompiler::create({}, "C:\nowhere", &error));

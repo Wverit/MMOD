@@ -27,6 +27,22 @@ struct CodeSource {
 // A CodeSource reading from the running game, naming addresses by module (Game.exe+1A2B0).
 CodeSource process_source(const Process& process, const ModuleMap& modules);
 
+// Types, for structs and signatures, written as text:
+//   "int", "uint", "float", "double", "bool", "byte", "sbyte", "short", "ushort", "longlong",
+//   "ulonglong", "wchar_t", "void", "undefined8" (unknown 8 bytes) ...: Ghidra's names
+//   "ptr:Name"     a pointer to the struct Name (defined with define_struct, or left opaque)
+//   "struct:Name"  the struct Name itself (embedded)
+//   "bytes:N"      N unknown bytes
+struct StructField {
+    std::string name;
+    std::uint32_t offset = 0;
+    std::string type;
+};
+struct Parameter {
+    std::string type;
+    std::string name;
+};
+
 struct Result {
     bool ok = false;
     std::string code;   // the function as C
@@ -56,6 +72,15 @@ public:
     // Names a function the decompiled code calls (an export, a C# method), so the call reads by
     // name instead of func_0x... Does nothing if it already has one.
     void name_function(Address entry, const std::string& name);
+    // A struct the decompiled code can use (e.g. a C# class's object layout), so accesses read as
+    // this->health. Defined once per name; later calls with the same name change nothing.
+    // Fields may come in any order; overlapping ones and ones past `size` are left out.
+    void define_struct(const std::string& name, std::uint32_t size, const std::vector<StructField>& fields);
+    bool has_struct(const std::string& name);
+    // The function at `entry` takes these parameters and returns this (e.g. a C# method:
+    // PlayerHealth* this, float amount). Named `name` if it has no name yet.
+    void set_signature(Address entry, const std::string& name, const std::string& return_type,
+                       const std::vector<Parameter>& params);
 
 private:
     struct Impl;

@@ -36,6 +36,7 @@ struct Field {
 struct Method {
     const char* name;
     const char* signature;  // e.g. "single"
+    const char* param_name;  // the one parameter's name, if any
     U32 flags;
     U32 params;
     Type* returns;
@@ -179,13 +180,13 @@ struct World {
                          {"speed", &float64, 0x18, 0x01}, {"name", &text, 0x20, 0x06},
                          {"inventory", &inventory.type, 0x28, 0x06}, {"alive", &boolean, 0x30, 0x06},
                          {"count", &int32, 0x00, 0x16}};
-        player.methods = {{"TakeDamage", "single", 0x86, 1, &nothing, &player, reinterpret_cast<void*>(&take_damage)},
-                          {"get_Health", "", 0x886, 0, &single, &player, reinterpret_cast<void*>(&get_health)}};
+        player.methods = {{"TakeDamage", "single", "amount", 0x86, 1, &nothing, &player, reinterpret_cast<void*>(&take_damage)},
+                          {"get_Health", "", nullptr, 0x886, 0, &single, &player, reinterpret_cast<void*>(&get_health)}};
         inventory.fields = {{"coins", &int32, 0x10, 0x06}, {"items", &int32, 0x14, 0x06}};
         manager.fields = {{"instance", &manager.type, 0x00, 0x16}, {"difficulty", &difficulty.type, 0x08, 0x16},
                           {"MaxPlayers", &int32, 0x00, 0x56}, {"player", &player.type, 0x10, 0x06},
                           {"level", &int32, 0x18, 0x06}};
-        manager.methods = {{"Update", "", 0x81, 0, &nothing, &manager, reinterpret_cast<void*>(&manager_update)}};
+        manager.methods = {{"Update", "", nullptr, 0x81, 0, &nothing, &manager, reinterpret_cast<void*>(&manager_update)}};
         difficulty.fields = {{"value__", &int32, 0x10, 0x606}};
         settings.fields = {{"volume", &single, 0x10, 0x06}};
 
@@ -352,6 +353,9 @@ EXPORT U32 mono_method_get_flags(void* method, U32* implementation) {
     return static_cast<Method*>(method)->flags;
 }
 EXPORT void* mono_method_get_class(void* method) { return static_cast<Method*>(method)->klass; }
+EXPORT void mono_method_get_param_names(void* method, const char** names) {
+    if (static_cast<Method*>(method)->params > 0) names[0] = static_cast<Method*>(method)->param_name;
+}
 EXPORT void* mono_compile_method(void* method) { return static_cast<Method*>(method)->code; }
 EXPORT void* mono_jit_info_table_find(void*, void* address) {
     const auto at = reinterpret_cast<std::uintptr_t>(address);

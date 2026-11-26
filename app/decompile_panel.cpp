@@ -18,7 +18,9 @@
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <map>
+#include <optional>
 
 #include <mmod/core/disasm.hpp>
 #include <mmod/core/mono.hpp>
@@ -111,6 +113,182 @@ std::string nameInGame(const mmod::Process& process, const mmod::ModuleMap& modu
     return {};
 }
 
+// Tells the decompiler about C# classes and methods (Unity games), so a method's code reads as
+// this->health and PlayerHealth_TakeDamage(this, amount) instead of raw offsets.
+class CSharpTypes {
+public:
+    CSharpTypes(mmod::decompiler::Decompiler& decompiler, mmod::mono::Client& client)
+        : d_(decompiler), c_(client), il2cpp_(client.il2cpp()) {}
+
+    // The signature of the C# method `m` (its code at `code`), with its class's layout.
+    void describeMethod(const mmod::mono::MethodAt& at, int depth) {
+        const auto klass = c_.describe(at.klass);
+        if (!klass) return;
+        const mmod::mono::Method* method = nullptr;
+        for (const auto& m : klass->methods) {
+            if (m.handle == at.method) method = &m;
+        }
+        if (!method) return;
+        std::vector<mmod::decompiler::Parameter> params;
+        if (!method->is_static()) {
+            params.push_back({klass->value_type ? "ptr" : "ptr:" + structName(*klass), "this"});
+            if (!klass->value_type) defineClass(*klass, depth);
+        }
+        // Parameters: "single,int" (Mono) or "System.Single,System.Int32" (IL2CPP).
+        std::size_t n = 0;
+        for (const auto& type : splitTypes(method->signature)) {
+            std::string label = n < method->param_names.size() ? method->param_names[n] : std::string();
+            if (label.empty() || !ascii(label) || label == "this" || label == "method") label = "arg" + std::to_string(n + 1);
+            params.push_back({typeOfName(type, depth - 1), label});
+            ++n;
+        }
+        if (il2cpp_) params.push_back({"ptr:MethodInfo", "method"});  // IL2CPP passes the method itself last
+        d_.set_signature(at.code, at.name, typeOfName(method->return_type, depth - 1), params);
+    }
+
+private:
+    static bool ascii(const std::string& s) {
+        return std::all_of(s.begin(), s.end(), [](char ch) { return static_cast<unsigned char>(ch) < 0x80; });
+    }
+    // A readable, unique struct name (obfuscated names get their address added).
+    std::string structName(const mmod::mono::ClassInfo& k) const {
+        if (ascii(k.full_name)) return k.full_name;
+        return "Class_" + QString::number(k.handle, 16).toUpper().toStdString();
+    }
+    static std::string fieldName(const mmod::mono::Field& f) {
+        std::string name = f.name;
+        // C# properties' backing fields: "<Health>k__BackingField" -> "Health".
+        if (name.size() > 2 && name.front() == '<') {
+            if (const auto end = name.find('>'); end != std::string::npos) name = name.substr(1, end - 1);
+        }
+        if (!ascii(name) || name.empty()) return "field_0x" + QString::number(f.offset, 16).toUpper().toStdString();
+        return name;
+    }
+    static std::vector<std::string> splitTypes(const std::string& text) {
+        std::vector<std::string> out;
+        int depth = 0;
+        std::string current;
+        for (char ch : text) {
+            if (ch == '<') ++depth;
+            if (ch == '>') --depth;
+            if (ch == ',' && depth == 0) {
+                out.push_back(current);
+                current.clear();
+            } else {
+                current += ch;
+            }
+        }
+        if (!current.empty()) out.push_back(current);
+        return out;
+    }
+    static std::optional<std::string> primitive(const std::string& t) {
+        static const std::map<std::string, std::string> known = {
+            {"System.Boolean", "bool"}, {"bool", "bool"},           {"System.Char", "wchar_t"}, {"char", "wchar_t"},
+            {"System.SByte", "sbyte"},  {"sbyte", "sbyte"},         {"System.Byte", "byte"},    {"byte", "byte"},
+            {"System.Int16", "short"},  {"short", "short"},         {"System.UInt16", "ushort"}, {"ushort", "ushort"},
+            {"System.Int32", "int"},    {"int", "int"},             {"System.UInt32", "uint"},  {"uint", "uint"},
+            {"System.Int64", "longlong"}, {"long", "longlong"},     {"System.UInt64", "ulonglong"}, {"ulong", "ulonglong"},
+            {"System.Single", "float"}, {"single", "float"},        {"float", "float"},          {"System.Double", "double"},
+            {"double", "double"},       {"System.IntPtr", "longlong"}, {"intptr", "longlong"},   {"System.UIntPtr", "ulonglong"},
+            {"System.Void", "void"},    {"void", "void"},
+        };
+        const auto it = known.find(t);
+        if (it == known.end()) return std::nullopt;
+        return it->second;
+    }
+    // A type by its C# name (parameters, return values).
+    std::string typeOfName(std::string name, int depth) {
+        while (!name.empty() && name.front() == ' ') name.erase(0, 1);
+        if (const auto p = primitive(name)) return *p;
+        if (name == "System.String" || name == "string") return stringType();
+        if (name.empty() || name.find('<') != std::string::npos || name.find('[') != std::string::npos ||
+            name.find('&') != std::string::npos) {
+            return "undefined8";
+        }
+        const auto k = c_.find(name, nullptr);
+        if (!k) return "undefined8";
+        if (k->value_type) return enumBase(*k).value_or("undefined8");
+        if (depth > 0) defineClass(*k, depth);
+        return "ptr:" + structName(*k);
+    }
+    // A field's type.
+    std::string typeOfField(const mmod::mono::Field& f, int depth) {
+        using namespace mmod::mono;
+        switch (f.type_code) {
+            case type_code::Boolean: return "bool";
+            case type_code::Char: return "wchar_t";
+            case type_code::I1: return "sbyte";
+            case type_code::U1: return "byte";
+            case type_code::I2: return "short";
+            case type_code::U2: return "ushort";
+            case type_code::I4: return "int";
+            case type_code::U4: return "uint";
+            case type_code::I8: case type_code::IntPtr: return "longlong";
+            case type_code::U8: case type_code::UIntPtr: return "ulonglong";
+            case type_code::R4: return "float";
+            case type_code::R8: return "double";
+            case type_code::String: return stringType();
+            default: break;
+        }
+        const auto k = f.type_class ? c_.describe(f.type_class) : std::nullopt;
+        if (!c_.holds_reference(f)) {
+            // A struct inside the object: its fields, without an object header.
+            if (k && k->instance_size > kHeader) {
+                if (depth > 0) defineValueType(*k, depth - 1);
+                if (d_.has_struct(structName(*k))) return "struct:" + structName(*k);
+                return "bytes:" + std::to_string(k->instance_size - kHeader);
+            }
+            return "undefined8";
+        }
+        if (!k || f.type_code == type_code::SzArray || f.type_code == type_code::Array) return "ptr";
+        if (depth > 0) defineClass(*k, depth - 1);
+        return "ptr:" + structName(*k);
+    }
+    std::optional<std::string> enumBase(const mmod::mono::ClassInfo& k) {
+        const auto value = c_.field(k, "value__");
+        if (!value) return std::nullopt;
+        return typeOfField(*value, 0);
+    }
+    std::string stringType() {
+        if (!d_.has_struct("System.String")) {
+            d_.define_struct("System.String", 0x18, {{header0(), 0, "ptr"}, {header1(), 8, "ptr"}, {"length", 0x10, "int"}, {"chars", 0x14, "wchar_t"}});
+        }
+        return "ptr:System.String";
+    }
+    std::string header0() const { return il2cpp_ ? "klass" : "vtable"; }
+    std::string header1() const { return il2cpp_ ? "monitor" : "sync"; }
+    // An object's layout: the header, then every field (inherited ones too).
+    void defineClass(const mmod::mono::ClassInfo& k, int depth) {
+        const std::string name = structName(k);
+        if (d_.has_struct(name) || budget_ <= 0 || k.instance_size < kHeader) return;
+        --budget_;
+        std::vector<mmod::decompiler::StructField> fields{{header0(), 0, "ptr"}, {header1(), 8, "ptr"}};
+        for (const auto& f : c_.all_fields(k)) {
+            if (f.is_static()) continue;
+            fields.push_back({fieldName(f), f.offset, typeOfField(f, depth)});
+        }
+        d_.define_struct(name, k.instance_size, fields);
+    }
+    // A struct's layout where it's embedded: no header, so offsets are 0x10 less.
+    void defineValueType(const mmod::mono::ClassInfo& k, int depth) {
+        const std::string name = structName(k);
+        if (d_.has_struct(name) || budget_ <= 0 || k.instance_size <= kHeader) return;
+        --budget_;
+        std::vector<mmod::decompiler::StructField> fields;
+        for (const auto& f : c_.all_fields(k)) {
+            if (f.is_static() || f.offset < kHeader) continue;
+            fields.push_back({fieldName(f), f.offset - kHeader, typeOfField(f, depth)});
+        }
+        d_.define_struct(name, k.instance_size - kHeader, fields);
+    }
+
+    static constexpr std::uint32_t kHeader = mmod::mono::kObjectHeader;
+    mmod::decompiler::Decompiler& d_;
+    mmod::mono::Client& c_;
+    bool il2cpp_ = false;
+    int budget_ = 60;  // structs per decompile at most (big games have huge class graphs)
+};
+
 }  // namespace
 
 Decompiled decompileInGame(const mmod::Process& process, const mmod::ModuleMap& modules, mmod::Address address) {
@@ -136,11 +314,15 @@ Decompiled decompileInGame(const mmod::Process& process, const mmod::ModuleMap& 
     mmod::Address start = address;
     std::string name;
     bool found = false;
-    if (auto client = MonoLink::instance().client(process.pid())) {
+    auto client = MonoLink::instance().client(process.pid());
+    std::optional<CSharpTypes> csharp;
+    if (client) {
+        csharp.emplace(*entry.decompiler, *client);
         if (const auto m = client->method_at(address)) {
             start = m->code;
             name = m->name;
             found = true;
+            csharp->describeMethod(*m, 2);  // its signature, and its class's fields two levels deep
         }
     }
     if (!found) {
@@ -159,8 +341,15 @@ Decompiled decompileInGame(const mmod::Process& process, const mmod::ModuleMap& 
                 if (i.address >= end) break;
                 // Direct calls to functions with real names (C# methods, exports).
                 if (i.target && i.text.rfind("call", 0) == 0 && *i.target != start) {
-                    const std::string callee = nameInGame(process, modules, *i.target);
-                    if (!callee.empty() && callee.find('+') == std::string::npos) entry.decompiler->name_function(*i.target, callee);
+                    // A C# method: its name and signature.
+                    std::optional<mmod::mono::MethodAt> method;
+                    if (client) method = client->method_at(*i.target);
+                    if (method && method->code == *i.target) {
+                        csharp->describeMethod(*method, 0);
+                    } else {
+                        const std::string callee = nameInGame(process, modules, *i.target);
+                        if (!callee.empty() && callee.find('+') == std::string::npos) entry.decompiler->name_function(*i.target, callee);
+                    }
                 }
                 const auto m = slot.match(QString::fromStdString(i.text));
                 if (m.hasMatch()) {

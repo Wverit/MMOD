@@ -154,7 +154,7 @@ void CliTest::stopHungerDraining() {
     // The anti-cheat check is in the context, and the in-game helper loads, answers and goes again.
     QVERIFY(cli({"get_context"}).out.contains("Anti-cheat: None found."));
     r = cli({"test_helper", "Testing the in-game helper"});
-    QVERIFY2(r.exit == 0 && r.out.contains("answered (pong 4 "), qPrintable(r.out + r.err));
+    QVERIFY2(r.exit == 0 && r.out.contains("answered (pong 5 "), qPrintable(r.out + r.err));
 
     // The speedhack: set, shown in the context, undone.
     r = cli({"set_game_speed", "2", "Testing the speedhack", "method=clock"});
@@ -393,6 +393,16 @@ void CliTest::unityGame() {
     QVERIFY2(r.exit == 0 && r.out.contains("is compiled at"), qPrintable(r.out + r.err));
     r = cli({"disassemble", "mono:Game.PlayerStats:TakeDamage", "count=2"});
     QVERIFY2(r.exit == 0 && r.out.contains("(C# Game.PlayerStats.TakeDamage+0x0)"), qPrintable(r.out + r.err));
+    // Decompiled with the class's layout and the method's signature.
+    r = cli({"decompile", "mono:Game.PlayerStats:TakeDamage"});
+    QVERIFY2(r.exit == 0 && r.out.contains("Game_PlayerStats_TakeDamage(Game_PlayerStats *this,float amount)") &&
+                 r.out.contains("this->health = this->health - amount;"),
+             qPrintable(r.out + r.err));
+    r = cli({"decompile", "mono:Game.GameManager:Update"});
+    // (Release builds of the fake game inline TakeDamage; debug builds call it, by name.)
+    QVERIFY2(r.exit == 0 && (r.out.contains("this->player->health") ||
+                             r.out.contains("Game_PlayerStats_TakeDamage(this->player")),
+             qPrintable(r.out + r.err));
     r = cli({"check_script", "[ENABLE]\n\"mono:Game.PlayerStats:TakeDamage\":\ndb 90\n[DISABLE]"});
     QVERIFY2(r.exit == 0 && r.out.contains("C# Game.PlayerStats.TakeDamage"), qPrintable(r.out + r.err));
 
@@ -435,6 +445,10 @@ void CliTest::unityIl2cppGame() {
     QVERIFY(cli({"read_value", "mono:Game.GameManager.instance.level"}).out.contains("= 3"));
     r = cli({"mono_method", "Game.PlayerStats:TakeDamage"});
     QVERIFY2(r.exit == 0 && r.out.contains("\"il2cpp:Game.PlayerStats:TakeDamage\""), qPrintable(r.out + r.err));
+    r = cli({"decompile", "il2cpp:Game.PlayerStats:TakeDamage"});
+    QVERIFY2(r.exit == 0 && r.out.contains("(Game_PlayerStats *this,float amount,MethodInfo *method)") &&
+                 r.out.contains("this->health = this->health - amount;"),
+             qPrintable(r.out + r.err));
     r = cli({"disassemble", "il2cpp:Game.PlayerStats:TakeDamage", "count=2"});
     QVERIFY2(r.exit == 0 && r.out.contains("(C# Game.PlayerStats.TakeDamage+0x0)"), qPrintable(r.out + r.err));
     auto process = mmod::Process::open(pid);

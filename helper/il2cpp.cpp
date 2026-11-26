@@ -70,6 +70,7 @@ struct Api {
     const char* (*method_get_name)(void*) = nullptr;
     U32 (*method_get_param_count)(void*) = nullptr;
     void* (*method_get_param)(void*, U32) = nullptr;
+    const char* (*method_get_param_name)(void*, U32) = nullptr;
     void* (*method_get_return_type)(void*) = nullptr;
     U32 (*method_get_flags)(void*, U32*) = nullptr;
     void* (*method_get_class)(void*) = nullptr;
@@ -145,6 +146,7 @@ bool load(std::string* error) {
             look(m, g_api.method_get_name, "il2cpp_method_get_name");
             look(m, g_api.method_get_param_count, "il2cpp_method_get_param_count");
             look(m, g_api.method_get_param, "il2cpp_method_get_param");
+            look(m, g_api.method_get_param_name, "il2cpp_method_get_param_name");
             look(m, g_api.method_get_return_type, "il2cpp_method_get_return_type");
             look(m, g_api.method_get_flags, "il2cpp_method_get_flags");
             look(m, g_api.method_get_class, "il2cpp_method_get_class");
@@ -297,12 +299,14 @@ std::string describe(void* klass) {
         const U32 flags = g_api.method_get_flags ? g_api.method_get_flags(method, &implementation) : 0;
         const U32 count = g_api.method_get_param_count ? g_api.method_get_param_count(method) : 0;
         std::string params;
+        std::string names;
         for (U32 i = 0; i < count && g_api.method_get_param; ++i) {
             params += (i ? "," : "") + typeName(g_api.method_get_param(method, i));
+            names += (i ? "," : "") + clean(g_api.method_get_param_name ? g_api.method_get_param_name(method, i) : "");
         }
         out += "M\t" + hex(method) + "\t" + clean(g_api.method_get_name(method)) + "\t" + params + "\t" + hex(flags) +
                "\t" + hex(count) + "\t" +
-               (g_api.method_get_return_type ? typeName(g_api.method_get_return_type(method)) : "") + "\n";
+               (g_api.method_get_return_type ? typeName(g_api.method_get_return_type(method)) : "") + "\t" + names + "\n";
     }
     return out;
 }

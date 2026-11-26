@@ -267,6 +267,7 @@ std::optional<ClassInfo> Client::parseClass(const std::string& reply, std::strin
             m.flags = static_cast<std::uint32_t>(hexNumber(cols[4]));
             m.params = static_cast<std::uint32_t>(hexNumber(cols[5]));
             m.return_type = cols[6];
+            if (cols.size() >= 8 && !cols[7].empty()) m.param_names = splitOn(cols[7], ',');
             c.methods.push_back(std::move(m));
         }
     }

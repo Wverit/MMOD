@@ -41,6 +41,7 @@ struct Method {
     Type* returns;
     std::vector<Type*> params;
     U32 flags;
+    std::vector<const char*> names = {};
 };
 
 struct Class {
@@ -158,7 +159,7 @@ struct World {
                          {"speed", &float64, 0x18, 0x01}, {"name", &string.type, 0x20, 0x06},
                          {"inventory", &inventory.type, 0x28, 0x06}, {"alive", &boolean, 0x30, 0x06},
                          {"count", &int32, 0x00, 0x16}};
-        player.methods = {{reinterpret_cast<void*>(&take_damage), "TakeDamage", &player, &nothing, {&single}, 0x86},
+        player.methods = {{reinterpret_cast<void*>(&take_damage), "TakeDamage", &player, &nothing, {&single}, 0x86, {"amount"}},
                           {reinterpret_cast<void*>(&get_health), "get_Health", &player, &single, {}, 0x886}};
         inventory.fields = {{"coins", &int32, 0x10, 0x06}, {"items", &int32, 0x14, 0x06}};
         manager.fields = {{"instance", &manager.type, 0x00, 0x16}, {"difficulty", &difficulty.type, 0x08, 0x16},
@@ -278,6 +279,10 @@ EXPORT void* il2cpp_method_get_param(void* method, U32 index) {
     return index < params.size() ? params[index] : nullptr;
 }
 EXPORT void* il2cpp_method_get_return_type(void* method) { return static_cast<Method*>(method)->returns; }
+EXPORT const char* il2cpp_method_get_param_name(void* method, U32 index) {
+    auto& names = static_cast<Method*>(method)->names;
+    return index < names.size() ? names[index] : nullptr;
+}
 EXPORT U32 il2cpp_method_get_flags(void* method, U32* implementation) {
     if (implementation) *implementation = 0;
     return static_cast<Method*>(method)->flags;

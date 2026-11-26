@@ -78,6 +78,7 @@ struct Method {
     std::string name;
     std::string signature;  // the parameters, e.g. "single,int"
     std::string return_type;
+    std::vector<std::string> param_names;  // as the game's code names them (may be empty)
     std::uint32_t flags = 0;
     std::uint32_t params = 0;
     bool is_static() const noexcept { return (flags & 0x10) != 0; }

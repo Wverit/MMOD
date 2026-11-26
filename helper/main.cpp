@@ -33,7 +33,7 @@
 
 namespace {
 
-constexpr int kProtocolVersion = 4;
+constexpr int kProtocolVersion = 5;
 
 HMODULE g_module = nullptr;
 

@@ -78,6 +78,7 @@ struct Api {
     U32 (*signature_get_param_count)(void*) = nullptr;
     void* (*signature_get_return_type)(void*) = nullptr;
     U32 (*method_get_flags)(void*, U32*) = nullptr;
+    void (*method_get_param_names)(void*, const char**) = nullptr;
     void* (*method_get_class)(void*) = nullptr;
     void* (*compile_method)(void*) = nullptr;
     void* (*jit_info_table_find)(void*, void*) = nullptr;
@@ -165,6 +166,7 @@ const char* load(std::string* error) {
             look(m, g_api.signature_get_param_count, "mono_signature_get_param_count");
             look(m, g_api.signature_get_return_type, "mono_signature_get_return_type");
             look(m, g_api.method_get_flags, "mono_method_get_flags");
+            look(m, g_api.method_get_param_names, "mono_method_get_param_names");
             look(m, g_api.method_get_class, "mono_method_get_class");
             look(m, g_api.compile_method, "mono_compile_method");
             look(m, g_api.jit_info_table_find, "mono_jit_info_table_find");
@@ -272,7 +274,7 @@ int typeCode(void* type, void** klassOut) {
 // A class, as lines:
 //   C\t<class>\t<image>\t<token>\t<namespace>\t<name>\t<enclosing class>\t<parent>\t<instance size>\t<value type>\t<vtable>\t<static data>\t<assembly>
 //   F\t<name>\t<type name>\t<type code>\t<offset, FFFFFFFF if thread-static>\t<flags>\t<field's class>
-//   M\t<method>\t<name>\t<signature>\t<flags>\t<parameters>\t<return type>
+//   M\t<method>\t<name>\t<signature>\t<flags>\t<parameters>\t<return type>\t<parameter names>
 // Fields and methods are the class's own (MMOD asks for the parent separately).
 std::string describe(void* klass) {
     g_classes.insert(reinterpret_cast<std::uintptr_t>(klass));
@@ -314,12 +316,18 @@ std::string describe(void* klass) {
         void* signature = g_api.method_signature ? g_api.method_signature(method) : nullptr;
         U32 implementation = 0;
         const U32 flags = g_api.method_get_flags ? g_api.method_get_flags(method, &implementation) : 0;
+        const U32 count = signature && g_api.signature_get_param_count ? g_api.signature_get_param_count(signature) : 0;
+        std::string names;
+        if (g_api.method_get_param_names && count > 0 && count < 256) {
+            std::vector<const char*> list(count, nullptr);
+            g_api.method_get_param_names(method, list.data());
+            for (U32 i = 0; i < count; ++i) names += (i ? "," : "") + clean(list[i]);
+        }
         out += "M\t" + hex(method) + "\t" + clean(g_api.method_get_name(method)) + "\t" +
                (signature && g_api.signature_get_desc ? owned(g_api.signature_get_desc(signature, 0)) : "") + "\t" +
-               hex(flags) + "\t" +
-               hex(signature && g_api.signature_get_param_count ? g_api.signature_get_param_count(signature) : 0) + "\t" +
+               hex(flags) + "\t" + hex(count) + "\t" +
                (signature && g_api.signature_get_return_type ? typeName(g_api.signature_get_return_type(signature)) : "") +
-               "\n";
+               "\t" + names + "\n";
     }
     return out;
 }

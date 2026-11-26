@@ -14,7 +14,10 @@ from disk).
   Memory tab for **Decompile this function** (or a C# method in the Unity tab, or type an address,
   `Game.exe+1A2B0` or `mono:Class:Method`): MMOD finds where the function starts (the C# runtime,
   the module's function table, or the padding before small functions) and names calls by C#
-  method, export or import (`(*Sleep)(20)`). **Open file…** studies an EXE or DLL from disk
+  method, export or import (`(*Sleep)(20)`). In Unity games (once connected), C# methods come out
+  with their real signature and their class's fields: `void PlayerStats_TakeDamage(PlayerStats *this,
+  float amount)` with `this->health = this->health - amount;` instead of raw offsets (IL2CPP
+  methods also show the hidden `MethodInfo *method` parameter). **Open file…** studies an EXE or DLL from disk
   without running it: its functions (entry point, exports, and everything in its function table)
   are listed, and double-clicking one decompiles it. Agents get `decompile`; Lua `decompile(addr)`.
   The decompiler is Ghidra's C++ decompiler (Apache 2.0, from radareorg/ghidra-native), with the

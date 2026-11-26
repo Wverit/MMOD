@@ -2,7 +2,10 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <cctype>
+#include <cstdlib>
+#include <set>
 #include <cstdio>
 #include <cstring>
 #include <mutex>
@@ -198,6 +201,115 @@ void Decompiler::name_function(Address entry, const std::string& name) {
         scope->addFunction(addr, identifier(name));
     } catch (const ghidra::LowlevelError& e) {
         impl_->errors << "Couldn't name " << name << ": " << e.explain << '\n';
+    }
+}
+
+namespace {
+
+// The struct called `name`: the existing one, or a new (empty, incomplete) one.
+ghidra::TypeStruct* structNamed(ghidra::Architecture& arch, const std::string& name) {
+    if (ghidra::Datatype* t = arch.types->findByName(name); t && t->getMetatype() == ghidra::TYPE_STRUCT) {
+        return static_cast<ghidra::TypeStruct*>(t);
+    }
+    return arch.types->getTypeStruct(name);
+}
+
+ghidra::Datatype* typeFrom(ghidra::Architecture& arch, const std::string& text) {
+    auto& types = *arch.types;
+    const ghidra::uint4 word = arch.getDefaultCodeSpace()->getWordSize();
+    if (text.rfind("ptr:", 0) == 0) return types.getTypePointer(8, structNamed(arch, identifier(text.substr(4))), word);
+    if (text == "ptr") return types.getTypePointer(8, types.getBase(1, ghidra::TYPE_UNKNOWN), word);
+    if (text.rfind("struct:", 0) == 0) {
+        ghidra::TypeStruct* s = structNamed(arch, identifier(text.substr(7)));
+        if (!s->isIncomplete() && s->getSize() > 0) return s;
+        return nullptr;  // not defined (yet): the caller uses bytes instead
+    }
+    if (text.rfind("bytes:", 0) == 0) {
+        const int n = std::max(1, std::atoi(text.c_str() + 6));
+        if (n == 1 || n == 2 || n == 4 || n == 8) return types.getBase(n, ghidra::TYPE_UNKNOWN);
+        return types.getTypeArray(n, types.getBase(1, ghidra::TYPE_UNKNOWN));
+    }
+    if (text == "void") return types.getTypeVoid();
+    if (ghidra::Datatype* t = types.findByName(text)) return t;
+    return types.getBase(8, ghidra::TYPE_UNKNOWN);
+}
+
+}  // namespace
+
+bool Decompiler::has_struct(const std::string& name) {
+    std::lock_guard lock(g_lock);
+    ghidra::Datatype* t = impl_->arch->types->findByName(identifier(name));
+    return t && !t->isIncomplete();
+}
+
+void Decompiler::define_struct(const std::string& name, std::uint32_t size, const std::vector<StructField>& fields) {
+    std::lock_guard lock(g_lock);
+    auto& arch = *impl_->arch;
+    try {
+        ghidra::TypeStruct* st = structNamed(arch, identifier(name));
+        if (!st->isIncomplete() || size == 0) return;
+        std::vector<StructField> sorted = fields;
+        std::sort(sorted.begin(), sorted.end(), [](const StructField& a, const StructField& b) { return a.offset < b.offset; });
+        // Ghidra lays fields out one after another (each at its natural alignment), so the gaps
+        // between them become explicit padding; then every field lands on its real offset.
+        std::vector<ghidra::TypeField> list;
+        std::vector<ghidra::TypeBitField> bits;
+        std::uint32_t next = 0;  // the first byte not covered yet
+        std::set<std::string> names;
+        auto pad = [&](std::uint32_t upTo) {
+            if (upTo <= next) return;
+            ghidra::Datatype* bytes = arch.types->getTypeArray(static_cast<ghidra::int4>(upTo - next),
+                                                               arch.types->getBase(1, ghidra::TYPE_UNKNOWN));
+            list.emplace_back(-1, -1, "_pad_" + hex(next), bytes);
+            next = upTo;
+        };
+        for (const auto& f : sorted) {
+            if (f.offset < next) continue;
+            ghidra::Datatype* type = typeFrom(arch, f.type);
+            if (!type || type == st) type = arch.types->getBase(1, ghidra::TYPE_UNKNOWN);
+            const auto bytes = static_cast<std::uint32_t>(type->getSize());
+            const auto align = static_cast<std::uint32_t>(std::max(1, type->getAlignment()));
+            if (bytes == 0 || f.offset + bytes > size || f.offset % align != 0) continue;
+            std::string label = identifier(f.name);
+            while (!names.insert(label).second) label += "_";
+            pad(f.offset);
+            list.emplace_back(-1, -1, label, type);
+            next = f.offset + bytes;
+        }
+        pad(size);
+        arch.types->assignRawFields(st, list, bits);
+    } catch (const ghidra::LowlevelError& e) {
+        impl_->errors << "Couldn't define " << name << ": " << e.explain << '\n';
+    }
+}
+
+void Decompiler::set_signature(Address entry, const std::string& name, const std::string& return_type,
+                               const std::vector<Parameter>& params) {
+    std::lock_guard lock(g_lock);
+    auto& arch = *impl_->arch;
+    try {
+        const ghidra::Address addr(arch.getDefaultCodeSpace(), entry);
+        ghidra::Scope* scope = arch.symboltab->getGlobalScope();
+        ghidra::Funcdata* fd = scope->findFunction(addr);
+        if (!fd) fd = scope->addFunction(addr, identifier(name))->getFunction();
+        ghidra::PrototypePieces pieces;
+        pieces.model = arch.defaultfp;
+        pieces.name = fd->getName();
+        pieces.outtype = typeFrom(arch, return_type);
+        if (!pieces.outtype) pieces.outtype = arch.types->getBase(8, ghidra::TYPE_UNKNOWN);
+        std::set<std::string> names;
+        for (const auto& p : params) {
+            ghidra::Datatype* t = typeFrom(arch, p.type);
+            if (!t) t = arch.types->getBase(8, ghidra::TYPE_UNKNOWN);
+            pieces.intypes.push_back(t);
+            std::string label = identifier(p.name);
+            while (!names.insert(label).second) label += "_";
+            pieces.innames.push_back(label);
+        }
+        pieces.firstVarArgSlot = -1;
+        fd->getFuncProto().setPieces(pieces);
+    } catch (const ghidra::LowlevelError& e) {
+        impl_->errors << "Couldn't set the signature of " << name << ": " << e.explain << '\n';
     }
 }
 

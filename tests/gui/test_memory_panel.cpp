@@ -618,7 +618,7 @@ void MemoryPanelTest::inGameHelper() {
 
     const QString result = window.testHelper(&ok);
     QVERIFY2(ok, qPrintable(result));
-    QVERIFY2(result.contains(QStringLiteral("answered (pong 4 %1)").arg(pid_)), qPrintable(result));
+    QVERIFY2(result.contains(QStringLiteral("answered (pong 5 %1)").arg(pid_)), qPrintable(result));
     auto process = mmod::Process::open(pid_);
     QVERIFY(!mmod::helper_loaded(process));
     QVERIFY(window.findChild<QPlainTextEdit*>(QStringLiteral("logView"))->toPlainText().contains(QStringLiteral("its helper loaded")));
