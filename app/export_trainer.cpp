@@ -164,7 +164,7 @@ ExportTrainerDialog::ExportTrainerDialog(const AddressListModel& entries, const 
     layout->addWidget(table_, 1);
 
     auto* hint = new QLabel(tr("Double-click a name, value or hotkey to change it. Hotkeys work while the trainer is "
-                               "open, whichever window has the keyboard."));
+                               "open and the game (or any other window but the trainer's own) is in front."));
     hint->setWordWrap(true);
     layout->addWidget(hint);
 

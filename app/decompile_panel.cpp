@@ -334,19 +334,25 @@ Decompiled decompileInGame(const mmod::Process& process, const mmod::ModuleMap& 
     if (client) {
         csharp.emplace(*entry.decompiler, *client);
         auto m = client->method_at(address);
-        // A method asked for by name: that one, even if its code is shared with others.
-        if (m && m->shared() && !csharpMethod.empty()) {
+        // A method asked for by name: that one, even if its code is shared with others (and even
+        // before MMOD knows whether it is: the code index may still be counting).
+        if (m && !csharpMethod.empty()) {
             if (auto wanted = client->method_named(csharpMethod); wanted && wanted->code == m->code) {
                 wanted->size = m->size;
                 wanted->others = m->others;
-                // Another of the methods, when the code index lists a different one first.
-                const QString example = wanted->name == m->name
-                                            ? QString()
-                                            : QStringLiteral(" (e.g. %1)").arg(QString::fromStdString(m->name));
-                sharedNote = QStringLiteral("// The compiler merged identical methods: this code is also %1+ other C# method%2%3.\n")
-                                 .arg(*m->others)
-                                 .arg(*m->others == 1 ? QString() : QStringLiteral("s"))
-                                 .arg(example);
+                if (m->shared()) {
+                    // Another of the methods, when the code index lists a different one first.
+                    const QString example = wanted->name == m->name
+                                                ? QString()
+                                                : QStringLiteral(" (e.g. %1)").arg(QString::fromStdString(m->name));
+                    sharedNote = QStringLiteral("// The compiler merged identical methods: this code is also %1+ other C# method%2%3.\n")
+                                     .arg(*m->others)
+                                     .arg(*m->others == 1 ? QString() : QStringLiteral("s"))
+                                     .arg(example);
+                } else if (wanted->method != m->method) {
+                    sharedNote = QStringLiteral("// The compiler merged identical methods: this code is also %1.\n")
+                                     .arg(QString::fromStdString(m->name));
+                }
                 m = wanted;
                 asked = true;
             }

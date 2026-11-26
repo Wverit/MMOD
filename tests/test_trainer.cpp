@@ -62,6 +62,23 @@ void run(Runtime& runtime, std::chrono::milliseconds time) {
     }
 }
 
+// LoadLibraryW(dll) on a thread in the process, as if the game loaded it.
+void loadInto(std::uint32_t pid, const std::wstring& dll) {
+    HANDLE game = OpenProcess(PROCESS_ALL_ACCESS, FALSE, pid);
+    REQUIRE(game);
+    const std::size_t bytes = (dll.size() + 1) * sizeof(wchar_t);
+    void* remote = VirtualAllocEx(game, nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    REQUIRE(remote);
+    REQUIRE(WriteProcessMemory(game, remote, dll.c_str(), bytes, nullptr));
+    auto* loadLibrary = reinterpret_cast<LPTHREAD_START_ROUTINE>(
+        reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "LoadLibraryW")));
+    HANDLE thread = CreateRemoteThread(game, nullptr, 0, loadLibrary, remote, 0, nullptr);
+    REQUIRE(thread);
+    WaitForSingleObject(thread, 5000);
+    CloseHandle(thread);
+    CloseHandle(game);
+}
+
 std::wstring exeName() {
     return std::filesystem::path(MMOD_TEST_TARGET_PATH_W).filename().wstring();
 }
@@ -295,20 +312,7 @@ TEST_CASE("a trainer takes in DLLs the game loads later, and Ctrl+F1 doesn't als
     std::string error;
     CHECK_FALSE(runtime.set(0, true, &error));  // not loaded yet
 
-    // The game loads the DLL now (here: LoadLibraryW on a thread in it).
-    HANDLE game = OpenProcess(PROCESS_ALL_ACCESS, FALSE, target.pid());
-    REQUIRE(game);
-    const std::size_t bytes = (dll.size() + 1) * sizeof(wchar_t);
-    void* remote = VirtualAllocEx(game, nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-    REQUIRE(remote);
-    REQUIRE(WriteProcessMemory(game, remote, dll.c_str(), bytes, nullptr));
-    auto* loadLibrary = reinterpret_cast<LPTHREAD_START_ROUTINE>(
-        reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "LoadLibraryW")));
-    HANDLE thread = CreateRemoteThread(game, nullptr, 0, loadLibrary, remote, 0, nullptr);
-    REQUIRE(thread);
-    WaitForSingleObject(thread, 5000);
-    CloseHandle(thread);
-    CloseHandle(game);
+    loadInto(target.pid(), dll);  // the game loads the DLL now
 
     INFO(error);
     CHECK(runtime.set(0, true, &error));  // found now
@@ -326,4 +330,52 @@ TEST_CASE("a trainer takes in DLLs the game loads later, and Ctrl+F1 doesn't als
     run(runtime, 100ms);
     CHECK(runtime.isOn(0));
     CHECK(runtime.isOn(1));
+}
+
+TEST_CASE("a trainer switches everything off and leaves when anti-cheat loads into the game") {
+    TestTarget target;
+    const Address code = target.address("hunger", true);
+    auto process = mmod::Process::open(target.pid());
+    const mmod::ModuleMap modules(process.modules());
+    std::string error;
+    auto injection = mmod::injection_template(process, modules, code, false, &error);
+    REQUIRE(injection);
+
+    Spec spec;
+    spec.title = "Anti-cheat";
+    spec.process = exeName();
+    Cheat aa;
+    aa.kind = Cheat::Kind::AutoAssembler;
+    aa.name = "Code change";
+    aa.script = *injection;
+    spec.cheats = {aa};
+
+    Runtime runtime(spec);
+    std::vector<std::string> log;
+    runtime.setLog([&](const std::string& line) { log.push_back(line); });
+    runtime.setPidForTests(target.pid());
+    run(runtime, 50ms);
+    REQUIRE(runtime.state() == Runtime::State::Attached);
+    std::vector<std::uint8_t> original(16), now(16);
+    process.read(code, original.data(), original.size());
+    REQUIRE(runtime.set(0, true, &error));
+    process.read(code, now.data(), now.size());
+    REQUIRE(now != original);
+
+    // A DLL named like PunkBuster's client (a copy of a harmless Windows DLL) loads into the game.
+    const auto dir = std::filesystem::temp_directory_path() / L"mmod-trainer-ac";
+    std::filesystem::create_directories(dir);
+    const auto fake = dir / L"pbcl.dll";
+    std::filesystem::copy_file(LR"(C:\Windows\System32\version.dll)", fake, std::filesystem::copy_options::overwrite_existing);
+    loadInto(target.pid(), fake.wstring());
+
+    for (int i = 0; i < 100 && runtime.state() == Runtime::State::Attached; ++i) run(runtime, 20ms);
+    CHECK(runtime.state() == Runtime::State::AntiCheat);
+    CHECK_FALSE(runtime.isOn(0));
+    process.read(code, now.data(), now.size());
+    CHECK(now == original);  // the code change was undone before leaving
+    run(runtime, 1500ms);    // and it stays out
+    CHECK(runtime.state() == Runtime::State::AntiCheat);
+    CHECK_FALSE(runtime.set(0, true, &error));
+    CHECK_THAT(error, ContainsSubstring("anti-cheat"));
 }

@@ -217,7 +217,8 @@ struct Window {
         makeFonts();
         fill();
         runtime->setLog([this](const std::string& text) { addLog(text); });
-        addLog("Tick a cheat (or press its hotkey) to switch it on. Closing the trainer switches every cheat off. Back up your saves first.");
+        addLog("Tick a cheat to switch it on, or press its hotkey in the game (hotkeys pause while this window is in front). "
+               "Closing the trainer switches every cheat off. Back up your saves first.");
         runtime->poll();
         sync();
         layout();

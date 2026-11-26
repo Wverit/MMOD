@@ -16,8 +16,12 @@ from disk, 15: standalone trainers).
   scripts run and stop (with their timers and hotkeys). Each cheat gets a hotkey (F1, F2, ... to
   start with; any key names such as `Ctrl+Shift+H` or `Numpad1`). The trainer is a single EXE (a
   copy of `MMOD-Trainer.exe` with the cheats added, about 5 MB, no other files needed): it waits
-  for the game, attaches by itself, refuses games that run anti-cheat, and switches every cheat
-  off when it's closed or the game exits. Entries need an address that survives a restart (a
+  for the game, attaches by itself, refuses games that run anti-cheat (also anti-cheat that loads
+  later: it then switches everything off and leaves), takes in DLLs the game loads later, and
+  switches every cheat off when it's closed or the game exits. Hotkeys work while another window
+  (the game) is in front; when two share keys, the longer one wins (Ctrl+F1 doesn't also press F1).
+  The trainer's **Licences** button shows the licences of what's built into it. Export warns when a
+  script uses things only MMOD's window has (C# paths, the address list, the speedhack). Entries need an address that survives a restart (a
   `Game.exe+offset` address or a pointer chain); plain addresses and C# (Mono) paths can't go in.
   A game update can stop a trainer from working, as with any trainer.
 

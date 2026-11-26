@@ -15,6 +15,7 @@ if(MMOD_TRAINER_ONLY)
     string(FIND "${_lua}" "Copyright (C) 1994" _at REVERSE)
     string(SUBSTRING "${_lua}" ${_at} -1 _lua_licence)
     string(REPLACE "*" "" _lua_licence "${_lua_licence}")
+    string(REGEX REPLACE "/[ \t\r\n]*#endif[ \t\r\n]*$" "" _lua_licence "${_lua_licence}")  # the header's end
     set(_notices "This trainer was made with MMOD. It contains the following software.
 ")
     foreach(_part
