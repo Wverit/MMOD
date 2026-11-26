@@ -119,6 +119,25 @@ scanner (moved up from milestone 8). Milestone 4 was verified on a UE 5.4 game o
     (`MMOD-Trainer.exe`, plain Win32 with the C runtime built in, plus the chosen cheats appended):
     values kept at a value, Auto Assembler and Lua scripts, a hotkey each. It waits for the game,
     refuses anti-cheat games, and switches everything off when it closes or the game exits.
+16. **Readable names for obfuscated games (a done; b-d planned).** Obfuscators replace names with gibberish
+    (e.g. random non-ASCII letters); the originals aren't in the game and can't be recovered, so
+    MMOD gives stand-ins people can rename. Raw names stay the identity everywhere (the helper,
+    C# source, saved keys); readable names are a view, and every lookup accepts the raw name, the
+    stand-in and the user's name.
+    - **a. Stand-ins (Unity):** a name is obfuscated if it has characters no C# identifier would
+      have (compiler-generated `<...>` names exempt), decided per assembly so real non-English
+      names stay. Each namespace, class, field and method segment gets a stand-in from its kind
+      and type plus a fixed hash of the raw name (FNV-1a, 32 bits, `[A-Za-z0-9_]`, unique
+      ignoring case, ties by raw-name order): `Class_1A2B3C4D`, `float_5E6F7A8B`. Same names
+      every session, in the Unity tab, paths, agents, Lua and the decompiler (replacing its
+      per-session `Class_<handle>`), with the raw name still shown.
+    - **b. Renames:** rename a class, field or method in the Unity tab, by an agent or from Lua;
+      saved in the project (`names`), applied again on reconnect. A rename can't equal a real
+      name or another name in the same scope; paths written with the stand-in keep working.
+    - **c. Suggestions:** names guessed from clues (Unity callbacks, base classes, field types,
+      strings a method uses, property pairs), offered, never applied silently.
+    - **d. Native games:** the same rename layer for decompiled functions and dissected
+      structures (FunctionNotes and dissect layouts already hold part of it).
 
 **Not planned:** the packet inspection/editing and hypervisor (DBVM-style)
 modules from the original spec. Packet editing targets

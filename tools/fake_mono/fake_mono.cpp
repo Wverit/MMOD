@@ -119,6 +119,20 @@ struct ManagerObject {
     PlayerObject* player;  // 0x10
     std::int32_t level;    // 0x18
 };
+// An obfuscated class (names in Malayalam letters, as some obfuscators make them).
+struct ObfObject {
+    void* vtable;
+    void* sync;
+    float value;        // 0x10
+    std::int32_t prop;  // 0x14: a property's backing field
+    ObfObject* self;    // 0x18
+};
+#define OBF_NS "\xE0\xB4\xA0\xE0\xB4\xA1"
+#define OBF_CLASS "\xE0\xB4\xA2\xE0\xB4\xA3"
+#define OBF_VALUE "\xE0\xB4\xA4"
+#define OBF_INSTANCE "\xE0\xB4\xA5"
+#define OBF_METHOD "\xE0\xB4\xA6"
+#define OBF_PROP "\xE0\xB4\xA7"
 struct ManagerStatics {
     ManagerObject* instance;  // 0
     std::int32_t difficulty;  // 8
@@ -134,6 +148,9 @@ __declspec(noinline) float get_health(PlayerObject* self) {
 __declspec(noinline) void manager_update(ManagerObject* self) {
     take_damage(self->player, 0.0f);
 }
+__declspec(noinline) float obf_value(ObfObject* self) {
+    return self->value * 2.0f;  // unlike get_health, so no linker merges the two
+}
 constexpr int kCodeSize = 16;
 
 struct World {
@@ -147,6 +164,7 @@ struct World {
     Class manager{"Game", "GameManager", &game, 0x02000004, &object, nullptr, 0x20, false, nullptr, {}, {}};
     Class difficulty{"Game", "Difficulty", &game, 0x02000005, nullptr, nullptr, 0x14, true, nullptr, {}, {}};
     Class settings{"", "Settings", &game, 0x02000006, &object, &manager, 0x18, false, nullptr, {}, {}};
+    Class obf{OBF_NS, OBF_CLASS, &game, 0x02000007, &object, nullptr, 0x20, false, nullptr, {}, {}};
     Type single{0x0C, "System.Single"};
     Type int32{0x08, "System.Int32"};
     Type float64{0x0D, "System.Double"};
@@ -157,6 +175,7 @@ struct World {
     PlayerObject* spare_player = nullptr;  // a second PlayerStats nothing points to
     ManagerObject* the_manager = nullptr;
     PlayerObject* stray = nullptr;
+    ObfObject* the_obf = nullptr;
 
     std::string gameFile;  // the sample game's real C# assembly, next to this DLL (when built)
 
@@ -171,7 +190,7 @@ struct World {
         gameFile = self;
         gameFile = gameFile.substr(0, gameFile.find_last_of('\\') + 1) + "Assembly-CSharp.dll";
         game.file = gameFile.c_str();
-        for (Class* c : {&object, &string, &player, &inventory, &manager, &difficulty, &settings}) {
+        for (Class* c : {&object, &string, &player, &inventory, &manager, &difficulty, &settings, &obf}) {
             c->vtable = {c, c->statics};
             c->type = {c->value_type ? 0x11 : 0x12, nullptr, c};
         }
@@ -180,13 +199,14 @@ struct World {
         manager.type.name = "Game.GameManager";
         difficulty.type.name = "Game.Difficulty";
         settings.type.name = "Game.GameManager/Settings";
+        obf.type.name = OBF_NS "." OBF_CLASS;
         object.type.name = "System.Object";
         difficulty.enum_base = &int32;
         difficulty.flags = 0x101;  // public sealed
         settings.flags = 0x100002;  // nested public
         string.type.name = "System.String";
         corlib.classes = {&object, &string};
-        game.classes = {&player, &inventory, &manager, &difficulty, &settings};
+        game.classes = {&player, &inventory, &manager, &difficulty, &settings, &obf};
 
         player.fields = {{"health", &single, 0x10, 0x01}, {"gold", &int32, 0x14, 0x06},
                          {"speed", &float64, 0x18, 0x01}, {"name", &text, 0x20, 0x06},
@@ -201,6 +221,9 @@ struct World {
         manager.methods = {{"Update", "", nullptr, 0x81, 0, &nothing, &manager, reinterpret_cast<void*>(&manager_update)}};
         difficulty.fields = {{"value__", &int32, 0x10, 0x606}};
         settings.fields = {{"volume", &single, 0x10, 0x06}};
+        obf.fields = {{OBF_INSTANCE, &obf.type, 0x00, 0x16}, {OBF_VALUE, &single, 0x10, 0x06},
+                      {"<" OBF_PROP ">k__BackingField", &int32, 0x14, 0x01}, {"self", &obf.type, 0x18, 0x06}};
+        obf.methods = {{OBF_METHOD, "single", OBF_VALUE, 0x86, 1, &single, &obf, reinterpret_cast<void*>(&obf_value)}};
 
         auto* name = new StringObject{&string.vtable};
         wcscpy_s(name->chars, L"Gnome");
@@ -216,6 +239,9 @@ struct World {
         statics->instance = the_manager;
         statics->difficulty = 2;
         *reinterpret_cast<std::int32_t*>(player.statics) = 2;
+        the_obf = new ObfObject{&obf.vtable, nullptr, 77.0f, 5, nullptr};
+        the_obf->self = the_obf;
+        *reinterpret_cast<ObfObject**>(obf.statics) = the_obf;
     }
 };
 

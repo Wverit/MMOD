@@ -73,7 +73,16 @@ std::optional<QString> csharpSourceInGame(mmod::mono::Client& client, const QStr
         if (error) *error = QString::fromStdString(why);
         return std::nullopt;
     }
-    return csharpSource(QString::fromStdString(assembly->file), QString::fromStdString(klass->full_name), method, error);
+    // ILSpy works with the names in the file; obfuscated ones come back as MMOD's readable names.
+    QString rawMethod = method;
+    if (!method.isEmpty()) {
+        if (const auto m = client.method(*klass, method.toStdString())) rawMethod = QString::fromStdString(m->raw_name);
+    }
+    const auto source = csharpSource(QString::fromStdString(assembly->file), QString::fromStdString(klass->raw_full_name),
+                                     rawMethod, error);
+    if (!source) return source;
+    client.all_fields(*klass);  // so its parents' names are known too
+    return QString::fromStdString(client.readable_text(source->toStdString()));
 }
 
 }  // namespace mmod::app

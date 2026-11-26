@@ -162,7 +162,8 @@ private:
     static bool ascii(const std::string& s) {
         return std::all_of(s.begin(), s.end(), [](char ch) { return static_cast<unsigned char>(ch) < 0x80; });
     }
-    // A readable, unique struct name (obfuscated names get their address added).
+    // A readable, unique struct name. Obfuscated names already come as stand-ins (Class_PJCZG692,
+    // the same every session); anything else not in ASCII gets its address.
     std::string structName(const mmod::mono::ClassInfo& k) const {
         if (ascii(k.full_name)) return k.full_name;
         return "Class_" + QString::number(k.handle, 16).toUpper().toStdString();

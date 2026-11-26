@@ -83,7 +83,129 @@ std::optional<std::pair<int, int>> primitive(const std::string& name) {
     return it->second;
 }
 
+// Where readable_type() splits a type name: the parts between these are names.
+bool typeSeparator(char c) {
+    return c == '.' || c == '+' || c == '<' || c == '>' || c == '[' || c == ']' || c == ',' || c == '`' || c == ' ' ||
+           c == '*' || c == '&';
+}
+
+// Calls `part(name, followedByDot)` for each name in a type name and joins what it returns.
+template <typename Fn>
+std::string mapTypeParts(std::string_view raw, Fn&& part) {
+    std::string out;
+    std::size_t i = 0;
+    while (i < raw.size()) {
+        if (typeSeparator(raw[i])) {
+            out += raw[i++];
+            continue;
+        }
+        std::size_t end = i;
+        while (end < raw.size() && !typeSeparator(raw[end])) ++end;
+        out += part(raw.substr(i, end - i), end < raw.size() && raw[end] == '.');
+        i = end;
+    }
+    return out;
+}
+
+// A word in free text: letters, digits, '_' and anything outside ASCII (obfuscated names).
+bool wordByte(unsigned char c) {
+    return std::isalnum(c) || c == '_' || c >= 0x80;
+}
+
+template <typename Fn>
+std::string mapWords(std::string_view text, Fn&& word) {
+    std::string out;
+    std::size_t i = 0;
+    while (i < text.size()) {
+        if (!wordByte(static_cast<unsigned char>(text[i]))) {
+            out += text[i++];
+            continue;
+        }
+        std::size_t end = i;
+        while (end < text.size() && wordByte(static_cast<unsigned char>(text[end]))) ++end;
+        out += word(text.substr(i, end - i));
+        i = end;
+    }
+    return out;
+}
+
+// The first part of a field's stand-in, from its readable type: "float", "list", "obj", ...
+std::string fieldPrefix(std::string_view type) {
+    if (type.ends_with("[]")) return "array";
+    std::string base(type.substr(0, type.find('<')));
+    if (const auto cut = base.find_last_of(".+"); cut != std::string::npos) base = base.substr(cut + 1);
+    base = base.substr(0, base.find('`'));
+    static const std::map<std::string, std::string> known = {
+        {"Single", "float"}, {"Double", "double"}, {"Int32", "int"},    {"UInt32", "uint"},   {"Int64", "long"},
+        {"UInt64", "ulong"}, {"Int16", "short"},   {"UInt16", "ushort"}, {"Byte", "byte"},    {"SByte", "sbyte"},
+        {"Boolean", "bool"}, {"String", "string"}, {"Char", "char"},    {"Object", "object"}, {"List", "list"},
+        {"Dictionary", "dict"}, {"HashSet", "set"},
+    };
+    if (const auto it = known.find(base); it != known.end()) return it->second;
+    if (base.starts_with("Class_")) return "obj";
+    std::string out;
+    for (const char c : base) {
+        if (std::isalnum(static_cast<unsigned char>(c)) || c == '_') out += c;
+    }
+    if (out.empty()) return "field";
+    out[0] = static_cast<char>(std::tolower(static_cast<unsigned char>(out[0])));
+    return out;
+}
+
+// "Class_PJCZG692", "float_PJCZG692", ... (also "argN" for parameters, not made here).
+bool looksLikeStandIn(std::string_view word) {
+    const auto under = word.rfind('_');
+    if (under == std::string_view::npos || word.size() - under - 1 != 8 || under == 0) return false;
+    for (const char c : word.substr(under + 1)) {
+        if (!(std::isdigit(static_cast<unsigned char>(c)) || (c >= 'A' && c <= 'Z'))) return false;
+    }
+    return true;
+}
+
 }  // namespace
+
+bool is_obfuscated(std::string_view raw) {
+    for (const char ch : raw) {
+        const auto c = static_cast<unsigned char>(ch);
+        if (c >= 0x7F || c <= 0x20) return true;
+    }
+    return false;
+}
+
+std::string name_code(std::string_view raw) {
+    std::uint64_t h = 0xcbf29ce484222325ull;
+    for (const char c : raw) {
+        h ^= static_cast<unsigned char>(c);
+        h *= 0x100000001b3ull;
+    }
+    static constexpr char kAlphabet[] = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";  // Crockford: no I, L, O, U
+    std::string out;
+    for (int i = 0; i < 8; ++i) out += kAlphabet[(h >> (35 - 5 * i)) & 31];
+    return out;
+}
+
+std::string stand_in(std::string_view raw, NameKind kind, std::string_view type) {
+    if (!is_obfuscated(raw)) return std::string(raw);
+    // A property's compiler-made field keeps its shape: <float_X>k__BackingField.
+    constexpr std::string_view kBacking = ">k__BackingField";
+    if (kind == NameKind::Field && raw.starts_with('<') && raw.ends_with(kBacking)) {
+        const auto inner = raw.substr(1, raw.size() - 1 - kBacking.size());
+        return "<" + fieldPrefix(type) + "_" + name_code(inner) + std::string(kBacking);
+    }
+    switch (kind) {
+        case NameKind::Namespace: return "Ns_" + name_code(raw);
+        case NameKind::Class: return "Class_" + name_code(raw);
+        case NameKind::Method: return "Method_" + name_code(raw);
+        case NameKind::Field: break;
+    }
+    return fieldPrefix(type) + "_" + name_code(raw);
+}
+
+std::string readable_type(std::string_view raw) {
+    return mapTypeParts(raw, [](std::string_view part, bool dot) {
+        return stand_in(part, dot ? NameKind::Namespace : NameKind::Class);
+    });
+}
 
 bool present(const ModuleMap& modules) {
     for (const auto& m : modules.modules()) {
@@ -138,6 +260,58 @@ std::unique_ptr<Client> Client::attach(const Process& process, const ModuleMap& 
     client->runtime_ = info->substr(0, info->find(' '));
     client->il2cpp_ = info->ends_with(" il2cpp");
     return client;
+}
+
+std::string Client::show(const std::string& raw, NameKind kind, std::string_view type) {
+    std::string readable = stand_in(raw, kind, type);
+    if (readable != raw) {
+        rawOf_.emplace(readable, raw);
+        shown_[raw] = readable;
+    }
+    return readable;
+}
+
+std::string Client::showType(const std::string& raw) {
+    return mapTypeParts(raw, [this](std::string_view part, bool dot) {
+        return show(std::string(part), dot ? NameKind::Namespace : NameKind::Class);
+    });
+}
+
+std::string Client::showNamespace(const std::string& raw) {
+    if (raw.empty()) return {};
+    std::string out;
+    const auto parts = splitOn(raw, '.');
+    for (std::size_t i = 0; i < parts.size(); ++i) out += (i ? "." : "") + show(parts[i], NameKind::Namespace);
+    return out;
+}
+
+std::string Client::readable_text(std::string_view text) const {
+    if (shown_.empty()) return std::string(text);
+    return mapWords(text, [this](std::string_view word) {
+        const auto it = shown_.find(std::string(word));
+        return it == shown_.end() ? std::string(word) : it->second;
+    });
+}
+
+bool Client::rawParts(std::string_view text, std::string* out) const {
+    bool known = true;
+    *out = mapWords(text, [&](std::string_view word) {
+        if (const auto it = rawOf_.find(std::string(word)); it != rawOf_.end()) return it->second;
+        if (looksLikeStandIn(word)) known = false;
+        return std::string(word);
+    });
+    return known;
+}
+
+std::string Client::raw_class_name(std::string_view text) {
+    std::string raw;
+    if (rawParts(text, &raw)) return raw;
+    // A stand-in from an earlier session: list every class, which names them all.
+    if (const auto all = assemblies(nullptr)) {
+        for (const auto& a : *all) types(a.image, nullptr);
+    }
+    rawParts(text, &raw);
+    return raw;
 }
 
 std::optional<std::string> Client::ask(const std::string& request, std::string* error) {
@@ -205,8 +379,10 @@ std::optional<std::vector<TypeEntry>> Client::types(Address image, std::string* 
         if (cols.size() < 5) continue;
         TypeEntry t;
         t.token = static_cast<std::uint32_t>(hexNumber(cols[0]));
-        t.ns = cols[1];
-        t.name = cols[2];
+        t.raw_ns = cols[1];
+        t.raw_name = cols[2];
+        t.ns = showNamespace(t.raw_ns);
+        t.name = show(t.raw_name, NameKind::Class);
         t.enclosing = static_cast<std::uint32_t>(hexNumber(cols[3]));
         t.flags = static_cast<std::uint32_t>(hexNumber(cols[4]));
         byToken[t.token] = list.size();
@@ -214,17 +390,20 @@ std::optional<std::vector<TypeEntry>> Client::types(Address image, std::string* 
     }
     // Full names: nested classes as Outer+Inner, in the outer class's namespace.
     for (auto& t : list) {
-        std::string name = t.name;
-        std::string ns = t.ns;
+        std::string name = t.name, rawName = t.raw_name;
+        std::string ns = t.ns, rawNs = t.raw_ns;
         std::uint32_t outer = t.enclosing;
         for (int depth = 0; outer && depth < 16; ++depth) {
             const auto it = byToken.find(outer);
             if (it == byToken.end()) break;
             name = list[it->second].name + "+" + name;
+            rawName = list[it->second].raw_name + "+" + rawName;
             ns = list[it->second].ns;
+            rawNs = list[it->second].raw_ns;
             outer = list[it->second].enclosing;
         }
         t.full_name = ns.empty() ? name : ns + "." + name;
+        t.raw_full_name = rawNs.empty() ? rawName : rawNs + "." + rawName;
     }
     types_[image] = list;
     return list;
@@ -241,8 +420,10 @@ std::optional<ClassInfo> Client::parseClass(const std::string& reply, std::strin
             c.handle = hexNumber(cols[1]);
             c.image = hexNumber(cols[2]);
             c.token = static_cast<std::uint32_t>(hexNumber(cols[3]));
-            c.ns = cols[4];
-            c.name = cols[5];
+            c.raw_ns = cols[4];
+            c.raw_name = cols[5];
+            c.ns = showNamespace(c.raw_ns);
+            c.name = show(c.raw_name, NameKind::Class);
             c.outer = hexNumber(cols[6]);
             c.parent = hexNumber(cols[7]);
             c.instance_size = static_cast<std::uint32_t>(hexNumber(cols[8]));
@@ -252,8 +433,9 @@ std::optional<ClassInfo> Client::parseClass(const std::string& reply, std::strin
             c.assembly = assemblyName(cols[12]);
         } else if (cols[0] == "F" && cols.size() >= 7) {
             Field f;
-            f.name = cols[1];
-            f.type_name = cols[2];
+            f.raw_name = cols[1];
+            f.type_name = showType(cols[2]);
+            f.name = show(f.raw_name, NameKind::Field, f.type_name);
             f.type_code = static_cast<int>(hexNumber(cols[3]));
             f.offset = static_cast<std::uint32_t>(hexNumber(cols[4]));
             f.flags = static_cast<std::uint32_t>(hexNumber(cols[5]));
@@ -262,12 +444,16 @@ std::optional<ClassInfo> Client::parseClass(const std::string& reply, std::strin
         } else if (cols[0] == "M" && cols.size() >= 7) {
             Method m;
             m.handle = hexNumber(cols[1]);
-            m.name = cols[2];
-            m.signature = cols[3];
+            m.raw_name = cols[2];
+            m.name = show(m.raw_name, NameKind::Method);
+            m.signature = showType(cols[3]);
             m.flags = static_cast<std::uint32_t>(hexNumber(cols[4]));
             m.params = static_cast<std::uint32_t>(hexNumber(cols[5]));
-            m.return_type = cols[6];
+            m.return_type = showType(cols[6]);
             if (cols.size() >= 8 && !cols[7].empty()) m.param_names = splitOn(cols[7], ',');
+            for (std::size_t i = 0; i < m.param_names.size(); ++i) {
+                if (is_obfuscated(m.param_names[i])) m.param_names[i] = "arg" + std::to_string(i + 1);
+            }
             c.methods.push_back(std::move(m));
         }
     }
@@ -275,16 +461,19 @@ std::optional<ClassInfo> Client::parseClass(const std::string& reply, std::strin
         if (error) *error = "Unexpected answer from the helper about a class.";
         return std::nullopt;
     }
-    std::string name = c.name;
-    std::string ns = c.ns;
+    std::string name = c.name, rawName = c.raw_name;
+    std::string ns = c.ns, rawNs = c.raw_ns;
     if (c.outer && c.outer != c.handle) {
         if (const auto outer = describe(c.outer)) {
             classes_[c.handle] = c;  // (in case of a loop)
             name = outer->full_name + "+" + c.name;
+            rawName = outer->raw_full_name + "+" + c.raw_name;
             ns.clear();
+            rawNs.clear();
         }
     }
     c.full_name = ns.empty() ? name : ns + "." + name;
+    c.raw_full_name = rawNs.empty() ? rawName : rawNs + "." + rawName;
     classes_[c.handle] = c;
     return c;
 }
@@ -300,7 +489,7 @@ std::optional<ClassInfo> Client::describe(Address klass, std::string* error) {
     // asked about again; everything else comes from the cache.
     if (const auto it = classes_.find(klass); it != classes_.end()) {
         const ClassInfo& c = it->second;
-        const bool open = c.name.find('`') != std::string::npos;
+        const bool open = c.raw_name.find('`') != std::string::npos;
         const bool statics = std::any_of(c.fields.begin(), c.fields.end(), [](const Field& f) {
             return f.is_static() && !f.is_const() && !f.is_thread_static();
         });
@@ -325,6 +514,8 @@ std::optional<ClassInfo> Client::find(std::string_view full_name, std::string* e
         if (error) *error = "No class name given.";
         return std::nullopt;
     }
+    const std::string asked = name;
+    name = raw_class_name(name);  // stand-ins back to the game's own names
     const std::string key = std::string(assembly_name) + "|" + name;
     if (const auto it = found_.find(key); it != found_.end()) return describe(it->second, error);
 
@@ -361,9 +552,9 @@ std::optional<ClassInfo> Client::find(std::string_view full_name, std::string* e
         const auto list = types(a.image, nullptr);
         if (!list) continue;
         for (const auto& t : *list) {
-            if (t.full_name == name) exact.emplace_back(a, t);
-            const auto lastDot = t.full_name.rfind('.');
-            const std::string simple = lastDot == std::string::npos ? t.full_name : t.full_name.substr(lastDot + 1);
+            if (t.raw_full_name == name) exact.emplace_back(a, t);
+            const auto lastDot = t.raw_full_name.rfind('.');
+            const std::string simple = lastDot == std::string::npos ? t.raw_full_name : t.raw_full_name.substr(lastDot + 1);
             if (simple == name) bySimpleName.emplace_back(a, t);
         }
         // Stop at the game's own code if the class is there.
@@ -371,13 +562,13 @@ std::optional<ClassInfo> Client::find(std::string_view full_name, std::string* e
     }
     const auto& pick = !exact.empty() ? exact : bySimpleName;
     if (pick.empty()) {
-        if (error) *error = "There's no class called " + name + " in the game.";
+        if (error) *error = "There's no class called " + asked + " in the game.";
         return std::nullopt;
     }
     if (pick.size() > 1 && exact.empty()) {
         std::string names;
         for (std::size_t i = 0; i < pick.size() && i < 5; ++i) names += (i ? ", " : "") + pick[i].second.full_name;
-        if (error) *error = "More than one class is called " + name + " (" + names + "); give the full name.";
+        if (error) *error = "More than one class is called " + asked + " (" + names + "); give the full name.";
         return std::nullopt;
     }
     auto c = class_at(pick[0].first.image, pick[0].second.token, error);
@@ -396,8 +587,11 @@ std::vector<std::pair<Assembly, TypeEntry>> Client::search(std::string_view text
         const auto list = types(a.image, nullptr);
         if (!list) continue;
         for (const auto& t : *list) {
-            if (t.name.starts_with('<')) continue;  // compiler-made (closures, iterators)
-            if (lower(t.full_name).find(wanted) == std::string::npos) continue;
+            if (t.raw_name.starts_with('<')) continue;  // compiler-made (closures, iterators)
+            if (lower(t.full_name).find(wanted) == std::string::npos &&
+                lower(t.raw_full_name).find(wanted) == std::string::npos) {
+                continue;
+            }
             out.emplace_back(a, t);
             if (out.size() >= max) return out;
         }
@@ -433,7 +627,7 @@ std::optional<Field> Client::field(const ClassInfo& klass, std::string_view name
     ClassInfo current = klass;
     for (int depth = 0; depth < 32; ++depth) {
         for (const auto& f : current.fields) {
-            if (f.name == name) {
+            if (f.name == name || f.raw_name == name) {
                 if (owner) *owner = current;
                 return f;
             }
@@ -441,7 +635,7 @@ std::optional<Field> Client::field(const ClassInfo& klass, std::string_view name
         // C# properties keep their value in "<Name>k__BackingField".
         const std::string backing = "<" + std::string(name) + ">k__BackingField";
         for (const auto& f : current.fields) {
-            if (f.name == backing) {
+            if (f.name == backing || f.raw_name == backing) {
                 if (owner) *owner = current;
                 return f;
             }
@@ -458,7 +652,7 @@ std::optional<Method> Client::method(const ClassInfo& klass, std::string_view na
     ClassInfo current = klass;
     for (int depth = 0; depth < 32; ++depth) {
         for (const auto& m : current.methods) {
-            if (m.name == name) {
+            if (m.name == name || m.raw_name == name) {
                 if (owner) *owner = current;
                 return m;
             }
@@ -511,6 +705,7 @@ std::optional<MethodAt> Client::method_named(std::string_view text, std::string*
     at.method = m->handle;
     at.klass = owner.handle ? owner.handle : klass->handle;
     at.name = (owner.handle ? owner.full_name : klass->full_name) + "." + m->name;
+    at.raw_name = (owner.handle ? owner.raw_full_name : klass->raw_full_name) + "." + m->raw_name;
     at.code = *code;
     at.others = std::nullopt;
     return at;
@@ -532,7 +727,13 @@ std::optional<MethodAt> Client::method_at(Address code, std::string* error) {
     MethodAt m;
     m.method = hexNumber(cols[0]);
     m.klass = hexNumber(cols[1]);
-    m.name = cols[2].empty() ? cols[3] : cols[2] + "." + cols[3];
+    m.raw_name = cols[2].empty() ? cols[3] : cols[2] + "." + cols[3];
+    {
+        // Readable even if the class can't be described: the class part as a type, the method as a method.
+        const auto dot = m.raw_name.rfind('.');
+        m.name = dot == std::string::npos ? show(m.raw_name, NameKind::Method)
+                                          : showType(m.raw_name.substr(0, dot)) + "." + show(m.raw_name.substr(dot + 1), NameKind::Method);
+    }
     m.code = hexNumber(cols[4]);
     m.size = static_cast<std::uint32_t>(hexNumber(cols[5]));
     if (cols.size() >= 8) {  // IL2CPP: other methods with the same code, and whether that count is final
@@ -542,7 +743,9 @@ std::optional<MethodAt> Client::method_at(Address code, std::string* error) {
     if (m.klass) {
         if (const auto c = describe(m.klass)) {
             const auto dot = cols[3].rfind('.');
-            m.name = c->full_name + "." + (dot == std::string::npos ? cols[3] : cols[3].substr(dot + 1));
+            const std::string method = dot == std::string::npos ? cols[3] : cols[3].substr(dot + 1);
+            m.name = c->full_name + "." + show(method, NameKind::Method);
+            m.raw_name = c->raw_full_name + "." + method;
         }
     }
     return m;

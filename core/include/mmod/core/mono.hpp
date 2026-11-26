@@ -42,6 +42,30 @@ inline constexpr int Boolean = 0x02, Char = 0x03, I1 = 0x04, U1 = 0x05, I2 = 0x0
 inline constexpr std::uint32_t kObjectHeader = 0x10;  // vtable + sync, before an object's fields
 inline constexpr std::uint32_t kThreadStatic = 0xFFFFFFFF;
 
+// ---- Readable names ---------------------------------------------------------------------------
+//
+// Obfuscators replace a game's names with gibberish (random letters from other scripts, made-up
+// symbols). The originals aren't in the game, so MMOD shows a stand-in instead, made from the
+// kind of name and a fixed hash of the obfuscated ("raw") one: Class_PJCZG692, Ns_..., Method_...,
+// float_... for a field of type float, argN for a parameter. Stand-ins are the same in every
+// session and on every computer, contain only [A-Za-z0-9_], and are what the rest of MMOD sees
+// (the Unity tab, paths, agents, Lua, the decompiler); the raw names are kept next to them, and
+// every lookup accepts both.
+
+// A name with a character no ordinary C# name has: anything outside ASCII, or a control or
+// space character. Compiler-made names (<Name>k__BackingField) are judged by what's inside.
+bool is_obfuscated(std::string_view raw);
+enum class NameKind { Namespace, Class, Field, Method };
+// The stand-in for an obfuscated name (`raw` itself if it isn't). For fields, `type` is the
+// field's readable type name ("System.Single"), which gives the stand-in its first part.
+std::string stand_in(std::string_view raw, NameKind kind, std::string_view type = {});
+// "Ns.Outer+Inner", "List<Ns.Cls>[]" and the like with each obfuscated part replaced by its
+// stand-in (a namespace if a '.' follows it, a class otherwise).
+std::string readable_type(std::string_view raw);
+// The 8-character code in a stand-in: FNV-1a (64-bit) of the raw UTF-8 bytes, its low 40 bits
+// in Crockford base 32.
+std::string name_code(std::string_view raw);
+
 struct Assembly {
     Address image = 0;
     std::string name;  // "Assembly-CSharp"
@@ -56,10 +80,13 @@ struct TypeEntry {
     std::uint32_t enclosing = 0;  // the outer class's token for nested classes, else 0
     std::uint32_t flags = 0;
     std::string full_name;        // "Game.GameManager+Settings"
+    // As the game has them (ns, name and full_name are readable; see "Readable names").
+    std::string raw_ns, raw_name, raw_full_name;
 };
 
 struct Field {
     std::string name;
+    std::string raw_name;   // as the game has it (name and type_name are readable)
     std::string type_name;  // "System.Single", "Game.PlayerStats", "System.Collections.Generic.List<int>"
     int type_code = 0;      // see type_code (enums: their number type)
     std::uint32_t offset = 0;
@@ -76,6 +103,7 @@ struct Field {
 struct Method {
     Address handle = 0;
     std::string name;
+    std::string raw_name;   // as the game has it (the rest is readable)
     std::string signature;  // the parameters, e.g. "single,int"
     std::string return_type;
     std::vector<std::string> param_names;  // as the game's code names them (may be empty)
@@ -93,6 +121,8 @@ struct ClassInfo {
     std::string name;
     std::string assembly;
     std::string full_name;  // "Game.GameManager+Settings"
+    std::string raw_ns, raw_name, raw_full_name;  // as the game has them
+    bool obfuscated() const { return raw_full_name != full_name; }
     Address outer = 0;
     Address parent = 0;
     std::uint32_t instance_size = 0;
@@ -108,6 +138,7 @@ struct MethodAt {
     Address method = 0;
     Address klass = 0;
     std::string name;  // "Game.PlayerStats.TakeDamage"
+    std::string raw_name;  // as the game has it
     Address code = 0;  // where the method's compiled code starts
     std::uint32_t size = 0;
     // IL2CPP: how many other C# methods are known to have this same code. The linker merges
@@ -171,9 +202,22 @@ public:
 
     HelperConnection& helper() { return *helper_; }
 
+    // Text from elsewhere (C# source, a raw name) with every obfuscated name MMOD has seen in the
+    // game replaced by its readable one.
+    std::string readable_text(std::string_view text) const;
+    // A readable class name ("Ns_X.Class_Y+Class_Z") back as the game has it; `text` itself if
+    // it has no stand-in MMOD knows (after listing every class, so it's found if it's there).
+    std::string raw_class_name(std::string_view text);
+
 private:
     std::optional<std::string> ask(const std::string& request, std::string* error);
     std::optional<ClassInfo> parseClass(const std::string& reply, std::string* error);
+    // stand_in()/readable_type() that also remember the raw name, for lookups by stand-in.
+    std::string show(const std::string& raw, NameKind kind, std::string_view type = {});
+    std::string showType(const std::string& raw);
+    std::string showNamespace(const std::string& raw);
+    // Every part of `text` that's a stand-in MMOD has seen, back as the game has it; false if one isn't known.
+    bool rawParts(std::string_view text, std::string* out) const;
 
     std::unique_ptr<HelperConnection> helper_;
     std::string runtime_;
@@ -182,6 +226,8 @@ private:
     std::map<Address, std::vector<TypeEntry>> types_;
     std::map<Address, ClassInfo> classes_;
     std::map<std::string, Address> found_;  // full name -> class
+    std::map<std::string, std::string> rawOf_;  // stand-in -> raw name
+    std::map<std::string, std::string> shown_;  // raw name -> stand-in
 };
 
 // ---- Paths --------------------------------------------------------------------------------------

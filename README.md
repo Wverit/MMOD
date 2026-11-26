@@ -66,6 +66,12 @@ from disk, 15: standalone trainers).
   `il2cpp:...` (either prefix works in either kind of game); the disassembly names C# methods
   from GameAssembly.dll's function tables (the game's own code is indexed in the background the
   first time it's needed). Tested on a Unity Mono game and a Unity IL2CPP game (solo, offline).
+  **Obfuscated games:** names an obfuscator scrambled (letters from other scripts, invisible
+  characters) are shown as stand-ins made from the kind of name and a fixed hash of the
+  scrambled one: `Ns_PJCZG692.Class_SDM0EEAA`, `float_...` for a float field, `Method_...`,
+  `argN`. They're the same in every session, work everywhere a name does (paths, Lua, agents,
+  the decompiler, C# source), and the game's own name is in the tooltip; lookups take either.
+  The original names aren't in the game, so they can't be recovered.
 
 - **Speedhack (any game without anti-cheat):** the toolbar's Game speed box makes the game's
   clocks run faster or slower (0.01x to 20x). MMOD's in-game helper replaces the Windows

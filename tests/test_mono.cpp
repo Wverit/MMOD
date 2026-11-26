@@ -88,7 +88,7 @@ TEST_CASE("Unity (Mono and IL2CPP): assemblies, classes, fields and methods") {
     std::vector<std::string> names;
     for (const auto& t : *types) names.push_back(t.full_name);
     CHECK(names == std::vector<std::string>{"Game.PlayerStats", "Game.Inventory", "Game.GameManager", "Game.Difficulty",
-                                            "Game.GameManager+Settings"});
+                                            "Game.GameManager+Settings", "Ns_PJCZG692.Class_SDM0EEAA"});
 
     const auto manager = game.client->find("Game.GameManager", &error);
     INFO(error);
@@ -252,6 +252,84 @@ TEST_CASE("Unity paths (Mono and IL2CPP) lead from a static field through the ga
     CHECK_FALSE(mmod::mono::is_method_path("mono:object:1234.health"));
     CHECK_FALSE(mmod::mono::is_method_path("mono:Game.GameManager.instance"));
     CHECK(mmod::mono::is_object_path("il2cpp:object:1234.health"));
+}
+
+TEST_CASE("obfuscated names get stand-ins that stay the same") {
+    using namespace mmod::mono;
+    // Pinned: a stand-in in a saved script or project must mean the same name forever.
+    CHECK(name_code("\xE0\xB4\xA0\xE0\xB4\xA1") == "PJCZG692");
+    CHECK(stand_in("\xE0\xB4\xA0\xE0\xB4\xA1", NameKind::Namespace) == "Ns_PJCZG692");
+    CHECK(stand_in("health", NameKind::Field, "System.Single") == "health");  // not obfuscated
+    CHECK(stand_in("\xE0\xB4\xA4", NameKind::Field, "System.Single") == "float_" + name_code("\xE0\xB4\xA4"));
+    CHECK(stand_in("\xE0\xB4\xA4", NameKind::Field, "Ns_X.Class_ABCDEFGH") == "obj_" + name_code("\xE0\xB4\xA4"));
+    CHECK(stand_in("\xE0\xB4\xA4", NameKind::Field, "System.Collections.Generic.List<System.Int32>") ==
+          "list_" + name_code("\xE0\xB4\xA4"));
+    CHECK(stand_in("<\xE0\xB4\xA7>k__BackingField", NameKind::Field, "System.Int32") ==
+          "<int_" + name_code("\xE0\xB4\xA7") + ">k__BackingField");
+    CHECK(readable_type("\xE0\xB4\xA0\xE0\xB4\xA1.\xE0\xB4\xA2\xE0\xB4\xA3[]") ==
+          "Ns_PJCZG692.Class_" + name_code("\xE0\xB4\xA2\xE0\xB4\xA3") + "[]");
+    CHECK(readable_type("System.Collections.Generic.Dictionary<System.String,\xE0\xB4\xA2\xE0\xB4\xA3>") ==
+          "System.Collections.Generic.Dictionary<System.String,Class_" + name_code("\xE0\xB4\xA2\xE0\xB4\xA3") + ">");
+    CHECK_FALSE(is_obfuscated("List`1"));
+    CHECK(is_obfuscated("has space"));
+}
+
+TEST_CASE("Unity (Mono and IL2CPP): obfuscated classes, fields and methods by their stand-ins") {
+    const std::wstring runtime = GENERATE(std::wstring(L"--mono"), std::wstring(L"--il2cpp"));
+    MonoGame game(runtime);
+    using mmod::mono::name_code;
+    const std::string rawNs = "\xE0\xB4\xA0\xE0\xB4\xA1", rawClass = "\xE0\xB4\xA2\xE0\xB4\xA3";
+    const std::string cls = "Ns_PJCZG692.Class_" + name_code(rawClass);
+    const std::string value = "float_" + name_code("\xE0\xB4\xA4");
+    const std::string instance = "obj_" + name_code("\xE0\xB4\xA5");
+    const std::string method = "Method_" + name_code("\xE0\xB4\xA6");
+    const std::string prop = "int_" + name_code("\xE0\xB4\xA7");
+
+    // Listed and found by the stand-in (and by the raw name), with the raw name kept.
+    const auto listed = game.client->search("Class_" + name_code(rawClass));
+    REQUIRE(listed.size() == 1);
+    CHECK(listed[0].second.full_name == cls);
+    CHECK(listed[0].second.raw_full_name == rawNs + "." + rawClass);
+    std::string error;
+    const auto klass = game.client->find(cls, &error);
+    INFO(error);
+    REQUIRE(klass);
+    CHECK(klass->obfuscated());
+    CHECK(klass->raw_full_name == rawNs + "." + rawClass);
+    CHECK(game.client->find(rawNs + "." + rawClass, &error)->handle == klass->handle);
+    const auto f = game.client->field(*klass, value);
+    REQUIRE(f);
+    CHECK(f->raw_name == "\xE0\xB4\xA4");
+    CHECK(f->type_name == "System.Single");
+    const auto self = game.client->field(*klass, "self");
+    REQUIRE(self);
+    CHECK(self->type_name == cls);  // a type name made readable too
+    const auto m = game.client->method(*klass, method);
+    REQUIRE(m);
+    CHECK(m->param_names == std::vector<std::string>{"arg1"});
+
+    // Paths with stand-ins: a static field, an instance field, a property by its name.
+    CHECK(game.read<float>(game.client->prefix() + cls + "." + instance + "." + value) == 77.0f);
+    CHECK(game.read<std::int32_t>(game.client->prefix() + cls + "." + instance + "." + prop) == 5);
+    CHECK(game.read<float>(game.client->prefix() + cls + "." + instance + ".self." + value) == 77.0f);
+
+    // A method by its stand-in, and back from its code.
+    const auto at = game.client->method_named(cls + ":" + method, &error);
+    INFO(error);
+    REQUIRE(at);
+    CHECK(at->name == cls + "." + method);
+    CHECK(at->raw_name == rawNs + "." + rawClass + ".\xE0\xB4\xA6");
+    const auto back = game.client->method_at(at->code, &error);
+    REQUIRE(back);
+    CHECK(back->name == cls + "." + method);
+
+    // Free text (C# source) reads with the stand-ins; a new connection finds a stand-in it
+    // hasn't shown yet (from a saved script, say).
+    CHECK(game.client->readable_text("var x = " + rawClass + "." + "\xE0\xB4\xA5;") ==
+          "var x = Class_" + name_code(rawClass) + "." + instance + ";");
+    game.client->helper().unload(game.process, nullptr);
+    game.connect();
+    CHECK(game.read<float>(game.client->prefix() + cls + "." + instance + "." + value) == 77.0f);
 }
 
 TEST_CASE("the helper serves several connections and leaves cleanly with Mono attached") {

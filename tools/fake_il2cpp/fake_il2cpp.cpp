@@ -100,6 +100,20 @@ struct ManagerObject {
     PlayerObject* player;
     std::int32_t level;
 };
+// An obfuscated class (names in Malayalam letters, as some obfuscators make them).
+struct ObfObject {
+    void* vtable;
+    void* sync;
+    float value;        // 0x10
+    std::int32_t prop;  // 0x14: a property's backing field
+    ObfObject* self;    // 0x18
+};
+#define OBF_NS "\xE0\xB4\xA0\xE0\xB4\xA1"
+#define OBF_CLASS "\xE0\xB4\xA2\xE0\xB4\xA3"
+#define OBF_VALUE "\xE0\xB4\xA4"
+#define OBF_INSTANCE "\xE0\xB4\xA5"
+#define OBF_METHOD "\xE0\xB4\xA6"
+#define OBF_PROP "\xE0\xB4\xA7"
 struct ManagerStatics {
     ManagerObject* instance;
     std::int32_t difficulty;
@@ -110,6 +124,9 @@ __declspec(noinline) void take_damage(PlayerObject* self, float amount) {
 }
 __declspec(noinline) float get_health(PlayerObject* self) {
     return self->health;
+}
+__declspec(noinline) float obf_value(ObfObject* self) {
+    return self->value * 2.0f;  // unlike get_health, so no linker merges the two
 }
 volatile float g_seen = 0;
 __declspec(noinline) void manager_update(ManagerObject* self) {
@@ -129,6 +146,7 @@ struct World {
     Class manager{"Game", "GameManager", &game, 0x02000004, &object, nullptr, 0x20, false, nullptr, {}, {}};
     Class difficulty{"Game", "Difficulty", &game, 0x02000005, nullptr, nullptr, 0x14, true, nullptr, {}, {}};
     Class settings{"", "Settings", &game, 0x02000006, &object, &manager, 0x18, false, nullptr, {}, {}};
+    Class obf{OBF_NS, OBF_CLASS, &game, 0x02000007, &object, nullptr, 0x20, false, nullptr, {}, {}};
     Type single{0x0C, "System.Single"};
     Type int32{0x08, "System.Int32"};
     Type float64{0x0D, "System.Double"};
@@ -138,9 +156,10 @@ struct World {
     PlayerObject* spare_player = nullptr;
     PlayerObject* stray = nullptr;
     ManagerObject* the_manager = nullptr;
+    ObfObject* the_obf = nullptr;
 
     World() {
-        for (Class* c : {&object, &string, &player, &inventory, &manager, &difficulty, &settings}) {
+        for (Class* c : {&object, &string, &player, &inventory, &manager, &difficulty, &settings, &obf}) {
             c->type = {c->value_type ? 0x11 : 0x12, nullptr, c};
         }
         object.type.name = "System.Object";
@@ -150,11 +169,12 @@ struct World {
         manager.type.name = "Game.GameManager";
         difficulty.type.name = "Game.Difficulty";
         settings.type.name = "Game.GameManager.Settings";
+        obf.type.name = OBF_NS "." OBF_CLASS;
         difficulty.enum_base = &int32;
         difficulty.flags = 0x101;
         settings.flags = 0x100002;
         corlib.classes = {&object, &string};
-        game.classes = {&player, &inventory, &manager, &difficulty, &settings};
+        game.classes = {&player, &inventory, &manager, &difficulty, &settings, &obf};
         for (auto& a : assemblies) assemblyList.push_back(&a);
 
         player.fields = {{"health", &single, 0x10, 0x01}, {"gold", &int32, 0x14, 0x06},
@@ -173,7 +193,10 @@ struct World {
         manager.methods = {{reinterpret_cast<void*>(&manager_update), "Update", &manager, &nothing, {}, 0x81}};
         difficulty.fields = {{"value__", &int32, 0x10, 0x606}};
         settings.fields = {{"volume", &single, 0x10, 0x06}};
-        player.has_statics = manager.has_statics = true;
+        obf.fields = {{OBF_INSTANCE, &obf.type, 0x00, 0x16}, {OBF_VALUE, &single, 0x10, 0x06},
+                      {"<" OBF_PROP ">k__BackingField", &int32, 0x14, 0x01}, {"self", &obf.type, 0x18, 0x06}};
+        obf.methods = {{reinterpret_cast<void*>(&obf_value), OBF_METHOD, &obf, &single, {&single}, 0x86, {OBF_VALUE}}};
+        player.has_statics = manager.has_statics = obf.has_statics = true;
 
         auto* name = new StringObject{&string, nullptr, 5, {}};
         wcscpy_s(name->chars, L"Gnome");
@@ -186,6 +209,9 @@ struct World {
         statics->instance = the_manager;
         statics->difficulty = 2;
         *reinterpret_cast<std::int32_t*>(player.statics) = 2;
+        the_obf = new ObfObject{&obf, nullptr, 77.0f, 5, nullptr};
+        the_obf->self = the_obf;
+        *reinterpret_cast<ObfObject**>(obf.statics) = the_obf;
     }
 };
 

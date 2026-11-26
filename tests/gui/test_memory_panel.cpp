@@ -687,7 +687,12 @@ void MemoryPanelTest::unityPanel() {
     QVERIFY(!window.findChild<QPushButton*>(QStringLiteral("unityConnectButton"))->isVisible());
     // The game's own classes are listed.
     auto* classes = window.findChild<QTreeWidget*>(QStringLiteral("unityClassList"));
-    QCOMPARE(classes->topLevelItemCount(), 5);
+    QCOMPARE(classes->topLevelItemCount(), 6);
+    // An obfuscated class: listed by its stand-in, the game's own name in the tooltip.
+    panel->searchFor(QStringLiteral("Class_SDM0EEAA"));
+    QCOMPARE(classes->topLevelItemCount(), 1);
+    QCOMPARE(classes->topLevelItem(0)->text(0), QStringLiteral("Ns_PJCZG692.Class_SDM0EEAA"));
+    QVERIFY(classes->topLevelItem(0)->toolTip(0).contains(QStringLiteral("obfuscated")));
     panel->searchFor(QStringLiteral("player"));
     QCOMPARE(classes->topLevelItemCount(), 1);
     QCOMPARE(classes->topLevelItem(0)->text(0), QStringLiteral("Game.PlayerStats"));

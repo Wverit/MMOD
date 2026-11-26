@@ -1742,6 +1742,14 @@ ToolResult Toolbox::monoDescribe(const QJsonObject& input) const {
         lines << QStringLiteral("class %1%2 (%3%4)")
                      .arg(QString::fromStdString(klass->full_name), parents, QString::fromStdString(klass->assembly),
                           klass->value_type ? ", struct" : "");
+        const bool scrambled = klass->obfuscated() || std::any_of(klass->fields.begin(), klass->fields.end(), [](const auto& f) {
+                                   return f.raw_name != f.name;
+                               });
+        if (scrambled) {
+            lines << "Obfuscated names (the game's own are gibberish) are shown as stand-ins such as Class_PJCZG692 or "
+                     "float_SDM0EEAA: the same in every session, and usable in paths, Lua and other tools. They say "
+                     "nothing about what a thing does; work that out from values, types and code.";
+        }
         QStringList statics;
         QStringList fields;
         // Static fields of the class and of parents in the same assembly (the engine's classes'

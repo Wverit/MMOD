@@ -36,6 +36,14 @@ QString hexText(std::uint64_t v) {
     return QStringLiteral("%1").arg(v, 0, 16).toUpper();
 }
 
+// For names MMOD replaced with a stand-in: what the game itself calls it.
+QString rawNameTip(const std::string& raw) {
+    return QCoreApplication::translate("UnityPanel",
+                                       "The game's own name is obfuscated: %1\nMMOD shows a stand-in that stays the same, "
+                                       "and accepts either.")
+        .arg(QString::fromStdString(raw));
+}
+
 }  // namespace
 
 UnityPanel::UnityPanel(QWidget* parent) : QWidget(parent) {
@@ -239,6 +247,7 @@ void UnityPanel::searchFor(const QString& text) {
         auto* item = new QTreeWidgetItem(classList_, {QString::fromStdString(t.full_name), QString::fromStdString(a.name)});
         item->setData(0, Qt::UserRole, static_cast<qulonglong>(a.image));
         item->setData(0, Qt::UserRole + 1, t.token);
+        if (t.raw_full_name != t.full_name) item->setToolTip(0, rawNameTip(t.raw_full_name));
     }
 }
 
@@ -300,6 +309,7 @@ void UnityPanel::showClassInfo(const mmod::mono::ClassInfo& klass) {
                              .arg(QString::fromStdString(klass.full_name).toHtmlEscaped(), parents.toHtmlEscaped(),
                                   QString::fromStdString(klass.assembly).toHtmlEscaped(),
                                   klass.value_type ? tr(", struct") : QString()));
+    classLabel_->setToolTip(klass.obfuscated() ? rawNameTip(klass.raw_full_name) : QString());
 
     const auto fields = client_->all_fields(klass);
     auto* statics = new QTreeWidgetItem(tree_, {tr("Static fields")});
@@ -313,6 +323,7 @@ void UnityPanel::showClassInfo(const mmod::mono::ClassInfo& klass) {
                                                         QString::fromStdString(f.type_name),
                                                         QStringLiteral("+0x") + hexText(f.offset)});
             item->setToolTip(ValueColumn, tr("Use Find objects to see the values"));
+            if (f.raw_name != f.name) item->setToolTip(NameColumn, rawNameTip(f.raw_name));
         }
     }
     auto* methods = new QTreeWidgetItem(tree_, {tr("Methods")});
@@ -321,6 +332,7 @@ void UnityPanel::showClassInfo(const mmod::mono::ClassInfo& klass) {
         auto* item = new QTreeWidgetItem(methods, {QString::fromStdString(m.name) + "(" + QString::fromStdString(m.signature) + ")",
                                                    m.is_static() ? tr("static") : QString(),
                                                    QString::fromStdString(m.return_type), QString()});
+        if (m.raw_name != m.name) item->setToolTip(NameColumn, rawNameTip(m.raw_name));
         Node node;
         node.isMethod = true;
         node.method = m;
