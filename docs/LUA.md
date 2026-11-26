@@ -36,6 +36,7 @@ Wherever a function takes an address, you can give:
 | module + offset (hex) | `"Game.exe+1A2B0"` or `"\"Game.exe\"+1A2B0"` |
 | a pointer chain | `"Game.exe+1A2B0 -> 30 -> 8"` |
 | an Unreal path | `"player.PlayerInventory.CurrentHunger"`, `"world.GameState"`, `"object:1234"` |
+| a Mono path (Unity games) | `"mono:Game.GameManager.instance.player.health"`, `"mono:PlayerHealth:FixedUpdate"` (a method's code) |
 | a symbol from an Auto Assembler script | `"luamem"` (after `registersymbol(luamem)`) |
 | a `memory()` view or an `unreal.object()` | see below |
 
@@ -113,6 +114,43 @@ print(player)                                     -- "Unreal object player (BP_.
 ```
 
 A field name that doesn't exist raises an error (catch it with `pcall` when you're unsure).
+
+## Unity games (Mono)
+
+The first `mono` call connects to the game's C# runtime (loading MMOD's helper into the game;
+refused where anti-cheat runs). Class names are `Namespace.Class`, or just `Class` when only one
+class has that name; nested classes are `Outer+Inner`.
+
+| Function | |
+|---|---|
+| `mono.isMono()` | true for a Unity game that uses Mono |
+| `mono.connect()` | connects now (otherwise the first call does) |
+| `mono.find(class [, assembly])` | `{name=, assembly=, parent=, isStruct=, vtable=, staticData=, fields={ {name=, type=, offset=, static=, const=}, ... }, methods={ {name=, parameters=, returns=, static=}, ... } }`, or `nil, reason` |
+| `mono.classes([text [, assembly]])` | the full names of classes whose name contains `text` |
+| `mono.read(path)` | numbers and booleans as Lua values, strings as text, objects as their address; nil if null |
+| `mono.write(path, value)` | numbers and booleans |
+| `mono.address(path)` | the field's address, or `nil, reason` |
+| `mono.instances(class [, max])` | the addresses of the class's objects in memory (default at most 100) |
+| `mono.method("Class:Method")` | the address of the method's compiled code (it's compiled first if it hasn't run) |
+| `mono.methodAt(address)` | the C# method some code belongs to (`"Namespace.Class.Method"`) and where it starts |
+
+Paths start at a class's static field and follow fields from there: object fields are followed,
+struct fields are entered, and `[i]` picks an element of an array or `List`. The `mono:` in front
+is optional here. A path can also start at an object found with `mono.instances`:
+`"mono:object:" .. string.format("%X", address) .. ".health"`. Properties are found by their name
+too (`IsOwner` reads `<IsOwner>k__BackingField`).
+
+```lua
+local players = mono.read("GameProgressionManager.allP")            -- a List<PlayerNetworking>
+print(mono.read("GameProgressionManager.allP[0].health.maxHealth"))  -- 100
+mono.write("GameProgressionManager.allP[0].health.maxHealth", 250)
+for _, at in ipairs(mono.instances("PlayerHealth")) do
+  print(string.format("%X", at), mono.read(string.format("mono:object:%X.IsOwner", at)))
+end
+print(mono.methodAt(mono.method("PlayerHealth:FixedUpdate")))         -- PlayerHealth.FixedUpdate
+```
+
+In Auto Assembler scripts, write a method as a quoted name: `"mono:PlayerHealth:FixedUpdate"+1A:`.
 
 ## Scanning
 

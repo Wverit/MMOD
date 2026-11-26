@@ -1,0 +1,377 @@
+// A tiny stand-in for a Unity game's Mono runtime (mono-2.0-bdwgc.dll), for MMOD's tests: it
+// exports the Mono embedding functions MMOD's helper calls, answering from a small made-up game
+// (Assembly-CSharp with Game.PlayerStats, Game.Inventory, Game.GameManager, an enum and a nested
+// class) whose objects are laid out in memory the way Mono lays them out (vtable, sync, fields).
+// MMOD-TestTarget.exe loads it when started with --mono.
+
+#include <windows.h>
+
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#define EXPORT extern "C" __declspec(dllexport)
+
+namespace {
+
+using U32 = std::uint32_t;
+struct Class;
+struct Image;
+
+struct Type {
+    int code = 0;        // MONO_TYPE_*
+    const char* name = "";
+    Class* klass = nullptr;
+};
+
+struct Field {
+    const char* name;
+    Type* type;
+    U32 offset;
+    U32 flags;
+};
+
+struct Method {
+    const char* name;
+    const char* signature;  // e.g. "single"
+    U32 flags;
+    U32 params;
+    Type* returns;
+    Class* klass;
+    void* code;
+};
+
+struct VTable {
+    Class* klass;
+    void* statics;
+};
+
+struct Class {
+    const char* ns;
+    const char* name;
+    Image* image;
+    U32 token;
+    Class* parent;
+    Class* outer;
+    std::int32_t size;
+    bool value_type;
+    Type* enum_base;
+    std::vector<Field> fields;
+    std::vector<Method> methods;
+    VTable vtable{};
+    Type type{};
+    alignas(8) unsigned char statics[64]{};
+    U32 flags = 0x100001;  // public, before-field-init
+};
+
+struct Table {
+    Image* image;
+    int id;
+};
+
+struct Image {
+    const char* name;
+    const char* file;
+    std::vector<Class*> classes;  // in TypeDef order, from row 2 (row 1 is <Module>)
+    std::vector<std::string> strings;
+    Table typedefs{this, 0x02};
+    Table nested{this, 0x29};
+    U32 string(const char* s) {
+        strings.emplace_back(s);
+        return static_cast<U32>(strings.size());
+    }
+};
+
+struct Assembly {
+    Image* image;
+};
+
+// ---- The made-up game's objects ---------------------------------------------------------------
+
+struct StringObject {
+    void* vtable;
+    void* sync;
+    std::int32_t length;  // 0x10
+    wchar_t chars[16];    // 0x14
+};
+struct InventoryObject {
+    void* vtable;
+    void* sync;
+    std::int32_t coins;  // 0x10
+    std::int32_t items;  // 0x14
+};
+struct PlayerObject {
+    void* vtable;
+    void* sync;
+    float health;                // 0x10
+    std::int32_t gold;           // 0x14
+    double speed;                // 0x18
+    StringObject* name;          // 0x20
+    InventoryObject* inventory;  // 0x28
+    std::uint8_t alive;          // 0x30
+};
+struct ManagerObject {
+    void* vtable;
+    void* sync;
+    PlayerObject* player;  // 0x10
+    std::int32_t level;    // 0x18
+};
+struct ManagerStatics {
+    ManagerObject* instance;  // 0
+    std::int32_t difficulty;  // 8
+};
+
+// The game's "JIT-compiled" methods: real code, so the address MMOD gets is runnable.
+__declspec(noinline) void take_damage(PlayerObject* self, float amount) {
+    self->health = self->health - amount;
+}
+__declspec(noinline) float get_health(PlayerObject* self) {
+    return self->health;
+}
+__declspec(noinline) void manager_update(ManagerObject* self) {
+    take_damage(self->player, 0.0f);
+}
+constexpr int kCodeSize = 16;
+
+struct World {
+    Image corlib{"mscorlib", "C:\\FakeGame\\Game_Data\\Managed\\mscorlib.dll"};
+    Image game{"Assembly-CSharp", "C:\\FakeGame\\Game_Data\\Managed\\Assembly-CSharp.dll"};
+    std::vector<Assembly> assemblies{{&corlib}, {&game}};
+    Class object{"System", "Object", &corlib, 0x02000002, nullptr, nullptr, 0x10, false, nullptr, {}, {}};
+    Class string{"System", "String", &corlib, 0x02000003, &object, nullptr, 0x14, false, nullptr, {}, {}};
+    Class player{"Game", "PlayerStats", &game, 0x02000002, &object, nullptr, 0x38, false, nullptr, {}, {}};
+    Class inventory{"Game", "Inventory", &game, 0x02000003, &object, nullptr, 0x18, false, nullptr, {}, {}};
+    Class manager{"Game", "GameManager", &game, 0x02000004, &object, nullptr, 0x20, false, nullptr, {}, {}};
+    Class difficulty{"Game", "Difficulty", &game, 0x02000005, nullptr, nullptr, 0x14, true, nullptr, {}, {}};
+    Class settings{"", "Settings", &game, 0x02000006, &object, &manager, 0x18, false, nullptr, {}, {}};
+    Type single{0x0C, "System.Single"};
+    Type int32{0x08, "System.Int32"};
+    Type float64{0x0D, "System.Double"};
+    Type boolean{0x02, "System.Boolean"};
+    Type text{0x0E, "System.String"};
+    Type nothing{0x01, "System.Void"};
+    PlayerObject* the_player = nullptr;
+    PlayerObject* spare_player = nullptr;  // a second PlayerStats nothing points to
+    ManagerObject* the_manager = nullptr;
+    PlayerObject* stray = nullptr;
+
+    World() {
+        for (Class* c : {&object, &string, &player, &inventory, &manager, &difficulty, &settings}) {
+            c->vtable = {c, c->statics};
+            c->type = {c->value_type ? 0x11 : 0x12, nullptr, c};
+        }
+        player.type.name = "Game.PlayerStats";
+        inventory.type.name = "Game.Inventory";
+        manager.type.name = "Game.GameManager";
+        difficulty.type.name = "Game.Difficulty";
+        settings.type.name = "Game.GameManager/Settings";
+        object.type.name = "System.Object";
+        difficulty.enum_base = &int32;
+        difficulty.flags = 0x101;  // public sealed
+        settings.flags = 0x100002;  // nested public
+        string.type.name = "System.String";
+        corlib.classes = {&object, &string};
+        game.classes = {&player, &inventory, &manager, &difficulty, &settings};
+
+        player.fields = {{"health", &single, 0x10, 0x01}, {"gold", &int32, 0x14, 0x06},
+                         {"speed", &float64, 0x18, 0x01}, {"name", &text, 0x20, 0x06},
+                         {"inventory", &inventory.type, 0x28, 0x06}, {"alive", &boolean, 0x30, 0x06},
+                         {"count", &int32, 0x00, 0x16}};
+        player.methods = {{"TakeDamage", "single", 0x86, 1, &nothing, &player, reinterpret_cast<void*>(&take_damage)},
+                          {"get_Health", "", 0x886, 0, &single, &player, reinterpret_cast<void*>(&get_health)}};
+        inventory.fields = {{"coins", &int32, 0x10, 0x06}, {"items", &int32, 0x14, 0x06}};
+        manager.fields = {{"instance", &manager.type, 0x00, 0x16}, {"difficulty", &difficulty.type, 0x08, 0x16},
+                          {"MaxPlayers", &int32, 0x00, 0x56}, {"player", &player.type, 0x10, 0x06},
+                          {"level", &int32, 0x18, 0x06}};
+        manager.methods = {{"Update", "", 0x81, 0, &nothing, &manager, reinterpret_cast<void*>(&manager_update)}};
+        difficulty.fields = {{"value__", &int32, 0x10, 0x606}};
+        settings.fields = {{"volume", &single, 0x10, 0x06}};
+
+        auto* name = new StringObject{&string.vtable};
+        wcscpy_s(name->chars, L"Gnome");
+        name->length = 5;
+        auto* bag = new InventoryObject{&inventory.vtable, nullptr, 42, 3};
+        the_player = new PlayerObject{&player.vtable, nullptr, 100.0f, 250, 1.5, name, bag, 1};
+        spare_player = new PlayerObject{&player.vtable, nullptr, 50.0f, 7, 1.0, name, bag, 1};
+        the_manager = new ManagerObject{&manager.vtable, nullptr, the_player, 3};
+        // Memory that holds PlayerStats' vtable pointer without being an object (a bool of 7, a
+        // "reference" to nowhere), like stale copies in a real game: finding objects skips it.
+        stray = new PlayerObject{&player.vtable, nullptr, 0.0f, 0, 0.0, reinterpret_cast<StringObject*>(0x123458), nullptr, 7};
+        auto* statics = reinterpret_cast<ManagerStatics*>(manager.statics);
+        statics->instance = the_manager;
+        statics->difficulty = 2;
+        *reinterpret_cast<std::int32_t*>(player.statics) = 2;
+    }
+};
+
+World& world() {
+    static World* w = new World;
+    return *w;
+}
+
+char* copy(const char* s) {
+    const std::size_t n = std::strlen(s) + 1;
+    char* out = static_cast<char*>(std::malloc(n));
+    std::memcpy(out, s, n);
+    return out;
+}
+
+int g_domain = 0;
+LONG g_attached = 0;
+int g_jit_info = 0;
+Method* g_found = nullptr;
+
+}  // namespace
+
+// ---- For the test target -------------------------------------------------------------------------
+
+EXPORT void* fake_mono_player() { return world().the_player; }
+EXPORT void* fake_mono_manager() { return world().the_manager; }
+// One "frame" of the game: GameManager.Update runs (through its compiled code).
+EXPORT void fake_mono_frame() {
+    auto* update = reinterpret_cast<void (*)(ManagerObject*)>(world().manager.methods[0].code);
+    update(world().the_manager);
+}
+// How many threads are attached to the runtime right now (MMOD's helper detaches its own).
+EXPORT LONG fake_mono_attached_threads() { return g_attached; }
+
+// ---- The Mono embedding API --------------------------------------------------------------------
+
+EXPORT void* mono_get_root_domain() { return &g_domain; }
+EXPORT void* mono_thread_attach(void*) {
+    InterlockedIncrement(&g_attached);
+    return new int(1);
+}
+EXPORT void mono_thread_detach(void* thread) {
+    InterlockedDecrement(&g_attached);
+    delete static_cast<int*>(thread);
+}
+EXPORT void mono_assembly_foreach(void (*func)(void*, void*), void* user) {
+    for (auto& a : world().assemblies) func(&a, user);
+}
+EXPORT void* mono_assembly_get_image(void* assembly) { return static_cast<Assembly*>(assembly)->image; }
+EXPORT const char* mono_image_get_name(void* image) { return static_cast<Image*>(image)->name; }
+EXPORT const char* mono_image_get_filename(void* image) { return static_cast<Image*>(image)->file; }
+EXPORT const void* mono_image_get_table_info(void* image, int id) {
+    auto* i = static_cast<Image*>(image);
+    if (id == 0x02) return &i->typedefs;
+    if (id == 0x29) return &i->nested;
+    return nullptr;
+}
+EXPORT int mono_table_info_get_rows(const void* table) {
+    const auto* t = static_cast<const Table*>(table);
+    if (t->id == 0x02) return static_cast<int>(t->image->classes.size()) + 1;
+    int nested = 0;
+    for (Class* c : t->image->classes) nested += c->outer ? 1 : 0;
+    return nested;
+}
+EXPORT void mono_metadata_decode_row(const void* table, int index, U32* cols, int count) {
+    const auto* t = static_cast<const Table*>(table);
+    Image* image = t->image;
+    std::memset(cols, 0, sizeof(U32) * static_cast<std::size_t>(count));
+    if (t->id == 0x02) {
+        if (index == 0) {
+            if (count > 1) cols[1] = image->string("<Module>");
+            return;
+        }
+        Class* c = image->classes[static_cast<std::size_t>(index) - 1];
+        cols[0] = c->flags;
+        if (count > 1) cols[1] = image->string(c->name);
+        if (count > 2) cols[2] = image->string(c->ns);
+        return;
+    }
+    int n = 0;
+    for (Class* c : image->classes) {
+        if (!c->outer) continue;
+        if (n++ == index && count >= 2) {
+            cols[0] = c->token & 0xFFFFFF;
+            cols[1] = c->outer->token & 0xFFFFFF;
+        }
+    }
+}
+EXPORT const char* mono_metadata_string_heap(void* image, U32 index) {
+    auto* i = static_cast<Image*>(image);
+    return index >= 1 && index <= i->strings.size() ? i->strings[index - 1].c_str() : "";
+}
+EXPORT void* mono_class_get(void* image, U32 token) {
+    for (Class* c : static_cast<Image*>(image)->classes) {
+        if (c->token == token) return c;
+    }
+    return nullptr;
+}
+EXPORT void* mono_class_from_name(void* image, const char* ns, const char* name) {
+    for (Class* c : static_cast<Image*>(image)->classes) {
+        std::string full = c->outer ? std::string(c->outer->name) + "/" + c->name : c->name;
+        const char* space = c->outer ? c->outer->ns : c->ns;
+        if (full == name && std::strcmp(space, ns) == 0) return c;
+    }
+    return nullptr;
+}
+EXPORT const char* mono_class_get_name(void* klass) { return static_cast<Class*>(klass)->name; }
+EXPORT const char* mono_class_get_namespace(void* klass) { return static_cast<Class*>(klass)->ns; }
+EXPORT void* mono_class_get_parent(void* klass) { return static_cast<Class*>(klass)->parent; }
+EXPORT void* mono_class_get_image(void* klass) { return static_cast<Class*>(klass)->image; }
+EXPORT void* mono_class_get_nesting_type(void* klass) { return static_cast<Class*>(klass)->outer; }
+EXPORT U32 mono_class_get_type_token(void* klass) { return static_cast<Class*>(klass)->token; }
+EXPORT std::int32_t mono_class_instance_size(void* klass) { return static_cast<Class*>(klass)->size; }
+EXPORT int mono_class_is_valuetype(void* klass) { return static_cast<Class*>(klass)->value_type ? 1 : 0; }
+EXPORT int mono_class_is_enum(void* klass) { return static_cast<Class*>(klass)->enum_base ? 1 : 0; }
+EXPORT void* mono_class_enum_basetype(void* klass) { return static_cast<Class*>(klass)->enum_base; }
+EXPORT void* mono_class_get_fields(void* klass, void** iter) {
+    auto& fields = static_cast<Class*>(klass)->fields;
+    auto index = reinterpret_cast<std::uintptr_t>(*iter);
+    if (index >= fields.size()) return nullptr;
+    *iter = reinterpret_cast<void*>(index + 1);
+    return &fields[index];
+}
+EXPORT void* mono_class_get_methods(void* klass, void** iter) {
+    auto& methods = static_cast<Class*>(klass)->methods;
+    auto index = reinterpret_cast<std::uintptr_t>(*iter);
+    if (index >= methods.size()) return nullptr;
+    *iter = reinterpret_cast<void*>(index + 1);
+    return &methods[index];
+}
+EXPORT void* mono_class_vtable(void*, void* klass) { return &static_cast<Class*>(klass)->vtable; }
+EXPORT void* mono_vtable_get_static_field_data(void* vtable) { return static_cast<VTable*>(vtable)->statics; }
+EXPORT const char* mono_field_get_name(void* field) { return static_cast<Field*>(field)->name; }
+EXPORT void* mono_field_get_type(void* field) { return static_cast<Field*>(field)->type; }
+EXPORT U32 mono_field_get_offset(void* field) { return static_cast<Field*>(field)->offset; }
+EXPORT U32 mono_field_get_flags(void* field) { return static_cast<Field*>(field)->flags; }
+EXPORT char* mono_type_get_name(void* type) { return copy(static_cast<Type*>(type)->name); }
+EXPORT int mono_type_get_type(void* type) { return static_cast<Type*>(type)->code; }
+EXPORT void* mono_class_from_mono_type(void* type) { return static_cast<Type*>(type)->klass; }
+EXPORT const char* mono_method_get_name(void* method) { return static_cast<Method*>(method)->name; }
+EXPORT void* mono_method_signature(void* method) { return method; }
+EXPORT char* mono_signature_get_desc(void* signature, int) { return copy(static_cast<Method*>(signature)->signature); }
+EXPORT U32 mono_signature_get_param_count(void* signature) { return static_cast<Method*>(signature)->params; }
+EXPORT void* mono_signature_get_return_type(void* signature) { return static_cast<Method*>(signature)->returns; }
+EXPORT U32 mono_method_get_flags(void* method, U32* implementation) {
+    if (implementation) *implementation = 0;
+    return static_cast<Method*>(method)->flags;
+}
+EXPORT void* mono_method_get_class(void* method) { return static_cast<Method*>(method)->klass; }
+EXPORT void* mono_compile_method(void* method) { return static_cast<Method*>(method)->code; }
+EXPORT void* mono_jit_info_table_find(void*, void* address) {
+    const auto at = reinterpret_cast<std::uintptr_t>(address);
+    for (Class* c : world().game.classes) {
+        for (Method& m : c->methods) {
+            const auto start = reinterpret_cast<std::uintptr_t>(m.code);
+            if (at >= start && at < start + kCodeSize) {
+                g_found = &m;
+                return &g_jit_info;
+            }
+        }
+    }
+    return nullptr;
+}
+EXPORT void* mono_jit_info_get_method(void*) { return g_found; }
+EXPORT void* mono_jit_info_get_code_start(void*) { return g_found ? g_found->code : nullptr; }
+EXPORT int mono_jit_info_get_code_size(void*) { return kCodeSize; }
+EXPORT void* mono_object_get_class(void* object) { return (*static_cast<VTable**>(object))->klass; }
+EXPORT void mono_free(void* p) { std::free(p); }
+
+BOOL APIENTRY DllMain(HMODULE, DWORD, LPVOID) {
+    return TRUE;
+}

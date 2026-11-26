@@ -1,6 +1,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <optional>
 #include <string>
@@ -62,6 +63,10 @@ class AutoAssembler {
 public:
     explicit AutoAssembler(Process& process);
     void set_modules(const ModuleMap& modules) { modules_ = modules; }
+    // Names the script uses that aren't labels, allocations, symbols or modules are asked here
+    // (as written, without quotes), e.g. "mono:Game.Player:Update" for a Unity game's method.
+    using SymbolResolver = std::function<std::optional<Address>(const std::string& name)>;
+    void set_symbol_resolver(SymbolResolver resolver) { resolver_ = std::move(resolver); }
 
     // Runs one section of a script. `owner` names the script: its allocations are remembered under
     // it, so its [DISABLE] section can dealloc them. With `dry_run`, everything is parsed,
@@ -87,6 +92,7 @@ private:
     ModuleMap modules_;
     std::map<std::string, std::map<std::string, Allocation>> allocations_;  // owner -> name -> memory
     std::map<std::string, Address> registered_;                             // lower-case name -> address
+    SymbolResolver resolver_;
     friend class ScriptRunner;
 };
 

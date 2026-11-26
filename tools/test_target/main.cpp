@@ -11,6 +11,9 @@
 #include <cstdint>
 #include <cstdio>
 
+#include <cstring>
+#include <string>
+
 #include "fake_unreal.hpp"
 
 namespace {
@@ -117,6 +120,34 @@ void start_clock_thread() {
     }, nullptr, 0, nullptr);
 }
 
+// With --mono: a fake Unity game's Mono runtime (tools/fake_mono), its "game" running a frame
+// every 20 ms, for MMOD's Unity tests.
+void* g_monoPlayer = nullptr;
+void* g_monoManager = nullptr;
+
+void start_fake_mono() {
+    wchar_t path[MAX_PATH];
+    GetModuleFileNameW(nullptr, path, MAX_PATH);
+    std::wstring dir(path);
+    dir = dir.substr(0, dir.find_last_of(L'\\') + 1);
+    HMODULE mono = LoadLibraryW((dir + L"fake_mono\\mono-2.0-bdwgc.dll").c_str());
+    if (!mono) {
+        std::printf("  (fake Mono runtime not found)\n");
+        return;
+    }
+    auto player = reinterpret_cast<void* (*)()>(reinterpret_cast<void*>(GetProcAddress(mono, "fake_mono_player")));
+    auto manager = reinterpret_cast<void* (*)()>(reinterpret_cast<void*>(GetProcAddress(mono, "fake_mono_manager")));
+    static auto frame = reinterpret_cast<void (*)()>(reinterpret_cast<void*>(GetProcAddress(mono, "fake_mono_frame")));
+    g_monoPlayer = player();
+    g_monoManager = manager();
+    CreateThread(nullptr, 0, [](void*) -> DWORD {
+        for (;;) {
+            frame();
+            Sleep(20);
+        }
+    }, nullptr, 0, nullptr);
+}
+
 void print() {
     const Player& p = *g_player;
     std::printf("\n  MMOD test target   PID %lu\n", GetCurrentProcessId());
@@ -137,6 +168,11 @@ void print() {
     std::printf("  clocks  (4 doubles) at 0x%p  (QPC %.1f s, GetTickCount64 %.1f s, timeGetTime %.1f s, system %.1f s)\n",
                 static_cast<const void*>(g_clocks), g_clocks->performance_counter, g_clocks->tick_count,
                 g_clocks->time_get_time, g_clocks->system_time);
+    if (g_monoPlayer) {
+        std::printf("  mono player (Game.PlayerStats)  at 0x%p  health %.1f\n", g_monoPlayer,
+                    static_cast<double>(*reinterpret_cast<float*>(static_cast<char*>(g_monoPlayer) + 0x10)));
+        std::printf("  mono manager (Game.GameManager) at 0x%p\n", g_monoManager);
+    }
     std::printf("  ------------------------------------------------------------\n");
     std::printf("  [d] take 7 damage  [h] heal 5  [s] use 2.25 stamina  [g] +100 gold\n");
     std::printf("  [x] +1 xp  [u] unreal health -10  [r] show values  [q] quit\n");
@@ -145,8 +181,9 @@ void print() {
 
 }  // namespace
 
-int main() {
+int main(int argc, char** argv) {
     SetConsoleTitleW(L"MMOD test target");
+    if (argc > 1 && std::strcmp(argv[1], "--mono") == 0) start_fake_mono();
     start_hunger_thread();
     start_clock_thread();
     print();

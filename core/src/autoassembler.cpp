@@ -393,6 +393,9 @@ std::optional<std::int64_t> ScriptRunner::lookup(const std::string& raw) const {
     for (const auto& m : aa_.modules_.modules()) {
         if (lower(narrow(m.name)) == l) return static_cast<std::int64_t>(m.base);
     }
+    if (aa_.resolver_) {
+        if (const auto at = aa_.resolver_(name)) return static_cast<std::int64_t>(*at);
+    }
     return std::nullopt;
 }
 

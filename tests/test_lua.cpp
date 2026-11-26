@@ -5,6 +5,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <mmod/core/autoassembler.hpp>
+#include <mmod/core/mono.hpp>
 #include <mmod/core/unreal.hpp>
 #include <mmod/scripting/lua_engine.hpp>
 
@@ -489,4 +490,53 @@ TEST_CASE("Lua reads and changes Unreal fields by path and through objects") {
     // Not an Unreal path.
     r = lua.run("unreal.read('player.Nope')", "Bad");
     CHECK_FALSE(r.ok);
+}
+
+TEST_CASE("Lua reads and changes a Unity game's fields through Mono") {
+    TestTarget target(L"--mono");
+    auto process = mmod::Process::open(target.pid());
+    const mmod::ModuleMap modules(process.modules());
+    std::string error;
+    auto client = mmod::mono::Client::attach(process, modules, MMOD_HELPER_PATH_W, &error);
+    INFO(error);
+    REQUIRE(client);
+    struct MonoHost final : LuaHost {
+        mmod::mono::Client* client = nullptr;
+        std::vector<std::string> printed;
+        void print(const std::string&, const std::string& text) override { printed.push_back(text); }
+        mmod::mono::Client* monoClient(std::string*) override { return client; }
+    } host;
+    host.client = client.get();
+    LuaEngine lua(host);
+    lua.setTarget(&process, modules, nullptr, nullptr);
+
+    auto r = lua.run(R"(
+        print(mono.isMono(), mono.read('Game.GameManager.instance.player.health'))
+        local c = mono.find('PlayerStats')
+        print(c.name, c.parent, #c.fields, #c.methods, c.fields[1].name, c.fields[1].offset)
+        print(mono.read('mono:Game.GameManager.instance.player.name'), mono.read('Game.GameManager.instance.player.alive'))
+        mono.write('Game.GameManager.instance.player.gold', 1234)
+        print(mono.read('Game.GameManager.instance.player.gold'))
+        print(#mono.instances('Game.PlayerStats'), #mono.classes('Game'))
+        local at = mono.method('Game.PlayerStats:TakeDamage')
+        print(mono.methodAt(at) , getAddress('mono:Game.PlayerStats:TakeDamage') == nil)
+        print(mono.address('Game.GameManager.instance.player.health') == mono.instances('PlayerStats')[1] + 0x10
+              or mono.address('Game.GameManager.instance.player.health') == mono.instances('PlayerStats')[2] + 0x10)
+        print(pcall(mono.read, 'Game.GameManager.player'))
+    )", "Mono");
+    INFO(r.error);
+    REQUIRE(r.ok);
+    REQUIRE(host.printed.size() == 8);
+    CHECK(host.printed[0] == "true\t100.0");
+    CHECK(host.printed[1] == "Game.PlayerStats\tSystem.Object\t7\t2\thealth\t16");
+    CHECK(host.printed[2] == "Gnome\ttrue");
+    CHECK(host.printed[3] == "1234");
+    CHECK(host.printed[4] == "2\t5");
+    CHECK_THAT(host.printed[5], ContainsSubstring("Game.PlayerStats.TakeDamage"));
+    CHECK(host.printed[6] == "true");
+    CHECK_THAT(host.printed[7], ContainsSubstring("false") && ContainsSubstring("isn't static"));
+    // Undo puts the gold back.
+    lua.undo("Mono");
+    CHECK(process.read<std::int32_t>(target.address("mono player") + 0x14) == 250);
+    client->helper().unload(process, nullptr);
 }

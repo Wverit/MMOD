@@ -2,6 +2,7 @@
 
 #include "../lua_runtime.hpp"
 #include "../game_clock.hpp"
+#include "../mono_link.hpp"
 
 #include <windows.h>
 #include <psapi.h>
@@ -72,7 +73,8 @@ QJsonArray Session::allToolDefinitions() {
 bool Session::isReadOnly(const QString& tool) {
     static const QStringList readOnly{"list_processes", "get_context", "unreal_find_objects", "unreal_describe",
                                       "read_value", "scan_results", "read_memory", "disassemble", "dissect",
-                                      "watch_changes", "assemble", "check_script", "injection_template", "check_lua"};
+                                      "watch_changes", "assemble", "check_script", "injection_template", "check_lua",
+                                      "mono_find_classes", "mono_describe", "mono_find_objects", "mono_method"};
     return readOnly.contains(tool);
 }
 
@@ -279,8 +281,10 @@ ai::ToolResult Session::attach(const QJsonObject& input) {
         aliveTicks_ = 0;
         aliveTimer_->start();
         result.content = QStringLiteral("Attached to %1 (PID %2).").arg(lastProcessName_).arg(pid);
-        if (!reader_) {
-            result.content += QStringLiteral(" Not an Unreal Engine 5 game (%1); use the memory scanner.")
+        if (mmod::mono::present(modules_)) {
+            result.content += QStringLiteral(" A Unity game (Mono): mono_connect reads its C# classes.");
+        } else if (!reader_) {
+            result.content += QStringLiteral(" Not an Unreal Engine 5 or Unity (Mono) game (%1); use the memory scanner.")
                                   .arg(QString::fromStdString(unrealError));
         }
     }
@@ -299,6 +303,8 @@ ai::ToolResult Session::detach() {
     if (!ownProcess_) return {"Not attached."};
     freezeTimer_->stop();
     aliveTimer_->stop();
+    // The C# connection (Unity games): the helper leaves too, unless the speedhack needs it.
+    MonoLink::instance().disconnect(*ownProcess_, !(ownClock_ && ownClock_->active()));
     setTarget(nullptr, {});
     model_->setProcess(nullptr, {});
     const QString name = QString::fromStdWString(ownProcess_->name());

@@ -14,6 +14,7 @@
 #include <mmod/core/pointer.hpp>
 #include <mmod/core/autoassembler.hpp>
 #include <mmod/core/dissect.hpp>
+#include <mmod/core/mono.hpp>
 #include <mmod/core/scanner.hpp>
 #include <mmod/core/unreal.hpp>
 
@@ -40,8 +41,9 @@ struct ToolResult {
 struct Change {
     // Patch: NOPs; Script: run an Auto Assembler script; Lua: run a Lua script; Helper: load MMOD's
     // in-game helper, check it answers, and remove it again.
-    // Clock: the speedhack (the game's clocks through MMOD's helper).
-    enum class Kind { Write, Freeze, Patch, Script, Lua, Helper, Clock };
+    // Clock: the speedhack (the game's clocks through MMOD's helper). Mono: connect to a Unity
+    // game's C# runtime (loads MMOD's helper).
+    enum class Kind { Write, Freeze, Patch, Script, Lua, Helper, Clock, Mono };
     double speed = 1.0;     // Clock: the new speed
     Kind kind = Kind::Write;
     mmod::PointerPath path;
@@ -113,6 +115,7 @@ private:
         mmod::ValueType type = mmod::ValueType::Int32;
         int length = 4;
         QString label;
+        QString source;  // a Mono path: kept with address list entries (found again after a restart)
     };
     struct UndoEntry {
         mmod::PointerPath path;
@@ -147,6 +150,12 @@ private:
     ToolResult getContext() const;
     ToolResult findObjects(const QJsonObject& input) const;
     ToolResult describe(const QJsonObject& input) const;
+    // Unity (Mono) games: the connection, or null with *error saying how to get one.
+    std::shared_ptr<mmod::mono::Client> mono(QString* error) const;
+    ToolResult monoFindClasses(const QJsonObject& input) const;
+    ToolResult monoDescribe(const QJsonObject& input) const;
+    ToolResult monoFindObjects(const QJsonObject& input) const;
+    ToolResult monoMethod(const QJsonObject& input) const;
     ToolResult readValue(const QJsonObject& input) const;
     ToolResult scan(const QJsonObject& input, bool first);
     ToolResult scanResults(const QJsonObject& input) const;

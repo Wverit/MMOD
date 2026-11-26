@@ -43,6 +43,7 @@ class ScriptsPanel;
 class MemoryPanel;
 class PointerScanDialog;
 class ScanPanel;
+class UnityPanel;
 class UnrealPanel;
 
 namespace service {
@@ -138,6 +139,7 @@ private:
     ScanPanel* scanPanel_ = nullptr;
     AddressListPanel* addressPanel_ = nullptr;
     UnrealPanel* unrealPanel_ = nullptr;
+    UnityPanel* unityPanel_ = nullptr;
     MemoryPanel* memoryPanel_ = nullptr;
     DissectPanel* dissectPanel_ = nullptr;
     ScriptsPanel* scriptsPanel_ = nullptr;

@@ -1,0 +1,198 @@
+#pragma once
+
+// Unity games (Mono): the game's C# classes, fields and methods, read by asking the game's own
+// Mono runtime through MMOD's in-game helper (see helper/mono.cpp), so nothing depends on how a
+// particular Mono version lays out its internals. Only the objects themselves are read directly:
+// a Mono object is {vtable, sync, fields...}, and a field's offset (from Mono) is from the start
+// of the object.
+
+#include <cstdint>
+#include <filesystem>
+#include <map>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <utility>
+#include <vector>
+
+#include "mmod/core/helper.hpp"
+#include "mmod/core/pointer.hpp"
+#include "mmod/core/process.hpp"
+#include "mmod/core/value.hpp"
+
+namespace mmod::mono {
+
+// Whether the game runs C# on Mono (a Mono runtime DLL is loaded), or is a Unity IL2CPP game
+// (GameAssembly.dll; not supported yet).
+bool present(const ModuleMap& modules);
+bool is_il2cpp(const ModuleMap& modules);
+
+// Mono's type codes (MONO_TYPE_*) for the ones MMOD treats specially.
+namespace type_code {
+inline constexpr int Boolean = 0x02, Char = 0x03, I1 = 0x04, U1 = 0x05, I2 = 0x06, U2 = 0x07, I4 = 0x08, U4 = 0x09,
+                     I8 = 0x0A, U8 = 0x0B, R4 = 0x0C, R8 = 0x0D, String = 0x0E, Ptr = 0x0F, ValueType = 0x11,
+                     Class = 0x12, Array = 0x14, GenericInstance = 0x15, IntPtr = 0x18, UIntPtr = 0x19, Object = 0x1C,
+                     SzArray = 0x1D;
+}
+
+inline constexpr std::uint32_t kObjectHeader = 0x10;  // vtable + sync, before an object's fields
+inline constexpr std::uint32_t kThreadStatic = 0xFFFFFFFF;
+
+struct Assembly {
+    Address image = 0;
+    std::string name;  // "Assembly-CSharp"
+    std::string file;
+};
+
+// A class as listed in an assembly's metadata (nothing loaded yet).
+struct TypeEntry {
+    std::uint32_t token = 0;
+    std::string ns;
+    std::string name;
+    std::uint32_t enclosing = 0;  // the outer class's token for nested classes, else 0
+    std::uint32_t flags = 0;
+    std::string full_name;        // "Game.GameManager+Settings"
+};
+
+struct Field {
+    std::string name;
+    std::string type_name;  // "System.Single", "Game.PlayerStats", "System.Collections.Generic.List<int>"
+    int type_code = 0;      // see type_code (enums: their number type)
+    std::uint32_t offset = 0;
+    std::uint32_t flags = 0;
+    Address type_class = 0;  // the field's class, if it has one (objects, structs, enums)
+
+    bool is_static() const noexcept { return (flags & 0x10) != 0; }
+    bool is_const() const noexcept { return (flags & 0x40) != 0; }  // a literal: no storage
+    bool is_thread_static() const noexcept { return is_static() && offset == kThreadStatic; }
+    // The field holds a reference (it's read as a pointer and followed).
+    bool is_reference() const noexcept;
+};
+
+struct Method {
+    Address handle = 0;
+    std::string name;
+    std::string signature;  // the parameters, e.g. "single,int"
+    std::string return_type;
+    std::uint32_t flags = 0;
+    std::uint32_t params = 0;
+    bool is_static() const noexcept { return (flags & 0x10) != 0; }
+    bool is_abstract() const noexcept { return (flags & 0x400) != 0; }
+};
+
+struct ClassInfo {
+    Address handle = 0;  // the MonoClass
+    Address image = 0;
+    std::uint32_t token = 0;
+    std::string ns;
+    std::string name;
+    std::string assembly;
+    std::string full_name;  // "Game.GameManager+Settings"
+    Address outer = 0;
+    Address parent = 0;
+    std::uint32_t instance_size = 0;
+    bool value_type = false;
+    Address vtable = 0;       // every object of the class starts with this (0: none yet)
+    Address static_data = 0;  // where its static fields are (0: none)
+    std::vector<Field> fields;    // its own (not inherited)
+    std::vector<Method> methods;  // its own
+};
+
+// The C# method some code belongs to.
+struct MethodAt {
+    Address method = 0;
+    Address klass = 0;
+    std::string name;  // "Game.PlayerStats.TakeDamage"
+    Address code = 0;  // where the method's compiled code starts
+    std::uint32_t size = 0;
+};
+
+class Client {
+public:
+    // Loads MMOD's helper into the game (refused if anti-cheat runs there) and checks the game's
+    // Mono runtime answers.
+    static std::unique_ptr<Client> attach(const Process& process, const ModuleMap& modules,
+                                          const std::filesystem::path& helper_dll, std::string* error);
+    explicit Client(std::unique_ptr<HelperConnection> helper) : helper_(std::move(helper)) {}
+
+    const std::string& runtime() const { return runtime_; }  // e.g. "mono-2.0-bdwgc.dll"
+    std::uint32_t pid() const { return helper_->pid(); }
+
+    std::optional<std::vector<Assembly>> assemblies(std::string* error = nullptr);
+    std::optional<Assembly> assembly(std::string_view name, std::string* error = nullptr);
+    std::optional<std::vector<TypeEntry>> types(Address image, std::string* error = nullptr);
+    std::optional<ClassInfo> class_at(Address image, std::uint32_t token, std::string* error = nullptr);
+    std::optional<ClassInfo> describe(Address klass, std::string* error = nullptr);
+    // "Namespace.Name", "Name" (if only one class has it) or "Namespace.Outer+Inner"; optionally
+    // only in one assembly ("Assembly-CSharp").
+    std::optional<ClassInfo> find(std::string_view full_name, std::string* error = nullptr,
+                                  std::string_view assembly = {});
+    // Classes whose name contains `text` (case-insensitive), across the given assemblies (all if empty).
+    std::vector<std::pair<Assembly, TypeEntry>> search(std::string_view text, std::size_t max = 200,
+                                                       std::string_view assembly = {});
+    // The class of the object at `object` (its real class, which may be a subclass of the field's).
+    std::optional<ClassInfo> object_class(Address object, std::string* error = nullptr);
+
+    // Fields including inherited ones (the class's parents' first), and one by name.
+    std::vector<Field> all_fields(const ClassInfo& klass);
+    std::optional<Field> field(const ClassInfo& klass, std::string_view name, ClassInfo* owner = nullptr);
+    std::optional<Method> method(const ClassInfo& klass, std::string_view name, ClassInfo* owner = nullptr);
+
+    // The address of a method's compiled code (Mono compiles it first if it hasn't run yet).
+    std::optional<Address> compile(Address method, std::string* error = nullptr);
+    // "Namespace.Class:Method" or "Namespace.Class.Method" -> its compiled code.
+    std::optional<Address> method_address(std::string_view text, std::string* error = nullptr);
+    std::optional<MethodAt> method_at(Address code, std::string* error = nullptr);
+
+    HelperConnection& helper() { return *helper_; }
+
+private:
+    std::optional<std::string> ask(const std::string& request, std::string* error);
+    std::optional<ClassInfo> parseClass(const std::string& reply, std::string* error);
+
+    std::unique_ptr<HelperConnection> helper_;
+    std::string runtime_;
+    std::optional<std::vector<Assembly>> assemblies_;
+    std::map<Address, std::vector<TypeEntry>> types_;
+    std::map<Address, ClassInfo> classes_;
+    std::map<std::string, Address> found_;  // full name -> class
+};
+
+// ---- Paths --------------------------------------------------------------------------------------
+//
+// "mono:Game.GameManager.instance.player.health": a class's static field, followed by fields
+// through the objects it leads to. Fields holding objects are followed (read as a pointer),
+// struct fields are entered, and "items[3]" picks an element of an array or List. Names are
+// case-sensitive, like C#. The result is a plain pointer chain from the static field, so it keeps
+// working as the game's objects change (until the game restarts).
+
+bool is_path(std::string_view text);  // starts with "mono:"
+
+struct PathTarget {
+    PointerPath path;      // to the field (or to the element)
+    Field field;           // the last field (for elements: type_name/type_code are the element's)
+    std::string owner;     // the class it belongs to
+    std::string description;
+};
+
+std::optional<PathTarget> resolve_path(Client& client, const Process& process, std::string_view text,
+                                       std::string* error = nullptr);
+
+// How a field's value is read and written, if it's a plain number or bool (bools as a byte).
+std::optional<std::pair<ValueType, int>> value_type_of(const Field& field);
+
+// A C# string (System.String) at `object`: {vtable, sync, int32 length, UTF-16 chars}.
+std::optional<std::string> read_string(const Process& process, Address object, std::size_t max = 4096);
+
+// Every object of the class in the game's memory (objects whose first 8 bytes are its vtable),
+// up to `max`. With `fields` (the class's fields, inherited ones too: Client::all_fields), places
+// that only hold the vtable pointer by chance are left out: an object's bools must be 0 or 1 and
+// its references must be null or lead to an object.
+std::vector<Address> find_instances(const Process& process, const ClassInfo& klass, std::size_t max = 1000,
+                                    const std::vector<Field>* fields = nullptr);
+
+// One line about a field for people: "health: System.Single at +0x10".
+std::string describe_field(const Field& field);
+
+}  // namespace mmod::mono

@@ -1,0 +1,641 @@
+#include "unity_panel.hpp"
+
+#include <QApplication>
+#include <QClipboard>
+#include <QComboBox>
+#include <QHBoxLayout>
+#include <QHeaderView>
+#include <QInputDialog>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMenu>
+#include <QMessageBox>
+#include <QPushButton>
+#include <QSplitter>
+#include <QTimer>
+#include <QTreeWidget>
+#include <QVBoxLayout>
+
+#include <cstring>
+#include <stdexcept>
+
+#include <mmod/core/value.hpp>
+
+#include "format.hpp"
+#include "mono_link.hpp"
+
+namespace mmod::app {
+namespace {
+
+enum Column { NameColumn, ValueColumn, TypeColumn, OffsetColumn };
+constexpr int kMaxElements = 100;
+constexpr int kMaxObjects = 200;
+const char* kAllAssemblies = "All assemblies";
+
+QString hexText(std::uint64_t v) {
+    return QStringLiteral("%1").arg(v, 0, 16).toUpper();
+}
+
+}  // namespace
+
+UnityPanel::UnityPanel(QWidget* parent) : QWidget(parent) {
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(4, 4, 4, 4);
+
+    auto* top = new QHBoxLayout;
+    statusLabel_ = new QLabel(tr("Attach to a Unity game to browse its C# classes."));
+    statusLabel_->setObjectName(QStringLiteral("unityStatusLabel"));
+    statusLabel_->setWordWrap(true);
+    connectButton_ = new QPushButton(tr("Connect"));
+    connectButton_->setObjectName(QStringLiteral("unityConnectButton"));
+    connectButton_->setToolTip(tr("Loads MMOD's helper into the game so it can ask the game's C# runtime (Mono) about "
+                                  "its classes. Not done where anti-cheat runs."));
+    top->addWidget(statusLabel_, 1);
+    top->addWidget(connectButton_);
+    layout->addLayout(top);
+
+    auto* splitter = new QSplitter(Qt::Horizontal, this);
+    auto* left = new QWidget(splitter);
+    auto* leftLayout = new QVBoxLayout(left);
+    leftLayout->setContentsMargins(0, 0, 0, 0);
+    assemblyBox_ = new QComboBox(left);
+    assemblyBox_->setObjectName(QStringLiteral("unityAssemblyBox"));
+    assemblyBox_->setToolTip(tr("Which assembly to list classes from. Assembly-CSharp is the game's own code."));
+    searchEdit_ = new QLineEdit(left);
+    searchEdit_->setObjectName(QStringLiteral("unitySearchEdit"));
+    searchEdit_->setPlaceholderText(tr("Find classes, e.g. Health"));
+    searchEdit_->setClearButtonEnabled(true);
+    classList_ = new QTreeWidget(left);
+    classList_->setObjectName(QStringLiteral("unityClassList"));
+    classList_->setHeaderLabels({tr("Class"), tr("Assembly")});
+    classList_->setRootIsDecorated(false);
+    classList_->setUniformRowHeights(true);
+    classList_->setColumnWidth(0, 260);
+    leftLayout->addWidget(assemblyBox_);
+    leftLayout->addWidget(searchEdit_);
+    leftLayout->addWidget(classList_, 1);
+
+    auto* right = new QWidget(splitter);
+    auto* rightLayout = new QVBoxLayout(right);
+    rightLayout->setContentsMargins(0, 0, 0, 0);
+    classLabel_ = new QLabel(right);
+    classLabel_->setObjectName(QStringLiteral("unityClassLabel"));
+    classLabel_->setWordWrap(true);
+    classLabel_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    tree_ = new QTreeWidget(right);
+    tree_->setObjectName(QStringLiteral("unityTree"));
+    tree_->setHeaderLabels({tr("Name"), tr("Value"), tr("Type"), tr("Offset")});
+    tree_->setColumnWidth(NameColumn, 280);
+    tree_->setColumnWidth(ValueColumn, 220);
+    tree_->setColumnWidth(TypeColumn, 260);
+    tree_->setAlternatingRowColors(true);
+    tree_->setUniformRowHeights(true);
+    tree_->setContextMenuPolicy(Qt::CustomContextMenu);
+    rightLayout->addWidget(classLabel_);
+    rightLayout->addWidget(tree_, 1);
+    splitter->addWidget(left);
+    splitter->addWidget(right);
+    splitter->setStretchFactor(1, 3);
+    layout->addWidget(splitter, 1);
+
+    auto* bottom = new QHBoxLayout;
+    auto* hint = new QLabel(tr("Static fields show their values; Find objects lists the class's objects in the game. "
+                               "Expand objects, structs and lists like folders."));
+    hint->setForegroundRole(QPalette::PlaceholderText);
+    hint->setWordWrap(true);
+    findObjectsButton_ = new QPushButton(tr("Find objects"));
+    findObjectsButton_->setObjectName(QStringLiteral("unityFindObjectsButton"));
+    findObjectsButton_->setToolTip(tr("Lists the objects of this class in the game's memory"));
+    addButton_ = new QPushButton(tr("Add to address list"));
+    addButton_->setObjectName(QStringLiteral("unityAddButton"));
+    bottom->addWidget(hint, 1);
+    bottom->addWidget(findObjectsButton_);
+    bottom->addWidget(addButton_);
+    layout->addLayout(bottom);
+
+    refreshTimer_ = new QTimer(this);
+    refreshTimer_->setInterval(500);
+
+    connect(connectButton_, &QPushButton::clicked, this, &UnityPanel::askToConnect);
+    connect(searchEdit_, &QLineEdit::returnPressed, this, [this] { searchFor(searchEdit_->text()); });
+    connect(searchEdit_, &QLineEdit::textChanged, this, [this](const QString& text) {
+        if (text.isEmpty() || text.size() >= 3) searchFor(text);
+    });
+    connect(assemblyBox_, &QComboBox::currentIndexChanged, this, [this] { searchFor(searchEdit_->text()); });
+    connect(classList_, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* item) {
+        if (item) showClass(item->text(0));
+    });
+    connect(tree_, &QTreeWidget::itemExpanded, this, &UnityPanel::populate);
+    connect(tree_, &QTreeWidget::itemDoubleClicked, this, [this](QTreeWidgetItem* item, int column) {
+        if (column == ValueColumn) editValue(item);
+    });
+    connect(tree_, &QTreeWidget::customContextMenuRequested, this, &UnityPanel::showMenu);
+    connect(tree_, &QTreeWidget::currentItemChanged, this, &UnityPanel::updateControls);
+    connect(findObjectsButton_, &QPushButton::clicked, this, &UnityPanel::findObjects);
+    connect(addButton_, &QPushButton::clicked, this, &UnityPanel::addSelectedToList);
+    connect(refreshTimer_, &QTimer::timeout, this, &UnityPanel::refreshValues);
+    updateControls();
+}
+
+void UnityPanel::setProcess(mmod::Process* process, const mmod::ModuleMap& modules) {
+    process_ = process;
+    modules_ = modules;
+    client_.reset();
+    shown_.reset();
+    nodes_.clear();
+    objectsGroup_ = nullptr;
+    tree_->clear();
+    classList_->clear();
+    assemblyBox_->clear();
+    classLabel_->clear();
+    refreshTimer_->stop();
+    mono_ = process && mmod::mono::present(modules);
+    if (!process) {
+        statusLabel_->setText(tr("Attach to a Unity game to browse its C# classes."));
+    } else if (mono_) {
+        statusLabel_->setText(tr("A Unity game (Mono). Connect to browse its C# classes."));
+        if (auto existing = MonoLink::instance().client(process->pid())) {
+            client_ = existing;
+            finishConnect();
+        }
+    } else if (mmod::mono::is_il2cpp(modules)) {
+        statusLabel_->setText(tr("A Unity IL2CPP game: MMOD reads Unity games that use Mono (IL2CPP isn't supported "
+                                 "yet). The memory scanner works as usual."));
+    } else {
+        statusLabel_->setText(tr("Not a Unity (Mono) game."));
+    }
+    updateControls();
+}
+
+void UnityPanel::askToConnect() {
+    if (!process_ || !mono_) return;
+    const auto answer = QMessageBox::question(
+        this, tr("Connect to the game's C# code"),
+        tr("To read the game's C# classes, MMOD loads its small helper into the game (as it does for the speedhack). "
+           "It's only loaded into games without anti-cheat, and it's removed when you detach.\n\n"
+           "Use this in single-player or solo games only. Connect?"));
+    if (answer != QMessageBox::Yes) return;
+    QString error;
+    if (!connectToGame(&error)) QMessageBox::warning(this, tr("Couldn't connect"), error);
+}
+
+bool UnityPanel::connectToGame(QString* error) {
+    if (!process_ || !mono_) {
+        if (error) *error = tr("This isn't a Unity (Mono) game.");
+        return false;
+    }
+    if (client_ && client_->helper().ping()) return true;
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    client_ = MonoLink::instance().connect(*process_, error);
+    QApplication::restoreOverrideCursor();
+    if (!client_) {
+        emit logMessage(tr("Couldn't connect to the game's C# code: %1").arg(error ? *error : QString()));
+        return false;
+    }
+    finishConnect();
+    emit logMessage(tr("Connected to the game's C# code (%1).").arg(QString::fromStdString(client_->runtime())));
+    emit connected();
+    return true;
+}
+
+void UnityPanel::finishConnect() {
+    std::string why;
+    const auto assemblies = client_->assemblies(&why);
+    statusLabel_->setText(tr("Connected to the game's C# code (%1, %2 assemblies).")
+                              .arg(QString::fromStdString(client_->runtime()))
+                              .arg(assemblies ? static_cast<int>(assemblies->size()) : 0));
+    {
+        const QSignalBlocker block(assemblyBox_);
+        assemblyBox_->clear();
+        assemblyBox_->addItem(tr(kAllAssemblies));
+        if (assemblies) {
+            for (const auto& a : *assemblies) assemblyBox_->addItem(QString::fromStdString(a.name));
+        }
+        const int game = assemblyBox_->findText(QStringLiteral("Assembly-CSharp"));
+        assemblyBox_->setCurrentIndex(game >= 0 ? game : 0);
+    }
+    searchFor(searchEdit_->text());
+    refreshTimer_->start();
+    updateControls();
+}
+
+void UnityPanel::searchFor(const QString& text) {
+    if (searchEdit_->text() != text) {
+        const QSignalBlocker block(searchEdit_);
+        searchEdit_->setText(text);
+    }
+    classList_->clear();
+    if (!client_) return;
+    const QString assembly = assemblyBox_->currentIndex() > 0 ? assemblyBox_->currentText() : QString();
+    // With no text, all classes of the chosen assembly (the game's own by default).
+    if (text.isEmpty() && assembly.isEmpty()) return;
+    const auto found = client_->search(text.trimmed().toStdString(), 2000, assembly.toStdString());
+    for (const auto& [a, t] : found) {
+        auto* item = new QTreeWidgetItem(classList_, {QString::fromStdString(t.full_name), QString::fromStdString(a.name)});
+        item->setData(0, Qt::UserRole, static_cast<qulonglong>(a.image));
+        item->setData(0, Qt::UserRole + 1, t.token);
+    }
+}
+
+bool UnityPanel::showClass(const QString& name, QString* error) {
+    if (!client_) {
+        if (error) *error = tr("Connect to the game's C# code first.");
+        return false;
+    }
+    QString className = name.trimmed();
+    QString fieldName;
+    if (mmod::mono::is_path(className.toStdString())) {
+        // A path: show the class that holds the last field.
+        std::string why;
+        const auto target = mmod::mono::resolve_path(*client_, *process_, className.toStdString(), &why);
+        if (!target) {
+            if (error) *error = QString::fromStdString(why);
+            return false;
+        }
+        className = QString::fromStdString(target->owner);
+        fieldName = QString::fromStdString(target->field.name);
+    }
+    std::string why;
+    std::optional<mmod::mono::ClassInfo> klass;
+    // From the class list: by image and token (exact even for duplicate names).
+    if (auto* item = classList_->currentItem(); item && item->text(0) == className) {
+        klass = client_->class_at(item->data(0, Qt::UserRole).toULongLong(), item->data(0, Qt::UserRole + 1).toUInt(), &why);
+    }
+    if (!klass) klass = client_->find(className.toStdString(), &why);
+    if (!klass) {
+        if (error) *error = QString::fromStdString(why);
+        return false;
+    }
+    showClassInfo(*klass);
+    if (!fieldName.isEmpty()) {
+        for (QTreeWidgetItemIterator it(tree_); *it; ++it) {
+            if ((*it)->text(NameColumn) == fieldName) {
+                tree_->setCurrentItem(*it);
+                break;
+            }
+        }
+    }
+    return true;
+}
+
+void UnityPanel::showClassInfo(const mmod::mono::ClassInfo& klass) {
+    shown_ = klass;
+    nodes_.clear();
+    objectsGroup_ = nullptr;
+    tree_->clear();
+    QString parents;
+    mmod::Address parent = klass.parent;
+    for (int depth = 0; parent && depth < 12; ++depth) {
+        const auto p = client_->describe(parent);
+        if (!p) break;
+        parents += QStringLiteral(" : ") + QString::fromStdString(p->full_name);
+        parent = p->parent;
+    }
+    classLabel_->setText(QStringLiteral("<b>%1</b>%2  <span style='color:gray'>(%3%4)</span>")
+                             .arg(QString::fromStdString(klass.full_name).toHtmlEscaped(), parents.toHtmlEscaped(),
+                                  QString::fromStdString(klass.assembly).toHtmlEscaped(),
+                                  klass.value_type ? tr(", struct") : QString()));
+
+    const auto fields = client_->all_fields(klass);
+    auto* statics = new QTreeWidgetItem(tree_, {tr("Static fields")});
+    auto* instance = new QTreeWidgetItem(tree_, {tr("Fields")});
+    const QString base = QStringLiteral("mono:") + QString::fromStdString(klass.full_name);
+    for (const auto& f : fields) {
+        if (f.is_static()) {
+            addField(statics, base + "." + QString::fromStdString(f.name), f, !f.is_const() && !f.is_thread_static());
+        } else {
+            auto* item = new QTreeWidgetItem(instance, {QString::fromStdString(f.name), QString(),
+                                                        QString::fromStdString(f.type_name),
+                                                        QStringLiteral("+0x") + hexText(f.offset)});
+            item->setToolTip(ValueColumn, tr("Use Find objects to see the values"));
+        }
+    }
+    auto* methods = new QTreeWidgetItem(tree_, {tr("Methods")});
+    std::vector<mmod::mono::Method> list = klass.methods;
+    for (const auto& m : list) {
+        auto* item = new QTreeWidgetItem(methods, {QString::fromStdString(m.name) + "(" + QString::fromStdString(m.signature) + ")",
+                                                   m.is_static() ? tr("static") : QString(),
+                                                   QString::fromStdString(m.return_type), QString()});
+        Node node;
+        node.isMethod = true;
+        node.method = m;
+        nodes_[item] = node;
+    }
+    objectsGroup_ = new QTreeWidgetItem(tree_, {tr("Objects")});
+    objectsGroup_->setToolTip(NameColumn, tr("Find objects lists them"));
+    statics->setText(ValueColumn, statics->childCount() ? QString() : tr("(none)"));
+    instance->setText(ValueColumn, instance->childCount() ? QString() : tr("(none)"));
+    statics->setExpanded(true);
+    instance->setExpanded(statics->childCount() == 0);
+    methods->setExpanded(false);
+    refreshValues();
+    updateControls();
+}
+
+bool UnityPanel::expandable(const mmod::mono::Field& f) const {
+    using namespace mmod::mono;
+    if (f.type_code == type_code::String) return false;
+    return f.is_reference() || f.type_code == type_code::ValueType;
+}
+
+QTreeWidgetItem* UnityPanel::addField(QTreeWidgetItem* parent, const QString& path, const mmod::mono::Field& field,
+                                      bool resolve) {
+    QString offset = field.is_const() ? tr("const") : field.is_static() ? QStringLiteral("static+0x") + hexText(field.offset)
+                                                                         : QStringLiteral("+0x") + hexText(field.offset);
+    auto* item = new QTreeWidgetItem(parent, {QString::fromStdString(field.name), QString(),
+                                              QString::fromStdString(field.type_name), offset});
+    Node node;
+    node.isField = true;
+    node.path = path;
+    node.field = field;
+    if (resolve && client_ && process_) {
+        std::string why;
+        if (const auto target = mmod::mono::resolve_path(*client_, *process_, path.toStdString(), &why)) {
+            node.pointer = target->path;
+            node.field = target->field;
+        } else {
+            item->setToolTip(ValueColumn, QString::fromStdString(why));
+        }
+    }
+    if (node.pointer && expandable(node.field)) item->setChildIndicatorPolicy(QTreeWidgetItem::ShowIndicator);
+    item->setToolTip(NameColumn, path);
+    nodes_[item] = node;
+    return item;
+}
+
+void UnityPanel::populate(QTreeWidgetItem* item) {
+    auto it = nodes_.find(item);
+    if (it == nodes_.end() || it->second.populated || !client_ || !process_) return;
+    it->second.populated = true;
+    const Node node = it->second;
+    using namespace mmod::mono;
+    std::optional<ClassInfo> klass;
+    QString base = node.path;
+    if (node.object) {
+        klass = client_->object_class(node.object);
+    } else if (node.isField && node.pointer) {
+        const mmod::ModuleMap none;
+        const auto at = mmod::resolve(*process_, none, *node.pointer);
+        if (!at) return;
+        const auto& f = node.field;
+        const std::string type = f.type_name;
+        const bool array = type.ends_with("[]");
+        const bool list = !array && type.find("List<") != std::string::npos;
+        if (array || list) {
+            // Elements: [0], [1], ...
+            const auto object = process_->read<mmod::Address>(*at);
+            if (!object || !*object) return;
+            std::int64_t count = 0;
+            if (array) {
+                count = process_->read<std::int64_t>(*object + 0x18).value_or(0);
+            } else if (const auto listClass = client_->object_class(*object)) {
+                if (const auto size = client_->field(*listClass, "_size")) count = process_->read<std::int32_t>(*object + size->offset).value_or(0);
+            }
+            for (std::int64_t i = 0; i < count && i < kMaxElements; ++i) {
+                Field element = f;
+                element.name = "[" + std::to_string(i) + "]";
+                addField(item, node.path + "[" + QString::number(i) + "]", element, true);
+            }
+            if (count > kMaxElements) new QTreeWidgetItem(item, {tr("(%1 more)").arg(count - kMaxElements)});
+            if (count == 0) new QTreeWidgetItem(item, {tr("(empty)")});
+            return;
+        }
+        if (f.is_reference()) {
+            const auto object = process_->read<mmod::Address>(*at);
+            if (object && *object) klass = client_->object_class(*object);
+        }
+        if (!klass && f.type_class) klass = client_->describe(f.type_class);
+    }
+    if (!klass) {
+        new QTreeWidgetItem(item, {tr("(nothing there)")});
+        return;
+    }
+    for (const auto& f : client_->all_fields(*klass)) {
+        if (f.is_static()) continue;
+        addField(item, base + "." + QString::fromStdString(f.name), f, true);
+    }
+    if (item->childCount() == 0) new QTreeWidgetItem(item, {tr("(no fields)")});
+    refreshValues();
+}
+
+QString UnityPanel::valueText(const Node& node) const {
+    if (!node.pointer || !process_) return {};
+    const mmod::ModuleMap none;
+    const auto at = mmod::resolve(*process_, none, *node.pointer);
+    if (!at) return tr("??");
+    using namespace mmod::mono;
+    const auto& f = node.field;
+    if (f.type_code == type_code::Boolean) {
+        const auto v = process_->read<std::uint8_t>(*at);
+        return v ? (*v ? QStringLiteral("true") : QStringLiteral("false")) : tr("??");
+    }
+    if (const auto vt = value_type_of(f)) {
+        std::uint8_t bytes[8] = {};
+        if (process_->read(*at, bytes, static_cast<std::size_t>(vt->second)) != static_cast<std::size_t>(vt->second)) return tr("??");
+        switch (vt->first) {
+            case mmod::ValueType::Float: {
+                float v = 0;
+                std::memcpy(&v, bytes, 4);
+                return QString::number(v, 'g', 7);
+            }
+            case mmod::ValueType::Double: {
+                double v = 0;
+                std::memcpy(&v, bytes, 8);
+                return QString::number(v, 'g', 12);
+            }
+            default: {
+                std::int64_t v = 0;
+                std::memcpy(&v, bytes, static_cast<std::size_t>(vt->second));
+                if (vt->second == 1) v = static_cast<std::int8_t>(v);
+                if (vt->second == 2) v = static_cast<std::int16_t>(v);
+                if (vt->second == 4) v = static_cast<std::int32_t>(v);
+                const bool isUnsigned = f.type_code == type_code::U1 || f.type_code == type_code::U2 ||
+                                        f.type_code == type_code::U4 || f.type_code == type_code::U8;
+                if (isUnsigned && vt->second < 8) v &= (std::int64_t{1} << (vt->second * 8)) - 1;
+                return QString::number(v);
+            }
+        }
+    }
+    if (f.type_code == type_code::ValueType) return QStringLiteral("{…}");
+    if (f.is_reference()) {
+        const auto object = process_->read<mmod::Address>(*at);
+        if (!object) return tr("??");
+        if (!*object) return QStringLiteral("null");
+        if (f.type_code == type_code::String) {
+            const auto text = read_string(*process_, *object, 200);
+            return text ? QStringLiteral("\"%1\"").arg(QString::fromStdString(*text)) : tr("??");
+        }
+        return QStringLiteral("→ ") + formatAddress(*object);
+    }
+    return {};
+}
+
+void UnityPanel::refreshValues() {
+    for (auto& [item, node] : nodes_) {
+        if (!node.isField) continue;
+        // Only rows that can be seen (their parents are expanded).
+        bool shown = true;
+        for (auto* p = item->parent(); p; p = p->parent()) shown = shown && p->isExpanded();
+        if (!shown) continue;
+        const QString text = valueText(node);
+        if (item->text(ValueColumn) != text) item->setText(ValueColumn, text);
+    }
+}
+
+int UnityPanel::findObjects() {
+    if (!client_ || !shown_ || !process_ || !objectsGroup_) return 0;
+    // Remove the previous list.
+    for (int i = objectsGroup_->childCount() - 1; i >= 0; --i) {
+        auto* child = objectsGroup_->child(i);
+        QList<QTreeWidgetItem*> stack{child};
+        while (!stack.isEmpty()) {
+            auto* top = stack.takeLast();
+            for (int c = 0; c < top->childCount(); ++c) stack.append(top->child(c));
+            nodes_.erase(top);
+        }
+        delete child;
+    }
+    if (!shown_->vtable) {
+        objectsGroup_->setText(ValueColumn, tr("(the game hasn't made any yet)"));
+        return 0;
+    }
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    const auto fields = client_->all_fields(*shown_);
+    const auto objects = mmod::mono::find_instances(*process_, *shown_, kMaxObjects, &fields);
+    QApplication::restoreOverrideCursor();
+    for (const auto object : objects) {
+        auto* item = new QTreeWidgetItem(objectsGroup_, {formatAddress(object), QString(), QString::fromStdString(shown_->full_name)});
+        item->setChildIndicatorPolicy(QTreeWidgetItem::ShowIndicator);
+        Node node;
+        node.object = object;
+        node.path = QStringLiteral("mono:object:") + hexText(object);
+        item->setToolTip(NameColumn, node.path);
+        nodes_[item] = node;
+    }
+    objectsGroup_->setText(ValueColumn, objects.empty() ? tr("(none found)")
+                                                        : objects.size() >= kMaxObjects ? tr("%1+ found").arg(objects.size())
+                                                                                        : tr("%n found", nullptr, static_cast<int>(objects.size())));
+    objectsGroup_->setExpanded(true);
+    if (objects.size() == 1) objectsGroup_->child(0)->setExpanded(true);
+    emit logMessage(tr("Found %n %1 object(s) in the game.", nullptr, static_cast<int>(objects.size()))
+                        .arg(QString::fromStdString(shown_->full_name)));
+    return static_cast<int>(objects.size());
+}
+
+bool UnityPanel::setValue(QTreeWidgetItem* item, const QString& text, QString* error) {
+    const auto it = nodes_.find(item);
+    if (it == nodes_.end() || !it->second.isField || !it->second.pointer || !process_) {
+        if (error) *error = tr("That isn't a field with a value.");
+        return false;
+    }
+    const auto& node = it->second;
+    const auto vt = mmod::mono::value_type_of(node.field);
+    if (!vt) {
+        if (error) *error = tr("Only numbers and booleans can be changed here.");
+        return false;
+    }
+    const auto at = mmod::resolve(*process_, mmod::ModuleMap(), *node.pointer);
+    if (!at) {
+        if (error) *error = tr("The field can't be reached right now.");
+        return false;
+    }
+    QString value = text.trimmed();
+    if (node.field.type_code == mmod::mono::type_code::Boolean) {
+        if (value.compare(QStringLiteral("true"), Qt::CaseInsensitive) == 0) value = QStringLiteral("1");
+        if (value.compare(QStringLiteral("false"), Qt::CaseInsensitive) == 0) value = QStringLiteral("0");
+    }
+    mmod::ParsedValue parsed;
+    try {
+        parsed = mmod::parse_value(vt->first, value.toStdString());
+    } catch (const std::exception& e) {
+        if (error) *error = QString::fromStdString(e.what());
+        return false;
+    }
+    if (static_cast<int>(parsed.bytes.size()) != vt->second) {
+        if (error) *error = tr("'%1' isn't a valid value.").arg(text);
+        return false;
+    }
+    if (!process_->write(*at, parsed.bytes.data(), parsed.bytes.size())) {
+        if (error) *error = tr("Couldn't write to the game.");
+        return false;
+    }
+    refreshValues();
+    return true;
+}
+
+void UnityPanel::editValue(QTreeWidgetItem* item) {
+    const auto it = nodes_.find(item);
+    if (it == nodes_.end() || !it->second.isField || !mmod::mono::value_type_of(it->second.field)) return;
+    bool ok = false;
+    const QString text = QInputDialog::getText(this, tr("Change value"), tr("New value for %1:").arg(item->text(NameColumn)),
+                                               QLineEdit::Normal, item->text(ValueColumn), &ok);
+    if (!ok) return;
+    QString error;
+    if (!setValue(item, text, &error)) QMessageBox::warning(this, tr("Couldn't change it"), error);
+}
+
+void UnityPanel::addSelectedToList() {
+    auto* item = tree_->currentItem();
+    const auto it = item ? nodes_.find(item) : nodes_.end();
+    if (it == nodes_.end() || !it->second.isField || !it->second.pointer) return;
+    const auto vt = mmod::mono::value_type_of(it->second.field);
+    if (!vt) return;
+    // Objects found in memory are at fixed addresses: no source to find them by again.
+    const QString source = it->second.path.startsWith(QStringLiteral("mono:object:")) ? QString() : it->second.path;
+    emit addPath(*it->second.pointer, vt->first, vt->second, it->second.path.mid(5), source);
+}
+
+void UnityPanel::showMenu(const QPoint& at) {
+    auto* item = tree_->itemAt(at);
+    const auto it = item ? nodes_.find(item) : nodes_.end();
+    if (it == nodes_.end()) return;
+    const Node node = it->second;
+    QMenu menu(this);
+    if (node.isMethod && shown_) {
+        const QString symbol = QStringLiteral("\"mono:%1:%2\"").arg(QString::fromStdString(shown_->full_name),
+                                                                    QString::fromStdString(node.method.name));
+        menu.addAction(tr("Show its code in Memory"), this, [this, node] {
+            std::string why;
+            if (const auto code = client_->compile(node.method.handle, &why)) {
+                emit browseMemoryRequested(*code);
+            } else {
+                QMessageBox::warning(this, tr("No code"), QString::fromStdString(why));
+            }
+        });
+        menu.addAction(tr("Copy its Auto Assembler name"), this, [symbol] { QApplication::clipboard()->setText(symbol); });
+    } else {
+        if (!node.path.isEmpty()) {
+            menu.addAction(tr("Copy path"), this, [node] { QApplication::clipboard()->setText(node.path); });
+        }
+        if (node.isField && node.pointer && mmod::mono::value_type_of(node.field)) {
+            menu.addAction(tr("Add to address list"), this, [this, item] {
+                tree_->setCurrentItem(item);
+                addSelectedToList();
+            });
+            menu.addAction(tr("Change value…"), this, [this, item] { editValue(item); });
+        }
+        if (node.isField && node.pointer) {
+            menu.addAction(tr("Browse memory here"), this, [this, node] {
+                if (const auto at = mmod::resolve(*process_, mmod::ModuleMap(), *node.pointer)) emit browseMemoryRequested(*at);
+            });
+        }
+        if (node.object) {
+            menu.addAction(tr("Browse memory here"), this, [this, node] { emit browseMemoryRequested(node.object); });
+        }
+    }
+    if (!menu.isEmpty()) menu.exec(tree_->viewport()->mapToGlobal(at));
+}
+
+void UnityPanel::updateControls() {
+    connectButton_->setVisible(mono_ && !client_);
+    connectButton_->setEnabled(process_ != nullptr);
+    assemblyBox_->setEnabled(client_ != nullptr);
+    searchEdit_->setEnabled(client_ != nullptr);
+    findObjectsButton_->setEnabled(client_ && shown_ && !shown_->value_type);
+    auto* item = tree_->currentItem();
+    const auto it = item ? nodes_.find(item) : nodes_.end();
+    addButton_->setEnabled(it != nodes_.end() && it->second.isField && it->second.pointer &&
+                           mmod::mono::value_type_of(it->second.field));
+}
+
+}  // namespace mmod::app

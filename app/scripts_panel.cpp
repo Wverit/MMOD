@@ -24,6 +24,7 @@
 
 #include "format.hpp"
 #include "lua_runtime.hpp"
+#include "mono_link.hpp"
 #include "theme.hpp"
 
 namespace mmod::app {
@@ -515,7 +516,11 @@ void ScriptsPanel::setProcess(mmod::Process* process, const mmod::ModuleMap& mod
     process_ = process;
     modules_ = modules;
     assembler_ = process ? std::make_shared<mmod::AutoAssembler>(*process) : nullptr;
-    if (assembler_) assembler_->set_modules(modules);
+    if (assembler_) {
+        assembler_->set_modules(modules);
+        // Unity games: "mono:Namespace.Class:Method" is the method's compiled code.
+        assembler_->set_symbol_resolver(monoSymbols(process->pid()));
+    }
     lua_->setTarget(process, modules, assembler_);
     syncLuaState();
     fillList();

@@ -15,7 +15,8 @@
 
 class TestTarget {
 public:
-    TestTarget() {
+    // `arguments`: e.g. L"--mono" for the fake Unity game.
+    explicit TestTarget(const std::wstring& arguments = L"") {
         SECURITY_ATTRIBUTES inherit{sizeof(inherit), nullptr, TRUE};
         HANDLE read = nullptr;
         HANDLE write = nullptr;
@@ -27,6 +28,7 @@ public:
         startup.hStdOutput = write;
         startup.hStdError = write;
         std::wstring command = L"\"" + std::wstring(MMOD_TEST_TARGET_PATH_W) + L"\"";
+        if (!arguments.empty()) command += L" " + arguments;
         if (!CreateProcessW(nullptr, command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr,
                             &startup, &info_)) {
             FAIL("could not start MMOD-TestTarget.exe");

@@ -333,14 +333,33 @@ void AddressListModel::addEntry(const AddressEntry& entry) {
 }
 
 int AddressListModel::addPath(const mmod::PointerPath& path, mmod::ValueType type, int length,
-                              const QString& description) {
+                              const QString& description, const QString& source) {
     AddressEntry e;
     e.setPath(path);
     e.type = type;
     e.length = length;
     e.description = description;
+    e.source = source;
     addEntry(e);
     return rowCount() - 1;
+}
+
+int AddressListModel::updateSources(const std::function<std::optional<mmod::PointerPath>(const QString&)>& find) {
+    int updated = 0;
+    for (int row = 0; row < entries_.size(); ++row) {
+        AddressEntry& e = entries_[row];
+        if (e.source.isEmpty()) continue;
+        const auto path = find(e.source);
+        if (!path || *path == e.path()) continue;
+        e.setPath(*path);
+        ++updated;
+        emit dataChanged(index(row, 0), index(row, columnCount() - 1));
+    }
+    if (updated) {
+        refresh();
+        changed();
+    }
+    return updated;
 }
 
 void AddressListModel::setEntries(const QList<AddressEntry>& entries) {
@@ -412,6 +431,7 @@ QJsonArray AddressListModel::toJson() const {
         o[QStringLiteral("length")] = e.length;
         o[QStringLiteral("frozen")] = e.frozen;
         if (e.frozen) o[QStringLiteral("frozenValue")] = QString::fromLatin1(e.frozenBytes.toHex(' '));
+        if (!e.source.isEmpty()) o[QStringLiteral("source")] = e.source;
         array.append(o);
     }
     return array;
@@ -442,6 +462,7 @@ bool AddressListModel::fromJson(const QJsonArray& array, QString* error) {
         }
         e.frozenBytes = QByteArray::fromHex(o.value(QStringLiteral("frozenValue")).toString().toLatin1());
         e.frozen = o.value(QStringLiteral("frozen")).toBool() && e.frozenBytes.size() == e.length;
+        e.source = o.value(QStringLiteral("source")).toString();
         entries.append(e);
     }
     setEntries(entries);
@@ -612,9 +633,9 @@ void AddressListPanel::addFromScan(const QList<quint64>& addresses, mmod::ValueT
     view_->selectRow(model_->rowCount() - 1);
 }
 
-void AddressListPanel::addPath(const mmod::PointerPath& path, mmod::ValueType type, int length,
-                               const QString& description) {
-    const int row = model_->addPath(path, type, length, description);
+void AddressListPanel::addSourcedPath(const mmod::PointerPath& path, mmod::ValueType type, int length,
+                                      const QString& description, const QString& source) {
+    const int row = model_->addPath(path, type, length, description, source);
     emit logMessage(tr("Added %1 to the address list.").arg(addressText(model_->entry(row))));
     view_->selectRow(row);
 }

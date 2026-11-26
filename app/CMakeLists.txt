@@ -25,6 +25,8 @@ qt_add_library(mmod_app STATIC
     scripts_panel.cpp
     scripts_panel.hpp
     dissect_panel.hpp
+    mono_link.cpp
+    mono_link.hpp
     target_text.cpp
     target_text.hpp
     memory_panel.cpp
@@ -45,6 +47,8 @@ qt_add_library(mmod_app STATIC
     service/session.hpp
     scan_panel.cpp
     scan_panel.hpp
+    unity_panel.cpp
+    unity_panel.hpp
     unreal_panel.cpp
     unreal_panel.hpp
 )

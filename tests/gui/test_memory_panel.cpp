@@ -19,6 +19,7 @@
 #include <QTemporaryDir>
 #include <QElapsedTimer>
 #include <QDoubleSpinBox>
+#include <QTreeWidget>
 #include <QtTest>
 
 #include <cstdint>
@@ -35,6 +36,7 @@
 #include "scripts_panel.hpp"
 #include "hex_view.hpp"
 #include "game_clock.hpp"
+#include "unity_panel.hpp"
 #include "lua_runtime.hpp"
 #include "main_window.hpp"
 #include "memory_panel.hpp"
@@ -51,6 +53,7 @@ private slots:
     void gameRestartWithScripts();
     void inGameHelper();
     void gameClockSpeed();
+    void unityPanel();
     void liveGame();
     void cleanupTestCase();
 
@@ -117,7 +120,7 @@ void MemoryPanelTest::browseWatchAndDisable() {
     auto* code = window.findChild<QTableWidget*>(QStringLiteral("memoryCodeTable"));
     auto* go = window.findChild<QPushButton*>(QStringLiteral("memoryGoButton"));
     QVERIFY(tabs && search && processes && attach && memory && hex && addressEdit && region && code && go);
-    QCOMPARE(tabs->tabText(3), QStringLiteral("Memory"));
+    QCOMPARE(tabs->tabText(4), QStringLiteral("Memory"));
 
     // ---- Attach ----
     search->setText(QStringLiteral("MMOD-TestTarget"));
@@ -227,7 +230,7 @@ void MemoryPanelTest::dissectData() {
     auto* status = window.findChild<QLabel*>(QStringLiteral("dissectStatusLabel"));
     auto* layoutCombo = window.findChild<QComboBox*>(QStringLiteral("dissectLayoutCombo"));
     QVERIFY(tabs && dissect && table && status && layoutCombo);
-    QCOMPARE(tabs->tabText(4), QStringLiteral("Dissect"));
+    QCOMPARE(tabs->tabText(5), QStringLiteral("Dissect"));
     search->setText(QStringLiteral("MMOD-TestTarget"));
     for (int r = 0; r < processes->model()->rowCount(); ++r) {
         if (processes->model()->index(r, 1).data().toString() == QString::number(pid_)) processes->selectRow(r);
@@ -332,7 +335,7 @@ void MemoryPanelTest::scriptsAndAssembler() {
     auto* editor = window.findChild<QPlainTextEdit*>(QStringLiteral("scriptEditor"));
     auto* status = window.findChild<QLabel*>(QStringLiteral("scriptStatus"));
     QVERIFY(tabs && scripts && memory && list && editor && status);
-    QCOMPARE(tabs->tabText(5), QStringLiteral("Scripts"));
+    QCOMPARE(tabs->tabText(6), QStringLiteral("Scripts"));
     search->setText(QStringLiteral("MMOD-TestTarget"));
     for (int r = 0; r < processes->model()->rowCount(); ++r) {
         if (processes->model()->index(r, 1).data().toString() == QString::number(pid_)) processes->selectRow(r);
@@ -613,10 +616,122 @@ void MemoryPanelTest::inGameHelper() {
 
     const QString result = window.testHelper(&ok);
     QVERIFY2(ok, qPrintable(result));
-    QVERIFY2(result.contains(QStringLiteral("answered (pong 2 %1)").arg(pid_)), qPrintable(result));
+    QVERIFY2(result.contains(QStringLiteral("answered (pong 3 %1)").arg(pid_)), qPrintable(result));
     auto process = mmod::Process::open(pid_);
     QVERIFY(!mmod::helper_loaded(process));
     QVERIFY(window.findChild<QPlainTextEdit*>(QStringLiteral("logView"))->toPlainText().contains(QStringLiteral("its helper loaded")));
+    window.newProject();
+}
+
+// The Unity tab on the practice program's fake Unity game: connect, browse classes and objects,
+// change a value, add a field to the address list by its Mono path, and find it again after the
+// game restarts. Detaching takes the helper out of the game.
+void MemoryPanelTest::unityPanel() {
+    auto startGame = [](QProcess& game) {
+        game.start(QStringLiteral(MMOD_TEST_TARGET_PATH), {QStringLiteral("--mono")});
+        if (!game.waitForStarted(5000)) return mmod::Address{0};
+        const QRegularExpression line(QStringLiteral(R"(mono player \(Game.PlayerStats\)\s+at 0x([0-9A-Fa-f]+))"));
+        QString output;
+        for (int i = 0; i < 50 && !line.match(output).hasMatch(); ++i) {
+            game.waitForReadyRead(100);
+            output += QString::fromLocal8Bit(game.readAllStandardOutput());
+        }
+        return static_cast<mmod::Address>(line.match(output).captured(1).toULongLong(nullptr, 16));
+    };
+    QProcess game;
+    mmod::Address player = startGame(game);
+    QVERIFY(player != 0);
+
+    mmod::app::MainWindow window;
+    window.resize(1440, 900);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto attach = [&](qint64 pid) {
+        window.findChild<QAction*>(QStringLiteral("refreshProcessesAction"))->trigger();
+        window.findChild<QLineEdit*>(QStringLiteral("searchBox"))->setText(QStringLiteral("MMOD-TestTarget"));
+        auto* processes = window.findChild<QTableView*>(QStringLiteral("processView"));
+        for (int r = 0; r < processes->model()->rowCount(); ++r) {
+            if (processes->model()->index(r, 1).data().toString() == QString::number(pid)) processes->selectRow(r);
+        }
+        window.findChild<QAction*>(QStringLiteral("attachAction"))->trigger();
+    };
+    attach(game.processId());
+    auto* panel = window.findChild<mmod::app::UnityPanel*>(QStringLiteral("unityPanel"));
+    QVERIFY(panel);
+    QVERIFY(panel->isUnityGame());
+    auto* tabs = window.findChild<QTabWidget*>(QStringLiteral("mainTabs"));
+    QCOMPARE(tabs->currentWidget(), static_cast<QWidget*>(panel));  // Unity games open on the Unity tab
+    QVERIFY(window.findChild<QPushButton*>(QStringLiteral("unityConnectButton"))->isVisible());
+
+    QString error;
+    QVERIFY2(panel->connectToGame(&error), qPrintable(error));
+    QVERIFY(!window.findChild<QPushButton*>(QStringLiteral("unityConnectButton"))->isVisible());
+    // The game's own classes are listed.
+    auto* classes = window.findChild<QTreeWidget*>(QStringLiteral("unityClassList"));
+    QCOMPARE(classes->topLevelItemCount(), 5);
+    panel->searchFor(QStringLiteral("player"));
+    QCOMPARE(classes->topLevelItemCount(), 1);
+    QCOMPARE(classes->topLevelItem(0)->text(0), QStringLiteral("Game.PlayerStats"));
+
+    // A class: static fields with their values, expandable into the objects they lead to.
+    QVERIFY2(panel->showClass(QStringLiteral("Game.GameManager"), &error), qPrintable(error));
+    auto* tree = window.findChild<QTreeWidget*>(QStringLiteral("unityTree"));
+    auto find = [&](QTreeWidgetItem* parent, const QString& name) -> QTreeWidgetItem* {
+        const int count = parent ? parent->childCount() : tree->topLevelItemCount();
+        for (int i = 0; i < count; ++i) {
+            auto* item = parent ? parent->child(i) : tree->topLevelItem(i);
+            if (item->text(0) == name) return item;
+        }
+        return nullptr;
+    };
+    auto* statics = find(nullptr, QStringLiteral("Static fields"));
+    QVERIFY(statics);
+    QTRY_COMPARE(find(statics, QStringLiteral("difficulty"))->text(1), QStringLiteral("2"));
+    auto* instance = find(statics, QStringLiteral("instance"));
+    QVERIFY(instance);
+    instance->setExpanded(true);
+    auto* playerItem = find(instance, QStringLiteral("player"));
+    QVERIFY(playerItem);
+    playerItem->setExpanded(true);
+    auto* gold = find(playerItem, QStringLiteral("gold"));
+    QVERIFY(gold);
+    QTRY_COMPARE(gold->text(1), QStringLiteral("250"));
+    QTRY_COMPARE(find(playerItem, QStringLiteral("name"))->text(1), QStringLiteral("\"Gnome\""));
+    QVERIFY2(panel->setValue(gold, QStringLiteral("300"), &error), qPrintable(error));
+    auto process = mmod::Process::open(static_cast<std::uint32_t>(game.processId()));
+    QCOMPARE(process.read<std::int32_t>(player + 0x14).value_or(0), 300);
+
+    // Add it to the address list: it keeps its Mono path.
+    tree->setCurrentItem(gold);
+    window.findChild<QPushButton*>(QStringLiteral("unityAddButton"))->click();
+    auto* list = window.findChild<QTableView*>(QStringLiteral("addressListView"));
+    QVERIFY(list);
+    auto* model = qobject_cast<mmod::app::AddressListModel*>(list->model());
+    QVERIFY(model);
+    QCOMPARE(model->rowCount(), 1);
+    QCOMPARE(model->entry(0).source, QStringLiteral("mono:Game.GameManager.instance.player.gold"));
+
+    // Objects of a class.
+    QVERIFY(panel->showClass(QStringLiteral("Game.PlayerStats")));
+    QCOMPARE(panel->findObjects(), 2);
+
+    // Detach: the helper leaves. Restart the game, attach and connect: the entry is found again.
+    window.findChild<QAction*>(QStringLiteral("detachAction"))->trigger();
+    QVERIFY(!mmod::helper_loaded(process));
+    game.kill();
+    game.waitForFinished(5000);
+    QProcess again;
+    player = startGame(again);
+    QVERIFY(player != 0);
+    attach(again.processId());
+    QVERIFY2(panel->connectToGame(&error), qPrintable(error));
+    auto* log = window.findChild<QPlainTextEdit*>(QStringLiteral("logView"));
+    QVERIFY2(log->toPlainText().contains(QStringLiteral("Found 1 address list entry(s) again by their Mono path")),
+             qPrintable(log->toPlainText().right(500)));
+    QTRY_COMPARE(model->index(0, mmod::app::AddressListModel::ValueColumn).data().toString(), QStringLiteral("250"));
+    window.findChild<QAction*>(QStringLiteral("detachAction"))->trigger();
+    again.kill();
+    again.waitForFinished(5000);
     window.newProject();
 }
 

@@ -163,7 +163,7 @@ Unreal Engine games only. Lists the fields of whatever an Unreal path leads to, 
 
 ### read_value
 
-Reads a value right now. Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...) or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
+Reads a value right now. Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...), a Mono path in Unity games after mono_connect (mono:Namespace.Class.staticField.field..., mono:object:<hex>.field), or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
 
 `mmod-cli read_value <target> [type=…]`
 
@@ -209,7 +209,7 @@ Lists current scan results (address and current value).
 
 ### add_to_address_list
 
-Adds a value to the user's address list with a description, so they can watch, edit and freeze it. Unreal paths are saved as stable pointer chains. Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...) or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
+Adds a value to the user's address list with a description, so they can watch, edit and freeze it. Unreal paths are saved as stable pointer chains. Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...), a Mono path in Unity games after mono_connect (mono:Namespace.Class.staticField.field..., mono:object:<hex>.field), or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
 
 `mmod-cli add_to_address_list <target> <description> [type=…]`
 
@@ -221,7 +221,7 @@ Adds a value to the user's address list with a description, so they can watch, e
 
 ### write_value
 
-Changes a value in the game. The user is asked to approve it first; read the current value before proposing a change. Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...) or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
+Changes a value in the game. The user is asked to approve it first; read the current value before proposing a change. Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...), a Mono path in Unity games after mono_connect (mono:Namespace.Class.staticField.field..., mono:object:<hex>.field), or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
 
 `mmod-cli write_value <target> <value> <reason> [type=…]`
 
@@ -234,7 +234,7 @@ Changes a value in the game. The user is asked to approve it first; read the cur
 
 ### freeze_value
 
-Adds the value to the address list and freezes it (MMOD keeps writing it back, e.g. infinite health). The user is asked to approve it first. Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...) or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
+Adds the value to the address list and freezes it (MMOD keeps writing it back, e.g. infinite health). The user is asked to approve it first. Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...), a Mono path in Unity games after mono_connect (mono:Namespace.Class.staticField.field..., mono:object:<hex>.field), or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
 
 `mmod-cli freeze_value <target> <description> <reason> [type=…] [value=…]`
 
@@ -248,7 +248,7 @@ Adds the value to the address list and freezes it (MMOD keeps writing it back, e
 
 ### read_memory
 
-Hex dump of memory at an address or Unreal path (objects and fields of any type), with text. Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...) or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
+Hex dump of memory at an address or Unreal path (objects and fields of any type), with text. Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...), a Mono path in Unity games after mono_connect (mono:Namespace.Class.staticField.field..., mono:object:<hex>.field), or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
 
 `mmod-cli read_memory <target> [length=…]`
 
@@ -270,7 +270,7 @@ Shows the game's machine code at an address as x86-64 instructions (Intel syntax
 
 ### watch_access
 
-Finds the game code that writes (or reads, or runs) a value: watches it with a CPU breakpoint for a few seconds while the game runs and lists each instruction and how often it hit. Ask the user to make the value change in the game during the watch (for hunger, just wait). Only one watch per game at a time. Each instruction comes with where it was called from; when the instruction is shared code (memcpy in a runtime DLL, common in Unreal Blueprint games) the callers are the interesting part, and freeze_value is usually the better fix. In Unreal games each instruction also lists the Blueprint functions that were running (e.g. BP_PlayerInventory_C.UpdateHunger). Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...) or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
+Finds the game code that writes (or reads, or runs) a value: watches it with a CPU breakpoint for a few seconds while the game runs and lists each instruction and how often it hit. Ask the user to make the value change in the game during the watch (for hunger, just wait). Only one watch per game at a time. Each instruction comes with where it was called from; when the instruction is shared code (memcpy in a runtime DLL, common in Unreal Blueprint games) the callers are the interesting part, and freeze_value is usually the better fix. In Unreal games each instruction also lists the Blueprint functions that were running (e.g. BP_PlayerInventory_C.UpdateHunger). Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...), a Mono path in Unity games after mono_connect (mono:Namespace.Class.staticField.field..., mono:object:<hex>.field), or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
 
 `mmod-cli watch_access <target> [kind=…] [seconds=…] [type=…]`
 
@@ -283,7 +283,7 @@ Finds the game code that writes (or reads, or runs) a value: watches it with a C
 
 ### dissect
 
-Lays out the memory at a target as fields with live values (the data dissector): Unreal objects and structs by their engine fields (names and types), anything else guessed from the memory (pointers, doubles, floats, integers). Use it to understand an unknown structure. Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...) or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
+Lays out the memory at a target as fields with live values (the data dissector): Unreal objects and structs by their engine fields (names and types), anything else guessed from the memory (pointers, doubles, floats, integers). Use it to understand an unknown structure. Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...), a Mono path in Unity games after mono_connect (mono:Namespace.Class.staticField.field..., mono:object:<hex>.field), or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
 
 `mmod-cli dissect <target> [changed_only=…] [layout=…] [size=…]`
 
@@ -296,7 +296,7 @@ Lays out the memory at a target as fields with live values (the data dissector):
 
 ### watch_changes
 
-Finds which fields of a structure change over a few seconds: snapshots it, waits while the game runs (ask the user to do something, e.g. take damage), snapshots again and lists the fields that differ, before and after. Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...) or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
+Finds which fields of a structure change over a few seconds: snapshots it, waits while the game runs (ask the user to do something, e.g. take damage), snapshots again and lists the fields that differ, before and after. Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...), a Mono path in Unity games after mono_connect (mono:Namespace.Class.staticField.field..., mono:object:<hex>.field), or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
 
 `mmod-cli watch_changes <target> [seconds=…] [size=…]`
 
@@ -376,7 +376,7 @@ Checks a Lua script's syntax without running it; reports the problem and its lin
 
 ### run_lua
 
-Runs a Lua 5.4 script in MMOD (the user is asked to approve it first). Scripts automate what the other tools do one step at a time: loops, timers, hotkeys. Functions: readInteger/readFloat/readDouble/readQword/readByte/readValue(addr, type) and the matching write functions, readString/writeString, readBytes/writeBytes, getAddress(text), getModule(name), aobScan(pattern[, module]), autoAssemble(script[, disable]), assemble, disassemble, scan.first/next/results, unreal.read(path)/unreal.write(path, value), unreal.object(path) (fields by name, e.g. unreal.object('player').PlayerInventory.CurrentHunger = 100), unreal.find(name), unreal.setGameSpeed(x), addressList.get/getValue/setValue/setFrozen/add, memory(addr):int32(off)/setFloat(off, v)/follow(off), createTimer(ms, fn), createHotkey('F5', fn), sleep(ms), print. Addresses can be numbers or text (Game.exe+1A2B0, pointer chains, Unreal paths). No file or program access. Returns what it printed. Timers and hotkeys keep running after it returns (it shows in MMOD's Scripts tab); undo stops it and puts back the memory it wrote and the Auto Assembler scripts it enabled. Check it with check_lua first.
+Runs a Lua 5.4 script in MMOD (the user is asked to approve it first). Scripts automate what the other tools do one step at a time: loops, timers, hotkeys. Functions: readInteger/readFloat/readDouble/readQword/readByte/readValue(addr, type) and the matching write functions, readString/writeString, readBytes/writeBytes, getAddress(text), getModule(name), aobScan(pattern[, module]), autoAssemble(script[, disable]), assemble, disassemble, scan.first/next/results, unreal.read(path)/unreal.write(path, value), unreal.object(path) (fields by name, e.g. unreal.object('player').PlayerInventory.CurrentHunger = 100), unreal.find(name), unreal.setGameSpeed(x), mono.find(class)/mono.read(path)/mono.write(path, value)/mono.instances(class)/mono.method('Class:Method') (Unity Mono games), addressList.get/getValue/setValue/setFrozen/add, memory(addr):int32(off)/setFloat(off, v)/follow(off), createTimer(ms, fn), createHotkey('F5', fn), sleep(ms), print. Addresses can be numbers or text (Game.exe+1A2B0, pointer chains, Unreal paths, mono: paths). No file or program access. Returns what it printed. Timers and hotkeys keep running after it returns (it shows in MMOD's Scripts tab); undo stops it and puts back the memory it wrote and the Auto Assembler scripts it enabled. Check it with check_lua first.
 
 `mmod-cli run_lua <code> <name> <reason>`
 
@@ -395,6 +395,61 @@ Checks that MMOD can run code inside the game, which some features need (the spe
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `reason` | string | yes | One sentence for the user explaining why |
+
+### mono_connect
+
+Unity games that use Mono (get_context says so): connects to the game's C# runtime so the mono_ tools and mono: paths work. Loads MMOD's helper into the game; the user is asked to approve it first. Refused if anti-cheat is running. The helper leaves when MMOD detaches.
+
+`mmod-cli mono_connect <reason>`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `reason` | string | yes | One sentence for the user explaining why |
+
+### mono_find_classes
+
+Unity (Mono) games, after mono_connect. Finds C# classes whose full name contains `query` (case-insensitive), e.g. 'Health', 'Player', 'Inventory'. The game's own code is in the Assembly-CSharp assembly (the default); pass assembly='*' for every assembly.
+
+`mmod-cli mono_find_classes <query> [assembly=…] [max_results=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `assembly` | string | no | Default Assembly-CSharp; '*' for all |
+| `max_results` | integer | no | Default 50, at most 500 |
+| `query` | string | yes | Part of the class name |
+
+### mono_describe
+
+Unity (Mono) games, after mono_connect. With a class name (Namespace.Class, or just Class if unique; nested as Outer+Inner): its fields (static ones with live values) and methods. With a Mono path (mono:Game.GameManager.instance.player, mono:object:<hex>): the fields of the object or struct it leads to, with live values. Static fields start paths (look for singletons like Instance or instance); for other objects use mono_find_objects.
+
+`mmod-cli mono_describe <target> [filter=…] [max_fields=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `filter` | string | no | Only fields/methods whose name or type contains this (case-insensitive) |
+| `max_fields` | integer | no | Default 150 |
+| `target` | string | yes | A class name or a mono: path |
+
+### mono_find_objects
+
+Unity (Mono) games, after mono_connect. Lists the objects of a C# class in the game's memory, as mono:object:<hex> paths (use them with mono_describe, read_value, write_value, add_to_address_list; they're valid until the object goes away).
+
+`mmod-cli mono_find_objects <class> [max_results=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `class` | string | yes | Namespace.Class, or Class if unique |
+| `max_results` | integer | no | Default 20, at most 200 |
+
+### mono_method
+
+Unity (Mono) games, after mono_connect. The address of a C# method's compiled code (Mono compiles it first if it hasn't run yet), for disassemble, watch_access results or Auto Assembler scripts (which can also write "mono:Namespace.Class:Method" as an address).
+
+`mmod-cli mono_method <method>`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `method` | string | yes | Namespace.Class:Method, e.g. PlayerHealth:TakeDamage |
 
 ### disable_instruction
 

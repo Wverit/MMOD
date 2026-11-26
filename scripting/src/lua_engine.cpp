@@ -19,6 +19,7 @@
 
 #include <mmod/core/assembler.hpp>
 #include <mmod/core/disasm.hpp>
+#include <mmod/core/mono.hpp>
 #include <mmod/core/pointer.hpp>
 #include <mmod/core/unreal_path.hpp>
 #include <mmod/core/value.hpp>
@@ -47,6 +48,11 @@ bool LuaHost::setAddressValue(int, const std::string&, std::string* error) {
 bool LuaHost::setClockSpeed(double, std::string* error) {
     if (error) *error = "The speedhack isn't available here.";
     return false;
+}
+
+mono::Client* LuaHost::monoClient(std::string* error) {
+    if (error) *error = "Unity (Mono) games can't be reached from here.";
+    return nullptr;
 }
 
 bool LuaHost::setAddressFrozen(int, bool, std::string* error) {
@@ -936,6 +942,228 @@ int l_proxyToString(lua_State* L) {
     return 1;
 }
 
+// ---- Unity (Mono) ------------------------------------------------------------------------------
+
+mono::Client& needMono(lua_State* L) {
+    LuaEngine& e = engine(L);
+    needProcess(L);
+    std::string error;
+    const auto began = std::chrono::steady_clock::now();
+    mono::Client* client = e.host().monoClient(&error);
+    e.extendDeadline(std::chrono::steady_clock::now() - began);  // connecting can take a moment
+    if (!client) luaL_error(L, "%s", error.c_str());
+    return *client;
+}
+
+mono::PathTarget needMonoTarget(lua_State* L, const std::string& path) {
+    mono::Client& client = needMono(L);
+    std::string error;
+    auto t = mono::resolve_path(client, *engine(L).process(), path.rfind("mono:", 0) == 0 ? path : "mono:" + path, &error);
+    if (!t) luaL_error(L, "%s", error.c_str());
+    return *t;
+}
+
+void pushMonoClass(lua_State* L, mono::Client& client, const mono::ClassInfo& c) {
+    lua_createtable(L, 0, 8);
+    lua_pushlstring(L, c.full_name.data(), c.full_name.size());
+    lua_setfield(L, -2, "name");
+    lua_pushlstring(L, c.assembly.data(), c.assembly.size());
+    lua_setfield(L, -2, "assembly");
+    lua_pushboolean(L, c.value_type);
+    lua_setfield(L, -2, "isStruct");
+    lua_pushinteger(L, static_cast<lua_Integer>(c.vtable));
+    lua_setfield(L, -2, "vtable");
+    lua_pushinteger(L, static_cast<lua_Integer>(c.static_data));
+    lua_setfield(L, -2, "staticData");
+    if (c.parent) {
+        if (const auto p = client.describe(c.parent)) {
+            lua_pushlstring(L, p->full_name.data(), p->full_name.size());
+            lua_setfield(L, -2, "parent");
+        }
+    }
+    const auto fields = client.all_fields(c);
+    lua_createtable(L, static_cast<int>(fields.size()), 0);
+    lua_Integer i = 1;
+    for (const auto& f : fields) {
+        lua_createtable(L, 0, 4);
+        lua_pushlstring(L, f.name.data(), f.name.size());
+        lua_setfield(L, -2, "name");
+        lua_pushlstring(L, f.type_name.data(), f.type_name.size());
+        lua_setfield(L, -2, "type");
+        lua_pushinteger(L, f.is_thread_static() ? -1 : static_cast<lua_Integer>(f.offset));
+        lua_setfield(L, -2, "offset");
+        lua_pushboolean(L, f.is_static());
+        lua_setfield(L, -2, "static");
+        lua_pushboolean(L, f.is_const());
+        lua_setfield(L, -2, "const");
+        lua_rawseti(L, -2, i++);
+    }
+    lua_setfield(L, -2, "fields");
+    lua_createtable(L, static_cast<int>(c.methods.size()), 0);
+    i = 1;
+    for (const auto& m : c.methods) {
+        lua_createtable(L, 0, 4);
+        lua_pushlstring(L, m.name.data(), m.name.size());
+        lua_setfield(L, -2, "name");
+        lua_pushlstring(L, m.signature.data(), m.signature.size());
+        lua_setfield(L, -2, "parameters");
+        lua_pushlstring(L, m.return_type.data(), m.return_type.size());
+        lua_setfield(L, -2, "returns");
+        lua_pushboolean(L, m.is_static());
+        lua_setfield(L, -2, "static");
+        lua_rawseti(L, -2, i++);
+    }
+    lua_setfield(L, -2, "methods");
+}
+
+int l_monoIsMono(lua_State* L) {
+    LuaEngine& e = engine(L);
+    lua_pushboolean(L, e.process() && mono::present(e.modules()));
+    return 1;
+}
+
+int l_monoConnect(lua_State* L) {
+    needMono(L);
+    lua_pushboolean(L, true);
+    return 1;
+}
+
+int l_monoFind(lua_State* L) {
+    mono::Client& client = needMono(L);
+    std::string error;
+    const auto c = client.find(luaL_checkstring(L, 1), &error, luaL_optstring(L, 2, ""));
+    if (!c) {
+        lua_pushnil(L);
+        lua_pushlstring(L, error.data(), error.size());
+        return 2;
+    }
+    pushMonoClass(L, client, *c);
+    return 1;
+}
+
+int l_monoClasses(lua_State* L) {
+    mono::Client& client = needMono(L);
+    const auto began = std::chrono::steady_clock::now();
+    const auto found = client.search(luaL_optstring(L, 1, ""), 1000, luaL_optstring(L, 2, ""));
+    engine(L).extendDeadline(std::chrono::steady_clock::now() - began);
+    lua_createtable(L, static_cast<int>(found.size()), 0);
+    lua_Integer i = 1;
+    for (const auto& [a, t] : found) {
+        lua_pushlstring(L, t.full_name.data(), t.full_name.size());
+        lua_rawseti(L, -2, i++);
+    }
+    return 1;
+}
+
+int l_monoAddress(lua_State* L) {
+    const std::string path = luaL_checkstring(L, 1);
+    const mono::PathTarget t = needMonoTarget(L, path);
+    const auto at = resolve(*engine(L).process(), ModuleMap(), t.path);
+    if (!at) {
+        lua_pushnil(L);
+        lua_pushstring(L, (path + " can't be followed right now.").c_str());
+        return 2;
+    }
+    lua_pushinteger(L, static_cast<lua_Integer>(*at));
+    return 1;
+}
+
+int l_monoRead(lua_State* L) {
+    const std::string path = luaL_checkstring(L, 1);
+    const mono::PathTarget t = needMonoTarget(L, path);
+    Process& p = *engine(L).process();
+    const auto at = resolve(p, ModuleMap(), t.path);
+    if (!at) {
+        lua_pushnil(L);
+        return 1;
+    }
+    if (t.field.type_code == mono::type_code::Boolean) {
+        const auto v = p.read<std::uint8_t>(*at);
+        if (v) lua_pushboolean(L, *v != 0); else lua_pushnil(L);
+        return 1;
+    }
+    if (const auto type = mono::value_type_of(t.field)) {
+        pushTyped(L, *at, type->first);
+        return 1;
+    }
+    const auto object = p.read<Address>(*at);
+    if (!object || !*object) {
+        lua_pushnil(L);
+    } else if (t.field.type_code == mono::type_code::String) {
+        const auto text = mono::read_string(p, *object);
+        if (text) lua_pushlstring(L, text->data(), text->size()); else lua_pushnil(L);
+    } else if (t.field.is_reference()) {
+        lua_pushinteger(L, static_cast<lua_Integer>(*object));  // the object's address
+    } else {
+        lua_pushinteger(L, static_cast<lua_Integer>(*at));  // a struct: where it is
+    }
+    return 1;
+}
+
+int l_monoWrite(lua_State* L) {
+    const std::string path = luaL_checkstring(L, 1);
+    const mono::PathTarget t = needMonoTarget(L, path);
+    const auto type = mono::value_type_of(t.field);
+    if (!type) luaL_error(L, "%s is a %s; only numbers and booleans can be changed.", path.c_str(), t.field.type_name.c_str());
+    const auto at = resolve(*engine(L).process(), ModuleMap(), t.path);
+    if (!at) luaL_error(L, "%s can't be followed right now.", path.c_str());
+    bool ok = false;
+    if (t.field.type_code == mono::type_code::Boolean) {
+        const std::uint8_t value = lua_isboolean(L, 2) ? (lua_toboolean(L, 2) ? 1 : 0) : (luaL_checknumber(L, 2) != 0 ? 1 : 0);
+        ok = engine(L).write(*at, &value, 1);
+    } else {
+        ok = writeTyped(L, *at, type->first, 2);
+    }
+    if (!ok) luaL_error(L, "Couldn't write %s.", path.c_str());
+    lua_pushboolean(L, true);
+    return 1;
+}
+
+int l_monoInstances(lua_State* L) {
+    mono::Client& client = needMono(L);
+    std::string error;
+    const auto c = client.find(luaL_checkstring(L, 1), &error);
+    if (!c) luaL_error(L, "%s", error.c_str());
+    const auto max = static_cast<std::size_t>(std::clamp<lua_Integer>(luaL_optinteger(L, 2, 100), 1, 100000));
+    const auto began = std::chrono::steady_clock::now();
+    const auto fields = client.all_fields(*c);
+    const auto found = mono::find_instances(*engine(L).process(), *c, max, &fields);
+    engine(L).extendDeadline(std::chrono::steady_clock::now() - began);
+    enforceTimeLimit(L);
+    lua_createtable(L, static_cast<int>(found.size()), 0);
+    lua_Integer i = 1;
+    for (const auto a : found) {
+        lua_pushinteger(L, static_cast<lua_Integer>(a));
+        lua_rawseti(L, -2, i++);
+    }
+    return 1;
+}
+
+int l_monoMethod(lua_State* L) {
+    mono::Client& client = needMono(L);
+    std::string error;
+    const auto at = client.method_address(luaL_checkstring(L, 1), &error);
+    if (!at) {
+        lua_pushnil(L);
+        lua_pushlstring(L, error.data(), error.size());
+        return 2;
+    }
+    lua_pushinteger(L, static_cast<lua_Integer>(*at));
+    return 1;
+}
+
+int l_monoMethodAt(lua_State* L) {
+    mono::Client& client = needMono(L);
+    const auto m = client.method_at(addressArg(L, 1));
+    if (!m) {
+        lua_pushnil(L);
+        return 1;
+    }
+    lua_pushlstring(L, m->name.data(), m->name.size());
+    lua_pushinteger(L, static_cast<lua_Integer>(m->code));
+    return 2;
+}
+
 int l_unrealIsUnreal(lua_State* L) {
     lua_pushboolean(L, engine(L).reader() != nullptr);
     return 1;
@@ -1588,6 +1816,14 @@ LuaEngine::LuaEngine(LuaHost& host) : host_(host) {
         {"setGameSpeed", safe<l_unrealSetGameSpeed>}, {nullptr, nullptr}};
     luaL_newlib(L_, unrealFunctions);
     lua_setglobal(L_, "unreal");
+
+    const luaL_Reg monoFunctions[] = {
+        {"isMono", safe<l_monoIsMono>},       {"connect", safe<l_monoConnect>},   {"find", safe<l_monoFind>},
+        {"classes", safe<l_monoClasses>},     {"address", safe<l_monoAddress>},   {"read", safe<l_monoRead>},
+        {"write", safe<l_monoWrite>},         {"instances", safe<l_monoInstances>}, {"method", safe<l_monoMethod>},
+        {"methodAt", safe<l_monoMethodAt>},   {nullptr, nullptr}};
+    luaL_newlib(L_, monoFunctions);
+    lua_setglobal(L_, "mono");
 
     const luaL_Reg listFunctions[] = {{"count", safe<l_listCount>},         {"get", safe<l_listGet>},
                                       {"getValue", safe<l_listGetValue>},   {"setValue", safe<l_listSetValue>},

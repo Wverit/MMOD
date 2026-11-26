@@ -13,8 +13,9 @@ namespace mmod::app {
 bool isUnrealPathText(const QString& text);
 
 // Where `text` points right now. Takes plain addresses (1F2A3B4C5D0, 0x...), Module.exe+offset,
-// pointer chains ("Game.exe+10 -> 30 -> 8") and Unreal paths (player.PlayerInventory.CurrentHealth;
-// an object path gives the object). `reader` may be null for non-Unreal games.
+// pointer chains ("Game.exe+10 -> 30 -> 8"), Unreal paths (player.PlayerInventory.CurrentHealth;
+// an object path gives the object) and, in Unity games once connected, Mono paths
+// (mono:Game.GameManager.instance.player.health) and methods (mono:Game.PlayerStats:TakeDamage). `reader` may be null for non-Unreal games.
 std::optional<mmod::Address> resolveTargetText(const QString& text, const mmod::Process* process,
                                                const mmod::ModuleMap& modules, const mmod::unreal::Reader* reader,
                                                QString* error);

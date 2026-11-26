@@ -19,6 +19,10 @@
 
 struct lua_State;
 
+namespace mmod::mono {
+class Client;
+}
+
 namespace mmod::scripting {
 
 // One row of MMOD's address list, as scripts see it.
@@ -52,6 +56,9 @@ public:
     // The speedhack: how fast the game's clocks run (1 = normal), and changing it.
     virtual std::optional<double> clockSpeed() { return std::nullopt; }
     virtual bool setClockSpeed(double speed, std::string* error);
+    // A Unity game's C# runtime (Mono), connecting to it if needed (that loads MMOD's helper).
+    // Null with *error when it isn't a Mono game or can't be reached.
+    virtual mono::Client* monoClient(std::string* error);
 };
 
 // The outcome of running (or checking) a piece of Lua.

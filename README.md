@@ -5,7 +5,23 @@ offline games. See [docs/PLAN.md](docs/PLAN.md) for the full plan and milestones
 
 **Status:** milestones 1–12 done (6: memory viewer and disassembly, 7: what writes/accesses
 an address, 8: pointer scanner, 9: data dissector, 10: assembler and Auto Assembler scripts,
-11: Lua scripting, 12: speedhack).
+11: Lua scripting, 12: speedhack), and milestone 13's first half (Unity games that use Mono).
+
+- **Unity games (Mono), the Unity tab:** MMOD reads a Unity game's C# code by asking the game's
+  own Mono runtime through its in-game helper (so it works across Mono versions). **Connect**
+  (it asks first; refused where anti-cheat runs) lists the game's classes (Assembly-CSharp, or
+  any assembly), with each class's fields and methods. Static fields show live values and expand
+  into the objects they lead to; **Find objects** lists a class's objects in memory. Double-click
+  a value to change it. **Add to address list** keeps the field's Mono path
+  (`mono:Game.GameManager.instance.player.health`), so the entry is found again after the game
+  restarts. Paths follow object fields, enter structs, and take `[i]` for arrays and Lists; a
+  path can also start at an object found in memory (`mono:object:1F2A3B4C5D0.health`). Mono
+  paths work wherever MMOD takes an address; Auto Assembler scripts can write a method as
+  `"mono:PlayerHealth:FixedUpdate"`, and the disassembly names C# methods. Lua: `mono.find`,
+  `mono.read`/`mono.write`, `mono.instances`, `mono.method`; agents: `mono_connect` (needs
+  approval), `mono_find_classes`, `mono_describe`, `mono_find_objects`, `mono_method`, and mono
+  paths in `read_value`/`write_value`/`add_to_address_list`. Tested on Burglin' Gnomes (solo).
+  Unity IL2CPP games aren't supported yet (the Unity tab says so; the scanner works as usual).
 
 - **Speedhack (any game without anti-cheat):** the toolbar's Game speed box makes the game's
   clocks run faster or slower (0.01x to 20x). MMOD's in-game helper replaces the Windows
@@ -19,7 +35,7 @@ an address, 8: pointer scanner, 9: data dissector, 10: assembler and Auto Assemb
   `method=clock` (needs approval, undo); Lua: `setSpeed(x)` / `getSpeed()`.
 
 - **In-game helper and anti-cheat check:** some features need a little MMOD code running inside
-  the game (the speedhack, next). `MMOD-Helper.dll` is loaded into the game, answers MMOD over a
+  the game (the speedhack, Unity games). `MMOD-Helper.dll` is loaded into the game, answers MMOD over a
   named pipe only your Windows user can open, and removes itself when asked. Before loading it,
   MMOD checks for anti-cheat (Easy Anti-Cheat, BattlEye, EA Anti-Cheat, XIGNCODE3, GameGuard and
   others) and refuses if one is running in the game; the Process panel shows what it found

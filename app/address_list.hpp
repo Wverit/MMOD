@@ -7,6 +7,7 @@
 #include <QString>
 #include <QWidget>
 
+#include <functional>
 #include <optional>
 
 #include <mmod/core/debugger.hpp>
@@ -32,6 +33,10 @@ struct AddressEntry {
     int length = 4;      // bytes to read and write
     bool frozen = false;
     QByteArray frozenBytes;  // written back every 100 ms while frozen
+    // Where the address came from, if it can be found again by name: a Mono path
+    // (mono:Game.GameManager.instance.player.health). Re-resolved when MMOD connects to the
+    // game's C# code, so the entry survives game restarts.
+    QString source;
 
     bool isPointer() const { return !offsets.isEmpty(); }
     mmod::PointerPath path() const;
@@ -71,7 +76,11 @@ public:
 
     void addEntry(const AddressEntry& entry);
     // Adds a pointer path (or plain address); returns its row.
-    int addPath(const mmod::PointerPath& path, mmod::ValueType type, int length, const QString& description);
+    int addPath(const mmod::PointerPath& path, mmod::ValueType type, int length, const QString& description,
+                const QString& source = {});
+    // Finds every entry with a source again (`find` gives its pointer chain now, or nullopt to
+    // leave the entry as it is). Returns how many were updated.
+    int updateSources(const std::function<std::optional<mmod::PointerPath>(const QString& source)>& find);
     const AddressEntry& entry(int row) const { return entries_.at(row); }
     const QList<AddressEntry>& entries() const { return entries_; }
     void setEntries(const QList<AddressEntry>& entries);
@@ -121,7 +130,12 @@ public:
     void addFromScan(const QList<quint64>& addresses, mmod::ValueType type, int length);
 
     // Adds a pointer (or plain address) found by the pointer scanner or the Unreal browser.
-    void addPath(const mmod::PointerPath& path, mmod::ValueType type, int length, const QString& description);
+    void addPath(const mmod::PointerPath& path, mmod::ValueType type, int length, const QString& description) {
+        addSourcedPath(path, type, length, description, {});
+    }
+    // `source`: how to find the address again by name (see AddressEntry::source).
+    void addSourcedPath(const mmod::PointerPath& path, mmod::ValueType type, int length, const QString& description,
+                        const QString& source);
 
 signals:
     // "Pointer scan for this address" chosen in the context menu.

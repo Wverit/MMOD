@@ -17,6 +17,8 @@
 #include <mmod/core/process.hpp>
 
 #include "ai/toolbox.hpp"
+#include <mmod/core/helper.hpp>
+
 #include "service/session.hpp"
 
 namespace {
@@ -52,6 +54,7 @@ private slots:
     void sessionAcrossCommands();
     void stopHungerDraining();
     void usageAndErrors();
+    void unityGame();
     void mcpServer();
     void cleanupTestCase();
 
@@ -150,7 +153,7 @@ void CliTest::stopHungerDraining() {
     // The anti-cheat check is in the context, and the in-game helper loads, answers and goes again.
     QVERIFY(cli({"get_context"}).out.contains("Anti-cheat: None found."));
     r = cli({"test_helper", "Testing the in-game helper"});
-    QVERIFY2(r.exit == 0 && r.out.contains("answered (pong 2 "), qPrintable(r.out + r.err));
+    QVERIFY2(r.exit == 0 && r.out.contains("answered (pong 3 "), qPrintable(r.out + r.err));
 
     // The speedhack: set, shown in the context, undone.
     r = cli({"set_game_speed", "2", "Testing the speedhack", "method=clock"});
@@ -327,6 +330,75 @@ void CliTest::sessionAcrossCommands() {
     QVERIFY2(r.exit == 0 && r.out.contains("1 entries"), qPrintable(r.out + r.err));
     r = cli({"detach"});
     QCOMPARE(r.exit, 0);
+}
+
+// A Unity (Mono) game: the practice program with its fake Mono runtime. Connect, find classes,
+// follow paths, change a value and undo, compiled methods, and the helper leaves on detach.
+void CliTest::unityGame() {
+    QProcess game;
+    game.start(QStringLiteral(MMOD_TEST_TARGET_PATH), {QStringLiteral("--mono")});
+    QVERIFY(game.waitForStarted(5000));
+    QString output;
+    for (int i = 0; i < 50 && !output.contains(QStringLiteral("[q] quit")); ++i) {
+        game.waitForReadyRead(100);
+        output += QString::fromLocal8Bit(game.readAllStandardOutput());
+    }
+    QVERIFY2(output.contains(QStringLiteral("mono player (Game.PlayerStats)")), qPrintable(output));
+    const auto pid = static_cast<std::uint32_t>(game.processId());
+    cli({"stop"});
+    Run r = cli({"attach", QString::number(pid)});
+    QVERIFY2(r.exit == 0, qPrintable(r.out + r.err));
+    QVERIFY2(cli({"get_context"}).out.contains("Unity game (Mono): call mono_connect"), qPrintable(cli({"get_context"}).out));
+    r = cli({"mono_find_classes", "Player"});
+    QVERIFY2(r.exit != 0 && (r.out + r.err).contains("call mono_connect first"), qPrintable(r.out + r.err));
+    r = cli({"read_value", "mono:Game.GameManager.instance.level"});
+    QVERIFY2(r.exit != 0 && (r.out + r.err).contains("mono_connect"), qPrintable(r.out + r.err));
+
+    r = cli({"mono_connect", "Testing the Unity tools"});
+    QVERIFY2(r.exit == 0 && r.out.contains("connected to the game's C# code (mono-2.0-bdwgc.dll, 2 assemblies)"),
+             qPrintable(r.out + r.err));
+    QVERIFY(cli({"get_context"}).out.contains("Unity game (Mono): connected"));
+    r = cli({"mono_find_classes", "Player"});
+    QVERIFY2(r.exit == 0 && r.out.contains("Game.PlayerStats  (Assembly-CSharp)"), qPrintable(r.out + r.err));
+    r = cli({"mono_describe", "Game.GameManager"});
+    QVERIFY2(r.exit == 0 && r.out.contains("instance: Game.GameManager = -> object at") &&
+                 r.out.contains("difficulty: Game.Difficulty = 2") && r.out.contains("MaxPlayers: System.Int32 = (constant)") &&
+                 r.out.contains("player: Game.PlayerStats  (+0x10)") && r.out.contains("Update() -> System.Void"),
+             qPrintable(r.out + r.err));
+    r = cli({"mono_describe", "mono:Game.GameManager.instance.player", "filter=o"});
+    QVERIFY2(r.exit == 0 && r.out.contains("gold: System.Int32 = 250") && r.out.contains("inventory: Game.Inventory = -> object") &&
+                 !r.out.contains("health:"),
+             qPrintable(r.out + r.err));
+    r = cli({"mono_describe", "mono:Game.GameManager.instance.player.name"});
+    QVERIFY2(r.exit == 0 && r.out.contains("\"Gnome\""), qPrintable(r.out + r.err));
+    r = cli({"mono_find_objects", "PlayerStats"});
+    QVERIFY2(r.exit == 0 && r.out.contains("2 object(s) of Game.PlayerStats") && r.out.contains("mono:object:"),
+             qPrintable(r.out + r.err));
+
+    const QString gold = QStringLiteral("mono:Game.GameManager.instance.player.gold");
+    r = cli({"read_value", gold});
+    QVERIFY2(r.exit == 0 && r.out.contains("= 250 (int32)"), qPrintable(r.out + r.err));
+    r = cli({"write_value", gold, "999", "Testing a Mono write"});
+    QVERIFY2(r.exit == 0 && r.out.contains("changed from 250 to 999"), qPrintable(r.out + r.err));
+    QVERIFY(cli({"read_value", gold}).out.contains("= 999"));
+    QVERIFY(cli({"undo"}).exit == 0);
+    QVERIFY(cli({"read_value", gold}).out.contains("= 250"));
+
+    r = cli({"mono_method", "Game.PlayerStats:TakeDamage"});
+    QVERIFY2(r.exit == 0 && r.out.contains("is compiled at"), qPrintable(r.out + r.err));
+    r = cli({"disassemble", "mono:Game.PlayerStats:TakeDamage", "count=2"});
+    QVERIFY2(r.exit == 0 && r.out.contains("(C# Game.PlayerStats.TakeDamage+0x0)"), qPrintable(r.out + r.err));
+    r = cli({"check_script", "[ENABLE]\n\"mono:Game.PlayerStats:TakeDamage\":\ndb 90\n[DISABLE]"});
+    QVERIFY2(r.exit == 0 && r.out.contains("C# Game.PlayerStats.TakeDamage"), qPrintable(r.out + r.err));
+
+    // Detaching takes the helper out of the game.
+    auto process = mmod::Process::open(pid);
+    QVERIFY(mmod::helper_loaded(process));
+    QVERIFY(cli({"detach"}).exit == 0);
+    QTRY_VERIFY_WITH_TIMEOUT(!mmod::helper_loaded(process), 5000);
+    QVERIFY(game.state() == QProcess::Running);
+    game.kill();
+    game.waitForFinished(5000);
 }
 
 void CliTest::usageAndErrors() {

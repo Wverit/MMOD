@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cstdio>
+#include <cstdlib>
 #include <cwchar>
 #include <cwctype>
 #include <system_error>
@@ -212,8 +213,16 @@ std::unique_ptr<HelperConnection> HelperConnection::load(const Process& process,
     }
     const std::uint32_t pid = process.pid();
     if (helper_loaded(process)) {
-        if (auto existing = connect(pid, &problem); existing && existing->ping(&problem)) return existing;
-        return nullptr;
+        auto existing = connect(pid, &problem);
+        if (!existing) return nullptr;
+        const auto pong = existing->ping(&problem);
+        if (!pong) return nullptr;
+        if (existing->protocol() >= kHelperProtocol) return existing;
+        // An older helper (from an earlier MMOD) is in the game: swap it for this one.
+        if (!existing->unload(process, &problem)) {
+            problem = "An older MMOD helper is in the game and can't be swapped for the new one: " + problem;
+            return nullptr;
+        }
     }
     std::error_code ec;
     if (!std::filesystem::exists(dll, ec)) {
@@ -303,26 +312,34 @@ std::optional<std::string> HelperConnection::request(std::string_view text, std:
         problem = "The helper didn't take the request.";
         return std::nullopt;
     }
-    ResetEvent(event.h);
-    std::string reply(4096, '\0');
-    OVERLAPPED read{};
-    read.hEvent = event.h;
-    if (!ReadFile(pipe_, reply.data(), static_cast<DWORD>(reply.size()), nullptr, &read) && GetLastError() != ERROR_IO_PENDING) {
-        problem = "The helper closed the connection (" + windowsError(GetLastError()) + ").";
-        return std::nullopt;
+    // The answer is one message, which may be longer than one read.
+    std::string reply;
+    for (;;) {
+        ResetEvent(event.h);
+        const std::size_t at = reply.size();
+        reply.resize(at + 64 * 1024);
+        OVERLAPPED read{};
+        read.hEvent = event.h;
+        if (!ReadFile(pipe_, reply.data() + at, 64 * 1024, nullptr, &read) && GetLastError() != ERROR_IO_PENDING &&
+            GetLastError() != ERROR_MORE_DATA) {
+            problem = "The helper closed the connection (" + windowsError(GetLastError()) + ").";
+            return std::nullopt;
+        }
+        if (WaitForSingleObject(event.h, static_cast<DWORD>(timeout.count())) != WAIT_OBJECT_0) {
+            CancelIo(pipe_);
+            GetOverlappedResult(pipe_, &read, &done, TRUE);
+            problem = "The helper didn't answer in time.";
+            return std::nullopt;
+        }
+        done = 0;
+        const bool complete = GetOverlappedResult(pipe_, &read, &done, FALSE) != 0;
+        reply.resize(at + done);
+        if (complete) return reply;
+        if (GetLastError() != ERROR_MORE_DATA) {
+            problem = "The helper's answer couldn't be read (" + windowsError(GetLastError()) + ").";
+            return std::nullopt;
+        }
     }
-    if (WaitForSingleObject(event.h, static_cast<DWORD>(timeout.count())) != WAIT_OBJECT_0) {
-        CancelIo(pipe_);
-        GetOverlappedResult(pipe_, &read, &done, TRUE);
-        problem = "The helper didn't answer in time.";
-        return std::nullopt;
-    }
-    if (!GetOverlappedResult(pipe_, &read, &done, FALSE)) {
-        problem = "The helper's answer couldn't be read (" + windowsError(GetLastError()) + ").";
-        return std::nullopt;
-    }
-    reply.resize(done);
-    return reply;
 }
 
 std::optional<std::string> HelperConnection::ping(std::string* error) {
@@ -331,6 +348,7 @@ std::optional<std::string> HelperConnection::ping(std::string* error) {
         if (error) *error = "Unexpected answer from the helper: " + *reply;
         return std::nullopt;
     }
+    if (reply) protocol_ = std::atoi(reply->c_str() + 5);
     return reply;
 }
 

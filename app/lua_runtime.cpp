@@ -2,9 +2,11 @@
 
 #include <QTimer>
 
+#include <mmod/core/mono.hpp>
 #include <mmod/core/unreal_path.hpp>
 
 #include "address_list.hpp"
+#include "mono_link.hpp"
 #include "game_clock.hpp"
 #include "target_text.hpp"
 
@@ -133,7 +135,22 @@ bool LuaRuntime::addAddress(const std::string& target, const std::string& type, 
     mmod::PointerPath path;
     mmod::ValueType valueType = mmod::ValueType::Int32;
     int length = 4;
-    if (isUnrealPathText(text)) {
+    QString source;
+    if (mmod::mono::is_path(text.toStdString())) {
+        auto* client = monoClient(error);
+        if (!client) return false;
+        const auto found = mmod::mono::resolve_path(*client, *process_, text.toStdString(), error);
+        if (!found) return false;
+        const auto vt = mmod::mono::value_type_of(found->field);
+        if (!vt) {
+            *error = text.toStdString() + " isn't a number or a boolean.";
+            return false;
+        }
+        path = found->path;
+        valueType = vt->first;
+        length = vt->second;
+        if (!text.contains(QStringLiteral(":object:"), Qt::CaseInsensitive)) source = text;
+    } else if (isUnrealPathText(text)) {
         if (!reader_ || !process_) {
             *error = "Unreal paths only work in Unreal Engine games.";
             return false;
@@ -166,7 +183,7 @@ bool LuaRuntime::addAddress(const std::string& target, const std::string& type, 
         length = static_cast<int>(mmod::fixed_size(valueType));
     }
     const QString label = QString::fromStdString(description);
-    addressList_->addPath(path, valueType, length, label);
+    addressList_->addPath(path, valueType, length, label, source);
     // Undo removes the entry again.
     engine_->addUndoAction([model = addressList_, path, label] {
         if (!model) return;
@@ -243,6 +260,28 @@ bool LuaRuntime::setClockSpeed(double speed, std::string* error) {
 
 std::optional<mmod::StructDef> LuaRuntime::structDef(const std::string& name) {
     return structs_ ? structs_(QString::fromStdString(name)) : std::nullopt;
+}
+
+}  // namespace mmod::app
+
+namespace mmod::app {
+
+mmod::mono::Client* LuaRuntime::monoClient(std::string* error) {
+    if (!process_) {
+        if (error) *error = "Attach to a game first.";
+        return nullptr;
+    }
+    if (!mmod::mono::present(mmod::ModuleMap(process_->modules()))) {
+        if (error) *error = "This isn't a Unity game that uses Mono.";
+        return nullptr;
+    }
+    QString why;
+    const auto client = MonoLink::instance().connect(*process_, &why);
+    if (!client) {
+        if (error) *error = why.toStdString();
+        return nullptr;
+    }
+    return client.get();  // kept alive by MonoLink while connected
 }
 
 }  // namespace mmod::app

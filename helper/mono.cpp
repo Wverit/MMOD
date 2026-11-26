@@ -1,0 +1,486 @@
+// Unity (Mono) inside the game. The helper calls the game's own Mono runtime (its exported
+// embedding API, the same functions Unity itself uses), so nothing depends on Mono's private
+// memory layout. Requests (the text after "mono "), replies "ok ..." or "error ...":
+//
+//   info                 -> "ok <runtime DLL> <root domain>"
+//   assemblies           -> "ok" + lines "<image>\t<name>\t<file>"
+//   types <image>        -> "ok" + lines "<token>\t<namespace>\t<name>\t<enclosing token or 0>\t<flags>"
+//                           (read from the metadata tables: no class is loaded)
+//   class <image> <token> | find <namespace> <name> [<image>] | describe <class>
+//                        -> "ok" + a class (see describe() below)
+//   jit <method>         -> "ok <native code address>" (compiles the method if it hasn't run yet)
+//   method-at <address>  -> "ok <method>\t<class>\t<namespace>\t<method name>\t<code start>\t<code size>"
+//   object-class <object>-> "ok" + the class of the object at that address
+//
+// Numbers are hex. Classes, images and methods are only accepted if the helper handed them out
+// (or, for object-class, if Mono confirms the object's class), so a wrong number from MMOD can't
+// crash the game. This file is compiled with /EHa, so a crash inside a Mono call is caught too.
+
+#include "mono.hpp"
+
+#include <windows.h>
+
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <mutex>
+#include <string>
+#include <unordered_set>
+#include <vector>
+
+namespace mono {
+namespace {
+
+using U32 = std::uint32_t;
+
+// The Mono embedding API, looked up in the game's Mono DLL.
+struct Api {
+    HMODULE module = nullptr;
+    std::string module_name;
+    void* (*get_root_domain)() = nullptr;
+    void* (*thread_attach)(void*) = nullptr;
+    void (*thread_detach)(void*) = nullptr;
+    void (*assembly_foreach)(void (*)(void*, void*), void*) = nullptr;
+    void* (*assembly_get_image)(void*) = nullptr;
+    const char* (*image_get_name)(void*) = nullptr;
+    const char* (*image_get_filename)(void*) = nullptr;
+    const void* (*image_get_table_info)(void*, int) = nullptr;
+    int (*table_info_get_rows)(const void*) = nullptr;
+    void (*metadata_decode_row)(const void*, int, U32*, int) = nullptr;
+    const char* (*metadata_string_heap)(void*, U32) = nullptr;
+    void* (*class_get)(void*, U32) = nullptr;
+    void* (*class_from_name)(void*, const char*, const char*) = nullptr;
+    const char* (*class_get_name)(void*) = nullptr;
+    const char* (*class_get_namespace)(void*) = nullptr;
+    void* (*class_get_parent)(void*) = nullptr;
+    void* (*class_get_image)(void*) = nullptr;
+    void* (*class_get_nesting_type)(void*) = nullptr;
+    U32 (*class_get_type_token)(void*) = nullptr;
+    std::int32_t (*class_instance_size)(void*) = nullptr;
+    int (*class_is_valuetype)(void*) = nullptr;
+    int (*class_is_enum)(void*) = nullptr;
+    void* (*class_enum_basetype)(void*) = nullptr;
+    void* (*class_get_fields)(void*, void**) = nullptr;
+    void* (*class_get_methods)(void*, void**) = nullptr;
+    void* (*class_vtable)(void*, void*) = nullptr;
+    void* (*vtable_get_static_field_data)(void*) = nullptr;
+    const char* (*field_get_name)(void*) = nullptr;
+    void* (*field_get_type)(void*) = nullptr;
+    U32 (*field_get_offset)(void*) = nullptr;
+    U32 (*field_get_flags)(void*) = nullptr;
+    char* (*type_get_name)(void*) = nullptr;
+    int (*type_get_type)(void*) = nullptr;
+    void* (*class_from_mono_type)(void*) = nullptr;
+    const char* (*method_get_name)(void*) = nullptr;
+    void* (*method_signature)(void*) = nullptr;
+    char* (*signature_get_desc)(void*, int) = nullptr;
+    U32 (*signature_get_param_count)(void*) = nullptr;
+    void* (*signature_get_return_type)(void*) = nullptr;
+    U32 (*method_get_flags)(void*, U32*) = nullptr;
+    void* (*method_get_class)(void*) = nullptr;
+    void* (*compile_method)(void*) = nullptr;
+    void* (*jit_info_table_find)(void*, void*) = nullptr;
+    void* (*jit_info_get_method)(void*) = nullptr;
+    void* (*jit_info_get_code_start)(void*) = nullptr;
+    int (*jit_info_get_code_size)(void*) = nullptr;
+    void* (*object_get_class)(void*) = nullptr;
+    void (*free)(void*) = nullptr;
+};
+
+constexpr int kTableTypeDef = 0x02;
+constexpr int kTableNestedClass = 0x29;
+constexpr int kTypeDefColumns = 6;  // flags, name, namespace, extends, field list, method list
+constexpr U32 kTokenTypeDef = 0x02000000;
+constexpr U32 kFieldStatic = 0x10;
+constexpr U32 kFieldLiteral = 0x40;
+constexpr U32 kMethodStatic = 0x10;
+constexpr U32 kMethodAbstract = 0x400;
+constexpr int kTypeValueType = 0x11;
+constexpr int kTypeGenericInstance = 0x15;
+
+std::mutex g_lock;
+Api g_api;
+bool g_looked = false;
+std::unordered_set<std::uintptr_t> g_images;
+std::unordered_set<std::uintptr_t> g_classes;
+std::unordered_set<std::uintptr_t> g_methods;
+std::unordered_set<std::uintptr_t> g_inflated;  // generic classes with their types filled in (List<int>)
+thread_local void* t_thread = nullptr;  // this pipe thread's MonoThread, once attached
+
+template <class F>
+void look(HMODULE m, F& fn, const char* name) {
+    fn = reinterpret_cast<F>(reinterpret_cast<void*>(GetProcAddress(m, name)));
+}
+
+// Finds the game's Mono runtime (Unity ships it as mono-2.0-bdwgc.dll; older games as mono.dll).
+const char* load(std::string* error) {
+    if (!g_looked) {
+        g_looked = true;
+        for (const char* name : {"mono-2.0-bdwgc.dll", "mono-2.0-sgen.dll", "mono-2.0.dll", "mono.dll"}) {
+            if (HMODULE m = GetModuleHandleA(name)) {
+                g_api.module = m;
+                g_api.module_name = name;
+                break;
+            }
+        }
+        if (HMODULE m = g_api.module) {
+            look(m, g_api.get_root_domain, "mono_get_root_domain");
+            look(m, g_api.thread_attach, "mono_thread_attach");
+            look(m, g_api.thread_detach, "mono_thread_detach");
+            look(m, g_api.assembly_foreach, "mono_assembly_foreach");
+            look(m, g_api.assembly_get_image, "mono_assembly_get_image");
+            look(m, g_api.image_get_name, "mono_image_get_name");
+            look(m, g_api.image_get_filename, "mono_image_get_filename");
+            look(m, g_api.image_get_table_info, "mono_image_get_table_info");
+            look(m, g_api.table_info_get_rows, "mono_table_info_get_rows");
+            look(m, g_api.metadata_decode_row, "mono_metadata_decode_row");
+            look(m, g_api.metadata_string_heap, "mono_metadata_string_heap");
+            look(m, g_api.class_get, "mono_class_get");
+            look(m, g_api.class_from_name, "mono_class_from_name");
+            look(m, g_api.class_get_name, "mono_class_get_name");
+            look(m, g_api.class_get_namespace, "mono_class_get_namespace");
+            look(m, g_api.class_get_parent, "mono_class_get_parent");
+            look(m, g_api.class_get_image, "mono_class_get_image");
+            look(m, g_api.class_get_nesting_type, "mono_class_get_nesting_type");
+            look(m, g_api.class_get_type_token, "mono_class_get_type_token");
+            look(m, g_api.class_instance_size, "mono_class_instance_size");
+            look(m, g_api.class_is_valuetype, "mono_class_is_valuetype");
+            look(m, g_api.class_is_enum, "mono_class_is_enum");
+            look(m, g_api.class_enum_basetype, "mono_class_enum_basetype");
+            look(m, g_api.class_get_fields, "mono_class_get_fields");
+            look(m, g_api.class_get_methods, "mono_class_get_methods");
+            look(m, g_api.class_vtable, "mono_class_vtable");
+            look(m, g_api.vtable_get_static_field_data, "mono_vtable_get_static_field_data");
+            look(m, g_api.field_get_name, "mono_field_get_name");
+            look(m, g_api.field_get_type, "mono_field_get_type");
+            look(m, g_api.field_get_offset, "mono_field_get_offset");
+            look(m, g_api.field_get_flags, "mono_field_get_flags");
+            look(m, g_api.type_get_name, "mono_type_get_name");
+            look(m, g_api.type_get_type, "mono_type_get_type");
+            look(m, g_api.class_from_mono_type, "mono_class_from_mono_type");
+            look(m, g_api.method_get_name, "mono_method_get_name");
+            look(m, g_api.method_signature, "mono_method_signature");
+            look(m, g_api.signature_get_desc, "mono_signature_get_desc");
+            look(m, g_api.signature_get_param_count, "mono_signature_get_param_count");
+            look(m, g_api.signature_get_return_type, "mono_signature_get_return_type");
+            look(m, g_api.method_get_flags, "mono_method_get_flags");
+            look(m, g_api.method_get_class, "mono_method_get_class");
+            look(m, g_api.compile_method, "mono_compile_method");
+            look(m, g_api.jit_info_table_find, "mono_jit_info_table_find");
+            look(m, g_api.jit_info_get_method, "mono_jit_info_get_method");
+            look(m, g_api.jit_info_get_code_start, "mono_jit_info_get_code_start");
+            look(m, g_api.jit_info_get_code_size, "mono_jit_info_get_code_size");
+            look(m, g_api.object_get_class, "mono_object_get_class");
+            look(m, g_api.free, "mono_free");
+        }
+    }
+    if (!g_api.module) {
+        *error = GetModuleHandleA("GameAssembly.dll") ? "this is an IL2CPP Unity game; MMOD doesn't read those yet"
+                                                       : "there's no Mono runtime in this game";
+        return nullptr;
+    }
+    const void* required[] = {g_api.get_root_domain, g_api.thread_attach, g_api.thread_detach, g_api.assembly_foreach,
+                              g_api.assembly_get_image, g_api.image_get_name, g_api.image_get_table_info,
+                              g_api.table_info_get_rows, g_api.metadata_decode_row, g_api.metadata_string_heap,
+                              g_api.class_get, g_api.class_get_name, g_api.class_get_namespace, g_api.class_get_parent,
+                              g_api.class_get_fields, g_api.class_get_methods, g_api.field_get_name, g_api.field_get_type,
+                              g_api.field_get_offset, g_api.field_get_flags, g_api.type_get_name, g_api.type_get_type,
+                              g_api.method_get_name, g_api.free};
+    for (const void* f : required) {
+        if (!f) {
+            *error = g_api.module_name + " is missing functions MMOD needs";
+            return nullptr;
+        }
+    }
+    if (!g_api.get_root_domain()) {
+        *error = "Mono hasn't started in this game yet";
+        return nullptr;
+    }
+    if (!t_thread) t_thread = g_api.thread_attach(g_api.get_root_domain());
+    return g_api.module_name.c_str();
+}
+
+std::string hex(std::uint64_t v) {
+    char text[24];
+    std::snprintf(text, sizeof(text), "%llX", static_cast<unsigned long long>(v));
+    return text;
+}
+std::string hex(const void* p) {
+    return hex(reinterpret_cast<std::uintptr_t>(p));
+}
+// Names never contain tabs or line breaks in practice; make sure.
+std::string clean(const char* text) {
+    std::string s = text ? text : "";
+    for (char& c : s) {
+        if (c == '\t' || c == '\n' || c == '\r') c = ' ';
+    }
+    return s;
+}
+std::string owned(char* text) {
+    std::string s = clean(text);
+    if (text) g_api.free(text);
+    return s;
+}
+bool parse(const std::string& text, std::uintptr_t* value) {
+    if (text.empty()) return false;
+    char* end = nullptr;
+    *value = static_cast<std::uintptr_t>(std::strtoull(text.c_str(), &end, 16));
+    return end && *end == '\0';
+}
+std::vector<std::string> split(const std::string& text) {
+    std::vector<std::string> parts;
+    std::size_t at = 0;
+    while (at <= text.size()) {
+        const auto tab = text.find('\t', at);
+        parts.push_back(text.substr(at, tab == std::string::npos ? std::string::npos : tab - at));
+        if (tab == std::string::npos) break;
+        at = tab + 1;
+    }
+    return parts;
+}
+
+struct Images {
+    std::vector<void*> list;
+};
+void collectImage(void* assembly, void* user) {
+    if (void* image = g_api.assembly_get_image(assembly)) static_cast<Images*>(user)->list.push_back(image);
+}
+std::vector<void*> images() {
+    Images all;
+    g_api.assembly_foreach(&collectImage, &all);
+    for (void* i : all.list) g_images.insert(reinterpret_cast<std::uintptr_t>(i));
+    return all.list;
+}
+
+std::string typeName(void* type) {
+    return type ? owned(g_api.type_get_name(type)) : "?";
+}
+
+// The type code to read a field by: an enum's underlying number type for enums.
+int typeCode(void* type, void** klassOut) {
+    int code = g_api.type_get_type(type);
+    void* klass = g_api.class_from_mono_type ? g_api.class_from_mono_type(type) : nullptr;
+    if (code == kTypeGenericInstance && klass) g_inflated.insert(reinterpret_cast<std::uintptr_t>(klass));
+    if (code == kTypeValueType && klass && g_api.class_is_enum && g_api.class_is_enum(klass) && g_api.class_enum_basetype) {
+        if (void* base = g_api.class_enum_basetype(klass)) code = g_api.type_get_type(base);
+    }
+    *klassOut = klass;
+    return code;
+}
+
+// A class, as lines:
+//   C\t<class>\t<image>\t<token>\t<namespace>\t<name>\t<enclosing class>\t<parent>\t<instance size>\t<value type>\t<vtable>\t<static data>\t<assembly>
+//   F\t<name>\t<type name>\t<type code>\t<offset, FFFFFFFF if thread-static>\t<flags>\t<field's class>
+//   M\t<method>\t<name>\t<signature>\t<flags>\t<parameters>\t<return type>
+// Fields and methods are the class's own (MMOD asks for the parent separately).
+std::string describe(void* klass) {
+    g_classes.insert(reinterpret_cast<std::uintptr_t>(klass));
+    void* image = g_api.class_get_image ? g_api.class_get_image(klass) : nullptr;
+    if (image) g_images.insert(reinterpret_cast<std::uintptr_t>(image));
+    void* parent = g_api.class_get_parent(klass);
+    if (parent) g_classes.insert(reinterpret_cast<std::uintptr_t>(parent));
+    void* outer = g_api.class_get_nesting_type ? g_api.class_get_nesting_type(klass) : nullptr;
+    if (outer) g_classes.insert(reinterpret_cast<std::uintptr_t>(outer));
+    const std::string name = clean(g_api.class_get_name(klass));
+    // No vtable (and so no static data) for an open generic class (List`1 itself): it can't exist
+    // as such. Filled-in ones (List<int>, met as a field's type) are real classes.
+    void* vtable = nullptr;
+    void* statics = nullptr;
+    const bool open = name.find('`') != std::string::npos && !g_inflated.count(reinterpret_cast<std::uintptr_t>(klass));
+    if (g_api.class_vtable && !open) {
+        vtable = g_api.class_vtable(g_api.get_root_domain(), klass);
+        if (vtable && g_api.vtable_get_static_field_data) statics = g_api.vtable_get_static_field_data(vtable);
+    }
+    std::string out = "ok\nC\t" + hex(klass) + "\t" + hex(image) + "\t" +
+                      hex(g_api.class_get_type_token ? g_api.class_get_type_token(klass) : 0) + "\t" +
+                      clean(g_api.class_get_namespace(klass)) + "\t" + name + "\t" + hex(outer) + "\t" + hex(parent) +
+                      "\t" + hex(static_cast<U32>(g_api.class_instance_size ? g_api.class_instance_size(klass) : 0)) +
+                      "\t" + (g_api.class_is_valuetype && g_api.class_is_valuetype(klass) ? "1" : "0") + "\t" +
+                      hex(vtable) + "\t" + hex(statics) + "\t" + clean(image ? g_api.image_get_name(image) : "") + "\n";
+    void* iter = nullptr;
+    while (void* field = g_api.class_get_fields(klass, &iter)) {
+        void* type = g_api.field_get_type(field);
+        void* fieldClass = nullptr;
+        const int code = type ? typeCode(type, &fieldClass) : 0;
+        if (fieldClass) g_classes.insert(reinterpret_cast<std::uintptr_t>(fieldClass));
+        out += "F\t" + clean(g_api.field_get_name(field)) + "\t" + typeName(type) + "\t" + hex(static_cast<U32>(code)) +
+               "\t" + hex(g_api.field_get_offset(field)) + "\t" + hex(g_api.field_get_flags(field)) + "\t" +
+               hex(fieldClass) + "\n";
+    }
+    iter = nullptr;
+    while (void* method = g_api.class_get_methods(klass, &iter)) {
+        g_methods.insert(reinterpret_cast<std::uintptr_t>(method));
+        void* signature = g_api.method_signature ? g_api.method_signature(method) : nullptr;
+        U32 implementation = 0;
+        const U32 flags = g_api.method_get_flags ? g_api.method_get_flags(method, &implementation) : 0;
+        out += "M\t" + hex(method) + "\t" + clean(g_api.method_get_name(method)) + "\t" +
+               (signature && g_api.signature_get_desc ? owned(g_api.signature_get_desc(signature, 0)) : "") + "\t" +
+               hex(flags) + "\t" +
+               hex(signature && g_api.signature_get_param_count ? g_api.signature_get_param_count(signature) : 0) + "\t" +
+               (signature && g_api.signature_get_return_type ? typeName(g_api.signature_get_return_type(signature)) : "") +
+               "\n";
+    }
+    return out;
+}
+
+std::string assemblies() {
+    std::string out = "ok\n";
+    for (void* image : images()) {
+        out += hex(image) + "\t" + clean(g_api.image_get_name(image)) + "\t" +
+               clean(g_api.image_get_filename ? g_api.image_get_filename(image) : "") + "\n";
+    }
+    return out;
+}
+
+std::string types(void* image) {
+    const void* table = g_api.image_get_table_info(image, kTableTypeDef);
+    if (!table) return "error that assembly has no type table";
+    const int rows = g_api.table_info_get_rows(table);
+    std::vector<U32> enclosing(static_cast<std::size_t>(rows) + 1, 0);
+    if (const void* nested = g_api.image_get_table_info(image, kTableNestedClass)) {
+        const int n = g_api.table_info_get_rows(nested);
+        for (int i = 0; i < n; ++i) {
+            U32 cols[2] = {};
+            g_api.metadata_decode_row(nested, i, cols, 2);
+            if (cols[0] >= 1 && cols[0] <= static_cast<U32>(rows)) enclosing[cols[0]] = cols[1];
+        }
+    }
+    std::string out = "ok\n";
+    for (int i = 1; i < rows; ++i) {  // row 0 is <Module>
+        U32 cols[kTypeDefColumns] = {};
+        g_api.metadata_decode_row(table, i, cols, kTypeDefColumns);
+        const U32 row = static_cast<U32>(i) + 1;
+        out += hex(kTokenTypeDef | row) + "\t" + clean(g_api.metadata_string_heap(image, cols[2])) + "\t" +
+               clean(g_api.metadata_string_heap(image, cols[1])) + "\t" +
+               hex(enclosing[row] ? (kTokenTypeDef | enclosing[row]) : 0) + "\t" + hex(cols[0]) + "\n";
+    }
+    return out;
+}
+
+bool knownImage(std::uintptr_t image) {
+    if (g_images.count(image)) return true;
+    images();
+    return g_images.count(image) != 0;
+}
+
+std::string answerLocked(const std::string& request) {
+    std::string error;
+    const char* runtime = load(&error);
+    if (!runtime) return "error " + error;
+    const auto space = request.find(' ');
+    const std::string command = request.substr(0, space);
+    const std::vector<std::string> args = space == std::string::npos ? std::vector<std::string>{} : split(request.substr(space + 1));
+
+    if (command == "info") return "ok " + g_api.module_name + " " + hex(g_api.get_root_domain());
+    if (command == "assemblies") return assemblies();
+    std::uintptr_t a = 0;
+    std::uintptr_t b = 0;
+    if (command == "types") {
+        if (args.size() != 1 || !parse(args[0], &a) || !knownImage(a)) return "error unknown assembly image";
+        return types(reinterpret_cast<void*>(a));
+    }
+    if (command == "class") {
+        if (args.size() != 2 || !parse(args[0], &a) || !knownImage(a)) return "error unknown assembly image";
+        if (!parse(args[1], &b) || (b >> 24) != 0x02) return "error that isn't a type token";
+        const void* table = g_api.image_get_table_info(reinterpret_cast<void*>(a), kTableTypeDef);
+        const U32 row = static_cast<U32>(b & 0xFFFFFF);
+        if (!table || row < 2 || row > static_cast<U32>(g_api.table_info_get_rows(table))) return "error no such type";
+        void* klass = g_api.class_get(reinterpret_cast<void*>(a), static_cast<U32>(b));
+        if (!klass) return "error Mono couldn't load that class";
+        return describe(klass);
+    }
+    if (command == "find") {
+        // find <namespace>\t<name>[\t<image>]: nested classes as Outer/Inner.
+        if (args.size() < 2 || !g_api.class_from_name) return "error find needs a namespace and a name";
+        std::vector<void*> where;
+        if (args.size() >= 3) {
+            if (!parse(args[2], &a) || !knownImage(a)) return "error unknown assembly image";
+            where.push_back(reinterpret_cast<void*>(a));
+        } else {
+            where = images();
+        }
+        for (void* image : where) {
+            if (void* klass = g_api.class_from_name(image, args[0].c_str(), args[1].c_str())) return describe(klass);
+        }
+        return "error no class " + (args[0].empty() ? args[1] : args[0] + "." + args[1]);
+    }
+    if (command == "describe") {
+        if (args.size() != 1 || !parse(args[0], &a) || !g_classes.count(a)) return "error unknown class";
+        return describe(reinterpret_cast<void*>(a));
+    }
+    if (command == "jit") {
+        if (args.size() != 1 || !parse(args[0], &a) || !g_methods.count(a)) return "error unknown method";
+        if (!g_api.compile_method) return "error " + g_api.module_name + " can't compile methods";
+        void* method = reinterpret_cast<void*>(a);
+        U32 implementation = 0;
+        const U32 flags = g_api.method_get_flags ? g_api.method_get_flags(method, &implementation) : 0;
+        if (flags & kMethodAbstract) return "error that method is abstract: it has no code";
+        if (g_api.method_get_class) {
+            const std::string owner = clean(g_api.class_get_name(g_api.method_get_class(method)));
+            if (owner.find('`') != std::string::npos) return "error methods of generic classes have no single address";
+        }
+        void* code = g_api.compile_method(method);
+        if (!code) return "error Mono couldn't compile that method";
+        return "ok " + hex(code);
+    }
+    if (command == "method-at") {
+        if (args.size() != 1 || !parse(args[0], &a)) return "error method-at needs an address";
+        if (!g_api.jit_info_table_find || !g_api.jit_info_get_method) return "error not available in this Mono";
+        void* info = g_api.jit_info_table_find(g_api.get_root_domain(), reinterpret_cast<void*>(a));
+        if (!info) return "error that isn't in C# code";
+        void* method = g_api.jit_info_get_method(info);
+        if (!method) return "error that isn't in C# code";
+        g_methods.insert(reinterpret_cast<std::uintptr_t>(method));
+        void* klass = g_api.method_get_class ? g_api.method_get_class(method) : nullptr;
+        if (klass) g_classes.insert(reinterpret_cast<std::uintptr_t>(klass));
+        return "ok " + hex(method) + "\t" + hex(klass) + "\t" + clean(klass ? g_api.class_get_namespace(klass) : "") + "\t" +
+               clean(klass ? g_api.class_get_name(klass) : "") + "." + clean(g_api.method_get_name(method)) + "\t" +
+               hex(g_api.jit_info_get_code_start ? g_api.jit_info_get_code_start(info) : nullptr) + "\t" +
+               hex(static_cast<U32>(g_api.jit_info_get_code_size ? g_api.jit_info_get_code_size(info) : 0));
+    }
+    if (command == "object-class") {
+        if (args.size() != 1 || !parse(args[0], &a) || a < 0x10000) return "error object-class needs an object address";
+        MEMORY_BASIC_INFORMATION mbi{};
+        if (!VirtualQuery(reinterpret_cast<void*>(a), &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT ||
+            (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) {
+            return "error there's no object there";
+        }
+        // A Mono object starts with its vtable, whose first field is the class.
+        void* vtable = *reinterpret_cast<void**>(a);
+        if (!vtable || !VirtualQuery(vtable, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT ||
+            (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) {
+            return "error there's no object there";
+        }
+        void* klass = *reinterpret_cast<void**>(vtable);
+        void* image = klass && g_api.class_get_image ? g_api.class_get_image(klass) : nullptr;
+        if (!image || !knownImage(reinterpret_cast<std::uintptr_t>(image))) return "error there's no object there";
+        return describe(klass);
+    }
+    return "error unknown mono command: " + command;
+}
+
+}  // namespace
+
+std::string answer(const std::string& request) {
+    std::lock_guard lock(g_lock);
+    try {
+        return answerLocked(request);
+    } catch (...) {
+        // /EHa: an access violation inside Mono lands here instead of crashing the game.
+        return "error Mono failed on that request";
+    }
+}
+
+void detach_thread() {
+    std::lock_guard lock(g_lock);
+    if (t_thread && g_api.thread_detach) {
+        try {
+            g_api.thread_detach(t_thread);
+        } catch (...) {
+        }
+    }
+    t_thread = nullptr;
+}
+
+}  // namespace mono

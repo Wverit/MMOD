@@ -1,0 +1,230 @@
+// Unity (Mono): MMOD's helper asks the game's Mono runtime about its classes. These tests run
+// MMOD-TestTarget.exe --mono, which loads a fake Mono runtime (tools/fake_mono) with a small
+// made-up game: Game.GameManager (static instance, difficulty) -> player (Game.PlayerStats:
+// health 100, gold 250, speed 1.5, name "Gnome", inventory -> coins 42).
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include <mmod/core/mono.hpp>
+
+#include <algorithm>
+
+#include "test_target_process.hpp"
+
+using Catch::Matchers::ContainsSubstring;
+using mmod::Address;
+
+namespace {
+
+struct MonoGame {
+    TestTarget target{L"--mono"};
+    mmod::Process process = mmod::Process::open(target.pid());
+    mmod::ModuleMap modules{process.modules()};
+    std::unique_ptr<mmod::mono::Client> client;
+
+    MonoGame() {
+        std::string error;
+        client = mmod::mono::Client::attach(process, modules, MMOD_HELPER_PATH_W, &error);
+        INFO(error);
+        REQUIRE(client);
+    }
+    ~MonoGame() {
+        if (client) client->helper().unload(process, nullptr);
+    }
+    template <class T>
+    T read(const std::string& path) {
+        std::string error;
+        const auto target = mmod::mono::resolve_path(*client, process, path, &error);
+        INFO(path << ": " << error);
+        REQUIRE(target);
+        const auto at = mmod::resolve(process, mmod::ModuleMap(), target->path);
+        REQUIRE(at);
+        const auto value = process.read<T>(*at);
+        REQUIRE(value);
+        return *value;
+    }
+};
+
+}  // namespace
+
+TEST_CASE("a game without Mono isn't taken for a Unity game") {
+    TestTarget target;
+    auto process = mmod::Process::open(target.pid());
+    const mmod::ModuleMap modules(process.modules());
+    CHECK_FALSE(mmod::mono::present(modules));
+    CHECK_FALSE(mmod::mono::is_il2cpp(modules));
+    std::string error;
+    CHECK_FALSE(mmod::mono::Client::attach(process, modules, MMOD_HELPER_PATH_W, &error));
+    CHECK_THAT(error, ContainsSubstring("doesn't run C# on Mono"));
+    CHECK_FALSE(mmod::helper_loaded(process));  // nothing was loaded into it
+}
+
+TEST_CASE("Mono: assemblies, classes, fields and methods") {
+    MonoGame game;
+    CHECK(mmod::mono::present(game.modules));
+    CHECK(game.client->runtime() == "mono-2.0-bdwgc.dll");
+
+    std::string error;
+    const auto assemblies = game.client->assemblies(&error);
+    REQUIRE(assemblies);
+    REQUIRE(assemblies->size() == 2);
+    CHECK((*assemblies)[0].name == "Assembly-CSharp");  // the game's own code first
+    const auto types = game.client->types((*assemblies)[0].image, &error);
+    REQUIRE(types);
+    std::vector<std::string> names;
+    for (const auto& t : *types) names.push_back(t.full_name);
+    CHECK(names == std::vector<std::string>{"Game.PlayerStats", "Game.Inventory", "Game.GameManager", "Game.Difficulty",
+                                            "Game.GameManager+Settings"});
+
+    const auto manager = game.client->find("Game.GameManager", &error);
+    INFO(error);
+    REQUIRE(manager);
+    CHECK(manager->assembly == "Assembly-CSharp");
+    CHECK(manager->vtable != 0);
+    CHECK(manager->static_data != 0);
+    const auto instance = game.client->field(*manager, "instance");
+    REQUIRE(instance);
+    CHECK(instance->is_static());
+    CHECK(instance->is_reference());
+    const auto maxPlayers = game.client->field(*manager, "MaxPlayers");
+    REQUIRE(maxPlayers);
+    CHECK(maxPlayers->is_const());
+    // An enum field is read as its number type.
+    const auto difficulty = game.client->field(*manager, "difficulty");
+    REQUIRE(difficulty);
+    CHECK(mmod::mono::value_type_of(*difficulty) == std::pair{mmod::ValueType::Int32, 4});
+    CHECK(mmod::mono::describe_field(*difficulty) == "difficulty: Game.Difficulty (static +0x8)");
+
+    // By its name alone, and nested classes as Outer+Inner.
+    const auto player = game.client->find("PlayerStats", &error);
+    REQUIRE(player);
+    CHECK(player->full_name == "Game.PlayerStats");
+    const auto settings = game.client->find("Game.GameManager+Settings", &error);
+    INFO(error);
+    REQUIRE(settings);
+    CHECK(settings->full_name == "Game.GameManager+Settings");
+    CHECK_FALSE(game.client->find("Game.Nothing", &error));
+    CHECK_THAT(error, ContainsSubstring("no class called Game.Nothing"));
+
+    // Inherited fields come first (System.Object has none here), then the class's own.
+    const auto fields = game.client->all_fields(*player);
+    REQUIRE(fields.size() == 7);
+    CHECK(fields[0].name == "health");
+    CHECK(mmod::mono::value_type_of(fields[0]) == std::pair{mmod::ValueType::Float, 4});
+    CHECK(fields[0].offset == 0x10);
+
+    const auto search = game.client->search("player");
+    REQUIRE(search.size() == 1);
+    CHECK(search[0].second.full_name == "Game.PlayerStats");
+
+    // Methods: compiled code, and back from an address to the method.
+    const auto take = game.client->method_address("Game.PlayerStats:TakeDamage", &error);
+    INFO(error);
+    REQUIRE(take);
+    const auto at = game.client->method_at(*take + 2, &error);
+    REQUIRE(at);
+    CHECK(at->name == "Game.PlayerStats.TakeDamage");
+    CHECK(at->code == *take);
+    CHECK(game.client->method_address("mono:Game.PlayerStats.get_Health", &error));
+    CHECK_FALSE(game.client->method_address("Game.PlayerStats:Fly", &error));
+    CHECK_THAT(error, ContainsSubstring("no method Fly"));
+    CHECK_FALSE(game.client->method_at(0x1000, &error));
+}
+
+TEST_CASE("Mono paths lead from a static field through the game's objects") {
+    MonoGame game;
+    const Address player = game.target.address("mono player");
+    REQUIRE(player != 0);
+
+    CHECK(game.read<float>("mono:Game.GameManager.instance.player.health") == 100.0f);
+    CHECK(game.read<std::int32_t>("mono:Game.GameManager.instance.player.gold") == 250);
+    CHECK(game.read<double>("mono:Game.GameManager.instance.player.speed") == 1.5);
+    CHECK(game.read<std::int32_t>("mono:Game.GameManager.instance.player.inventory.coins") == 42);
+    CHECK(game.read<std::int32_t>("mono:Game.GameManager.difficulty") == 2);
+    CHECK(game.read<std::int32_t>("mono:Game.GameManager.instance.level") == 3);
+    CHECK(game.read<std::int32_t>("mono:PlayerStats.count") == 2);  // a class by its name alone
+
+    // It's a plain pointer chain from the static field.
+    std::string error;
+    auto target = mmod::mono::resolve_path(*game.client, game.process, "mono:Game.GameManager.instance.player.health", &error);
+    REQUIRE(target);
+    CHECK(target->path.offsets == std::vector<std::int64_t>{0x10, 0x10});
+    CHECK(target->owner == "Game.PlayerStats");
+    CHECK(target->description == "Game.GameManager.instance.player.health");
+    CHECK(mmod::resolve(game.process, mmod::ModuleMap(), target->path) == player + 0x10);
+
+    // Writing through it changes the game.
+    const auto at = mmod::resolve(game.process, mmod::ModuleMap(), target->path);
+    REQUIRE(game.process.write<float>(*at, 250.0f));
+    CHECK(game.read<float>("mono:Game.GameManager.instance.player.health") == 250.0f);
+
+    // Strings.
+    target = mmod::mono::resolve_path(*game.client, game.process, "mono:Game.GameManager.instance.player.name", &error);
+    REQUIRE(target);
+    const auto name = game.process.read<Address>(*mmod::resolve(game.process, mmod::ModuleMap(), target->path));
+    REQUIRE(name);
+    CHECK(mmod::mono::read_string(game.process, *name) == "Gnome");
+
+    // Objects found in memory, and paths from them.
+    const auto stats = game.client->find("Game.PlayerStats", &error);
+    REQUIRE(stats);
+    CHECK(mmod::mono::find_instances(game.process, *stats).size() >= 3);  // with stray copies of the vtable
+    const auto statsFields = game.client->all_fields(*stats);
+    const auto objects = mmod::mono::find_instances(game.process, *stats, 1000, &statsFields);
+    CHECK(objects.size() == 2);  // only real objects
+    CHECK(std::find(objects.begin(), objects.end(), player) != objects.end());
+    char object[64];
+    std::snprintf(object, sizeof(object), "mono:object:%llX.gold", static_cast<unsigned long long>(player));
+    CHECK(game.read<std::int32_t>(object) == 250);
+    const auto real = game.client->object_class(player, &error);
+    REQUIRE(real);
+    CHECK(real->full_name == "Game.PlayerStats");
+    CHECK_FALSE(game.client->object_class(0x10000, &error));
+
+    // Mistakes are explained.
+    auto fails = [&](const std::string& path, const std::string& expected) {
+        std::string why;
+        INFO(path);
+        CHECK_FALSE(mmod::mono::resolve_path(*game.client, game.process, path, &why));
+        CHECK_THAT(why, ContainsSubstring(expected));
+    };
+    fails("mono:Game.GameManager.player", "isn't static");
+    fails("mono:Game.GameManager.MaxPlayers", "constant");
+    fails("mono:Game.GameManager.instance.player.mana", "no field mana");
+    fails("mono:Game.GameManager.instance.level.x", "has no fields");
+    fails("mono:Game.GameManager", "name one of its static fields");
+    fails("mono:Nowhere.Thing.x", "No class");
+    fails("mono:Game.GameManager.instance.level[2]", "isn't an array");
+    CHECK_FALSE(mmod::mono::is_path("Game.exe+10"));
+    CHECK(mmod::mono::is_path(" MONO:Game.GameManager.instance"));
+}
+
+TEST_CASE("the helper serves several connections and leaves cleanly with Mono attached") {
+    MonoGame game;
+    std::string error;
+    REQUIRE(game.client->find("Game.GameManager", &error));
+    // A second connection (e.g. the game clock) at the same time.
+    auto second = mmod::HelperConnection::connect(game.target.pid(), &error);
+    INFO(error);
+    REQUIRE(second);
+    REQUIRE(second->ping(&error));
+    CHECK(second->protocol() == mmod::kHelperProtocol);
+    auto third = mmod::HelperConnection::connect(game.target.pid(), &error);
+    REQUIRE(third);
+    const auto refused = third->request("mono types 0", &error);  // an image the helper never handed out
+    REQUIRE(refused);
+    CHECK(*refused == "error unknown assembly image");
+    // Unloading through one closes the others.
+    REQUIRE(game.client->helper().unload(game.process, &error));
+    CHECK_FALSE(mmod::helper_loaded(game.process));
+    CHECK_FALSE(second->ping(&error));
+    game.client.reset();
+    CHECK(game.target.running());
+    // And it comes back.
+    auto again = mmod::mono::Client::attach(game.process, mmod::ModuleMap(game.process.modules()), MMOD_HELPER_PATH_W, &error);
+    INFO(error);
+    REQUIRE(again);
+    REQUIRE(again->find("Game.Inventory", &error));
+    CHECK(again->helper().unload(game.process, &error));
+}

@@ -69,6 +69,8 @@
 #include "project_file.hpp"
 #include "scan_panel.hpp"
 #include "theme.hpp"
+#include "mono_link.hpp"
+#include "unity_panel.hpp"
 #include "unreal_panel.hpp"
 
 namespace mmod::app {
@@ -156,6 +158,23 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(addressPanel_, &AddressListPanel::pointerScanRequested, this,
             [this](quint64 address, mmod::ValueType type, int length) { showPointerScanner(address, type, length); });
     connect(unrealPanel_, &UnrealPanel::addPath, addressPanel_, &AddressListPanel::addPath);
+    connect(unityPanel_, &UnityPanel::addPath, addressPanel_, &AddressListPanel::addSourcedPath);
+    connect(unityPanel_, &UnityPanel::logMessage, this, &MainWindow::log);
+    connect(unityPanel_, &UnityPanel::browseMemoryRequested, this, &MainWindow::showMemory);
+    // Connected to a Unity game's C# code: address list entries made from Mono paths are found
+    // again (they lead somewhere new after the game restarts).
+    connect(&MonoLink::instance(), &MonoLink::connected, this, [this](quint32 pid) {
+        if (!process_ || process_->pid() != pid) return;
+        auto client = MonoLink::instance().client(pid);
+        if (!client) return;
+        const int found = addressPanel_->model()->updateSources([&](const QString& source) -> std::optional<mmod::PointerPath> {
+            if (!mmod::mono::is_path(source.toStdString())) return std::nullopt;
+            const auto target = mmod::mono::resolve_path(*client, *process_, source.toStdString());
+            if (!target) return std::nullopt;
+            return target->path;
+        });
+        if (found) log(tr("Found %n address list entry(s) again by their Mono path.", nullptr, found));
+    });
     connect(unrealPanel_, &UnrealPanel::logMessage, this, &MainWindow::log);
     connect(assistantPanel_, &AssistantPanel::logMessage, this, &MainWindow::log);
     connect(unrealPanel_, &UnrealPanel::ready, this, [this] {
@@ -257,6 +276,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     assistantPanel_->assistant()->stop();
     scanPanel_->setProcess(nullptr);
     unrealPanel_->setProcess(nullptr, {});
+    unityPanel_->setProcess(nullptr, {});
     if (watchDialog_) watchDialog_->close();
     memoryPanel_->setProcess(nullptr, {});
     dissectPanel_->setProcess(nullptr, {});
@@ -340,6 +360,11 @@ void MainWindow::buildDocks() {
     unrealPanel_ = new UnrealPanel(this);
     unrealPanel_->setObjectName(QStringLiteral("unrealPanel"));
     tabs_->addTab(unrealPanel_, tr("Unreal"));
+
+    // Unity (Mono) browser
+    unityPanel_ = new UnityPanel(this);
+    unityPanel_->setObjectName(QStringLiteral("unityPanel"));
+    tabs_->addTab(unityPanel_, tr("Unity"));
 
     // Memory viewer and disassembly
     memoryPanel_ = new MemoryPanel(this);
@@ -684,7 +709,11 @@ ai::ToolResult MainWindow::hostAttach(std::uint32_t pid) {
         loop.exec();
     }
     QString text = tr("Attached to %1 (PID %2) in MMOD's window.").arg(QString::fromStdWString(process_->name())).arg(pid);
-    if (!unrealPanel_->isReady()) text += tr(" Not an Unreal Engine 5 game; use the memory scanner.");
+    if (unityPanel_->isUnityGame()) {
+        text += tr(" A Unity game (Mono): mono_connect reads its C# classes.");
+    } else if (!unrealPanel_->isReady()) {
+        text += tr(" Not an Unreal Engine 5 or Unity (Mono) game; use the memory scanner.");
+    }
     return {text};
 }
 
@@ -969,6 +998,7 @@ bool MainWindow::attachTo(std::uint32_t pid, bool interactive, QString* error) {
     scanPanel_->setProcess(&*process_);
     refreshModules();
     unrealPanel_->setProcess(&*process_, mmod::ModuleMap(process_->modules()));
+    unityPanel_->setProcess(&*process_, mmod::ModuleMap(process_->modules()));
     memoryPanel_->setProcess(&*process_, mmod::ModuleMap(process_->modules()));
     dissectPanel_->setProcess(&*process_, mmod::ModuleMap(process_->modules()));
     scriptsPanel_->setProcess(&*process_, mmod::ModuleMap(process_->modules()));
@@ -982,9 +1012,10 @@ bool MainWindow::attachTo(std::uint32_t pid, bool interactive, QString* error) {
     agentSession_->shareClock(gameClock_);
     gameClock_->setProcess(&*process_);
     clockConfirmed_ = false;
-    // Go to the scanner; if this turns out to be an Unreal game, the Unreal tab follows.
-    tabs_->setCurrentWidget(scanPanel_);
-    autoShowUnreal_ = true;
+    // Go to the scanner; if this turns out to be an Unreal game, the Unreal tab follows. Unity
+    // games go straight to the Unity tab.
+    tabs_->setCurrentWidget(unityPanel_->isUnityGame() ? static_cast<QWidget*>(unityPanel_) : scanPanel_);
+    autoShowUnreal_ = !unityPanel_->isUnityGame();
     if (pointerDialog_) pointerDialog_->setProcess(&*process_);
     updateOverview();
     updateTitle();
@@ -1016,6 +1047,9 @@ void MainWindow::detach() {
     scriptsPanel_->setProcess(nullptr, {});
     if (speedBox_) speedBox_->hide();
     assistantPanel_->assistant()->stop();  // a tool may be using the process
+    // The C# connection: the helper leaves the game too, unless the speedhack still needs it (then
+    // the game clock decides, just below).
+    MonoLink::instance().disconnect(*process_, !gameClock_->active());
     if (const QString clock = gameClock_->setProcess(nullptr); !clock.isEmpty()) log(clock);
     assistantPanel_->toolbox()->setProcess(nullptr, {});
     agentSession_->setTarget(nullptr, {});
@@ -1050,6 +1084,8 @@ void MainWindow::refreshModules() {
     scanPanel_->setModules(map);
     addressPanel_->setProcess(&*process_, map);
     unrealPanel_->setModules(map);
+    // A Unity game attached to early, before its Mono runtime loaded.
+    if (!unityPanel_->isUnityGame() && mmod::mono::present(map)) unityPanel_->setProcess(&*process_, map);
     memoryPanel_->setModules(map);
     dissectPanel_->setModules(map);
     scriptsPanel_->setModules(map);
