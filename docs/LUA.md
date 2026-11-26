@@ -1,0 +1,193 @@
+# Lua scripting in MMOD
+
+MMOD runs [Lua 5.4](https://www.lua.org/manual/5.4/) scripts against the attached game. Scripts
+live in the **Scripts** tab, next to Auto Assembler scripts, and are saved in the project file.
+
+- **New → Lua script** (or **Lua script from a starter**) creates one. Tick it to run it; untick
+  it to call its `onDisable()` function (if it has one) and stop its timers and hotkeys.
+- **Check** checks the syntax without running anything.
+- Errors show their line, and the editor jumps to it.
+- The **Lua console** under the log runs one line at a time. An expression shows its value
+  (`readInteger("Game.exe+1A2B0")` prints `= 100`), globals you set there are kept, and
+  Up/Down recalls earlier lines.
+- Agents can run Lua too (`run_lua`, after your approval; `check_lua` only checks). Their scripts
+  show up in the Scripts tab, and **undo** stops them and puts back the memory they wrote.
+
+Each script has its own globals, so two scripts can both use a variable called `target`. A script
+that runs for more than 10 seconds without returning is stopped (an endless loop); a timer or
+hotkey function gets 2 seconds. `sleep()`, scans and AOB scans don't count towards that.
+
+Scripts can't open files, run programs or load precompiled Lua: `io`, `os.execute`,
+`require`/`package`, `dofile`/`loadfile` and `debug` are not available. `os.clock`, `os.time`,
+`os.date` and `os.difftime` are.
+
+## Addresses
+
+Wherever a function takes an address, you can give:
+
+| Form | Example |
+|---|---|
+| a number | `0x1F2A3B4C5D0` |
+| module + offset (hex) | `"Game.exe+1A2B0"` or `"\"Game.exe\"+1A2B0"` |
+| a pointer chain | `"Game.exe+1A2B0 -> 30 -> 8"` |
+| an Unreal path | `"player.PlayerInventory.CurrentHunger"`, `"world.GameState"`, `"object:1234"` |
+| a symbol from an Auto Assembler script | `"luamem"` (after `registersymbol(luamem)`) |
+| a `memory()` view or an `unreal.object()` | see below |
+
+Offsets in text are hex, like everywhere else in MMOD. In Lua code, write hex numbers as `0x30`.
+
+## Process
+
+| Function | Returns |
+|---|---|
+| `isAttached()` | true when attached to a running game |
+| `getProcessName()`, `getProcessId()` | the game's EXE name and PID (nil when detached) |
+| `getModules()` | `{ {name=, path=, base=, size=}, ... }`, the main EXE first |
+| `getModule(name)` | one module, or nil |
+| `getAddress(text)` | the address, or `nil, reason` (it never raises an error) |
+| `allocateMemory(size [, near])` | new read/write/execute memory (within 2 GB of `near`), or nil |
+| `freeMemory(address)` | true if freed |
+
+## Reading and writing memory
+
+The Cheat Engine names work: `readByte`, `readSmallInteger` (2 bytes), `readInteger` (4),
+`readQword` (8), `readPointer`, `readFloat`, `readDouble`, and the `write…` versions. MMOD also
+has `readInt8/16/32/64` and `writeInt8/16/32/64`.
+
+```lua
+local hp = readInteger("Game.exe+1A2B0")   -- nil if it can't be read
+writeFloat("Game.exe+1A2B0 -> 30", 100)    -- true if written
+```
+
+| Function | Notes |
+|---|---|
+| `readValue(address, type)`, `writeValue(address, type, value)` | type: `"int8"`, `"int16"`, `"int32"`, `"int64"`, `"float"`, `"double"` |
+| `readBytes(address, count)` | a table of byte values, or nil |
+| `writeBytes(address, {0x90, 0x90})` or `writeBytes(address, 0x90, 0x90)` | |
+| `readString(address [, maxLength [, wide]])` | text up to the first zero; `wide` for UTF-16 |
+| `writeString(address, text [, wide])` | no terminating zero is added |
+| `readStruct(address, "Name")` | a table of field values, using a layout saved in the Dissect tab |
+
+### memory() views
+
+`memory(address)` gives an object for reading fields at offsets from an address:
+
+```lua
+local player = memory("Game.exe+1A2B0"):follow(0)   -- follow the pointer stored there
+print(player:int32(0x10), player:float(0x14))
+player:setFloat(0x14, 100)
+local inventory = player:follow(0x30)              -- nil if that pointer is null
+print(player.address, player:at(0x100))
+```
+
+Methods: `int8 int16 int32 int64 float double (offset)`, `setInt8 … setDouble (offset, value)`,
+`read(type, offset)`, `write(type, offset, value)`, `pointer(offset)` (the pointer value),
+`follow(offset)` (a view at that pointer), `at(offset)` (a view further on), and `.address`.
+
+## Unreal Engine games
+
+| Function | |
+|---|---|
+| `unreal.isUnreal()` | true when MMOD has recognised the game as Unreal Engine 5 |
+| `unreal.read(path)` | numbers, booleans and text as Lua values; objects, structs, arrays and maps as objects (below); nil if empty |
+| `unreal.write(path, value)` | numbers and booleans |
+| `unreal.object(path)` | an object whose fields you use by name |
+| `unreal.address(path)` | the field's (or object's) address, or `nil, reason` |
+| `unreal.find(text [, max])` | `{ {name=, class=, path="object:N", address=}, ... }` |
+| `unreal.fields(pathOrObject)` | `{ {name=, type=, offset=}, ... }` |
+| `unreal.gameSpeed()`, `unreal.setGameSpeed(x)` | the world's time dilation, 0.01 to 20 |
+
+```lua
+local player = unreal.object("player")
+local inventory = player.PlayerInventory          -- object fields are followed
+print(inventory.CurrentHunger)
+inventory.CurrentHunger = 100                     -- writes the game's value
+print(player.MovementSpeeds["Standard Sprinting"], #player.MovementSpeeds)  -- maps by key
+print(player.SomeArray[0])                        -- arrays from 0, like MMOD's paths
+print(player)                                     -- "Unreal object player (BP_..._C_..., BP_..._C)"
+```
+
+A field name that doesn't exist raises an error (catch it with `pcall` when you're unsure).
+
+## Scanning
+
+```lua
+local count = scan.first("int32", "exact", 100)    -- or "unknown", "bigger", "between", ...
+-- change the value in the game, then:
+count = scan.next("decreased")                     -- "exact", "increased_by", "changed", ...
+for _, address in ipairs(scan.results(10)) do print(string.format("0x%X", address)) end
+```
+
+`scan.count()` and `scan.reset()` too. Lua has its own scanner, separate from the Scanner tab's.
+Scripts run in MMOD's window, so a scan (or an `aobScan` of all memory) in a big game pauses the
+window until it's done, usually a few seconds; `aobScan(pattern, module)` on one module is quick.
+
+## Code
+
+| Function | |
+|---|---|
+| `aobScan(pattern [, module])` | addresses where the bytes match (`"89 01 ?? C3"`), all memory or one module, up to 1000 |
+| `aobScanModule(module, pattern)` | the same, Cheat Engine's argument order |
+| `assemble(code [, address])` | a table of bytes, or `nil, problem` (normal syntax: `0x` for hex) |
+| `disassemble(address)` | `text, length`; with a count, `{ {address=, text=, length=}, ... }` |
+| `autoAssemble(script [, disable [, name]])` | runs a script's [ENABLE] (or [DISABLE]) part; `true` or `false, problem` |
+
+```lua
+local script = [[
+[ENABLE]
+aobscanmodule(patch, "Game.exe", 89 01 ?? C3)
+registersymbol(patch)
+patch:
+  nop 2
+[DISABLE]
+patch:
+  db 89 01
+unregistersymbol(patch)
+]]
+assert(autoAssemble(script))
+function onDisable() autoAssemble(script, true) end
+```
+
+## The address list
+
+| Function | |
+|---|---|
+| `addressList.count()` | |
+| `addressList.get(indexOrDescription)` | `{index=, description=, address=, type=, value=, frozen=}` (index from 1) |
+| `addressList.getValue(indexOrDescription)` | the current value (a number when it is one) |
+| `addressList.setValue(indexOrDescription, value)` | writes it to the game |
+| `addressList.setFrozen(indexOrDescription [, frozen])` | freezes (or with `false`, unfreezes) it |
+| `addressList.add(target, type, description)` | adds an address, pointer chain or Unreal path; returns its index |
+
+Descriptions are matched without regard to case.
+
+## Timers, hotkeys and time
+
+```lua
+local t = createTimer(100, function()   -- every 100 ms (at least 10)
+  if readInteger("Game.exe+1A2B0") < 50 then writeInteger("Game.exe+1A2B0", 100) end
+end)
+t:stop()            -- or t:setInterval(500), t:isActive()
+
+createHotkey("Ctrl+F5", function() print("pressed") end)   -- also F1-F24, A-Z, 0-9,
+-- Numpad0-9, Shift, Alt, Insert, Delete, Home, End, PageUp, PageDown, arrows, Space, Enter...
+
+function onDisable()  -- runs when the script is unticked (or stopped by undo)
+  print("stopping")
+end
+```
+
+Hotkeys work whichever window has the keyboard, the game included. A timer or hotkey function that raises an error is stopped
+and the error is shown in the log. `sleep(ms)` waits up to 2 seconds (it pauses MMOD's window
+meanwhile, so keep it short); `getTickCount()` gives milliseconds since Windows started.
+`print(...)` writes to the Scripts tab's log (and to the agent who ran the script).
+
+## Starter scripts
+
+**New → Lua script from a starter** has:
+
+- **Hotkey: double game speed (Unreal):** F6 switches between normal and double speed.
+- **Keep a value topped up:** a timer that keeps a value at a minimum.
+- **Unreal: list the player's values:** every plain field of the player with its value.
+- **Read a pointer chain:** follows a chain and prints the value.
+- **Patch code found by bytes (AOB):** an Auto Assembler patch from Lua, undone on untick.

@@ -3,8 +3,20 @@
 A fast, modern game-modding and runtime-analysis tool for Windows x64, for single-player and
 offline games. See [docs/PLAN.md](docs/PLAN.md) for the full plan and milestones.
 
-**Status:** milestones 1–10 done (6: memory viewer and disassembly, 7: what writes/accesses
-an address, 8: pointer scanner, 9: data dissector, 10: assembler and Auto Assembler scripts).
+**Status:** milestones 1–11 done (6: memory viewer and disassembly, 7: what writes/accesses
+an address, 8: pointer scanner, 9: data dissector, 10: assembler and Auto Assembler scripts,
+11: Lua scripting).
+
+- **Lua scripting (Scripts tab):** Lua 5.4 scripts with MMOD's functions: memory
+  (`readInteger("Game.exe+1A2B0")`, `writeFloat`, the Cheat Engine names and `memory()` views
+  with `:follow()`), Unreal fields by name (`unreal.object("player").PlayerInventory.CurrentHunger
+  = 100`), scans, `aobScan`, `autoAssemble`, the address list, structs saved in the Dissect tab,
+  timers and hotkeys. Tick a script to run it, untick it to call its `onDisable()` and stop its
+  timers; errors show their line. A Lua console runs single lines, and five starter scripts
+  (a game-speed hotkey, keeping a value topped up, ...) are under **New**. Scripts have no file or
+  program access, and endless loops are stopped. Agents get `check_lua` and `run_lua` (needs
+  approval; undo stops the script and puts back the memory it wrote). Reference:
+  [docs/LUA.md](docs/LUA.md).
 
 - **Scripts tab (Auto Assembler):** Cheat Engine-style scripts with `[ENABLE]`/`[DISABLE]`
   parts: `alloc` (memory within 2 GB of the game's code, so 5-byte jumps reach it), `dealloc`,
@@ -127,7 +139,8 @@ You can also open the folder in Visual Studio (**File > Open > Folder**). It rea
 
 | Folder | What's in it |
 |---|---|
-| `core/` | Process and memory access (no Qt). Used by the UI, and later by Lua and the AI assistant. |
+| `core/` | Process and memory access (no Qt). Used by the UI, Lua and the AI assistant. |
+| `scripting/` | The Lua engine (Lua 5.4, no Qt): MMOD's functions for scripts. |
 | `app/` | The Qt user interface. |
 | `tools/test_target/` | `MMOD-TestTarget.exe`, a tiny console "game" with known values to practise on. |
 | `tests/` | Unit tests (Catch2). |

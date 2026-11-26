@@ -19,6 +19,7 @@
 #include <thread>
 
 #include "../address_list.hpp"
+#include "../lua_runtime.hpp"
 #include "../format.hpp"
 
 namespace mmod::app::ai {
@@ -108,6 +109,7 @@ QString Change::summary() const {
         case Kind::Script:
             return QObject::tr("Run the %1 part of the script \"%2\" (%3)")
                 .arg(enable ? QStringLiteral("[ENABLE]") : QStringLiteral("[DISABLE]"), scriptName, currentText);
+        case Kind::Lua: return QObject::tr("Run the Lua script \"%1\" (%2)").arg(scriptName, currentText);
     }
     return {};
 }
@@ -266,6 +268,27 @@ QJsonArray Toolbox::definitions() {
                               {"section", enumProp({"enable", "disable"}, "Default enable")},
                               {"reason", stringProp("One sentence for the user explaining the change")}},
                              {"script", "name", "reason"})));
+    tools.append(tool("check_lua",
+                      "Checks a Lua script's syntax without running it; reports the problem and its line.",
+                      schema({{"code", stringProp("The Lua script")}}, {"code"})));
+    tools.append(tool("run_lua",
+                      "Runs a Lua 5.4 script in MMOD (the user is asked to approve it first). Scripts automate what "
+                      "the other tools do one step at a time: loops, timers, hotkeys. Functions: readInteger/readFloat/"
+                      "readDouble/readQword/readByte/readValue(addr, type) and the matching write functions, "
+                      "readString/writeString, readBytes/writeBytes, getAddress(text), getModule(name), "
+                      "aobScan(pattern[, module]), autoAssemble(script[, disable]), assemble, disassemble, "
+                      "scan.first/next/results, unreal.read(path)/unreal.write(path, value), unreal.object(path) "
+                      "(fields by name, e.g. unreal.object('player').PlayerInventory.CurrentHunger = 100), "
+                      "unreal.find(name), unreal.setGameSpeed(x), addressList.get/getValue/setValue/setFrozen/add, "
+                      "memory(addr):int32(off)/setFloat(off, v)/follow(off), createTimer(ms, fn), "
+                      "createHotkey('F5', fn), sleep(ms), print. Addresses can be numbers or text (Game.exe+1A2B0, "
+                      "pointer chains, Unreal paths). No file or program access. Returns what it printed. Timers and "
+                      "hotkeys keep running after it returns (it shows in MMOD's Scripts tab); undo stops it and puts "
+                      "back the memory it wrote and the Auto Assembler scripts it enabled. Check it with check_lua first.",
+                      schema({{"code", stringProp("The Lua script")},
+                              {"name", stringProp("A short name, e.g. 'Hunger top-up' (running it again replaces it)")},
+                              {"reason", stringProp("One sentence for the user explaining the change")}},
+                             {"code", "name", "reason"})));
     tools.append(tool("disable_instruction",
                       "Disables one instruction in the game's code by replacing it with NOPs, e.g. the one that "
                       "drains hunger (found with watch_access). The user is asked to approve it first; undo restores "
@@ -279,7 +302,7 @@ QJsonArray Toolbox::definitions() {
 
 bool Toolbox::needsApproval(const QString& name) {
     return name == QLatin1String("write_value") || name == QLatin1String("freeze_value") || name == QLatin1String("run_script") ||
-           name == QLatin1String("set_game_speed") ||
+           name == QLatin1String("set_game_speed") || name == QLatin1String("run_lua") ||
            name == QLatin1String("disable_instruction");
 }
 
@@ -310,6 +333,7 @@ void Toolbox::shareScanner(std::shared_ptr<mmod::Scanner> scanner, std::function
 ToolResult Toolbox::run(const ToolCall& call) {
     const QString& n = call.name;
     if (n == "get_context") return getContext();
+    if (n == "check_lua") return checkLua(call.input);
     if (!process_) {
         return {frontend_ == Frontend::Agent ? "Not attached to a game. Use attach with the game's process name or PID."
                                              : "Not attached to a game. Ask the user to pick their game in the Processes tab.",
@@ -420,6 +444,12 @@ ToolResult Toolbox::getContext() const {
             }
         } else {
             out << "Not recognised as an Unreal Engine 5 game (or still being checked): use the memory scanner.";
+        }
+    }
+    if (lua_) {
+        if (const QStringList active = lua_->activeScripts(); !active.isEmpty()) {
+            out << QStringLiteral("Lua scripts with timers or hotkeys running: %1 (undo or the Scripts tab stops them).")
+                       .arg(active.join(", "));
         }
     }
     if (addressList_) {
@@ -939,6 +969,18 @@ ToolResult Toolbox::injectionTemplate(const QJsonObject& input) const {
     return {QString::fromStdString(*text)};
 }
 
+ToolResult Toolbox::checkLua(const QJsonObject& input) const {
+    const QString code = input.value("code").toString();
+    if (code.trimmed().isEmpty()) return {"Give the Lua code.", true};
+    const auto r = mmod::scripting::LuaEngine::check(code.toStdString(), "script");
+    if (!r.ok) {
+        return {r.line > 0 ? QStringLiteral("Line %1: %2").arg(r.line).arg(QString::fromStdString(r.error))
+                           : QString::fromStdString(r.error),
+                true};
+    }
+    return {QStringLiteral("OK: the syntax is fine (%1 lines). Nothing was run.").arg(code.count('\n') + 1)};
+}
+
 ToolResult Toolbox::checkScript(const QJsonObject& input) const {
     if (!assembler_) return {"Not attached to a game.", true};
     const bool enable = input.value("section").toString("enable") != QLatin1String("disable");
@@ -985,6 +1027,27 @@ std::variant<ToolResult, Change> Toolbox::prepare(const ToolCall& call) {
         std::size_t bytes = 0;
         for (const auto& w : dry.writes) bytes += w.bytes.size();
         change.currentText = QStringLiteral("writes %1 bytes in %2 place(s)").arg(bytes).arg(dry.writes.size());
+        change.target = change.scriptName;
+        return change;
+    }
+    if (call.name == "run_lua") {
+        if (!lua_) return ToolResult{"Lua scripting isn't available here.", true};
+        Change change;
+        change.kind = Change::Kind::Lua;
+        change.script = call.input.value("code").toString();
+        change.scriptName = call.input.value("name").toString().trimmed();
+        change.reason = call.input.value("reason").toString().trimmed();
+        if (change.scriptName.isEmpty()) return ToolResult{"Give the script a name.", true};
+        if (change.script.trimmed().isEmpty()) return ToolResult{"Give the Lua code.", true};
+        // Check the syntax first, so the user only approves scripts that can run.
+        const auto checked = mmod::scripting::LuaEngine::check(change.script.toStdString(), change.scriptName.toStdString());
+        if (!checked.ok) {
+            return ToolResult{QStringLiteral("The Lua script has a problem (nothing was run): line %1: %2")
+                                  .arg(checked.line)
+                                  .arg(QString::fromStdString(checked.error)),
+                              true};
+        }
+        change.currentText = QStringLiteral("%1 lines").arg(change.script.count('\n') + 1);
         change.target = change.scriptName;
         return change;
     }
@@ -1052,6 +1115,42 @@ std::variant<ToolResult, Change> Toolbox::prepare(const ToolCall& call) {
 }
 
 ToolResult Toolbox::apply(const Change& change) {
+    if (change.kind == Change::Kind::Lua) {
+        if (!lua_) return {"Lua scripting isn't available here.", true};
+        const auto r = lua_->run(change.script, change.scriptName);
+        const std::string owner = change.scriptName.toStdString();
+        const auto places = lua_->engine().changedPlaces(owner);
+        const bool active = lua_->engine().isActive(owner);
+        if (r.ok || places > 0) {
+            UndoEntry entry;
+            entry.label = QStringLiteral("Lua script %1").arg(change.scriptName);
+            entry.luaOwner = change.scriptName;
+            undo_.push_back(entry);
+        }
+        QString text;
+        if (r.ok) {
+            text = QStringLiteral("Approved and done: the Lua script \"%1\" ran.").arg(change.scriptName);
+        } else {
+            text = QStringLiteral("The Lua script \"%1\" stopped with an error%2: %3.")
+                       .arg(change.scriptName, r.line > 0 ? QStringLiteral(" at line %1").arg(r.line) : QString(),
+                            QString::fromStdString(r.error));
+        }
+        if (active) text += " Its timers or hotkeys keep running (it shows in MMOD's Scripts tab).";
+        if (places > 0) {
+            text += QStringLiteral(" It changed %1 place(s) in memory; undo stops it and puts them back.").arg(places);
+        } else if (r.ok) {
+            text += " Undo stops it.";
+        } else {
+            text += " It changed nothing.";
+        }
+        if (!r.output.empty()) {
+            QStringList lines;
+            for (std::size_t i = 0; i < r.output.size() && i < 100; ++i) lines << QString::fromStdString(r.output[i]);
+            if (r.output.size() > 100) lines << QStringLiteral("... (%1 more lines)").arg(r.output.size() - 100);
+            text += "\nOutput:\n" + lines.join('\n');
+        }
+        return {text, !r.ok};
+    }
     if (change.kind == Change::Kind::Script) {
         if (!assembler_) return {"Not attached to a game.", true};
         const auto r = assembler_->run(change.script.toStdString(),
@@ -1107,6 +1206,11 @@ QString Toolbox::undoLast() {
     if (undo_.empty() || !process_) return {};
     const UndoEntry entry = undo_.back();
     undo_.pop_back();
+    if (!entry.luaOwner.isEmpty()) {
+        if (!lua_) return {};
+        lua_->undo(entry.luaOwner);
+        return entry.label;
+    }
     if (!entry.script.isEmpty()) {
         if (!assembler_) return {};
         const auto r = assembler_->run(entry.script.toStdString(),

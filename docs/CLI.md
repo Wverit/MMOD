@@ -363,6 +363,28 @@ Runs the [ENABLE] (or [DISABLE]) part of an Auto Assembler script in the game, e
 | `script` | string | yes | The whole script, with [ENABLE] and [DISABLE] parts |
 | `section` | string: enable, disable | no | Default enable |
 
+### check_lua
+
+Checks a Lua script's syntax without running it; reports the problem and its line.
+
+`mmod-cli check_lua <code>`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `code` | string | yes | The Lua script |
+
+### run_lua
+
+Runs a Lua 5.4 script in MMOD (the user is asked to approve it first). Scripts automate what the other tools do one step at a time: loops, timers, hotkeys. Functions: readInteger/readFloat/readDouble/readQword/readByte/readValue(addr, type) and the matching write functions, readString/writeString, readBytes/writeBytes, getAddress(text), getModule(name), aobScan(pattern[, module]), autoAssemble(script[, disable]), assemble, disassemble, scan.first/next/results, unreal.read(path)/unreal.write(path, value), unreal.object(path) (fields by name, e.g. unreal.object('player').PlayerInventory.CurrentHunger = 100), unreal.find(name), unreal.setGameSpeed(x), addressList.get/getValue/setValue/setFrozen/add, memory(addr):int32(off)/setFloat(off, v)/follow(off), createTimer(ms, fn), createHotkey('F5', fn), sleep(ms), print. Addresses can be numbers or text (Game.exe+1A2B0, pointer chains, Unreal paths). No file or program access. Returns what it printed. Timers and hotkeys keep running after it returns (it shows in MMOD's Scripts tab); undo stops it and puts back the memory it wrote and the Auto Assembler scripts it enabled. Check it with check_lua first.
+
+`mmod-cli run_lua <code> <name> <reason>`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `code` | string | yes | The Lua script |
+| `name` | string | yes | A short name, e.g. 'Hunger top-up' (running it again replaces it) |
+| `reason` | string | yes | One sentence for the user explaining the change |
+
 ### disable_instruction
 
 Disables one instruction in the game's code by replacing it with NOPs, e.g. the one that drains hunger (found with watch_access). The user is asked to approve it first; undo restores the original bytes. Changes game behaviour until the game restarts. Refused for shared code in Windows or C runtime DLLs (it would break the whole game).

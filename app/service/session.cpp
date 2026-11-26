@@ -1,5 +1,7 @@
 #include "session.hpp"
 
+#include "../lua_runtime.hpp"
+
 #include <windows.h>
 #include <psapi.h>
 
@@ -69,7 +71,7 @@ QJsonArray Session::allToolDefinitions() {
 bool Session::isReadOnly(const QString& tool) {
     static const QStringList readOnly{"list_processes", "get_context", "unreal_find_objects", "unreal_describe",
                                       "read_value", "scan_results", "read_memory", "disassemble", "dissect",
-                                      "watch_changes", "assemble", "check_script", "injection_template"};
+                                      "watch_changes", "assemble", "check_script", "injection_template", "check_lua"};
     return readOnly.contains(tool);
 }
 
@@ -81,6 +83,9 @@ Session::Session(QObject* parent) : QObject(parent), ownModel_(std::make_unique<
     model_ = ownModel_.get();
     toolbox_.setAddressList(model_);
     toolbox_.setFrontend(ai::Toolbox::Frontend::Agent);
+    ownLua_ = std::make_shared<LuaRuntime>();
+    ownLua_->setAddressList(model_);
+    toolbox_.shareLua(ownLua_);
     freezeTimer_ = new QTimer(this);
     freezeTimer_->setInterval(100);
     connect(freezeTimer_, &QTimer::timeout, model_, &AddressListModel::applyFreezes);
@@ -104,6 +109,7 @@ void Session::setTarget(mmod::Process* process, const mmod::ModuleMap& modules) 
     process_ = process;
     modules_ = modules;
     toolbox_.setProcess(process, modules);
+    if (ownLua_) ownLua_->setTarget(process, modules, toolbox_.assembler());
     if (!process) {
         reader_.reset();
         toolbox_.setReader(nullptr);
@@ -115,11 +121,13 @@ void Session::setTarget(mmod::Process* process, const mmod::ModuleMap& modules) 
 void Session::setModules(const mmod::ModuleMap& modules) {
     modules_ = modules;
     toolbox_.setModules(modules);
+    if (ownLua_) ownLua_->setModules(modules);
 }
 
 void Session::setReader(std::shared_ptr<mmod::unreal::Reader> reader) {
     reader_ = std::move(reader);
     toolbox_.setReader(reader_);
+    if (ownLua_) ownLua_->setReader(reader_);
 }
 
 bool Session::hasFrozenValues() const {

@@ -29,6 +29,8 @@ qt_add_library(mmod_app STATIC
     memory_panel.hpp
     hex_view.cpp
     hex_view.hpp
+    lua_runtime.cpp
+    lua_runtime.hpp
     access_watch_dialog.cpp
     access_watch_dialog.hpp
     pointer_scan_dialog.cpp
@@ -45,7 +47,7 @@ qt_add_library(mmod_app STATIC
     unreal_panel.hpp
 )
 target_include_directories(mmod_app PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(mmod_app PUBLIC mmod::core Qt6::Widgets Qt6::Concurrent Qt6::Network advapi32)
+target_link_libraries(mmod_app PUBLIC mmod::core mmod::scripting Qt6::Widgets Qt6::Concurrent Qt6::Network advapi32)
 
 qt_add_executable(mmod WIN32
     main.cpp

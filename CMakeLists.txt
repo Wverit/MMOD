@@ -30,6 +30,7 @@ find_package(Qt6 6.5 REQUIRED COMPONENTS ${_mmod_qt_components})
 qt_standard_project_setup()
 
 add_subdirectory(core)
+add_subdirectory(scripting)
 add_subdirectory(app)
 add_subdirectory(tools/test_target)
 add_subdirectory(tools/ue_probe)

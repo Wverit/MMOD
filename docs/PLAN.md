@@ -37,7 +37,7 @@ faster than hunting for values by trial and error.
 | Build | CMake + Ninja, libraries through vcpkg |
 | UI | Qt 6 Widgets, dockable panels (LGPL, linked dynamically) |
 | Disassembly | Zydis |
-| Scripting | Lua 5.4 through sol2 |
+| Scripting | Lua 5.4 (its C API; Lua is compiled as C++ so script errors unwind safely) |
 | Logging / tests | spdlog / Catch2 |
 | Networking (AI) | Qt Network (`QNetworkAccessManager`) |
 | Later | Ghidra decompiler (C++ library), ILSpy decompiler (for Unity games) |
@@ -62,7 +62,7 @@ mmod/
 
 ## Milestones
 
-Status: milestones 1–10 are done, plus selectable UI themes, pointer entries and the pointer
+Status: milestones 1–11 are done, plus selectable UI themes, pointer entries and the pointer
 scanner (moved up from milestone 8). Milestone 4 was verified on MISERY (UE 5.4) on 2026-11-25:
 names at `+0x7D07400`, objects at `+0x7DBE160`, GWorld at `+0x7F3E2A0`; survival stats in
 `BP_PlayerInventory_C` (e.g. `CurrentHealth` at `+0x9E8`).
@@ -99,9 +99,10 @@ names at `+0x7D07400`, objects at `+0x7DBE160`, GWorld at `+0x7F3E2A0`; survival
     (AsmJit + AsmTK); Auto Assembler-style scripts (`alloc`, `label`, `aobscan`,
     `assert`, injection points, enable/disable sections) in the Scripts tab,
     kept in the project; code injection templates from the Memory tab.
-11. **Lua scripting:** bindings for memory, scanning, dissector structs and
-    scripts/hooks, with class-like helpers, error logging and starter
-    scripts.
+11. **Lua scripting (done):** Lua 5.4 in the Scripts tab and for agents (`run_lua`):
+    memory, scanning, Unreal paths and objects, Auto Assembler, the address list, dissector
+    structs, timers and hotkeys, `memory()` and `unreal.object()` helpers, a console, errors
+    with their line, starter scripts. See `docs/LUA.md`.
 12. **Speedhack:** speed the game up or slow it down by hooking its timing
     functions (for single-player use).
 13. **Other engines:** Unity (.NET/Mono): classes, fields and methods, with

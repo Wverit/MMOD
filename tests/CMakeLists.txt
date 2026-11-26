@@ -11,13 +11,14 @@ add_executable(mmod_core_tests
     test_autoassembler.cpp
     test_debugger.cpp
     test_dissect.cpp
+    test_lua.cpp
     test_pointer.cpp
     test_process.cpp
     test_scanner.cpp
     test_unreal.cpp
     test_value.cpp
 )
-target_link_libraries(mmod_core_tests PRIVATE mmod::core Catch2::Catch2WithMain)
+target_link_libraries(mmod_core_tests PRIVATE mmod::core mmod::scripting Catch2::Catch2WithMain)
 target_compile_definitions(mmod_core_tests PRIVATE
     MMOD_TEST_TARGET_PATH_W=L"$<TARGET_FILE:mmod_test_target>")
 add_dependencies(mmod_core_tests mmod_test_target)

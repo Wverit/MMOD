@@ -1,0 +1,194 @@
+#include "lua_runtime.hpp"
+
+#include <QTimer>
+
+#include <mmod/core/unreal_path.hpp>
+
+#include "address_list.hpp"
+#include "target_text.hpp"
+
+namespace mmod::app {
+
+LuaRuntime::LuaRuntime(QObject* parent)
+    : QObject(parent), engine_(std::make_unique<mmod::scripting::LuaEngine>(*this)) {
+    pump_ = new QTimer(this);
+    pump_->setInterval(10);
+    connect(pump_, &QTimer::timeout, this, [this] {
+        engine_->update();
+        changed();
+    });
+}
+
+LuaRuntime::~LuaRuntime() {
+    // Scripts' onDisable() may still call back into this object.
+    engine_->stopAll();
+}
+
+void LuaRuntime::setTarget(mmod::Process* process, const mmod::ModuleMap& modules,
+                           std::shared_ptr<mmod::AutoAssembler> assembler) {
+    process_ = process;
+    modules_ = modules;
+    assembler_ = std::move(assembler);
+    if (!process) reader_.reset();
+    engine_->setTarget(process, modules, reader_, assembler_);
+    changed();
+}
+
+void LuaRuntime::setModules(const mmod::ModuleMap& modules) {
+    modules_ = modules;
+    engine_->setModules(modules);
+}
+
+void LuaRuntime::setReader(std::shared_ptr<mmod::unreal::Reader> reader) {
+    reader_ = std::move(reader);
+    engine_->setReader(reader_);
+}
+
+void LuaRuntime::setAssembler(std::shared_ptr<mmod::AutoAssembler> assembler) {
+    assembler_ = std::move(assembler);
+    engine_->setAssembler(assembler_);
+}
+
+mmod::scripting::LuaResult LuaRuntime::run(const QString& code, const QString& owner, bool console) {
+    auto result = engine_->run(code.toStdString(), owner.toStdString(), console);
+    changed();
+    return result;
+}
+
+void LuaRuntime::stop(const QString& owner) {
+    engine_->stop(owner.toStdString());
+    changed();
+}
+
+QString LuaRuntime::undo(const QString& owner) {
+    const auto text = engine_->undo(owner.toStdString());
+    changed();
+    return QString::fromStdString(text);
+}
+
+bool LuaRuntime::isRunning(const QString& owner) const {
+    return engine_->isRunning(owner.toStdString());
+}
+
+QStringList LuaRuntime::runningScripts() const {
+    QStringList out;
+    for (const auto& owner : engine_->runningOwners()) out << QString::fromStdString(owner);
+    return out;
+}
+
+QStringList LuaRuntime::activeScripts() const {
+    QStringList out;
+    for (const auto& owner : engine_->activeOwners()) out << QString::fromStdString(owner);
+    return out;
+}
+
+void LuaRuntime::changed() {
+    if (engine_->needsUpdates()) {
+        if (!pump_->isActive()) pump_->start();
+    } else {
+        pump_->stop();
+    }
+    auto running = engine_->runningOwners();
+    if (running != lastRunning_) {
+        lastRunning_ = std::move(running);
+        emit stateChanged();
+    }
+}
+
+void LuaRuntime::print(const std::string& owner, const std::string& text) {
+    emit printed(QString::fromStdString(owner), QString::fromStdString(text));
+}
+
+std::optional<mmod::Address> LuaRuntime::resolve(const std::string& text, std::string* error) {
+    QString problem;
+    const auto at = resolveTargetText(QString::fromStdString(text), process_, modules_, reader_.get(), &problem);
+    if (!at && error) *error = problem.toStdString();
+    return at;
+}
+
+std::vector<mmod::scripting::LuaListEntry> LuaRuntime::addressList() {
+    std::vector<mmod::scripting::LuaListEntry> out;
+    if (!addressList_) return out;
+    for (int r = 0; r < addressList_->rowCount(); ++r) {
+        const auto& e = addressList_->entry(r);
+        mmod::scripting::LuaListEntry item;
+        item.description = e.description.toStdString();
+        item.address = addressText(e).toStdString();
+        item.type = std::string(mmod::to_string(e.type));
+        const QString value = addressList_->data(addressList_->index(r, AddressListModel::ValueColumn), Qt::DisplayRole).toString();
+        item.value = value == QLatin1String("??") ? std::string() : value.toStdString();
+        item.frozen = e.frozen;
+        out.push_back(std::move(item));
+    }
+    return out;
+}
+
+bool LuaRuntime::addAddress(const std::string& target, const std::string& type, const std::string& description,
+                            std::string* error) {
+    if (!addressList_) return LuaHost::addAddress(target, type, description, error);
+    const QString text = QString::fromStdString(target).trimmed();
+    mmod::PointerPath path;
+    mmod::ValueType valueType = mmod::ValueType::Int32;
+    int length = 4;
+    if (isUnrealPathText(text)) {
+        if (!reader_ || !process_) {
+            *error = "Unreal paths only work in Unreal Engine games.";
+            return false;
+        }
+        const auto found = mmod::unreal::resolve_path(*reader_, *process_, modules_, text.toStdString(), error);
+        if (!found) return false;
+        const auto vt = found->is_object ? std::nullopt : mmod::unreal::value_type_of(found->property);
+        if (!vt) {
+            *error = text.toStdString() + " isn't a number or a boolean.";
+            return false;
+        }
+        path = mmod::unreal::value_path(*found);
+        valueType = vt->first;
+        length = vt->second;
+    } else {
+        AddressEntry e;
+        if (!parseAddressText(text, &e.module, &e.offset, &e.offsets)) {
+            *error = "'" + target + "' isn't an address, Module.exe+offset, pointer chain or Unreal path.";
+            return false;
+        }
+        path = e.path();
+        if (!type.empty()) {
+            const auto vt = mmod::value_type_from_string(type);
+            if (!vt || !mmod::is_numeric(*vt)) {
+                *error = "Use a number type: int8, int16, int32, int64, float or double.";
+                return false;
+            }
+            valueType = *vt;
+        }
+        length = static_cast<int>(mmod::fixed_size(valueType));
+    }
+    addressList_->addPath(path, valueType, length, QString::fromStdString(description));
+    return true;
+}
+
+bool LuaRuntime::setAddressValue(int index, const std::string& value, std::string* error) {
+    if (!addressList_) return LuaHost::setAddressValue(index, value, error);
+    if (!addressList_->setData(addressList_->index(index, AddressListModel::ValueColumn), QString::fromStdString(value),
+                               Qt::EditRole)) {
+        *error = "Couldn't set '" + addressList_->entry(index).description.toStdString() + "' to " + value + ".";
+        return false;
+    }
+    return true;
+}
+
+bool LuaRuntime::setAddressFrozen(int index, bool frozen, std::string* error) {
+    if (!addressList_) return LuaHost::setAddressFrozen(index, frozen, error);
+    if (!addressList_->setData(addressList_->index(index, AddressListModel::FreezeColumn),
+                               frozen ? Qt::Checked : Qt::Unchecked, Qt::CheckStateRole)) {
+        *error = "Couldn't " + std::string(frozen ? "freeze '" : "unfreeze '") +
+                 addressList_->entry(index).description.toStdString() + "'.";
+        return false;
+    }
+    return true;
+}
+
+std::optional<mmod::StructDef> LuaRuntime::structDef(const std::string& name) {
+    return structs_ ? structs_(QString::fromStdString(name)) : std::nullopt;
+}
+
+}  // namespace mmod::app

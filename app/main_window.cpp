@@ -4,6 +4,7 @@
 #include "dissect_panel.hpp"
 
 #include <mmod/core/unreal_path.hpp>
+#include "lua_runtime.hpp"
 #include "scripts_panel.hpp"
 #include "hex_view.hpp"
 #include "memory_panel.hpp"
@@ -164,6 +165,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(unrealPanel_, &UnrealPanel::ready, this, [this] {
         memoryPanel_->setReader(unrealPanel_->reader());
         dissectPanel_->setReader(unrealPanel_->reader());
+        scriptsPanel_->setReader(unrealPanel_->reader());
         refreshGameSpeed();
     });
     connect(dissectPanel_, &DissectPanel::logMessage, this, &MainWindow::log);
@@ -357,6 +359,11 @@ void MainWindow::buildDocks() {
     assistantPanel_->setObjectName(QStringLiteral("assistantPanel"));
     assistantPanel_->toolbox()->setAddressList(addressPanel_->model());
     tabs_->addTab(assistantPanel_, tr("Assistant"));
+    // Lua scripts see the address list and the Dissect tab's saved structs; the assistant and
+    // agents run theirs in the same engine, so they show up in the Scripts tab.
+    scriptsPanel_->luaRuntime()->setAddressList(addressPanel_->model());
+    scriptsPanel_->luaRuntime()->setStructLookup([this](const QString& name) { return dissectPanel_->savedLayout(name); });
+    assistantPanel_->toolbox()->shareLua(scriptsPanel_->luaRuntime());
     auto* addressDock = makeDock(tr("Address List"), QStringLiteral("addressListDock"), addressPanel_,
                                  Qt::BottomDockWidgetArea);
 
@@ -911,6 +918,7 @@ bool MainWindow::attachTo(std::uint32_t pid, bool interactive, QString* error) {
     agentSession_->shareScanner(scanPanel_->sharedScanner(), [this] { return scanPanel_->busyReason(); });
     agentSession_->shareAssembler(scriptsPanel_->assembler());
     assistantPanel_->toolbox()->shareAssembler(scriptsPanel_->assembler());
+    agentSession_->shareLua(scriptsPanel_->luaRuntime());
     // Go to the scanner; if this turns out to be an Unreal game, the Unreal tab follows.
     tabs_->setCurrentWidget(scanPanel_);
     autoShowUnreal_ = true;
@@ -1117,6 +1125,11 @@ void MainWindow::followAgent(const service::Activity& activity) {
         tabs_->setCurrentWidget(scriptsPanel_);
     } else if (tool == QLatin1String("disable_instruction")) {
         if (memoryPanel_->goTo(activity.input.value("address").toString())) tabs_->setCurrentWidget(memoryPanel_);
+    } else if (tool == QLatin1String("run_lua")) {
+        const QString name = activity.input.value("name").toString();
+        scriptsPanel_->noteAgentScript(name, activity.input.value("code").toString(),
+                                       scriptsPanel_->luaRuntime()->isRunning(name), true);
+        tabs_->setCurrentWidget(scriptsPanel_);
     }
 }
 

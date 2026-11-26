@@ -147,6 +147,26 @@ void CliTest::stopHungerDraining() {
     QVERIFY(cli({"undo"}).exit == 0);
     QVERIFY(cli({"get_context"}).out.contains("Game speed: 1x"));
 
+    // Lua: checked, run (its output comes back; its timer keeps running between commands), undone.
+    r = cli({"check_lua", "print(1)\nif then"});
+    QVERIFY2(r.exit != 0 && (r.out + r.err).contains("Line 2"), qPrintable(r.out + r.err));
+    QVERIFY(cli({"check_lua", "print(1)"}).out.contains("syntax is fine"));
+    const QString healthBefore = cli({"read_value", "player.Health"}).out.trimmed();
+    r = cli({"run_lua",
+             "print('health', unreal.read('player.Health'))\n"
+             "createTimer(10, function() unreal.object('player').Health = 5 end)",
+             "Lua test", "Testing Lua"});
+    QVERIFY2(r.exit == 0 && r.out.contains("Output:") && r.out.contains("health\t") &&r.out.contains("keep running"), qPrintable(r.out + r.err));
+    QTest::qWait(200);
+    QVERIFY2(cli({"read_value", "player.Health"}).out.contains("= 5 (float)"), qPrintable(cli({"read_value", "player.Health"}).out));
+    QVERIFY(cli({"get_context"}).out.contains("Lua scripts with timers or hotkeys running: Lua test"));
+    r = cli({"run_lua", "local x = 1\nerror('on purpose')", "Lua error", "Testing errors"});
+    QVERIFY2(r.exit != 0 && (r.out + r.err).contains("at line 2: on purpose"), qPrintable(r.out + r.err));
+    r = cli({"undo"});
+    QVERIFY2(r.exit == 0 && r.out.contains("Lua script Lua test"), qPrintable(r.out + r.err));
+    QCOMPARE(cli({"read_value", "player.Health"}).out.trimmed(), healthBefore);
+    QVERIFY(!cli({"get_context"}).out.contains("Lua scripts with timers"));
+
     r = cli({"disassemble", QString::number(hungerCode_, 16), "count=12"});
     QVERIFY2(r.exit == 0 && r.out.contains("MMOD-TestTarget.exe+0x") && r.out.contains("dword ptr [rcx]"), qPrintable(r.out + r.err));
 

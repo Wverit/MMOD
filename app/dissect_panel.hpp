@@ -65,6 +65,8 @@ public:
     bool applyLayout(const QString& name);
     void deleteLayout(const QString& name);
     QStringList layoutNames() const;
+    // A saved layout by name (case-insensitive), e.g. for Lua's readStruct().
+    std::optional<mmod::StructDef> savedLayout(const QString& name) const;
     QJsonArray layoutsJson() const;
     bool loadLayoutsJson(const QJsonArray& json, QString* error = nullptr);
 

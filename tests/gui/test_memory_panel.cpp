@@ -24,12 +24,14 @@
 
 #include <mmod/core/disasm.hpp>
 #include <mmod/core/process.hpp>
+#include <mmod/scripting/lua_engine.hpp>
 
 #include "access_watch_dialog.hpp"
 #include "address_list.hpp"
 #include "dissect_panel.hpp"
 #include "scripts_panel.hpp"
 #include "hex_view.hpp"
+#include "lua_runtime.hpp"
 #include "main_window.hpp"
 #include "memory_panel.hpp"
 
@@ -41,6 +43,7 @@ private slots:
     void browseWatchAndDisable();
     void dissectData();
     void scriptsAndAssembler();
+    void luaScripts();
     void liveGame();
     void cleanupTestCase();
 
@@ -393,6 +396,111 @@ void MemoryPanelTest::scriptsAndAssembler() {
     QVERIFY(memory->restoreInstruction(decAt));
     QVERIFY(drains());
     QVERIFY(!memory->assembleAt(decAt, QStringLiteral("frobnicate"), &error));
+    window.newProject();
+}
+
+// Lua in the Scripts tab: a script with a timer (tick to run, untick to stop and call onDisable),
+// the console, Unreal paths, the address list, errors with their line, starters, project files.
+void MemoryPanelTest::luaScripts() {
+    mmod::app::MainWindow window;
+    window.resize(1440, 900);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto* search = window.findChild<QLineEdit*>(QStringLiteral("searchBox"));
+    auto* processes = window.findChild<QTableView*>(QStringLiteral("processView"));
+    auto* attach = window.findChild<QAction*>(QStringLiteral("attachAction"));
+    auto* scripts = window.findChild<mmod::app::ScriptsPanel*>(QStringLiteral("scriptsPanel"));
+    auto* list = window.findChild<QListWidget*>(QStringLiteral("scriptsList"));
+    auto* log = window.findChild<QPlainTextEdit*>(QStringLiteral("scriptLog"));
+    auto* console = window.findChild<QLineEdit*>(QStringLiteral("luaConsole"));
+    auto* addresses = window.findChild<QTableView*>(QStringLiteral("addressListView"));
+    QVERIFY(scripts && list && log && console);
+    search->setText(QStringLiteral("MMOD-TestTarget"));
+    for (int r = 0; r < processes->model()->rowCount(); ++r) {
+        if (processes->model()->index(r, 1).data().toString() == QString::number(pid_)) processes->selectRow(r);
+    }
+    attach->trigger();
+    auto process = mmod::Process::open(pid_);
+    const QString hunger = QStringLiteral("0x%1").arg(hungerAt_, 0, 16);
+
+    // A script with a timer that holds hunger, and onDisable.
+    const QString keeper = scripts->addScript(
+        QStringLiteral("Keeper"),
+        QStringLiteral("local at = %1\n"
+                       "createTimer(10, function() writeInteger(at, 5000000) end)\n"
+                       "print('started')\n"
+                       "function onDisable() print('bye') end\n")
+            .arg(hunger),
+        true);
+    QVERIFY(list->item(0)->text().contains(QStringLiteral("[Lua]")));
+    QString report;
+    QVERIFY2(scripts->check(keeper, &report), qPrintable(report));
+    QString error;
+    QVERIFY2(scripts->setEnabled(keeper, true, &error), qPrintable(error));
+    QCOMPARE(list->item(0)->checkState(), Qt::Checked);
+    QVERIFY(log->toPlainText().contains(QStringLiteral("[Keeper] started")));
+    QTest::qWait(150);
+    QVERIFY(process.read<std::int32_t>(hungerAt_).value_or(0) >= 4'999'990);
+    screenshot(&window, QStringLiteral("lua-1-running"));
+
+    // The console: expressions show their value; errors are shown; globals persist.
+    QVERIFY(scripts->runConsole(QStringLiteral("readInteger(%1) > 4000000").arg(hunger)));
+    QVERIFY(log->toPlainText().contains(QStringLiteral("= true")));
+    QVERIFY(!scripts->runConsole(QStringLiteral("nope()")));
+    QVERIFY(log->toPlainText().contains(QStringLiteral("Error: ")));
+    console->setText(QStringLiteral("answer = 6 * 7"));
+    QTest::keyClick(console, Qt::Key_Return);
+    QVERIFY(scripts->runConsole(QStringLiteral("answer")));
+    QVERIFY(log->toPlainText().contains(QStringLiteral("= 42")));
+
+    // Unreal paths once the Unreal tab has recognised the fake engine.
+    QTRY_VERIFY_WITH_TIMEOUT(scripts->runConsole(QStringLiteral("assert(unreal.isUnreal())")), 10000);
+    QVERIFY(scripts->runConsole(QStringLiteral("unreal.object('player').Health")));
+    QVERIFY2(log->toPlainText().contains(QStringLiteral("= 87.5")), qPrintable(log->toPlainText().right(300)));
+
+    // The address list.
+    QVERIFY(scripts->runConsole(QStringLiteral("addressList.add(%1, 'int32', 'Hunger from Lua')").arg(hunger)));
+    QCOMPARE(addresses->model()->rowCount(), 1);
+    QCOMPARE(addresses->model()->index(0, 1).data().toString(), QStringLiteral("Hunger from Lua"));
+    QVERIFY(scripts->runConsole(QStringLiteral("addressList.get('Hunger from Lua').value > 0")));
+
+    // Saved with the project as Lua; loading keeps the running script.
+    QTemporaryDir dir;
+    const QString file = dir.filePath(QStringLiteral("lua.mmod"));
+    QVERIFY(window.saveProject(file, &error));
+    QVERIFY(window.openProject(file, &error));
+    QVERIFY(scripts->scripts().front().lua);
+    QVERIFY(scripts->isEnabled(keeper));
+
+    // Untick: onDisable runs, the timer stops, hunger drains again.
+    list->item(0)->setCheckState(Qt::Unchecked);
+    QCOMPARE(list->item(0)->checkState(), Qt::Unchecked);
+    QVERIFY(!scripts->isEnabled(keeper));
+    QVERIFY(log->toPlainText().contains(QStringLiteral("[Keeper] bye")));
+    const auto before = process.read<std::int32_t>(hungerAt_).value_or(0);
+    QTest::qWait(150);
+    QVERIFY(process.read<std::int32_t>(hungerAt_).value_or(0) < before);
+
+    // A broken script: its line, nothing left running.
+    const QString broken = scripts->addScript(QStringLiteral("Broken Lua"), QStringLiteral("print('a')\nlocal x = nil + 1\n"), true);
+    QVERIFY(!scripts->setEnabled(broken, true, &error));
+    QVERIFY2(error.startsWith(QStringLiteral("Line 2:")), qPrintable(error));
+    QVERIFY(!scripts->isEnabled(broken));
+
+    // Every starter script compiles.
+    QCOMPARE(mmod::app::ScriptsPanel::luaStarterNames().size(), 5);
+    for (const auto& name : mmod::app::ScriptsPanel::luaStarterNames()) {
+        const auto checked = mmod::scripting::LuaEngine::check(mmod::app::ScriptsPanel::luaStarter(name).toStdString(), "starter");
+        QVERIFY2(checked.ok, qPrintable(name + ": " + QString::fromStdString(checked.error)));
+    }
+    // The game-speed starter runs on the fake engine (and stops it again on untick).
+    const QString speed = scripts->addScript(QStringLiteral("Speed"), mmod::app::ScriptsPanel::luaStarter(
+                                                                          mmod::app::ScriptsPanel::luaStarterNames().front()),
+                                             true);
+    QVERIFY2(scripts->setEnabled(speed, true, &error), qPrintable(error));
+    QVERIFY(scripts->runConsole(QStringLiteral("unreal.setGameSpeed(2)")));
+    QVERIFY(scripts->setEnabled(speed, false, &error));
+    QVERIFY(scripts->runConsole(QStringLiteral("assert(unreal.gameSpeed() == 1)")));
     window.newProject();
 }
 

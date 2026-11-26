@@ -19,6 +19,7 @@
 
 namespace mmod::app {
 class AddressListModel;
+class LuaRuntime;
 }
 
 namespace mmod::app::ai {
@@ -36,7 +37,8 @@ struct ToolResult {
 
 // A change to the game the AI wants to make; shown to the user for approval first.
 struct Change {
-    enum class Kind { Write, Freeze, Patch, Script };  // Patch: NOPs; Script: run an Auto Assembler script
+    // Patch: NOPs; Script: run an Auto Assembler script; Lua: run a Lua script.
+    enum class Kind { Write, Freeze, Patch, Script, Lua };
     Kind kind = Kind::Write;
     mmod::PointerPath path;
     mmod::ValueType type = mmod::ValueType::Int32;
@@ -46,7 +48,7 @@ struct Change {
     QString currentText;    // the value right now
     QString description;    // freeze: the address list label
     QString reason;         // why, in the AI's words
-    QString script;         // Script: the text, its name, and whether to run [ENABLE] (else [DISABLE])
+    QString script;         // Script/Lua: the text, its name, and whether to run [ENABLE] (else [DISABLE])
     QString scriptName;
     bool enable = true;
     QString summary() const;
@@ -67,6 +69,9 @@ public:
     void shareScanner(std::shared_ptr<mmod::Scanner> scanner, std::function<QString()> busy);
     // Use the window's Auto Assembler (Scripts tab), so scripts and their memory are shared.
     void shareAssembler(std::shared_ptr<mmod::AutoAssembler> assembler) { assembler_ = std::move(assembler); }
+    std::shared_ptr<mmod::AutoAssembler> assembler() const { return assembler_; }
+    // The Lua engine scripts run in (the Scripts tab's, so agents' scripts show up there).
+    void shareLua(std::shared_ptr<LuaRuntime> lua) { lua_ = std::move(lua); }
     void setModules(const mmod::ModuleMap& modules) { modules_ = modules; }
     void setReader(std::shared_ptr<mmod::unreal::Reader> reader) { reader_ = std::move(reader); }
     void setAddressList(AddressListModel* model) { addressList_ = model; }
@@ -104,6 +109,7 @@ private:
         QString script;      // a script run: undo runs its other section
         QString scriptName;
         bool scriptEnabled = false;
+        QString luaOwner;    // a Lua script run: undo stops it and puts back what it wrote
     };
 
     std::optional<Target> resolveTarget(const QJsonObject& input, QString* error) const;
@@ -118,6 +124,7 @@ private:
     ToolResult assembleCode(const QJsonObject& input) const;
     ToolResult checkScript(const QJsonObject& input) const;
     ToolResult injectionTemplate(const QJsonObject& input) const;
+    ToolResult checkLua(const QJsonObject& input) const;
     // What `target` points at, with the layout to dissect it by (Unreal objects and structs:
     // the engine's; anything else: guessed). `size` limits guessed layouts.
     std::optional<std::pair<mmod::Address, mmod::StructDef>> dissectTarget(const QJsonObject& input, QString* error) const;
@@ -138,6 +145,7 @@ private:
     AddressListModel* addressList_ = nullptr;
     std::shared_ptr<mmod::Scanner> scanner_;
     std::shared_ptr<mmod::AutoAssembler> assembler_;
+    std::shared_ptr<LuaRuntime> lua_;
     std::function<QString()> scanBusy_;  // non-empty: why scans can't run right now
     mmod::ScanProgress scanProgress_;
     bool writesAllowed_ = true;

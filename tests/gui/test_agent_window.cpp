@@ -20,6 +20,7 @@
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTreeWidget>
+#include <QListWidget>
 #include <QtTest>
 
 #include <memory>
@@ -244,6 +245,23 @@ void AgentWindowTest::tabsFollowAgents() {
     QVERIFY(r.exit == 0);
     QCOMPARE(tabs->currentWidget()->objectName(), QStringLiteral("memoryPanel"));
     QCOMPARE(hex->selectedAddress(), unrealHealthAt_);
+
+    // run_lua: the script shows in the Scripts tab, ticked while it runs; undo stops it.
+    r = cli({"run_lua", "createTimer(50, function() end)\nprint('hi')", "Agent Lua", "Testing Lua from an agent"});
+    QVERIFY2(r.exit == 0 && r.out.contains("hi"), qPrintable(r.out + r.err));
+    QCOMPARE(tabs->currentWidget()->objectName(), QStringLiteral("scriptsPanel"));
+    auto* scriptsList = window_->findChild<QListWidget*>(QStringLiteral("scriptsList"));
+    QVERIFY(scriptsList);
+    auto agentScript = [&]() -> QListWidgetItem* {
+        for (int i = 0; i < scriptsList->count(); ++i) {
+            if (scriptsList->item(i)->text().startsWith(QStringLiteral("Agent Lua"))) return scriptsList->item(i);
+        }
+        return nullptr;
+    };
+    QVERIFY(agentScript() && agentScript()->text().contains(QStringLiteral("[Lua]")));
+    QCOMPARE(agentScript()->checkState(), Qt::Checked);
+    QCOMPARE(cli({"undo"}).exit, 0);
+    QTRY_COMPARE(agentScript()->checkState(), Qt::Unchecked);
 
     // With following off, the tab stays put (scan results still arrive).
     follow->setChecked(false);

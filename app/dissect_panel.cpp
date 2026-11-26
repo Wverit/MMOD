@@ -671,6 +671,13 @@ QStringList DissectPanel::layoutNames() const {
     return out;
 }
 
+std::optional<mmod::StructDef> DissectPanel::savedLayout(const QString& name) const {
+    for (const auto& d : saved_) {
+        if (QString::fromStdString(d.name).compare(name, Qt::CaseInsensitive) == 0) return d;
+    }
+    return std::nullopt;
+}
+
 QJsonArray DissectPanel::layoutsJson() const {
     QJsonArray out;
     for (const auto& d : saved_) {
