@@ -163,6 +163,10 @@ public:
     std::optional<Address> compile(Address method, std::string* error = nullptr);
     // "Namespace.Class:Method" or "Namespace.Class.Method" -> its compiled code.
     std::optional<Address> method_address(std::string_view text, std::string* error = nullptr);
+    // The same method as a MethodAt (its handle, class, name and code), without asking which method
+    // the code belongs to: for code shared by several methods, this is the one named. `others` is
+    // left unknown (method_at() knows it).
+    std::optional<MethodAt> method_named(std::string_view text, std::string* error = nullptr);
     std::optional<MethodAt> method_at(Address code, std::string* error = nullptr);
 
     HelperConnection& helper() { return *helper_; }

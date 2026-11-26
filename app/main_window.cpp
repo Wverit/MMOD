@@ -172,7 +172,11 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         decompilePanel_->decompileAt(at, &error);
         tabs_->setCurrentWidget(decompilePanel_);
     };
-    connect(unityPanel_, &UnityPanel::decompileRequested, this, decompile);
+    connect(unityPanel_, &UnityPanel::decompileRequested, this, [this](quint64 at, const QString& method) {
+        QString error;
+        decompilePanel_->decompileAt(at, &error, method);
+        tabs_->setCurrentWidget(decompilePanel_);
+    });
     connect(unityPanel_, &UnityPanel::csharpRequested, this, [this](const QString& className, const QString& method) {
         auto client = process_ ? MonoLink::instance().client(process_->pid()) : nullptr;
         if (!client) return;

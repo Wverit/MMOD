@@ -303,7 +303,8 @@ private:
 
 }  // namespace
 
-Decompiled decompileInGame(const mmod::Process& process, const mmod::ModuleMap& modules, mmod::Address address) {
+Decompiled decompileInGame(const mmod::Process& process, const mmod::ModuleMap& modules, mmod::Address address,
+                           const std::string& csharpMethod) {
     Decompiled d;
     auto& entry = games()[process.pid()];
     if (entry.process != &process || !entry.decompiler) {
@@ -326,17 +327,35 @@ Decompiled decompileInGame(const mmod::Process& process, const mmod::ModuleMap& 
     mmod::Address start = address;
     std::string name;
     bool found = false;
+    bool asked = false;   // named and typed as the method asked for (code shared with others)
+    QString sharedNote;   // says so at the top
     auto client = MonoLink::instance().client(process.pid());
     std::optional<CSharpTypes> csharp;
     if (client) {
         csharp.emplace(*entry.decompiler, *client);
-        if (const auto m = client->method_at(address)) {
+        auto m = client->method_at(address);
+        // A method asked for by name: that one, even if its code is shared with others.
+        if (m && m->shared() && !csharpMethod.empty()) {
+            if (auto wanted = client->method_named(csharpMethod); wanted && wanted->code == m->code) {
+                wanted->size = m->size;
+                wanted->others = m->others;
+                sharedNote = QStringLiteral("// The compiler merged identical methods: this code is also %1+ other C# method%2 "
+                                            "(e.g. %3).\n")
+                                 .arg(*m->others)
+                                 .arg(*m->others == 1 ? QString() : QStringLiteral("s"))
+                                 .arg(QString::fromStdString(m->name));
+                if (wanted->name == m->name) sharedNote.clear();
+                m = wanted;
+                asked = true;
+            }
+        }
+        if (m) {
             start = m->code;
-            name = csharpName(*m);
+            name = asked ? m->name : csharpName(*m);
             found = true;
             // Its signature, and its class's fields two levels deep. Not for code shared by several
             // methods: which one's signature (and `this`) applies depends on the caller.
-            if (!m->shared()) {
+            if (!m->shared() || asked) {
                 csharp->describeMethod(*m, 2);
             } else {
                 entry.decompiler->name_function(start, name, false);  // drop a signature given before it was known
@@ -390,6 +409,7 @@ Decompiled decompileInGame(const mmod::Process& process, const mmod::ModuleMap& 
     const auto r = entry.decompiler->decompile(start, name);
     d.ok = r.ok;
     d.code = QString::fromStdString(r.code).trimmed();
+    if (!sharedNote.isEmpty()) d.code = sharedNote + d.code;
     if (note && !note->note.isEmpty()) d.code = QStringLiteral("// Note: ") + QString(note->note).replace('\n', QStringLiteral("\n// ")) + "\n" + d.code;
     d.error = QString::fromStdString(r.error);
     d.start = start;
@@ -572,13 +592,13 @@ void DecompilePanel::show(const Decompiled& d, const QString& where) {
     view_->setPlainText(d.ok ? d.code : tr("// Couldn't decompile: %1").arg(d.error));
 }
 
-bool DecompilePanel::decompileAt(mmod::Address address, QString* error) {
+bool DecompilePanel::decompileAt(mmod::Address address, QString* error, const QString& csharpMethod) {
     if (!process_) {
         if (error) *error = tr("Attach to a game first, or open a file.");
         return false;
     }
     QApplication::setOverrideCursor(Qt::WaitCursor);
-    const Decompiled d = decompileInGame(*process_, modules_, address);
+    const Decompiled d = decompileInGame(*process_, modules_, address, csharpMethod.toStdString());
     QApplication::restoreOverrideCursor();
     const QString where = d.start != address ? tr("%1, the function starting at %2 (containing %3)")
                                                    .arg(d.name.isEmpty() ? tr("The game's code") : d.name,
@@ -612,7 +632,7 @@ bool DecompilePanel::decompileText(const QString& text, QString* error) {
         if (error) *error = why;
         return false;
     }
-    return decompileAt(*at, error);
+    return decompileAt(*at, error, mmod::mono::is_method_path(t.toStdString()) ? t : QString());
 }
 
 void DecompilePanel::chooseFile() {

@@ -111,8 +111,10 @@ __declspec(noinline) void take_damage(PlayerObject* self, float amount) {
 __declspec(noinline) float get_health(PlayerObject* self) {
     return self->health;
 }
+volatile float g_seen = 0;
 __declspec(noinline) void manager_update(ManagerObject* self) {
     take_damage(self->player, 0.0f);
+    g_seen = get_health(self->player);  // a call to code shared by two methods (see get_Weight)
 }
 
 struct World {

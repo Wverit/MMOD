@@ -919,7 +919,9 @@ ToolResult Toolbox::decompileAt(const QJsonObject& input) const {
     QString error;
     const auto at = resolveAddress(input.value("target").toString(), &error);
     if (!at) return {error, true};
-    const auto d = decompileInGame(*process_, modules_, *at);
+    const QString target = input.value("target").toString().trimmed();
+    const auto d = decompileInGame(*process_, modules_, *at,
+                                   mmod::mono::is_method_path(target.toStdString()) ? target.toStdString() : std::string());
     if (!d.ok) return {QStringLiteral("Couldn't decompile the code at %1: %2").arg(where(*at), d.error), true};
     QStringList lines = d.code.split('\n');
     const int max = std::clamp(input.value("max_lines").toInt(300), 10, 2000);

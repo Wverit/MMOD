@@ -49,7 +49,7 @@ signals:
     void addPath(const mmod::PointerPath& path, mmod::ValueType type, int length, const QString& description,
                  const QString& source);
     void browseMemoryRequested(quint64 address);
-    void decompileRequested(quint64 address);
+    void decompileRequested(quint64 address, const QString& method);  // method: "il2cpp:Class:Method"
     // C# source of a class (method empty) or one of its methods, in a Mono game.
     void csharpRequested(const QString& className, const QString& method);
     void logMessage(const QString& message);

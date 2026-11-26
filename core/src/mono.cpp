@@ -483,6 +483,12 @@ std::optional<Address> Client::compile(Address method, std::string* error) {
 }
 
 std::optional<Address> Client::method_address(std::string_view text, std::string* error) {
+    const auto m = method_named(text, error);
+    if (!m) return std::nullopt;
+    return m->code;
+}
+
+std::optional<MethodAt> Client::method_named(std::string_view text, std::string* error) {
     std::string t = is_path(text) ? path_body(text) : std::string(text);
     auto split = t.rfind(':');
     if (split == std::string::npos) split = t.rfind('.');
@@ -493,12 +499,21 @@ std::optional<Address> Client::method_address(std::string_view text, std::string
     const auto klass = find(t.substr(0, split), error);
     if (!klass) return std::nullopt;
     const std::string name = t.substr(split + 1);
-    const auto m = method(*klass, name);
+    ClassInfo owner;
+    const auto m = method(*klass, name, &owner);
     if (!m) {
         if (error) *error = klass->full_name + " has no method " + name + ".";
         return std::nullopt;
     }
-    return compile(m->handle, error);
+    const auto code = compile(m->handle, error);
+    if (!code) return std::nullopt;
+    MethodAt at;
+    at.method = m->handle;
+    at.klass = owner.handle ? owner.handle : klass->handle;
+    at.name = (owner.handle ? owner.full_name : klass->full_name) + "." + m->name;
+    at.code = *code;
+    at.others = std::nullopt;
+    return at;
 }
 
 std::string MethodAt::label() const {

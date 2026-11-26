@@ -34,7 +34,10 @@ struct Decompiled {
 // (Unity games, once connected), the module's function table, or the padding before it. Names
 // callees by C# method, export or import, else Module+offset. GUI thread only (it may ask the
 // in-game helper for names).
-Decompiled decompileInGame(const mmod::Process& process, const mmod::ModuleMap& modules, mmod::Address address);
+// `csharpMethod` ("il2cpp:Class:Method"): the C# method asked for, when the code may be shared by
+// several methods (IL2CPP); it's named and typed as that one.
+Decompiled decompileInGame(const mmod::Process& process, const mmod::ModuleMap& modules, mmod::Address address,
+                           const std::string& csharpMethod = {});
 // Drops what was kept for a game (call when detaching).
 void forgetGameDecompiler(std::uint32_t pid);
 // Drops every game's decompiler (names changed: the next decompile starts fresh).
@@ -52,7 +55,7 @@ public:
     void setModules(const mmod::ModuleMap& modules) { modules_ = modules; }
 
     // Decompiles the function containing `address` in the game.
-    bool decompileAt(mmod::Address address, QString* error = nullptr);
+    bool decompileAt(mmod::Address address, QString* error = nullptr, const QString& csharpMethod = {});
     // Decompiles what `text` names: an address, Module+offset, a pointer chain or mono:Class:Method
     // (in the game), or, with a file open and no game target, an address in the file.
     bool decompileText(const QString& text, QString* error = nullptr);

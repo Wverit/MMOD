@@ -480,6 +480,17 @@ void CliTest::unityIl2cppGame() {
     QVERIFY2(r.exit == 0 && r.out.contains("(Game_PlayerStats *this,float amount,MethodInfo *method)") &&
                  r.out.contains("this->health = this->health - amount;"),
              qPrintable(r.out + r.err));
+    // Code shared by two methods (Inventory.get_Weight is PlayerStats.get_Health's code): once
+    // MMOD has indexed the game's methods, it says so, names a method asked for as that one, and
+    // gives calls to it no single method's signature.
+    QTRY_VERIFY_WITH_TIMEOUT(cli({"disassemble", "il2cpp:Game.Inventory:get_Weight", "count=1"}).out.contains("code shared with 1+ other method)"), 10000);
+    r = cli({"decompile", "il2cpp:Game.Inventory:get_Weight"});
+    QVERIFY2(r.exit == 0 && r.out.contains("Game_Inventory_get_Weight(Game_Inventory *this,MethodInfo *method)") &&
+                 r.out.contains("this code is also 1+ other C# method"),
+             qPrintable(r.out + r.err));
+    r = cli({"decompile", "il2cpp:Game.GameManager:Update"});
+    QVERIFY2(r.exit == 0 && r.out.contains("_and_1_more(") && r.out.contains("Game_PlayerStats_TakeDamage("),
+             qPrintable(r.out + r.err));
     r = cli({"disassemble", "il2cpp:Game.PlayerStats:TakeDamage", "count=2"});
     QVERIFY2(r.exit == 0 && r.out.contains("(C# Game.PlayerStats.TakeDamage+0x0)"), qPrintable(r.out + r.err));
     auto process = mmod::Process::open(pid);

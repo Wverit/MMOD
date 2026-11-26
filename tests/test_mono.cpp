@@ -170,6 +170,11 @@ TEST_CASE("IL2CPP code shared by several C# methods is reported as shared") {
     REQUIRE(alone->others);
     CHECK(*alone->others == 0);
     CHECK(alone->label() == "Game.PlayerStats.TakeDamage");
+    // Asked for by name: that method, whichever one the code index lists.
+    const auto weight = game.client->method_named("il2cpp:Game.Inventory:get_Weight", &error);
+    REQUIRE(weight);
+    CHECK(weight->name == "Game.Inventory.get_Weight");
+    CHECK(weight->code == *health);
 }
 
 TEST_CASE("Unity paths (Mono and IL2CPP) lead from a static field through the game's objects") {

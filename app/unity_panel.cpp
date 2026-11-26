@@ -611,7 +611,9 @@ void UnityPanel::showMenu(const QPoint& at) {
         menu.addAction(tr("Decompile it"), this, [this, node] {
             std::string why;
             if (const auto code = client_->compile(node.method.handle, &why)) {
-                emit decompileRequested(*code);
+                emit decompileRequested(*code, QStringLiteral("%1%2:%3").arg(QString::fromStdString(client_->prefix()),
+                                                                          QString::fromStdString(shown_->full_name),
+                                                                          QString::fromStdString(node.method.name)));
             } else {
                 QMessageBox::warning(this, tr("No code"), QString::fromStdString(why));
             }
