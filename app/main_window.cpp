@@ -1019,6 +1019,17 @@ bool MainWindow::attachTo(std::uint32_t pid, bool interactive, QString* error) {
     unrealPanel_->setProcess(&*process_, mmod::ModuleMap(process_->modules()));
     unityPanel_->setProcess(&*process_, mmod::ModuleMap(process_->modules()));
     decompilePanel_->setProcess(&*process_, mmod::ModuleMap(process_->modules()));
+    // Address list entries made from Mono paths wait until they're found again in this game.
+    if (MonoLink::instance().client(process_->pid())) {
+        emit MonoLink::instance().connected(process_->pid());
+    } else {
+        int waiting = 0;
+        for (int r = 0; r < addressPanel_->model()->rowCount(); ++r) waiting += addressPanel_->model()->entry(r).source.isEmpty() ? 0 : 1;
+        if (waiting) {
+            log(tr("%n address list entry(s) made from Unity paths will be found again when you press Connect in the "
+                   "Unity tab (until then they aren't read or written).", nullptr, waiting));
+        }
+    }
     memoryPanel_->setProcess(&*process_, mmod::ModuleMap(process_->modules()));
     dissectPanel_->setProcess(&*process_, mmod::ModuleMap(process_->modules()));
     scriptsPanel_->setProcess(&*process_, mmod::ModuleMap(process_->modules()));
@@ -1061,6 +1072,8 @@ void MainWindow::detach() {
     scanPanel_->setProcess(nullptr);
     addressPanel_->setProcess(nullptr, {});
     unrealPanel_->setProcess(nullptr, {});
+    unityPanel_->setProcess(nullptr, {});
+    decompilePanel_->setProcess(nullptr, {});
     if (watchDialog_) watchDialog_->close();
     memoryPanel_->setProcess(nullptr, {});
     dissectPanel_->setProcess(nullptr, {});

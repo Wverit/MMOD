@@ -340,6 +340,7 @@ int AddressListModel::addPath(const mmod::PointerPath& path, mmod::ValueType typ
     e.length = length;
     e.description = description;
     e.source = source;
+    e.foundIn = process_ ? process_->pid() : 0;
     addEntry(e);
     return rowCount() - 1;
 }
@@ -350,8 +351,9 @@ int AddressListModel::updateSources(const std::function<std::optional<mmod::Poin
         AddressEntry& e = entries_[row];
         if (e.source.isEmpty()) continue;
         const auto path = find(e.source);
-        if (!path || *path == e.path()) continue;
-        e.setPath(*path);
+        if (!path) continue;
+        e.foundIn = process_ ? process_->pid() : 0;
+        if (*path != e.path()) e.setPath(*path);
         ++updated;
         emit dataChanged(index(row, 0), index(row, columnCount() - 1));
     }
@@ -385,6 +387,7 @@ void AddressListModel::setType(int row, mmod::ValueType type, int length) {
 
 std::optional<mmod::Address> AddressListModel::resolve(const AddressEntry& entry) const {
     if (!process_) return std::nullopt;
+    if (!entry.source.isEmpty() && entry.foundIn != process_->pid()) return std::nullopt;
     return mmod::resolve(*process_, modules_, entry.path());
 }
 

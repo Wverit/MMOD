@@ -1107,16 +1107,18 @@ int l_monoRead(lua_State* L) {
         pushTyped(L, *at, type->first);
         return 1;
     }
+    if (!needMono(L).holds_reference(t.field)) {
+        lua_pushinteger(L, static_cast<lua_Integer>(*at));  // a struct: where it is
+        return 1;
+    }
     const auto object = p.read<Address>(*at);
     if (!object || !*object) {
         lua_pushnil(L);
     } else if (t.field.type_code == mono::type_code::String) {
         const auto text = mono::read_string(p, *object);
         if (text) lua_pushlstring(L, text->data(), text->size()); else lua_pushnil(L);
-    } else if (t.field.is_reference()) {
-        lua_pushinteger(L, static_cast<lua_Integer>(*object));  // the object's address
     } else {
-        lua_pushinteger(L, static_cast<lua_Integer>(*at));  // a struct: where it is
+        lua_pushinteger(L, static_cast<lua_Integer>(*object));  // the object's address
     }
     return 1;
 }

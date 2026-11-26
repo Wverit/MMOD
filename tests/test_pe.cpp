@@ -35,7 +35,14 @@ TEST_CASE("a program on disk: sections, imports and its function table") {
     CHECK(image->name_at(sleep->slot_rva).ends_with("!Sleep"));
     // The function table: any address inside a function leads to it.
     REQUIRE(image->functions().size() > 10);
-    const auto some = image->functions()[image->functions().size() / 2];
+    // (Not a piece the compiler split off a function: those lead to the function's main part.)
+    auto some = image->functions()[image->functions().size() / 2];
+    for (const auto& f : image->functions()) {
+        if (f.start >= some.start && image->function_at(f.start)->start == f.start) {
+            some = f;
+            break;
+        }
+    }
     const auto inside = image->function_at(some.start + (some.end - some.start) / 2);
     REQUIRE(inside);
     CHECK(inside->start == some.start);
@@ -72,7 +79,13 @@ TEST_CASE("functions in a running game: where the code around an instruction sta
     const auto loaded = mmod::PeImage::from_process(process, exe->base, &error);
     REQUIRE(loaded);
     // A function from the table, found from inside it.
-    const auto some = loaded->functions()[loaded->functions().size() / 2];
+    auto some = loaded->functions()[loaded->functions().size() / 2];
+    for (const auto& f : loaded->functions()) {
+        if (f.start >= some.start && loaded->function_at(f.start)->start == f.start) {
+            some = f;
+            break;
+        }
+    }
     const auto bounds = mmod::function_bounds(process, modules, exe->base + some.start + 1);
     REQUIRE(bounds);
     CHECK(bounds->first == exe->base + some.start);

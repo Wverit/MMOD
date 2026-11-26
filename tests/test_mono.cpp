@@ -10,6 +10,9 @@
 #include <mmod/core/mono.hpp>
 
 #include <algorithm>
+#include <chrono>
+#include <optional>
+#include <thread>
 
 #include "test_target_process.hpp"
 
@@ -234,6 +237,22 @@ TEST_CASE("the helper serves several connections and leaves cleanly with Mono at
     const auto refused = third->request("mono types 0", &error);  // an image the helper never handed out
     REQUIRE(refused);
     CHECK(*refused == "error unknown assembly image");
+    // Two unloads at once (from two connections): only one is accepted.
+    std::optional<std::string> a, b;
+    std::thread other([&] { b = third->request("unload", nullptr, std::chrono::seconds(5)); });
+    a = second->request("unload", nullptr, std::chrono::seconds(5));
+    other.join();
+    const int byes = (a && *a == "bye" ? 1 : 0) + (b && *b == "bye" ? 1 : 0);
+    CHECK(byes == 1);
+    for (int i = 0; i < 50 && mmod::helper_loaded(game.process); ++i) std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    CHECK_FALSE(mmod::helper_loaded(game.process));
+    CHECK(game.target.running());
+    game.client.reset();
+    auto fresh = mmod::mono::Client::attach(game.process, mmod::ModuleMap(game.process.modules()), MMOD_HELPER_PATH_W, &error);
+    REQUIRE(fresh);
+    second = mmod::HelperConnection::connect(game.target.pid(), &error);
+    REQUIRE(second);
+    game.client = std::move(fresh);
     // Unloading through one closes the others.
     REQUIRE(game.client->helper().unload(game.process, &error));
     CHECK_FALSE(mmod::helper_loaded(game.process));

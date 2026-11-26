@@ -311,7 +311,8 @@ bool DecompilePanel::decompileText(const QString& text, QString* error) {
     if (file_ && (!process_ || !t.contains('+'))) {
         bool ok = false;
         const auto at = t.startsWith(QStringLiteral("0x"), Qt::CaseInsensitive) ? t.mid(2).toULongLong(&ok, 16) : t.toULongLong(&ok, 16);
-        if (ok) return decompileInFile(at, error);
+        const bool inFile = ok && at >= file_->image_base() && at - file_->image_base() < file_->image_size();
+        if (inFile || (ok && !process_)) return decompileInFile(at, error);
     }
     QString why;
     const auto at = resolveTargetText(t, process_, modules_, nullptr, &why);

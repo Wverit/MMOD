@@ -720,12 +720,17 @@ void MemoryPanelTest::unityPanel() {
     // Detach: the helper leaves. Restart the game, attach and connect: the entry is found again.
     window.findChild<QAction*>(QStringLiteral("detachAction"))->trigger();
     QVERIFY(!mmod::helper_loaded(process));
+    QTest::qWait(700);  // the Unity tab's refresh timer must not touch the closed game
     game.kill();
     game.waitForFinished(5000);
     QProcess again;
     player = startGame(again);
     QVERIFY(player != 0);
     attach(again.processId());
+    // Until it's found again in this run of the game, the entry isn't read (or written).
+    QTest::qWait(300);
+    QCOMPARE(model->index(0, mmod::app::AddressListModel::ValueColumn).data().toString(), QStringLiteral("??"));
+    QVERIFY(window.findChild<QPlainTextEdit*>(QStringLiteral("logView"))->toPlainText().contains(QStringLiteral("when you press Connect")));
     QVERIFY2(panel->connectToGame(&error), qPrintable(error));
     auto* log = window.findChild<QPlainTextEdit*>(QStringLiteral("logView"));
     QVERIFY2(log->toPlainText().contains(QStringLiteral("Found 1 address list entry(s) again by their Mono path")),

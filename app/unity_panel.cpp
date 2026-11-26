@@ -333,7 +333,7 @@ void UnityPanel::showClassInfo(const mmod::mono::ClassInfo& klass) {
 bool UnityPanel::expandable(const mmod::mono::Field& f) const {
     using namespace mmod::mono;
     if (f.type_code == type_code::String) return false;
-    return f.is_reference() || f.type_code == type_code::ValueType;
+    return f.is_reference() || f.type_code == type_code::ValueType;  // (generic structs too)
 }
 
 QTreeWidgetItem* UnityPanel::addField(QTreeWidgetItem* parent, const QString& path, const mmod::mono::Field& field,
@@ -398,7 +398,7 @@ void UnityPanel::populate(QTreeWidgetItem* item) {
             if (count == 0) new QTreeWidgetItem(item, {tr("(empty)")});
             return;
         }
-        if (f.is_reference()) {
+        if (client_->holds_reference(f)) {
             const auto object = process_->read<mmod::Address>(*at);
             if (object && *object) klass = client_->object_class(*object);
         }
@@ -454,8 +454,10 @@ QString UnityPanel::valueText(const Node& node) const {
             }
         }
     }
-    if (f.type_code == type_code::ValueType) return QStringLiteral("{…}");
-    if (f.is_reference()) {
+    if (!client_ || !client_->holds_reference(f)) {
+        return f.type_code == type_code::ValueType || f.type_code == type_code::GenericInstance ? QStringLiteral("{…}") : QString();
+    }
+    {
         const auto object = process_->read<mmod::Address>(*at);
         if (!object) return tr("??");
         if (!*object) return QStringLiteral("null");

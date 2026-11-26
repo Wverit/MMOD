@@ -26,7 +26,7 @@ using mmod::app::service::Session;
 
 namespace {
 
-constexpr const char* kVersion = "0.5.0";
+constexpr const char* kVersion = MMOD_VERSION;  // the project version (CMakeLists.txt)
 
 enum ExitCode { kOk = 0, kToolError = 1, kUsage = 2, kNoService = 3 };
 

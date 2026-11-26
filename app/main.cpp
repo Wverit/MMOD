@@ -11,7 +11,7 @@ int main(int argc, char* argv[]) {
     QApplication app(argc, argv);
     QApplication::setOrganizationName(QStringLiteral("MMOD"));
     QApplication::setApplicationName(QStringLiteral("MMOD"));
-    QApplication::setApplicationVersion(QStringLiteral("0.3.0"));
+    QApplication::setApplicationVersion(QStringLiteral(MMOD_VERSION));
     QApplication::setWindowIcon(QIcon(QStringLiteral(":/mmod-icon.png")));
     mmod::app::applyTheme(QSettings().value("ui/theme", mmod::app::defaultThemeId()).toString());
 

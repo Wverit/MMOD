@@ -140,6 +140,10 @@ public:
     // The class of the object at `object` (its real class, which may be a subclass of the field's).
     std::optional<ClassInfo> object_class(Address object, std::string* error = nullptr);
 
+    // Whether a field holds a reference (read as a pointer and followed). Unlike
+    // Field::is_reference(), this knows filled-in generic structs (Nullable<int>) aren't.
+    bool holds_reference(const Field& field);
+
     // Fields including inherited ones (the class's parents' first), and one by name.
     std::vector<Field> all_fields(const ClassInfo& klass);
     std::optional<Field> field(const ClassInfo& klass, std::string_view name, ClassInfo* owner = nullptr);

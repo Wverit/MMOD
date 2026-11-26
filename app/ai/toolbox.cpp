@@ -1318,9 +1318,15 @@ std::variant<ToolResult, Change> Toolbox::prepare(const ToolCall& call) {
 
 ToolResult Toolbox::testHelper(const mmod::Process& process, const mmod::ModuleMap& modules) {
     std::string error;
+    const bool alreadyThere = mmod::helper_loaded(process);
     auto helper = mmod::HelperConnection::load(process, modules, mmod::default_helper_path(), &error);
     if (!helper) return {QStringLiteral("The helper couldn't be loaded: %1").arg(QString::fromStdString(error)), true};
     const auto pong = helper->ping(&error);
+    if (alreadyThere && pong) {
+        // In use (the speedhack, Unity): leave it where it is.
+        return {QStringLiteral("MMOD can run code in %1: its helper is already in the game (in use) and answered (%2).")
+                    .arg(QString::fromStdWString(process.name()), QString::fromStdString(*pong))};
+    }
     const bool removed = helper->unload(process, &error);
     if (!pong || !removed) {
         return {QStringLiteral("The helper loaded but %1: %2")
@@ -1458,8 +1464,10 @@ std::shared_ptr<mmod::mono::Client> Toolbox::mono(QString* error) const {
     }
     auto client = MonoLink::instance().client(process_->pid());
     if (!client) {
-        *error = "Not connected to the game's C# code yet: call mono_connect first (the user approves it; they can "
-                 "also press Connect in MMOD's Unity tab).";
+        *error = frontend_ == Frontend::App || luaInWindow_
+                     ? "Not connected to the game's C# code yet: call mono_connect first (the user approves it; they "
+                       "can also press Connect in MMOD's Unity tab)."
+                     : "Not connected to the game's C# code yet: call mono_connect first.";
         return nullptr;
     }
     return client;
@@ -1490,7 +1498,8 @@ ToolResult Toolbox::monoFindClasses(const QJsonObject& input) const {
 
 namespace {
 
-QString monoValueText(const mmod::Process& process, mmod::Address at, const mmod::mono::Field& f) {
+QString monoValueText(mmod::mono::Client& client, const mmod::Process& process, mmod::Address at,
+                      const mmod::mono::Field& f) {
     using namespace mmod::mono;
     if (f.type_code == type_code::Boolean) {
         const auto v = process.read<std::uint8_t>(at);
@@ -1501,8 +1510,8 @@ QString monoValueText(const mmod::Process& process, mmod::Address at, const mmod
         if (process.read(at, bytes.data(), bytes.size()) != bytes.size()) return "??";
         return QString::fromStdString(mmod::format_value(vt->first, bytes));
     }
-    if (f.type_code == type_code::ValueType) return "(struct)";
-    if (f.is_reference()) {
+    if (!client.holds_reference(f)) return f.type_code == type_code::ValueType || f.type_code == type_code::GenericInstance ? "(struct)" : "";
+    {
         const auto object = process.read<mmod::Address>(at);
         if (!object) return "??";
         if (!*object) return "null";
@@ -1554,11 +1563,13 @@ ToolResult Toolbox::monoDescribe(const QJsonObject& input) const {
             const auto at = mmod::resolve(*process_, none, found->path);
             if (!at) return {target + " can't be followed right now (an object on the way is null).", true};
             const auto& f = found->field;
-            if (f.type_code == mmod::mono::type_code::ValueType) {
+            const bool reference = client->holds_reference(f);
+            if (!reference && (f.type_code == mmod::mono::type_code::ValueType ||
+                               f.type_code == mmod::mono::type_code::GenericInstance)) {
                 inlineStruct = true;
                 base = *at;
                 if (f.type_class) klass = client->describe(f.type_class);
-            } else if (f.is_reference() && f.type_code != mmod::mono::type_code::String) {
+            } else if (reference && f.type_code != mmod::mono::type_code::String) {
                 const auto object = process_->read<mmod::Address>(*at);
                 if (!object || !*object) return {target + " is null right now (no object there).", false};
                 base = *object;
@@ -1566,7 +1577,7 @@ ToolResult Toolbox::monoDescribe(const QJsonObject& input) const {
                 if (!klass && f.type_class) klass = client->describe(f.type_class);
             } else {
                 return {QStringLiteral("%1 is a %2: %3").arg(target, QString::fromStdString(f.type_name),
-                                                             monoValueText(*process_, *at, f))};
+                                                             monoValueText(*client, *process_, *at, f))};
             }
             if (!klass) return {"MMOD couldn't tell what class " + target + " is.", true};
         }
@@ -1582,7 +1593,7 @@ ToolResult Toolbox::monoDescribe(const QJsonObject& input) const {
             const mmod::Address at = *base + f.offset - (inlineStruct ? mmod::mono::kObjectHeader : 0);
             lines << QStringLiteral("  %1: %2 = %3   (%4.%1)")
                          .arg(QString::fromStdString(f.name), QString::fromStdString(f.type_name),
-                              monoValueText(*process_, at, f), prefix);
+                              monoValueText(*client, *process_, at, f), prefix);
             ++shown;
         }
     } else {
@@ -1633,7 +1644,7 @@ ToolResult Toolbox::monoDescribe(const QJsonObject& input) const {
                 } else if (f.is_thread_static()) {
                     value = "(thread-static)";
                 } else if (const auto found = mmod::mono::resolve_path(*client, *process_, path.toStdString())) {
-                    if (const auto at = mmod::resolve(*process_, none, found->path)) value = monoValueText(*process_, *at, f);
+                    if (const auto at = mmod::resolve(*process_, none, found->path)) value = monoValueText(*client, *process_, *at, f);
                 }
                 statics << QStringLiteral("  %1: %2 = %3   (%4)").arg(QString::fromStdString(f.name),
                                                                      QString::fromStdString(f.type_name), value, path);

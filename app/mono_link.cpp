@@ -9,9 +9,16 @@ MonoLink& MonoLink::instance() {
     return *link;
 }
 
-std::shared_ptr<mmod::mono::Client> MonoLink::client(std::uint32_t pid) const {
+std::shared_ptr<mmod::mono::Client> MonoLink::client(std::uint32_t pid) {
     const auto it = clients_.find(pid);
-    return it == clients_.end() ? nullptr : it->second;
+    if (it == clients_.end()) return nullptr;
+    // The helper may have left the game (the game clock released it, or the game closed).
+    if (!it->second->helper().ping()) {
+        clients_.erase(it);
+        emit disconnected(pid);
+        return nullptr;
+    }
+    return it->second;
 }
 
 std::shared_ptr<mmod::mono::Client> MonoLink::connect(const mmod::Process& process, QString* error) {

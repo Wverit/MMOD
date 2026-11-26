@@ -62,6 +62,7 @@ bool currentUserOnly(SECURITY_ATTRIBUTES* attributes) {
 }
 
 std::mutex g_speedLock;  // the speedhack's commands (and unloading), one at a time
+std::atomic<bool> g_leaving{false};  // an unload was accepted: there's only ever one
 
 std::string answer(const std::string& request, bool* unload) {
     if (request == "ping") {
@@ -85,8 +86,10 @@ std::string answer(const std::string& request, bool* unload) {
     }
     if (request == "status") return speedhack::status();
     if (request == "unload") {
+        if (g_leaving) return "error the helper is already leaving the game";
         std::string error;
         if (!speedhack::remove(g_module, &error)) return "error " + error;
+        g_leaving = true;
         *unload = true;
         return "bye";
     }

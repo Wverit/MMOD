@@ -37,6 +37,9 @@ struct AddressEntry {
     // (mono:Game.GameManager.instance.player.health). Re-resolved when MMOD connects to the
     // game's C# code, so the entry survives game restarts.
     QString source;
+    // The game (PID) the source was last found in; until it's found in the attached game the
+    // entry isn't read or written (its address belongs to an earlier run). Not saved.
+    std::uint32_t foundIn = 0;
 
     bool isPointer() const { return !offsets.isEmpty(); }
     mmod::PointerPath path() const;

@@ -148,6 +148,16 @@ from disk).
 `tools/ue_probe` (`MMOD-UEProbe.exe <process> [search | class:Name | field:Name]`) is a
 read-only command-line probe for Unreal games, used while developing the reader.
 
+## Download
+
+Releases are zips on the GitHub **Releases** page: unzip anywhere and run `MMOD.exe` (Windows 10/11
+x64; nothing to install: the Qt and Visual C++ runtime DLLs are included). `mmod-cli.exe` is in the
+same folder. Third-party licences are in `THIRD_PARTY_NOTICES.txt` and `licenses/`.
+
+To make a release zip yourself: `scripts\package.cmd` builds the release preset, runs every test,
+and writes `build\release\package\MMOD-<version>-win64.zip` (contents: `cmake/package.cmake`;
+the version is in `CMakeLists.txt`).
+
 ## Building
 
 You need:

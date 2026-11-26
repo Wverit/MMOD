@@ -295,7 +295,16 @@ std::optional<ClassInfo> Client::class_at(Address image, std::uint32_t token, st
 }
 
 std::optional<ClassInfo> Client::describe(Address klass, std::string* error) {
-    if (const auto it = classes_.find(klass); it != classes_.end()) return it->second;
+    // A class the game hadn't set up yet (no vtable, or static fields without their memory) is
+    // asked about again; everything else comes from the cache.
+    if (const auto it = classes_.find(klass); it != classes_.end()) {
+        const ClassInfo& c = it->second;
+        const bool open = c.name.find('`') != std::string::npos;
+        const bool statics = std::any_of(c.fields.begin(), c.fields.end(), [](const Field& f) {
+            return f.is_static() && !f.is_const() && !f.is_thread_static();
+        });
+        if ((c.vtable || open) && (c.static_data || !statics)) return c;
+    }
     const auto reply = ask("describe " + hex(klass), error);
     if (!reply) return std::nullopt;
     return parseClass(*reply, error);
@@ -393,6 +402,13 @@ std::vector<std::pair<Assembly, TypeEntry>> Client::search(std::string_view text
         }
     }
     return out;
+}
+
+bool Client::holds_reference(const Field& field) {
+    if (field.type_code == type_code::GenericInstance && field.type_class) {
+        if (const auto c = describe(field.type_class)) return !c->value_type;
+    }
+    return field.is_reference();
 }
 
 std::vector<Field> Client::all_fields(const ClassInfo& klass) {
@@ -623,6 +639,13 @@ std::optional<PathTarget> resolve_path(Client& client, const Process& process, s
                     if (c->value_type) {
                         e.type_code = type_code::ValueType;
                         size = static_cast<int>(c->instance_size - kObjectHeader);
+                        // An enum: its number (the value__ field's type).
+                        if (const auto value = client.field(*c, "value__")) {
+                            if (const auto vt = value_type_of(*value)) {
+                                e.type_code = value->type_code;
+                                size = vt->second;
+                            }
+                        }
                     }
                 }
             }

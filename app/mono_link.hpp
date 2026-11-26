@@ -22,7 +22,8 @@ public:
     static MonoLink& instance();
 
     // The connection to game `pid`, or null if not connected.
-    std::shared_ptr<mmod::mono::Client> client(std::uint32_t pid) const;
+    // (Checks the helper still answers; drops the connection if not.)
+    std::shared_ptr<mmod::mono::Client> client(std::uint32_t pid);
     // Connects (loading the helper) unless already connected.
     std::shared_ptr<mmod::mono::Client> connect(const mmod::Process& process, QString* error);
     // Drops the connection. With `unload`, also takes the helper out of the game (if nothing else

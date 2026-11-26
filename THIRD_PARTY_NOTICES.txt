@@ -1,0 +1,30 @@
+MMOD includes or uses the following third-party software. Their licence texts are in the
+licenses/ folder next to this file.
+
+Qt 6.8.3 (Widgets, Gui, Core, Network, Concurrent, Svg and plugins)
+  https://www.qt.io  -  The Qt Company Ltd. and other contributors
+  Licensed under the GNU Lesser General Public License v3 (licenses/Qt-LGPL-3.0-only.txt; the
+  LGPL builds on licenses/Qt-GPL-3.0-only.txt). MMOD uses Qt's unmodified DLLs, linked
+  dynamically: you can replace them with your own build of Qt 6.8. Qt's source code is at
+  https://download.qt.io/archive/qt/6.8/6.8.3/single/
+
+Ghidra decompiler (from radareorg/ghidra-native 0.7.3, Ghidra commit 84782699)
+  https://github.com/NationalSecurityAgency/ghidra  https://github.com/radareorg/ghidra-native
+  Apache License 2.0 (licenses/ghidra-native-LICENSE.txt). MMOD changes one line when building
+  it: the SLEIGH scanner reads numbers with std::stoull instead of std::stoul (64-bit constants
+  on Windows).
+
+zlib 1.3.1  -  Copyright (C) 1995-2024 Jean-loup Gailly and Mark Adler
+  zlib License (licenses/zlib-LICENSE.txt)
+
+Zydis 4.1.1 and Zycore  -  Copyright (c) 2014-2024 Florian Bernd, Joel Höner
+  MIT License (licenses/Zydis-LICENSE.txt, licenses/Zycore-LICENSE.txt)
+
+AsmJit and AsmTK  -  Copyright (c) 2008-2025 Petr Kobalicek
+  zlib License (licenses/AsmJit-LICENSE.md, licenses/AsmTK-LICENSE.md)
+
+Lua 5.4.7  -  Copyright (C) 1994-2024 Lua.org, PUC-Rio
+  MIT License (licenses/Lua-LICENSE.txt)
+
+Microsoft Visual C++ runtime (vcruntime140.dll, msvcp140.dll and related DLLs)
+  Redistributed under the Microsoft Visual Studio redistribution terms.
