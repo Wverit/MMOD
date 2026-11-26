@@ -49,13 +49,15 @@ add_dependencies(mmod_ai_tests mmod_test_target mmod)
 
 get_target_property(_qmake Qt6::qmake IMPORTED_LOCATION)
 get_filename_component(_qt_bin "${_qmake}" DIRECTORY)
+# The offscreen platform has no fonts of its own; without these, tests would draw no text.
+file(TO_CMAKE_PATH "$ENV{WINDIR}/Fonts" _win_fonts)
 add_test(NAME gui_main_window COMMAND mmod_gui_tests)
 set_tests_properties(gui_main_window PROPERTIES
     TIMEOUT 60
     # Offscreen: no window pops up during the build. Unset it to watch the test run.
     # The build folder only has the Windows platform plugin, so point Qt at its full plugin folder.
     ENVIRONMENT_MODIFICATION
-        "PATH=path_list_prepend:${_qt_bin};QT_QPA_PLATFORM=set:offscreen;QT_PLUGIN_PATH=set:${_qt_bin}/../plugins"
+        "PATH=path_list_prepend:${_qt_bin};QT_QPA_PLATFORM=set:offscreen;QT_PLUGIN_PATH=set:${_qt_bin}/../plugins;QT_QPA_FONTDIR=set:${_win_fonts}"
 )
 # CLI + MCP tests: run mmod-cli as real processes.
 qt_add_executable(mmod_cli_tests cli/test_cli.cpp)
@@ -77,19 +79,19 @@ add_test(NAME memory_panel COMMAND mmod_memory_tests)
 set_tests_properties(memory_panel PROPERTIES
     TIMEOUT 90
     ENVIRONMENT_MODIFICATION
-        "PATH=path_list_prepend:${_qt_bin};QT_QPA_PLATFORM=set:offscreen;QT_PLUGIN_PATH=set:${_qt_bin}/../plugins"
+        "PATH=path_list_prepend:${_qt_bin};QT_QPA_PLATFORM=set:offscreen;QT_PLUGIN_PATH=set:${_qt_bin}/../plugins;QT_QPA_FONTDIR=set:${_win_fonts}"
 )
 add_test(NAME ai_assistant COMMAND mmod_ai_tests)
 set_tests_properties(ai_assistant PROPERTIES
     TIMEOUT 90
     ENVIRONMENT_MODIFICATION
-        "PATH=path_list_prepend:${_qt_bin};QT_QPA_PLATFORM=set:offscreen;QT_PLUGIN_PATH=set:${_qt_bin}/../plugins"
+        "PATH=path_list_prepend:${_qt_bin};QT_QPA_PLATFORM=set:offscreen;QT_PLUGIN_PATH=set:${_qt_bin}/../plugins;QT_QPA_FONTDIR=set:${_win_fonts}"
 )
 add_test(NAME agent_window COMMAND mmod_agent_window_tests)
 set_tests_properties(agent_window PROPERTIES
     TIMEOUT 180
     ENVIRONMENT_MODIFICATION
-        "PATH=path_list_prepend:${_qt_bin};QT_QPA_PLATFORM=set:offscreen;QT_PLUGIN_PATH=set:${_qt_bin}/../plugins"
+        "PATH=path_list_prepend:${_qt_bin};QT_QPA_PLATFORM=set:offscreen;QT_PLUGIN_PATH=set:${_qt_bin}/../plugins;QT_QPA_FONTDIR=set:${_win_fonts}"
 )
 add_test(NAME cli_and_mcp COMMAND mmod_cli_tests)
 set_tests_properties(cli_and_mcp PROPERTIES TIMEOUT 180 ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:${_qt_bin}")

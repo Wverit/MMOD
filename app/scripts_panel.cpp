@@ -470,13 +470,21 @@ int ScriptsPanel::indexOf(const QString& name) const {
 
 void ScriptsPanel::setProcess(mmod::Process* process, const mmod::ModuleMap& modules) {
     // Auto Assembler scripts enabled in the old game stay active there (until it restarts); here
-    // they're off. Lua scripts are stopped (setTarget below).
+    // they're off. Lua scripts are stopped (setTarget below). If the game has closed, everything
+    // it had enabled is simply gone.
+    const bool gameClosed = process_ && !process_->is_running();
     QStringList stillActive;
+    QStringList switchedOff;
     for (auto& s : scripts_) {
+        if (s.enabled) switchedOff << s.name;
         if (s.enabled && !s.lua) stillActive << s.name;
         if (!s.lua) s.enabled = false;
     }
-    if (!stillActive.isEmpty()) {
+    if (gameClosed && !switchedOff.isEmpty()) {
+        emit logMessage(tr("The game closed, so these scripts are off now: %1. Tick them again after attaching to the "
+                           "game once it's running again.")
+                            .arg(switchedOff.join(QStringLiteral(", "))));
+    } else if (!stillActive.isEmpty()) {
         emit logMessage(tr("Detached with these scripts still active in the game (until it restarts): %1.")
                             .arg(stillActive.join(QStringLiteral(", "))));
     }

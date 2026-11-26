@@ -1,0 +1,11 @@
+# Text files are stored and checked out with LF line endings (Visual Studio, Qt Creator and
+# VS Code all handle them), so Git doesn't warn about converting them on every commit.
+* text=auto eol=lf
+
+# Windows batch files need CRLF.
+*.cmd text eol=crlf
+*.bat text eol=crlf
+
+*.png binary
+*.ico binary
+*.jpg binary

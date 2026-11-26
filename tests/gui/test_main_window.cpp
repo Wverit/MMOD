@@ -16,8 +16,11 @@
 #include <QRegularExpression>
 #include <QTableView>
 #include <QTableWidget>
+#include <QListView>
+#include <QMenu>
 #include <QtTest>
 
+#include <cmath>
 #include <cstdint>
 
 #include <QFile>
@@ -44,6 +47,7 @@ private slots:
     void initTestCase();
     void attachScanAndDetectExit();
     void addressText();
+    void hoveredItemsReadable();
     void liveGame();
     void cleanupTestCase();
 
@@ -649,6 +653,75 @@ void MainWindowTest::screenshot(QWidget* widget, const QString& name) {
     QDir().mkpath(dir);
     QTest::qWait(150);  // let pending paints finish
     QVERIFY(widget->grab().save(QDir(dir).filePath(name + QStringLiteral(".png"))));
+}
+
+namespace {
+
+double luminance(QColor c) {
+    auto channel = [](double v) { v /= 255.0; return v <= 0.03928 ? v / 12.92 : std::pow((v + 0.055) / 1.055, 2.4); };
+    return 0.2126 * channel(c.red()) + 0.7152 * channel(c.green()) + 0.0722 * channel(c.blue());
+}
+
+// Contrast (WCAG ratio, 1 to 21) between the most common colour in `rect` (the background) and
+// the colour that differs most from it (the text).
+double textContrast(const QImage& image, QRect rect) {
+    rect &= image.rect();
+    QHash<QRgb, int> counts;
+    for (int y = rect.top(); y <= rect.bottom(); ++y) {
+        for (int x = rect.left(); x <= rect.right(); ++x) ++counts[image.pixel(x, y) | 0xFF000000u];
+    }
+    QRgb background = 0;
+    int most = 0;
+    for (auto it = counts.cbegin(); it != counts.cend(); ++it) {
+        if (it.value() > most) {
+            most = it.value();
+            background = it.key();
+        }
+    }
+    const double lb = luminance(QColor::fromRgb(background));
+    double best = 1;
+    for (auto it = counts.cbegin(); it != counts.cend(); ++it) {
+        const double lt = luminance(QColor::fromRgb(it.key()));
+        best = std::max(best, (std::max(lb, lt) + 0.05) / (std::min(lb, lt) + 0.05));
+    }
+    return best;
+}
+
+}  // namespace
+
+// The item under the mouse in drop-down lists and menus stays readable in every theme.
+void MainWindowTest::hoveredItemsReadable() {
+    for (const QString id : {"fusion-dark", "fusion-light", "midnight", "ember"}) {
+        mmod::app::applyTheme(id);
+        QComboBox combo;
+        combo.addItems({QStringLiteral("Exact value"), QStringLiteral("Bigger than"), QStringLiteral("Unknown value")});
+        combo.resize(220, 30);
+        combo.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&combo));
+        combo.showPopup();
+        auto* view = combo.view();
+        QTRY_VERIFY(view->isVisible());
+        const QModelIndex hovered = view->model()->index(1, 0);
+        view->setCurrentIndex(hovered);
+        QTest::mouseMove(view->viewport(), view->visualRect(hovered).center());
+        QTest::qWait(50);
+        const double comboContrast = textContrast(view->viewport()->grab().toImage(), view->visualRect(hovered));
+        QVERIFY2(comboContrast >= 3.0, qPrintable(QStringLiteral("%1 drop-down: contrast %2").arg(id).arg(comboContrast)));
+        combo.hidePopup();
+
+        QMenu menu;
+        menu.addAction(QStringLiteral("Open project"));
+        QAction* active = menu.addAction(QStringLiteral("Save project"));
+        menu.addAction(QStringLiteral("Quit"));
+        menu.popup(QPoint(100, 100));
+        QTRY_VERIFY(menu.isVisible());
+        menu.setActiveAction(active);
+        QTest::qWait(50);
+        const double menuContrast = textContrast(menu.grab().toImage(), menu.actionGeometry(active));
+        QVERIFY2(menuContrast >= 3.0, qPrintable(QStringLiteral("%1 menu: contrast %2").arg(id).arg(menuContrast)));
+        menu.close();
+    }
+    mmod::app::applyTheme(mmod::app::defaultThemeId());
 }
 
 QTEST_MAIN(MainWindowTest)

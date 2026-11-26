@@ -57,6 +57,8 @@ const Colors kEmber{QColor("#16120f"), QColor("#1d1814"), QColor("#231d18"), QCo
 
 // The rounded, flat look used by Midnight and Ember. %1 = accent, %2 = window, %3 = base,
 // %4 = border, %5 = muted text, %6 = selection background, %7 = text on accent.
+// %6 is the accent, faded over the background, so text on it stays the normal text colour (the
+// "text on accent" colour is dark in these themes and would vanish there).
 QString modernStyleSheet(const Colors& c) {
     const QColor border = c.button.lighter(135);
     QColor selection = c.accent;
@@ -72,7 +74,7 @@ QString modernStyleSheet(const Colors& c) {
         QMenuBar::item:selected { background: %3; }
         QMenu { background: %3; border: 1px solid %4; padding: 4px; }
         QMenu::item { padding: 5px 24px 5px 14px; border-radius: 4px; }
-        QMenu::item:selected { background: %6; }
+        QMenu::item:selected { background: %6; color: palette(text); }
         QPushButton { background: %3; border: 1px solid %4; border-radius: 6px; padding: 6px 14px; }
         QPushButton:hover { border-color: %1; }
         QPushButton:pressed { background: %1; color: %7; }
@@ -81,7 +83,9 @@ QString modernStyleSheet(const Colors& c) {
         QLineEdit:focus, QComboBox:focus { border-color: %1; }
         QLineEdit:disabled, QComboBox:disabled { color: %5; }
         QComboBox::drop-down { border: none; width: 22px; }
-        QComboBox QAbstractItemView { background: %3; border: 1px solid %4; selection-background-color: %6; }
+        QComboBox QAbstractItemView { background: %3; border: 1px solid %4; selection-background-color: %6;
+                                      selection-color: palette(text); }
+        QComboBox QAbstractItemView::item:hover, QComboBox QAbstractItemView::item:selected { background: %6; color: palette(text); }
         QTableView { background: %3; border: 1px solid %4; border-radius: 6px; gridline-color: %2;
                      selection-background-color: %6; selection-color: palette(text); }
         QHeaderView::section { background: %2; color: %5; border: none; border-bottom: 1px solid %4; padding: 6px; }

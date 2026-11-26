@@ -76,7 +76,8 @@ public:
     LuaEngine& operator=(const LuaEngine&) = delete;
 
     // The attached game (nullptr when detached), its modules, its Unreal reader (if it's an Unreal
-    // game) and the Auto Assembler scripts share. Changing the game stops every script.
+    // game) and the Auto Assembler scripts share. Changing the game stops every script (calling
+    // their onDisable(), unless the old game has closed).
     void setTarget(Process* process, const ModuleMap& modules, std::shared_ptr<unreal::Reader> reader,
                    std::shared_ptr<AutoAssembler> assembler);
     void setModules(const ModuleMap& modules);
@@ -90,9 +91,10 @@ public:
     // Checks the syntax only; nothing runs.
     static LuaResult check(std::string_view code, const std::string& owner);
 
-    // Calls the owner's onDisable() function (if it defined one), then stops its timers and hotkeys.
-    void stop(const std::string& owner);
-    void stopAll();
+    // Calls the owner's onDisable() function (if it defined one and `callOnDisable`), then stops
+    // its timers and hotkeys.
+    void stop(const std::string& owner, bool callOnDisable = true);
+    void stopAll(bool callOnDisable = true);
     // stop(), then puts back everything the owner changed through the API: the memory it wrote
     // (oldest value first), the Auto Assembler scripts it enabled ([DISABLE] parts) and the memory
     // it allocated. Returns what was undone, for people.

@@ -1545,7 +1545,9 @@ LuaEngine::~LuaEngine() {
 void LuaEngine::setTarget(Process* process, const ModuleMap& modules, std::shared_ptr<unreal::Reader> reader,
                           std::shared_ptr<AutoAssembler> assembler) {
     if (process != process_) {
-        stopAll();
+        // If the game has closed, there's nothing for onDisable() to put back (and it would only
+        // fail): just stop the scripts.
+        stopAll(process_ == nullptr || process_->is_running());
         journals_.clear();  // they belong to the old game
         scanner_ = process ? std::make_unique<Scanner>(*process) : nullptr;
     }
@@ -1674,11 +1676,11 @@ void LuaEngine::runCallback(int function, const std::string& owner, const std::s
     }
 }
 
-void LuaEngine::stop(const std::string& owner) {
+void LuaEngine::stop(const std::string& owner, bool callOnDisable) {
     // Its onDisable(), if it has one (looked up in its own globals only).
     lua_getfield(L_, LUA_REGISTRYINDEX, kEnvironments);
     lua_getfield(L_, -1, owner.c_str());
-    if (lua_istable(L_, -1)) {
+    if (callOnDisable && lua_istable(L_, -1)) {
         lua_pushstring(L_, "onDisable");
         lua_rawget(L_, -2);
         if (lua_isfunction(L_, -1)) {
@@ -1697,7 +1699,7 @@ void LuaEngine::stop(const std::string& owner) {
     if (!consoles_.contains(owner)) dropEnvironment(owner);
 }
 
-void LuaEngine::stopAll() {
+void LuaEngine::stopAll(bool callOnDisable) {
     std::set<std::string> owners(consoles_);
     for (const auto& [id, t] : timers_) owners.insert(t.owner);
     for (const auto& [id, h] : hotkeys_) owners.insert(h.owner);
@@ -1708,7 +1710,7 @@ void LuaEngine::stopAll() {
         lua_pop(L_, 1);
     }
     lua_pop(L_, 1);
-    for (const auto& owner : owners) stop(owner);
+    for (const auto& owner : owners) stop(owner, callOnDisable);
 }
 
 void LuaEngine::stopCallbacks(const std::string& owner) {

@@ -44,6 +44,7 @@ private slots:
     void dissectData();
     void scriptsAndAssembler();
     void luaScripts();
+    void gameRestartWithScripts();
     void liveGame();
     void cleanupTestCase();
 
@@ -501,6 +502,87 @@ void MemoryPanelTest::luaScripts() {
     QVERIFY(scripts->runConsole(QStringLiteral("unreal.setGameSpeed(2)")));
     QVERIFY(scripts->setEnabled(speed, false, &error));
     QVERIFY(scripts->runConsole(QStringLiteral("assert(unreal.gameSpeed() == 1)")));
+    window.newProject();
+}
+
+// The game closes with an Auto Assembler and a Lua script enabled, and starts again: the scripts
+// are switched off (with a message that says so, and no failing onDisable()), and work again
+// after attaching to the new game.
+void MemoryPanelTest::gameRestartWithScripts() {
+    auto startGame = [](QProcess& game, mmod::Address* hunger) {
+        game.start(QStringLiteral(MMOD_TEST_TARGET_PATH), {});
+        QVERIFY(game.waitForStarted(5000));
+        const QRegularExpression line(QStringLiteral(R"(hunger\s+\(int32\)\s+-?\d+\s+at 0x([0-9A-Fa-f]+))"));
+        QString output;
+        for (int i = 0; i < 50 && !line.match(output).hasMatch(); ++i) {
+            game.waitForReadyRead(100);
+            output += QString::fromLocal8Bit(game.readAllStandardOutput());
+        }
+        QVERIFY2(line.match(output).hasMatch(), qPrintable(output));
+        *hunger = static_cast<mmod::Address>(line.match(output).captured(1).toULongLong(nullptr, 16));
+    };
+    mmod::app::MainWindow window;
+    window.resize(1440, 900);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto* scripts = window.findChild<mmod::app::ScriptsPanel*>(QStringLiteral("scriptsPanel"));
+    auto* scriptLog = window.findChild<QPlainTextEdit*>(QStringLiteral("scriptLog"));
+    auto* mainLog = window.findChild<QPlainTextEdit*>(QStringLiteral("logView"));
+    QVERIFY(scripts && scriptLog && mainLog);
+    // Attaching and detaching through the Processes tab.
+    auto attachTo = [&](qint64 pid) {
+        window.findChild<QAction*>(QStringLiteral("refreshProcessesAction"))->trigger();
+        window.findChild<QLineEdit*>(QStringLiteral("searchBox"))->setText(QStringLiteral("MMOD-TestTarget"));
+        auto* processes = window.findChild<QTableView*>(QStringLiteral("processView"));
+        for (int r = 0; r < processes->model()->rowCount(); ++r) {
+            if (processes->model()->index(r, 1).data().toString() == QString::number(pid)) processes->selectRow(r);
+        }
+        window.findChild<QAction*>(QStringLiteral("attachAction"))->trigger();
+    };
+
+    QString error;
+    const QString aa = scripts->addScript(QStringLiteral("Memory"), QStringLiteral("[ENABLE]\nalloc(restartmem, 100)\n"
+                                                                                   "registersymbol(restartmem)\nrestartmem:\n  dd #5\n"
+                                                                                   "[DISABLE]\nunregistersymbol(restartmem)\n"
+                                                                                   "dealloc(restartmem)\n"));
+    for (int round = 0; round < 2; ++round) {
+        QProcess game;
+        mmod::Address hunger = 0;
+        startGame(game, &hunger);
+        if (QTest::currentTestFailed()) return;
+        attachTo(game.processId());
+        QVERIFY(window.windowTitle().contains(QStringLiteral("MMOD-TestTarget")));
+        const QString keeper = round == 0
+                                   ? scripts->addScript(QStringLiteral("Keeper"),
+                                                        QStringLiteral("createTimer(10, function() writeInteger(0x%1, 5000000) end)\n"
+                                                                       "function onDisable() writeInteger(0x%1, 1) unreal.setGameSpeed(1) end\n")
+                                                            .arg(hunger, 0, 16),
+                                                        true)
+                                   : QStringLiteral("Keeper");
+        if (round == 1) {
+            scripts->setText(keeper, QStringLiteral("createTimer(10, function() writeInteger(0x%1, 5000000) end)\n").arg(hunger, 0, 16));
+        }
+        QVERIFY2(scripts->setEnabled(aa, true, &error), qPrintable(error));
+        QVERIFY2(scripts->setEnabled(keeper, true, &error), qPrintable(error));
+        auto process = mmod::Process::open(static_cast<std::uint32_t>(game.processId()));
+        QTRY_VERIFY(process.read<std::int32_t>(hunger).value_or(0) >= 4'999'990);
+        if (round == 1) {
+            QVERIFY(scripts->setEnabled(keeper, false, &error));
+            QVERIFY(scripts->setEnabled(aa, false, &error));
+            window.findChild<QAction*>(QStringLiteral("detachAction"))->trigger();
+            game.kill();
+            game.waitForFinished(5000);
+            break;
+        }
+        // The game closes: MMOD notices within a couple of seconds.
+        game.kill();
+        QVERIFY(game.waitForFinished(5000));
+        QTRY_VERIFY_WITH_TIMEOUT(!scripts->isEnabled(aa) && !scripts->isEnabled(keeper), 5000);
+        QVERIFY2(mainLog->toPlainText().contains(QStringLiteral("The game closed, so these scripts are off now: Memory, Keeper")),
+                 qPrintable(mainLog->toPlainText().right(400)));
+        QVERIFY(!mainLog->toPlainText().contains(QStringLiteral("still active in the game")));
+        QVERIFY2(!scriptLog->toPlainText().contains(QStringLiteral("onDisable")), qPrintable(scriptLog->toPlainText()));
+    }
     window.newProject();
 }
 

@@ -271,6 +271,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
 void MainWindow::buildActions() {
     refreshAction_ = new QAction(tr("&Refresh processes"), this);
     refreshAction_->setShortcut(QKeySequence::Refresh);
+    refreshAction_->setObjectName(QStringLiteral("refreshProcessesAction"));
     connect(refreshAction_, &QAction::triggered, this, &MainWindow::refreshProcesses);
 
     attachAction_ = new QAction(tr("&Attach"), this);
