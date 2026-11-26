@@ -17,6 +17,12 @@ const mmod::ModuleInfo* pickModule(const mmod::Process& process, const mmod::Mod
     }
     if (around) {
         if (const auto* m = modules.find(around)) return m;
+        if (error) {
+            *error = QStringLiteral("That address isn't in any module (Mono compiles C# methods into memory of their own, "
+                                    "which MMOD can't search for callers yet). Name a module to search its code for "
+                                    "references to it.");
+        }
+        return nullptr;
     }
     for (const auto& m : modules.modules()) {
         if (m.name == process.name()) return &m;

@@ -124,39 +124,79 @@ std::vector<FoundString> find_strings(const ByteReader& read, const Ranges& rang
                                       std::string_view filter, std::size_t max) {
     std::vector<FoundString> out;
     const std::string wanted = lower(filter);
-    std::set<Address> seen;
-    auto printable = [](unsigned c) { return (c >= 0x20 && c < 0x7F) || c == '\t'; };
+    constexpr std::size_t kLongest = 4096;  // characters
+    // Text characters: printable ASCII, tabs and line breaks, and non-ASCII (UTF-8 bytes, or UTF-16
+    // characters outside the ASCII range, not surrogates of broken pairs).
+    auto narrowChar = [](std::uint8_t c) { return (c >= 0x20 && c < 0x7F) || c == '\t' || c == '\n' || c == '\r' || c >= 0x80; };
+    auto wideChar = [](std::uint16_t c) {
+        return (c >= 0x20 && c < 0x7F) || c == '\t' || c == '\n' || c == '\r' || (c >= 0xA0 && (c < 0xD800 || c > 0xDFFF));
+    };
+    auto plain = [](unsigned c) { return c >= 0x20 && c < 0x7F; };
     auto keep = [&](Address at, std::string text, bool wide) {
-        if (text.size() < min_length || seen.count(at)) return;
         if (!wanted.empty() && lower(text).find(wanted) == std::string::npos) return;
-        seen.insert(at);
         out.push_back({at, std::move(text), wide});
     };
-    const std::size_t longest = 4096;
-    scan(read, ranges, [&](const std::uint8_t* bytes, std::size_t size, Address base, std::size_t fresh) {
-        for (std::size_t i = 0; i < fresh && out.size() < max;) {
-            // ASCII: a run ending at a zero byte (or the end of what's read).
-            std::size_t n = 0;
-            while (i + n < size && n < longest && printable(bytes[i + n])) ++n;
-            if (n >= min_length && (i + n >= size || bytes[i + n] == 0)) {
-                keep(base + i, std::string(reinterpret_cast<const char*>(bytes + i), n), false);
-                i += n;
-                continue;
+    std::vector<std::uint8_t> whole(kLongest * 2 + 2);
+    for (const auto& range : ranges) {
+        Address skipUntil = 0;  // the end of the last string kept (a chunk may start inside it)
+        scan(read, {range}, [&](const std::uint8_t* bytes, std::size_t size, Address base, std::size_t fresh) {
+            for (std::size_t i = 0; i < fresh && out.size() < max;) {
+                const Address at = base + i;
+                if (at < skipUntil) {
+                    i = static_cast<std::size_t>(skipUntil - base);
+                    continue;
+                }
+                // A run that reaches the end of what's read is read again whole, from its start.
+                const std::uint8_t* p = bytes + i;
+                std::size_t avail = size - i;
+                auto wholeRun = [&](std::size_t runBytes) {
+                    if (runBytes < avail || avail >= whole.size()) return;
+                    const std::size_t got = read(at, whole.data(), whole.size());
+                    if (got > avail) {
+                        p = whole.data();
+                        avail = got;
+                    }
+                };
+                // Narrow (ASCII / UTF-8): ends at a zero byte.
+                std::size_t n = 0;
+                while (n < avail && n < kLongest && narrowChar(p[n])) ++n;
+                wholeRun(n);
+                n = 0;
+                std::size_t plainCount = 0;
+                while (n < avail && n < kLongest && narrowChar(p[n])) plainCount += plain(p[n++]) ? 1 : 0;
+                if (plainCount >= min_length && plainCount * 2 >= n && (n >= avail || p[n] == 0)) {
+                    keep(at, std::string(reinterpret_cast<const char*>(p), n), false);
+                    skipUntil = at + n;
+                    i += n;
+                    continue;
+                }
+                // Wide (UTF-16).
+                p = bytes + i;
+                avail = size - i;
+                auto wideAt = [&](std::size_t k) { return static_cast<std::uint16_t>(p[2 * k] | (p[2 * k + 1] << 8)); };
+                std::size_t w = 0;
+                while (2 * w + 1 < avail && w < kLongest && wideChar(wideAt(w))) ++w;
+                wholeRun(2 * w + 1);
+                w = 0;
+                std::size_t plainWide = 0;
+                while (2 * w + 1 < avail && w < kLongest && wideChar(wideAt(w))) plainWide += plain(wideAt(w++)) ? 1 : 0;
+                if (plainWide >= min_length && plainWide * 2 >= w) {
+                    std::wstring text(w, L'\0');
+                    for (std::size_t k = 0; k < w; ++k) text[k] = static_cast<wchar_t>(wideAt(k));
+                    const int bytesOut = WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(w), nullptr, 0, nullptr, nullptr);
+                    std::string utf8(static_cast<std::size_t>(std::max(bytesOut, 0)), '\0');
+                    WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(w), utf8.data(), bytesOut, nullptr, nullptr);
+                    keep(at, std::move(utf8), true);
+                    skipUntil = at + 2 * w;
+                    i += 2 * w;
+                    continue;
+                }
+                i += n > 0 ? n : 1;
             }
-            // UTF-16 (ASCII range): character, zero, character, zero...
-            std::size_t w = 0;
-            while (i + 2 * w + 1 < size && w < longest && printable(bytes[i + 2 * w]) && bytes[i + 2 * w + 1] == 0) ++w;
-            if (w >= min_length) {
-                std::string text;
-                for (std::size_t k = 0; k < w; ++k) text += static_cast<char>(bytes[i + 2 * k]);
-                keep(base + i, std::move(text), true);
-                i += 2 * w;
-                continue;
-            }
-            i += n > 0 ? n : 1;
-        }
-        return out.size() < max;
-    });
+            return out.size() < max;
+        });
+        if (out.size() >= max) break;
+    }
     std::sort(out.begin(), out.end(), [](const FoundString& a, const FoundString& b) { return a.address < b.address; });
     return out;
 }

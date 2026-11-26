@@ -3,7 +3,9 @@
 #include <QCoreApplication>
 #include <QDir>
 #include <QFileInfo>
+#include <QEventLoop>
 #include <QProcess>
+#include <QTimer>
 
 namespace mmod::app {
 
@@ -22,11 +24,23 @@ std::optional<QString> csharpSource(const QString& assemblyFile, const QString& 
     QStringList args{method.isEmpty() ? QStringLiteral("type") : QStringLiteral("method"), assemblyFile, className};
     if (!method.isEmpty()) args << method;
     QProcess p;
+    // Wait with an event loop, so the window (and frozen values) keep going meanwhile.
+    QEventLoop loop;
+    QTimer timeout;
+    timeout.setSingleShot(true);
+    QObject::connect(&p, &QProcess::finished, &loop, &QEventLoop::quit);
+    QObject::connect(&p, &QProcess::errorOccurred, &loop, &QEventLoop::quit);
+    QObject::connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
     p.start(tool, args);
-    if (!p.waitForStarted(10000)) return fail(QStringLiteral("MMOD-CSharp.exe couldn't be started: %1").arg(p.errorString()));
-    if (!p.waitForFinished(60000)) {
+    timeout.start(60000);
+    if (p.state() != QProcess::NotRunning) loop.exec();
+    if (p.state() != QProcess::NotRunning) {
         p.kill();
+        p.waitForFinished(3000);
         return fail(QStringLiteral("Decompiling %1 took too long.").arg(className));
+    }
+    if (p.error() == QProcess::FailedToStart) {
+        return fail(QStringLiteral("MMOD-CSharp.exe couldn't be started: %1").arg(p.errorString()));
     }
     const QString out = QString::fromUtf8(p.readAllStandardOutput());
     const QString err = QString::fromUtf8(p.readAllStandardError()).trimmed();

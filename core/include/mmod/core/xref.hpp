@@ -44,7 +44,9 @@ struct FoundString {
     bool wide = false;  // UTF-16 in memory
 };
 
-// Text in `ranges`: runs of at least `min_length` printable characters, ASCII or UTF-16, that
+// Text in `ranges`: runs ending at a zero, with at least `min_length` printable ASCII characters
+// (line breaks and non-English text included; UTF-8 or UTF-16), read whole even across the
+// chunks they're read in, that
 // contain `filter` (case-insensitive; empty: all). At most `max`, in address order.
 std::vector<FoundString> find_strings(const ByteReader& read, const Ranges& ranges, std::size_t min_length = 5,
                                       std::string_view filter = {}, std::size_t max = 2000);

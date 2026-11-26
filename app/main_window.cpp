@@ -27,6 +27,7 @@
 #include <QFileDialog>
 #include <QFileIconProvider>
 #include <QFileInfo>
+#include <QProcess>
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QHash>
@@ -71,6 +72,7 @@
 #include "theme.hpp"
 #include "csharp_source.hpp"
 #include "decompile_panel.hpp"
+#include "getting_started.hpp"
 #include "function_notes.hpp"
 #include "mono_link.hpp"
 #include "unity_panel.hpp"
@@ -202,6 +204,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     });
     connect(unrealPanel_, &UnrealPanel::logMessage, this, &MainWindow::log);
     connect(assistantPanel_, &AssistantPanel::logMessage, this, &MainWindow::log);
+    connect(unrealPanel_, &UnrealPanel::ready, this, &MainWindow::updateEngineTabs);
     connect(unrealPanel_, &UnrealPanel::ready, this, [this] {
         assistantPanel_->toolbox()->setReader(unrealPanel_->reader());
         agentSession_->setReader(unrealPanel_->reader());
@@ -420,6 +423,19 @@ void MainWindow::buildDocks() {
     assistantPanel_->setObjectName(QStringLiteral("assistantPanel"));
     assistantPanel_->toolbox()->setAddressList(addressPanel_->model());
     tabs_->addTab(assistantPanel_, tr("Assistant"));
+    // What each tab is for, on hover.
+    const std::pair<QWidget*, QString> tips[] = {
+        {processesWidget, tr("The programs running on this PC: pick your game here")},
+        {scanPanel_, tr("Find a value you can see in the game (health, gold) by scanning for it")},
+        {unrealPanel_, tr("Unreal Engine 5 games: the player and the world by name")},
+        {unityPanel_, tr("Unity games: the game's C# classes, fields, objects and methods")},
+        {memoryPanel_, tr("Raw memory and the game's code (disassembly)")},
+        {decompilePanel_, tr("The game's code (or a program file) as readable C; C# source for Unity Mono games")},
+        {dissectPanel_, tr("The layout of a structure in memory: the values around one you know")},
+        {scriptsPanel_, tr("Lua and Auto Assembler scripts: hotkeys, timers, code changes")},
+        {assistantPanel_, tr("Ask Claude to find or change things for you (you approve every change)")},
+    };
+    for (const auto& [widget, tip] : tips) tabs_->setTabToolTip(tabs_->indexOf(widget), tip);
     // Lua scripts see the address list and the Dissect tab's saved structs; the assistant and
     // agents run theirs in the same engine, so they show up in the Scripts tab.
     // The speedhack, shared by the toolbar, agents and Lua.
@@ -563,6 +579,14 @@ void MainWindow::buildMenus() {
     view->addAction(tr("&Reset layout"), this, [this] { restoreState(defaultState_, kLayoutVersion); });
 
     auto* help = menuBar()->addMenu(tr("&Help"));
+    auto* guide = help->addAction(tr("&Getting started"), this, &MainWindow::showGettingStarted);
+    guide->setObjectName(QStringLiteral("gettingStartedAction"));
+    auto* practice = help->addAction(tr("Open the &practice program"), this, [this] {
+        QString error;
+        if (!openPracticeProgram(&error)) QMessageBox::warning(this, tr("Practice program"), error);
+    });
+    practice->setObjectName(QStringLiteral("practiceAction"));
+    help->addSeparator();
     help->addAction(tr("&About MMOD"), this, [this] {
         QMessageBox box(this);
         box.setWindowTitle(tr("About MMOD"));
@@ -1076,6 +1100,7 @@ bool MainWindow::attachTo(std::uint32_t pid, bool interactive, QString* error) {
 
     const QString name = QString::fromStdWString(process_->name());
     statusLabel_->setText(tr("Attached: %1 (PID %2)").arg(name).arg(pid));
+    updateEngineTabs();
     log(tr("Attached to %1 (PID %2), %3 modules loaded.")
             .arg(name)
             .arg(pid)
@@ -1112,6 +1137,7 @@ void MainWindow::detach() {
     moduleModel_->setRowCount(0);
     detachAction_->setEnabled(false);
     statusLabel_->setText(tr("Not attached"));
+    updateEngineTabs();
     updateOverview();
     updateTitle();
 }
@@ -1139,12 +1165,32 @@ void MainWindow::refreshModules() {
     unrealPanel_->setModules(map);
     decompilePanel_->setModules(map);
     // A Unity game attached to early, before its Mono runtime loaded.
-    if (!unityPanel_->isUnityGame() && mmod::mono::supported(map)) unityPanel_->setProcess(&*process_, map);
+    if (!unityPanel_->isUnityGame() && mmod::mono::supported(map)) {
+        unityPanel_->setProcess(&*process_, map);
+        updateEngineTabs();
+    }
     memoryPanel_->setModules(map);
     dissectPanel_->setModules(map);
     scriptsPanel_->setModules(map);
     assistantPanel_->toolbox()->setModules(map);
     if (agentSession_) agentSession_->setModules(map);
+}
+
+void MainWindow::updateEngineTabs() {
+    const bool unreal = !process_ || unrealPanel_->isReady();
+    const bool unity = !process_ || unityPanel_->isUnityGame();
+    tabs_->setTabVisible(tabs_->indexOf(unrealPanel_), unreal);
+    tabs_->setTabVisible(tabs_->indexOf(unityPanel_), unity);
+    if (!process_) return;
+    QStringList engines;
+    if (unrealPanel_->isReady()) engines << tr("Unreal Engine 5");
+    if (unityPanel_->isUnityGame()) {
+        engines << (mmod::mono::present(mmod::ModuleMap(process_->modules())) ? tr("Unity (Mono)") : tr("Unity (IL2CPP)"));
+    }
+    statusLabel_->setText(tr("Attached: %1 (PID %2)%3")
+                              .arg(QString::fromStdWString(process_->name()))
+                              .arg(process_->pid())
+                              .arg(engines.isEmpty() ? QString() : QStringLiteral(" — ") + engines.join(QStringLiteral(", "))));
 }
 
 void MainWindow::updateOverview() {
@@ -1367,6 +1413,39 @@ void MainWindow::refreshGameSpeed() {
         speedSpin_->setValue(*speed);
         speedSpin_->setProperty("userChange", true);
     }
+}
+
+void MainWindow::showGettingStarted() {
+    auto* dialog = new GettingStartedDialog(this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    connect(dialog, &GettingStartedDialog::practiceRequested, this, [this] {
+        QString error;
+        if (!openPracticeProgram(&error)) QMessageBox::warning(this, tr("Practice program"), error);
+    });
+    dialog->show();
+}
+
+bool MainWindow::openPracticeProgram(QString* error) {
+    const QString program = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("MMOD-TestTarget.exe"));
+    if (!QFileInfo::exists(program)) {
+        if (error) *error = tr("The practice program (MMOD-TestTarget.exe) isn't next to MMOD.exe.");
+        return false;
+    }
+    // In its own console window, where its values and keys are shown.
+    qint64 pid = 0;
+    QProcess process;
+    process.setProgram(program);
+    process.setWorkingDirectory(QFileInfo(program).absolutePath());
+    process.setCreateProcessArgumentsModifier([](QProcess::CreateProcessArguments* args) {
+        args->flags |= 0x00000010;  // CREATE_NEW_CONSOLE: its own console window, where its values show
+    });
+    if (!process.startDetached(&pid)) {
+        if (error) *error = tr("The practice program couldn't be started.");
+        return false;
+    }
+    log(tr("Started the practice program (PID %1). Pick MMOD-TestTarget.exe in Processes to attach to it.").arg(pid));
+    refreshProcesses();
+    return true;
 }
 
 }  // namespace mmod::app

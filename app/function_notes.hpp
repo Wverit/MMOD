@@ -5,6 +5,7 @@
 #include <QString>
 
 #include <map>
+#include <mutex>
 #include <optional>
 
 #include <mmod/core/process.hpp>
@@ -36,7 +37,7 @@ public:
     std::optional<FunctionNote> find(const QString& key) const;
     // An empty name and note removes the entry.
     void set(const QString& key, const FunctionNote& note);
-    int count() const { return static_cast<int>(notes_.size()); }
+    int count() const;
 
     QJsonArray toJson() const;
     void fromJson(const QJsonArray& array);
@@ -46,6 +47,7 @@ signals:
     void changed();
 
 private:
+    mutable std::mutex lock_;
     std::map<QString, FunctionNote> notes_;
 };
 

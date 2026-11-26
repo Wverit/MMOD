@@ -21,7 +21,13 @@
 #include <QDoubleSpinBox>
 #include <QTreeWidget>
 #include <QFile>
+#include <QScopeGuard>
+#include <QStatusBar>
+#include <QTextBrowser>
+#include <QDialog>
 #include <QtTest>
+
+#include <windows.h>
 
 #include <cstdint>
 #include <cstring>
@@ -58,6 +64,7 @@ private slots:
     void gameClockSpeed();
     void unityPanel();
     void decompileTab();
+    void screenshots();
     void liveGame();
     void cleanupTestCase();
 
@@ -768,6 +775,36 @@ void MemoryPanelTest::decompileTab() {
     auto* panel = window.findChild<mmod::app::DecompilePanel*>(QStringLiteral("decompilePanel"));
     QVERIFY(panel);
 
+    // Only the engine tabs that apply (the practice program has a fake Unreal Engine, no Unity),
+    // and the engine in the status bar; each tab says what it's for.
+    {
+        auto* tabs = window.findChild<QTabWidget*>(QStringLiteral("mainTabs"));
+        auto* unreal = window.findChild<QWidget*>(QStringLiteral("unrealPanel"));
+        auto* unity = window.findChild<QWidget*>(QStringLiteral("unityPanel"));
+        QTRY_VERIFY_WITH_TIMEOUT(tabs->isTabVisible(tabs->indexOf(unreal)), 10000);
+        QVERIFY(!tabs->isTabVisible(tabs->indexOf(unity)));
+        QTRY_VERIFY(window.statusBar()->findChildren<QLabel*>().size() > 0);
+        bool engineShown = false;
+        for (auto* label : window.statusBar()->findChildren<QLabel*>()) engineShown |= label->text().contains(QStringLiteral("Unreal Engine 5"));
+        QVERIFY(engineShown);
+        QVERIFY(!tabs->tabToolTip(tabs->indexOf(panel)).isEmpty());
+        // Help > Getting started, and the practice program.
+        window.findChild<QAction*>(QStringLiteral("gettingStartedAction"))->trigger();
+        auto* guide = window.findChild<QDialog*>(QStringLiteral("gettingStartedDialog"));
+        QVERIFY(guide);
+        QVERIFY(window.findChild<QTextBrowser*>(QStringLiteral("gettingStartedText"))->toPlainText().contains(QStringLiteral("First Scan")));
+        guide->close();
+        QString why;
+        QVERIFY2(window.openPracticeProgram(&why), qPrintable(why));
+        const auto started = QRegularExpression(QStringLiteral(R"(Started the practice program \(PID (\d+)\))"))
+                                 .match(window.findChild<QPlainTextEdit*>(QStringLiteral("logView"))->toPlainText());
+        QVERIFY(started.hasMatch());
+        if (HANDLE practice = OpenProcess(PROCESS_TERMINATE, FALSE, started.captured(1).toULong())) {
+            TerminateProcess(practice, 0);
+            CloseHandle(practice);
+        }
+    }
+
     // From the Memory tab's "Decompile this function" (the hunger instruction is inside it).
     auto* memory = window.findChild<mmod::app::MemoryPanel*>(QStringLiteral("memoryPanel"));
     emit memory->decompileRequested(hungerCode_);
@@ -842,7 +879,67 @@ void MemoryPanelTest::decompileTab() {
     QVERIFY(!panel->decompileInFile(0x10, &error));
     QVERIFY(error.contains(QStringLiteral("isn't inside")));
     panel->closeFile();
+    // What was shown came from the file: Rename has nothing to name now (and doesn't crash).
+    QVERIFY(!panel->renameShown(QStringLiteral("X"), {}, &error));
     QVERIFY(!window.findChild<QWidget*>(QStringLiteral("decompileFunctionList"))->isVisible());
+    window.newProject();
+}
+
+// Not a check: pictures of every tab with the practice program attached (Unity connected, the
+// hunger code decompiled, a scan done), for looking at the layout. Runs only when MMOD_SCREENSHOTS
+// names a folder to save them in.
+void MemoryPanelTest::screenshots() {
+    const QString folder = qEnvironmentVariable("MMOD_SCREENSHOTS");
+    if (folder.isEmpty()) QSKIP("Set MMOD_SCREENSHOTS to a folder to save pictures of every tab");
+    QDir().mkpath(folder);
+    // The offscreen platform has no system font; use Windows' (as MMOD looks on a real desktop).
+    const QFont previousFont = QApplication::font();
+    QApplication::setFont(QFont(QStringLiteral("Segoe UI"), 9));
+    auto restoreFont = qScopeGuard([&] { QApplication::setFont(previousFont); });
+    QProcess game;
+    game.start(QStringLiteral(MMOD_TEST_TARGET_PATH), {QStringLiteral("--mono")});
+    QVERIFY(game.waitForStarted(5000));
+    QString output;
+    for (int i = 0; i < 50 && !output.contains(QStringLiteral("[q] quit")); ++i) {
+        game.waitForReadyRead(100);
+        output += QString::fromLocal8Bit(game.readAllStandardOutput());
+    }
+    const auto code = QRegularExpression(QStringLiteral(R"(drained 50x/s by code at 0x([0-9A-Fa-f]+))")).match(output);
+    QVERIFY(code.hasMatch());
+
+    mmod::app::MainWindow window;
+    window.resize(1440, 900);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto* tabs = window.findChild<QTabWidget*>(QStringLiteral("mainTabs"));
+    auto shoot = [&](const QString& name) {
+        QTest::qWait(400);
+        window.grab().save(QDir(folder).filePath(name + QStringLiteral(".png")));
+    };
+    tabs->setCurrentIndex(0);
+    shoot(QStringLiteral("00-start"));
+    window.findChild<QAction*>(QStringLiteral("refreshProcessesAction"))->trigger();
+    window.findChild<QLineEdit*>(QStringLiteral("searchBox"))->setText(QStringLiteral("MMOD-TestTarget"));
+    auto* processes = window.findChild<QTableView*>(QStringLiteral("processView"));
+    for (int r = 0; r < processes->model()->rowCount(); ++r) {
+        if (processes->model()->index(r, 1).data().toString() == QString::number(game.processId())) processes->selectRow(r);
+    }
+    shoot(QStringLiteral("01-processes"));
+    window.findChild<QAction*>(QStringLiteral("attachAction"))->trigger();
+    QString error;
+    auto* unity = window.findChild<mmod::app::UnityPanel*>(QStringLiteral("unityPanel"));
+    QVERIFY2(unity->connectToGame(&error), qPrintable(error));
+    QVERIFY(unity->showClass(QStringLiteral("Game.GameManager")));
+    auto* decompile = window.findChild<mmod::app::DecompilePanel*>(QStringLiteral("decompilePanel"));
+    QVERIFY(decompile->decompileAt(code.captured(1).toULongLong(nullptr, 16), &error));
+    decompile->showCallers(&error);
+    for (int i = 0; i < tabs->count(); ++i) {
+        tabs->setCurrentIndex(i);
+        shoot(QStringLiteral("%1-%2").arg(i + 2, 2, 10, QLatin1Char('0')).arg(tabs->tabText(i).remove('&').toLower()));
+    }
+    window.findChild<QAction*>(QStringLiteral("detachAction"))->trigger();
+    game.kill();
+    game.waitForFinished(5000);
     window.newProject();
 }
 

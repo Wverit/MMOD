@@ -11,6 +11,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cstring>
 #include <chrono>
 
 #include "test_target_process.hpp"
@@ -76,6 +77,35 @@ TEST_CASE("references and strings in a file on disk") {
     CHECK(mmod::find_strings(read, mmod::data_ranges(*image, base), 5, "no such text anywhere 123").empty());
     // Nothing refers to an address no code uses.
     CHECK(mmod::find_references(read, mmod::code_ranges(*image, base), base + 3).empty());
+}
+
+TEST_CASE("strings with line breaks, across chunks, and in UTF-16") {
+    // 3 MB of zeros with text placed in it, read through a ByteReader like a module.
+    std::vector<std::uint8_t> memory(3 << 20, 0);
+    const Address base = 0x10000000;
+    auto put = [&](std::size_t at, const std::string& text) { std::memcpy(memory.data() + at, text.data(), text.size()); };
+    put(0x100, "Game Over\nTry again");
+    const std::string longText = "This message crosses the edge of the first megabyte, where MMOD reads the next chunk";
+    put((1 << 20) - 20, longText);
+    const std::wstring wide = L"Sauvegarde termin\u00e9e";
+    std::memcpy(memory.data() + 0x200000, wide.data(), wide.size() * 2);
+    const mmod::ByteReader read = [&](Address at, void* out, std::size_t size) -> std::size_t {
+        if (at < base || at - base >= memory.size()) return 0;
+        const std::size_t n = std::min<std::size_t>(size, memory.size() - (at - base));
+        std::memcpy(out, memory.data() + (at - base), n);
+        return n;
+    };
+    const mmod::Ranges ranges{{base, memory.size()}};
+    const auto all = mmod::find_strings(read, ranges);
+    REQUIRE(all.size() == 3);
+    CHECK(all[0].address == base + 0x100);
+    CHECK(all[0].text == "Game Over\nTry again");
+    CHECK(all[1].address == base + (1 << 20) - 20);  // whole, once
+    CHECK(all[1].text == longText);
+    CHECK(all[2].wide);
+    CHECK(all[2].text == "Sauvegarde termin\xC3\xA9" "e");  // UTF-8
+    CHECK(mmod::find_strings(read, ranges, 5, "try again").size() == 1);
+    CHECK(mmod::find_strings(read, ranges, 5, "edge of the first").size() == 1);
 }
 
 // How long searching a big program takes. Not run by default: set MMOD_BENCH_FILE to an EXE/DLL

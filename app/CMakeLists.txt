@@ -21,6 +21,8 @@ qt_add_library(mmod_app STATIC
     format.hpp
     function_notes.cpp
     function_notes.hpp
+    getting_started.cpp
+    getting_started.hpp
     game_clock.cpp
     game_clock.hpp
     theme.cpp

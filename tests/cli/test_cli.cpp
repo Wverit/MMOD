@@ -220,6 +220,9 @@ void CliTest::stopHungerDraining() {
     QVERIFY2(r.exit == 0 && titleLine.hasMatch(), qPrintable(r.out + r.err));
     r = cli({"find_references", titleLine.captured(1)});
     QVERIFY2(r.exit == 0 && r.out.contains("address  lea"), qPrintable(r.out + r.err));
+    // Code outside every module (here the hunger value on the heap) can't be searched for callers.
+    r = cli({"find_references", hunger});
+    QVERIFY2(r.exit != 0 && (r.out + r.err).contains("isn't in any module"), qPrintable(r.out + r.err));
     // Who calls the hunger code.
     r = cli({"find_references", hit.captured(1)});
     QVERIFY2(r.exit != 0 || r.out.contains("refer to") || r.out.contains("No code"), qPrintable(r.out + r.err));

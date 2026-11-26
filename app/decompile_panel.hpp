@@ -37,6 +37,8 @@ struct Decompiled {
 Decompiled decompileInGame(const mmod::Process& process, const mmod::ModuleMap& modules, mmod::Address address);
 // Drops what was kept for a game (call when detaching).
 void forgetGameDecompiler(std::uint32_t pid);
+// Drops every game's decompiler (names changed: the next decompile starts fresh).
+void forgetGameDecompilers();
 
 // The Decompile tab: Ghidra's decompiler on the attached game's code, or on an EXE/DLL opened
 // from disk (its functions listed by export name and from its function table).
@@ -91,8 +93,11 @@ private:
     std::unique_ptr<mmod::decompiler::Decompiler> fileDecompiler_;
     mmod::Address shownStart_ = 0;
     bool shownInFile_ = false;
-    void showResults(const QString& title, const std::vector<mmod::CodeReference>& refs);
+    void showResults(const QString& title, const std::vector<mmod::CodeReference>& refs, bool inFile);
+    // References to `address` in the file (inFile) or the game.
+    int showReferencesIn(mmod::Address address, bool inFile, QString* error);
     QString shownKey() const;
+    bool makeFileDecompiler(std::string* error);
 
     QLineEdit* targetEdit_ = nullptr;
     QPushButton* decompileButton_ = nullptr;

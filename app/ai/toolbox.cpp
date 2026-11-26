@@ -4,7 +4,9 @@
 
 #include <cstring>
 
+#include <QCoreApplication>
 #include <QJsonDocument>
+#include <QThread>
 #include <QStringList>
 
 #include <algorithm>
@@ -819,8 +821,9 @@ ToolResult Toolbox::addToAddressList(const QJsonObject& input) {
 
 QString Toolbox::where(mmod::Address address) const {
     QString text = formatAddress(address);
-    // Compiled C# code in a Unity game: name the method.
-    if (process_) {
+    // Compiled C# code in a Unity game: name the method. (Not from tools running in the background:
+    // the connection to the game's C# runtime belongs to the GUI thread.)
+    if (process_ && QThread::currentThread() == QCoreApplication::instance()->thread()) {
         if (auto client = MonoLink::instance().client(process_->pid())) {
             if (const auto m = client->method_at(address)) {
                 return text + QStringLiteral(" (C# %1+0x%2)").arg(QString::fromStdString(m->name)).arg(address - m->code, 0, 16);

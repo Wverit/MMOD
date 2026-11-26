@@ -27,7 +27,13 @@ QString FunctionNotes::keyForFile(const QString& fileName, std::uint32_t rva) {
     return QStringLiteral("%1+%2").arg(fileName, QString::number(rva, 16).toUpper());
 }
 
+int FunctionNotes::count() const {
+    std::lock_guard guard(lock_);
+    return static_cast<int>(notes_.size());
+}
+
 std::optional<FunctionNote> FunctionNotes::find(const QString& key) const {
+    std::lock_guard guard(lock_);
     // Module names compare without regard to case (GAME.EXE and Game.exe are the same file).
     for (const auto& [k, v] : notes_) {
         if (k.compare(key, Qt::CaseInsensitive) == 0) return v;
@@ -36,19 +42,23 @@ std::optional<FunctionNote> FunctionNotes::find(const QString& key) const {
 }
 
 void FunctionNotes::set(const QString& key, const FunctionNote& note) {
-    for (auto it = notes_.begin(); it != notes_.end(); ++it) {
-        if (it->first.compare(key, Qt::CaseInsensitive) == 0) {
-            notes_.erase(it);
-            break;
+    {
+        std::lock_guard guard(lock_);
+        for (auto it = notes_.begin(); it != notes_.end(); ++it) {
+            if (it->first.compare(key, Qt::CaseInsensitive) == 0) {
+                notes_.erase(it);
+                break;
+            }
         }
-    }
-    if (!note.name.trimmed().isEmpty() || !note.note.trimmed().isEmpty()) {
-        notes_[key] = {note.name.trimmed(), note.note.trimmed()};
+        if (!note.name.trimmed().isEmpty() || !note.note.trimmed().isEmpty()) {
+            notes_[key] = {note.name.trimmed(), note.note.trimmed()};
+        }
     }
     emit changed();
 }
 
 QJsonArray FunctionNotes::toJson() const {
+    std::lock_guard guard(lock_);
     QJsonArray array;
     for (const auto& [key, n] : notes_) {
         QJsonObject o{{QStringLiteral("function"), key}, {QStringLiteral("name"), n.name}};
@@ -59,19 +69,25 @@ QJsonArray FunctionNotes::toJson() const {
 }
 
 void FunctionNotes::fromJson(const QJsonArray& array) {
-    notes_.clear();
-    for (const auto& v : array) {
-        const QJsonObject o = v.toObject();
-        const QString key = o.value(QStringLiteral("function")).toString();
-        if (key.isEmpty()) continue;
-        notes_[key] = {o.value(QStringLiteral("name")).toString(), o.value(QStringLiteral("note")).toString()};
+    {
+        std::lock_guard guard(lock_);
+        notes_.clear();
+        for (const auto& v : array) {
+            const QJsonObject o = v.toObject();
+            const QString key = o.value(QStringLiteral("function")).toString();
+            if (key.isEmpty()) continue;
+            notes_[key] = {o.value(QStringLiteral("name")).toString(), o.value(QStringLiteral("note")).toString()};
+        }
     }
     emit changed();
 }
 
 void FunctionNotes::clear() {
-    if (notes_.empty()) return;
-    notes_.clear();
+    {
+        std::lock_guard guard(lock_);
+        if (notes_.empty()) return;
+        notes_.clear();
+    }
     emit changed();
 }
 

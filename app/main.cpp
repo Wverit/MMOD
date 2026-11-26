@@ -4,6 +4,7 @@
 
 #include <mmod/core/process.hpp>
 
+#include "getting_started.hpp"
 #include "main_window.hpp"
 #include "theme.hpp"
 
@@ -22,6 +23,7 @@ int main(int argc, char* argv[]) {
                    ? QObject::tr("Running as administrator: can attach to most processes.")
                    : QObject::tr("Not running as administrator: some processes can't be opened."));
     window.show();
+    if (mmod::app::GettingStartedDialog::showAtStartup()) window.showGettingStarted();
 
     // A project passed on the command line (e.g. double-clicking a .mmod file).
     const QStringList args = QApplication::arguments();

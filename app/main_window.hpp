@@ -66,6 +66,10 @@ public:
 
     // Adds a timestamped line to the Log panel.
     void log(const QString& message);
+    // Help > Getting started (also shown on the first start, from main.cpp).
+    void showGettingStarted();
+    // Starts MMOD-TestTarget.exe (the practice program, next to MMOD.exe) in its own console.
+    bool openPracticeProgram(QString* error = nullptr);
 
     // Project files (*.mmod). These don't ask questions; the menu actions wrap them with
     // file dialogs and "save changes?" prompts.
@@ -125,6 +129,7 @@ private:
     void agentCommandFinished(const service::Activity& activity);
     void detach();
     void refreshModules();
+    void updateEngineTabs();  // Unreal/Unity tabs only for games that use them; the engine in the status bar
     void updateOverview();
     void updateTitle();
     void checkProcessAlive();

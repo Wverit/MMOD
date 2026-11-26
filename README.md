@@ -204,9 +204,13 @@ You can also open the folder in Visual Studio (**File > Open > Folder**). It rea
 
 ## Trying it
 
-1. Run `build\debug\bin\MMOD-TestTarget.exe`. It prints its values and their addresses.
-2. Run `build\debug\bin\MMOD.exe`, type `MMOD-Test` in the search box, and double-click the
-   test target to attach.
+**Help > Getting started** (shown the first time MMOD starts) walks through this too, and
+**Help > Open the practice program** starts the practice program (`MMOD-TestTarget.exe`, included
+in releases).
+
+1. Start the practice program (Help > Open the practice program, or `MMOD-TestTarget.exe`). It
+   prints its values and their addresses.
+2. In MMOD, type `MMOD-Test` in the search box, and double-click the practice program to attach.
 3. Type `100` in Value and press **First Scan** (value type 4 Bytes).
 4. Press `d` in the test target (health drops by 7), choose **Decreased value**, press
    **Next Scan**. Repeat until one address is left; it should match the address the target
