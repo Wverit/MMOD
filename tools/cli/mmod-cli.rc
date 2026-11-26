@@ -1,0 +1,2 @@
+// mmod-cli.exe's icon: the same as MMOD.exe's.
+IDI_ICON1 ICON "../../app/resources/mmod.ico"

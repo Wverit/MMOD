@@ -1,0 +1,2 @@
+// The program icon (Explorer, the taskbar): MMOD's logo mark. Made by scripts/make_logo.py.
+IDI_ICON1 ICON "resources/mmod.ico"

@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/images/mmod-logo.png" alt="MMOD" width="320"></p>
+
 # MMOD
 
 A fast, modern game-modding and runtime-analysis tool for Windows x64, for single-player and

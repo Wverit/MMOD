@@ -1,5 +1,5 @@
 # mmod-cli: MMOD for terminals and local agents (CLI + MCP server). See docs/CLI.md.
-qt_add_executable(mmod_cli main.cpp)
+qt_add_executable(mmod_cli main.cpp mmod-cli.rc)
 set_target_properties(mmod_cli PROPERTIES OUTPUT_NAME mmod-cli)
 target_link_libraries(mmod_cli PRIVATE mmod_app)
 add_dependencies(mmod_cli mmod)  # mmod's post-build copies the Qt DLLs into the same folder

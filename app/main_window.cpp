@@ -548,10 +548,14 @@ void MainWindow::buildMenus() {
 
     auto* help = menuBar()->addMenu(tr("&Help"));
     help->addAction(tr("&About MMOD"), this, [this] {
-        QMessageBox::about(this, tr("About MMOD"),
-                           tr("<b>MMOD %1</b><br>Game modding and runtime-analysis tool "
-                              "for single-player and offline games.")
-                               .arg(QApplication::applicationVersion()));
+        QMessageBox box(this);
+        box.setWindowTitle(tr("About MMOD"));
+        box.setText(tr("<b>MMOD %1</b><br>Game modding and runtime-analysis tool "
+                       "for single-player and offline games.")
+                        .arg(QApplication::applicationVersion()));
+        const QPixmap logo(QStringLiteral(":/mmod-logo.png"));  // built into MMOD.exe
+        if (!logo.isNull()) box.setIconPixmap(logo.scaledToWidth(200, Qt::SmoothTransformation));
+        box.exec();
     });
 }
 

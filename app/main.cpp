@@ -1,4 +1,5 @@
 #include <QApplication>
+#include <QIcon>
 #include <QSettings>
 
 #include <mmod/core/process.hpp>
@@ -11,6 +12,7 @@ int main(int argc, char* argv[]) {
     QApplication::setOrganizationName(QStringLiteral("MMOD"));
     QApplication::setApplicationName(QStringLiteral("MMOD"));
     QApplication::setApplicationVersion(QStringLiteral("0.3.0"));
+    QApplication::setWindowIcon(QIcon(QStringLiteral(":/mmod-icon.png")));
     mmod::app::applyTheme(QSettings().value("ui/theme", mmod::app::defaultThemeId()).toString());
 
     const bool debug_privilege = mmod::enable_debug_privilege();

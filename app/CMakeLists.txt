@@ -59,6 +59,13 @@ target_link_libraries(mmod_app PUBLIC mmod::core mmod::scripting mmod::decompile
 
 qt_add_executable(mmod WIN32
     main.cpp
+    mmod.rc  # the program icon
+)
+# The logo: the window icon and the About box (made by scripts/make_logo.py from the design).
+qt_add_resources(mmod "branding"
+    PREFIX "/"
+    BASE resources
+    FILES resources/mmod-icon.png resources/mmod-logo.png
 )
 set_target_properties(mmod PROPERTIES OUTPUT_NAME MMOD)
 target_link_libraries(mmod PRIVATE mmod_app)
