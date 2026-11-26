@@ -239,7 +239,6 @@ bool Runtime::set(std::size_t index, bool on, std::string* error) {
                 lua_->setReader(std::move(reader));
             }
             const auto result = lua_->run(c.script, owner(index));
-            for (const auto& line : result.output) log(line);
             if (!result.ok) {
                 lua_->stop(owner(index), false);
                 return fail(c.name + ": " + result.error +
