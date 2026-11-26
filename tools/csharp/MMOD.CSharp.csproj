@@ -1,0 +1,20 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- MMOD-CSharp.exe: turns a Unity (Mono) game's C# code back into C#, with ILSpy's decompiler
+       (ICSharpCode.Decompiler, MIT). MMOD runs it; see Program.cs. Uses the installed .NET runtime
+       (8 or newer), so it stays small. -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <RollForward>Major</RollForward>
+    <AssemblyName>MMOD-CSharp</AssemblyName>
+    <RootNamespace>MMOD.CSharp</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="ICSharpCode.Decompiler" Version="11.2.0.10050" />
+  </ItemGroup>
+</Project>

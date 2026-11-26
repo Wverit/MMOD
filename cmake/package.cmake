@@ -7,6 +7,13 @@
 
 install(TARGETS mmod mmod_cli mmod_helper RUNTIME DESTINATION . COMPONENT mmod LIBRARY DESTINATION . COMPONENT mmod)
 
+# C# source for Unity Mono games (built when the .NET SDK is there).
+if(MMOD_HAVE_CSHARP)
+    install(DIRECTORY ${CMAKE_BINARY_DIR}/bin/csharp/ DESTINATION csharp COMPONENT mmod
+            PATTERN "*.pdb" EXCLUDE)
+    install(FILES licenses/ILSpy-LICENSE.txt licenses/dotnet-runtime-LICENSE.txt DESTINATION licenses COMPONENT mmod)
+endif()
+
 set(_lang ${CMAKE_BINARY_DIR}/bin/ghidra/x86)
 install(CODE "
     file(GLOB _specs \"${_lang}/*.ldefs\" \"${_lang}/*.pspec\" \"${_lang}/*.cspec\")

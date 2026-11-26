@@ -50,6 +50,8 @@ signals:
                  const QString& source);
     void browseMemoryRequested(quint64 address);
     void decompileRequested(quint64 address);
+    // C# source of a class (method empty) or one of its methods, in a Mono game.
+    void csharpRequested(const QString& className, const QString& method);
     void logMessage(const QString& message);
     void connected();
 
@@ -95,6 +97,7 @@ private:
     QLabel* classLabel_ = nullptr;
     QTreeWidget* tree_ = nullptr;
     QPushButton* findObjectsButton_ = nullptr;
+    QPushButton* csharpButton_ = nullptr;
     QPushButton* addButton_ = nullptr;
     QTimer* refreshTimer_ = nullptr;
 };

@@ -5,3 +5,7 @@ out/
 vcpkg_installed/
 CMakeUserPresets.json
 *.log
+tools/csharp/bin/
+tools/csharp/obj/
+tools/csharp_sample/bin/
+tools/csharp_sample/obj/

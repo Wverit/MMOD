@@ -29,5 +29,10 @@ AsmJit and AsmTK  -  Copyright (c) 2008-2025 Petr Kobalicek
 Lua 5.4.7  -  Copyright (C) 1994-2024 Lua.org, PUC-Rio
   MIT License (licenses/Lua-LICENSE.txt)
 
+ILSpy's decompiler (ICSharpCode.Decompiler 11.2, in csharp/)  -  Copyright (c) 2011-2025
+  AlphaSierraPapa for the ILSpy team. MIT License (licenses/ILSpy-LICENSE.txt). With
+  System.Collections.Immutable and System.Reflection.Metadata from .NET, Copyright (c) .NET
+  Foundation and Contributors, MIT License (licenses/dotnet-runtime-LICENSE.txt).
+
 Microsoft Visual C++ runtime (vcruntime140.dll, msvcp140.dll and related DLLs)
   Redistributed under the Microsoft Visual Studio redistribution terms.

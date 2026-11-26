@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- A small "game" assembly for MMOD's tests: the same made-up game as tools/fake_mono, as real
+       C# code, so turning it back into C# (MMOD-CSharp) can be checked. Built as
+       bin/fake_mono/Assembly-CSharp.dll; the fake Mono runtime reports it as its file. -->
+  <PropertyGroup>
+    <TargetFramework>netstandard2.0</TargetFramework>
+    <AssemblyName>Assembly-CSharp</AssemblyName>
+    <RootNamespace>Game</RootNamespace>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+</Project>

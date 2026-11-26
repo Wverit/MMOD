@@ -109,6 +109,10 @@ UnityPanel::UnityPanel(QWidget* parent) : QWidget(parent) {
     addButton_ = new QPushButton(tr("Add to address list"));
     addButton_->setObjectName(QStringLiteral("unityAddButton"));
     bottom->addWidget(hint, 1);
+    csharpButton_ = new QPushButton(tr("C# source"), this);
+    csharpButton_->setObjectName(QStringLiteral("unityCSharpButton"));
+    csharpButton_->setToolTip(tr("The class's C# code (Mono games), from the game's assembly on disk"));
+    bottom->addWidget(csharpButton_);
     bottom->addWidget(findObjectsButton_);
     bottom->addWidget(addButton_);
     layout->addLayout(bottom);
@@ -132,6 +136,9 @@ UnityPanel::UnityPanel(QWidget* parent) : QWidget(parent) {
     connect(tree_, &QTreeWidget::customContextMenuRequested, this, &UnityPanel::showMenu);
     connect(tree_, &QTreeWidget::currentItemChanged, this, &UnityPanel::updateControls);
     connect(findObjectsButton_, &QPushButton::clicked, this, &UnityPanel::findObjects);
+    connect(csharpButton_, &QPushButton::clicked, this, [this] {
+        if (shown_) emit csharpRequested(QString::fromStdString(shown_->full_name), {});
+    });
     connect(addButton_, &QPushButton::clicked, this, &UnityPanel::addSelectedToList);
     connect(refreshTimer_, &QTimer::timeout, this, &UnityPanel::refreshValues);
     updateControls();
@@ -596,6 +603,11 @@ void UnityPanel::showMenu(const QPoint& at) {
         const QString symbol = QStringLiteral("\"%1%2:%3\"").arg(QString::fromStdString(client_->prefix()),
                                                                   QString::fromStdString(shown_->full_name),
                                                                   QString::fromStdString(node.method.name));
+        if (client_ && !client_->il2cpp()) {
+            menu.addAction(tr("Show its C# source"), this, [this, node] {
+                emit csharpRequested(QString::fromStdString(shown_->full_name), QString::fromStdString(node.method.name));
+            });
+        }
         menu.addAction(tr("Decompile it"), this, [this, node] {
             std::string why;
             if (const auto code = client_->compile(node.method.handle, &why)) {
@@ -642,6 +654,9 @@ void UnityPanel::updateControls() {
     assemblyBox_->setEnabled(client_ != nullptr);
     searchEdit_->setEnabled(client_ != nullptr);
     findObjectsButton_->setEnabled(client_ && shown_ && !shown_->value_type);
+    csharpButton_->setEnabled(client_ && shown_ && !client_->il2cpp());
+    csharpButton_->setToolTip(client_ && client_->il2cpp() ? tr("IL2CPP games have no C# code left; use Decompile on a method")
+                                                           : tr("The class's C# code, from the game's assembly on disk"));
     auto* item = tree_->currentItem();
     const auto it = item ? nodes_.find(item) : nodes_.end();
     addButton_->setEnabled(it != nodes_.end() && it->second.isField && it->second.pointer &&

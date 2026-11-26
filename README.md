@@ -38,7 +38,10 @@ from disk).
   restarts. Paths follow object fields, enter structs, and take `[i]` for arrays and Lists; a
   path can also start at an object found in memory (`mono:object:1F2A3B4C5D0.health`). Mono
   paths work wherever MMOD takes an address; Auto Assembler scripts can write a method as
-  `"mono:PlayerHealth:FixedUpdate"`, and the disassembly names C# methods. Lua: `mono.find`,
+  `"mono:PlayerHealth:FixedUpdate"`, and the disassembly names C# methods. In Mono games, **C#
+  source** (and "Show its C# source" on a method) shows the class's real C# code, decompiled from
+  the game's assembly on disk by ILSpy's decompiler (`MMOD-CSharp.exe`, needs the .NET runtime 8 or
+  newer; built when the .NET SDK is installed). Agents: `csharp_source`; Lua: `mono.source`. Lua: `mono.find`,
   `mono.read`/`mono.write`, `mono.instances`, `mono.method`; agents: `mono_connect` (needs
   approval), `mono_find_classes`, `mono_describe`, `mono_find_objects`, `mono_method`, and mono
   paths in `read_value`/`write_value`/`add_to_address_list`. In IL2CPP games paths are shown as

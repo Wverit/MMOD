@@ -70,6 +70,8 @@ public:
     int showReferences(mmod::Address address, QString* error = nullptr);
     // Opens result `row`: a reference decompiles the function it's in; a string lists its users.
     bool openResult(int row, QString* error = nullptr);
+    // Shows text that isn't decompiled machine code (a Unity game's C# source).
+    void showText(const QString& title, const QString& text);
     // Gives the function shown your name and note (saved with the project), and shows it again.
     bool renameShown(const QString& name, const QString& note, QString* error = nullptr);
 

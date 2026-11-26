@@ -52,6 +52,11 @@ bool LuaHost::setClockSpeed(double, std::string* error) {
     return false;
 }
 
+std::optional<std::string> LuaHost::csharpSource(const std::string&, const std::string&, std::string* error) {
+    if (error) *error = "C# source isn't available here.";
+    return std::nullopt;
+}
+
 std::optional<std::string> LuaHost::decompile(Address, std::string* error) {
     if (error) *error = "The decompiler isn't available here.";
     return std::nullopt;
@@ -1256,6 +1261,22 @@ int l_monoMethod(lua_State* L) {
     return 1;
 }
 
+int l_monoSource(lua_State* L) {
+    LuaEngine& e = engine(L);
+    needMono(L);
+    std::string error;
+    const auto began = std::chrono::steady_clock::now();
+    const auto code = e.host().csharpSource(luaL_checkstring(L, 1), luaL_optstring(L, 2, ""), &error);
+    e.extendDeadline(std::chrono::steady_clock::now() - began);
+    if (!code) {
+        lua_pushnil(L);
+        lua_pushlstring(L, error.data(), error.size());
+        return 2;
+    }
+    lua_pushlstring(L, code->data(), code->size());
+    return 1;
+}
+
 int l_monoMethodAt(lua_State* L) {
     mono::Client& client = needMono(L);
     const auto m = client.method_at(addressArg(L, 1));
@@ -1925,7 +1946,7 @@ LuaEngine::LuaEngine(LuaHost& host) : host_(host) {
         {"isMono", safe<l_monoIsMono>},       {"connect", safe<l_monoConnect>},   {"find", safe<l_monoFind>},
         {"classes", safe<l_monoClasses>},     {"address", safe<l_monoAddress>},   {"read", safe<l_monoRead>},
         {"write", safe<l_monoWrite>},         {"instances", safe<l_monoInstances>}, {"method", safe<l_monoMethod>},
-        {"methodAt", safe<l_monoMethodAt>},   {nullptr, nullptr}};
+        {"methodAt", safe<l_monoMethodAt>},   {"source", safe<l_monoSource>},   {nullptr, nullptr}};
     luaL_newlib(L_, monoFunctions);
     lua_setglobal(L_, "mono");
     lua_register(L_, "decompile", safe<l_decompile>);

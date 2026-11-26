@@ -21,6 +21,7 @@ All tests must pass before committing. If `build\debug\bin\MMOD.exe` is running,
 | `helper/` | `MMOD-Helper.dll`, loaded into games (no anti-cheat) by `core/src/helper.cpp`; static C runtime, no Qt. |
 | `scripting/` | The Lua engine (`LuaEngine`) and its functions. No Qt. Documented in `docs/LUA.md`; keep that in step. |
 | `app/` | The Qt window, the address list, themes. |
+| `tools/csharp/` | `MMOD-CSharp.exe` (.NET, ILSpy's decompiler): C# source for Unity Mono games; built when the .NET SDK is installed. `tools/csharp_sample/` is a sample game assembly for the tests. |
 | `decompiler/` | Ghidra's decompiler (fetched and built here) and MMOD's wrapper (`mmod::decompiler`). |
 | `app/ai/` | The AI assistant: `toolbox.*` defines and runs every tool; `assistant.*` is the Claude API loop. |
 | `app/service/` | The session and pipe server behind `mmod-cli`. |

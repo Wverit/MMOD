@@ -16,6 +16,8 @@ qt_add_library(mmod_app STATIC
     ai/transport.hpp
     assistant_panel.cpp
     assistant_panel.hpp
+    csharp_source.cpp
+    csharp_source.hpp
     format.hpp
     function_notes.cpp
     function_notes.hpp

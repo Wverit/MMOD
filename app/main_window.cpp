@@ -69,6 +69,7 @@
 #include "project_file.hpp"
 #include "scan_panel.hpp"
 #include "theme.hpp"
+#include "csharp_source.hpp"
 #include "decompile_panel.hpp"
 #include "function_notes.hpp"
 #include "mono_link.hpp"
@@ -169,6 +170,19 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
         tabs_->setCurrentWidget(decompilePanel_);
     };
     connect(unityPanel_, &UnityPanel::decompileRequested, this, decompile);
+    connect(unityPanel_, &UnityPanel::csharpRequested, this, [this](const QString& className, const QString& method) {
+        auto client = process_ ? MonoLink::instance().client(process_->pid()) : nullptr;
+        if (!client) return;
+        QString error;
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        const auto code = csharpSourceInGame(*client, className, method, &error);
+        QApplication::restoreOverrideCursor();
+        const QString what = method.isEmpty() ? className : className + "." + method;
+        decompilePanel_->showText(code ? tr("C# source of %1 (from the game's assembly, by ILSpy's decompiler)").arg(what)
+                                       : tr("No C# source for %1").arg(what),
+                                  code ? *code : QStringLiteral("// ") + error);
+        tabs_->setCurrentWidget(decompilePanel_);
+    });
     connect(memoryPanel_, &MemoryPanel::decompileRequested, this, decompile);
     connect(decompilePanel_, &DecompilePanel::logMessage, this, &MainWindow::log);
     connect(&FunctionNotes::instance(), &FunctionNotes::changed, this, [this] { addressPanel_->model()->setModified(true); });

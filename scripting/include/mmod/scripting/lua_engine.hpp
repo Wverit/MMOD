@@ -61,6 +61,9 @@ public:
     virtual mono::Client* monoClient(std::string* error);
     // The function containing `address` as C (Ghidra's decompiler), or nullopt with *error.
     virtual std::optional<std::string> decompile(Address address, std::string* error);
+    // A Mono game's C# source of a class (or one method), or nullopt with *error.
+    virtual std::optional<std::string> csharpSource(const std::string& className, const std::string& method,
+                                                    std::string* error);
 };
 
 // The outcome of running (or checking) a piece of Lua.

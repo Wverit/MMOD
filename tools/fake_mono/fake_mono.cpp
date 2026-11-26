@@ -158,7 +158,19 @@ struct World {
     ManagerObject* the_manager = nullptr;
     PlayerObject* stray = nullptr;
 
+    std::string gameFile;  // the sample game's real C# assembly, next to this DLL (when built)
+
     World() {
+        // Assembly-CSharp's file: tools/csharp_sample, built next to this DLL, so the game's
+        // C# source can be shown (MMOD-CSharp reads it from disk).
+        char self[MAX_PATH] = {};
+        HMODULE module = nullptr;
+        GetModuleHandleExA(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                           reinterpret_cast<LPCSTR>(&take_damage), &module);
+        GetModuleFileNameA(module, self, MAX_PATH);
+        gameFile = self;
+        gameFile = gameFile.substr(0, gameFile.find_last_of('\\') + 1) + "Assembly-CSharp.dll";
+        game.file = gameFile.c_str();
         for (Class* c : {&object, &string, &player, &inventory, &manager, &difficulty, &settings}) {
             c->vtable = {c, c->statics};
             c->type = {c->value_type ? 0x11 : 0x12, nullptr, c};

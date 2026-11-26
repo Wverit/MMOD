@@ -55,9 +55,9 @@ public:
 protected:
     void highlightBlock(const QString& text) override {
         static const QRegularExpression keywords(QStringLiteral(
-            R"(\b(if|else|while|do|for|return|break|continue|goto|switch|case|default)\b)"));
+            R"(\b(if|else|while|do|for|foreach|in|return|break|continue|goto|switch|case|default|new|public|private|protected|internal|static|const|readonly|class|struct|enum|namespace|using|override|virtual|this|null|true|false|out|ref|var)\b)"));
         static const QRegularExpression types(QStringLiteral(
-            R"(\b(void|bool|byte|ushort|uint|ulonglong|sbyte|short|int|longlong|float|double|float10|char|wchar_t|undefined[248]?|code)\b)"));
+            R"(\b(void|bool|byte|ushort|uint|ulonglong|sbyte|short|int|long|ulong|longlong|float|double|float10|char|wchar_t|string|object|undefined[248]?|code)\b)"));
         static const QRegularExpression numbers(QStringLiteral(R"(\b(0x[0-9a-fA-F]+|\d+(\.\d+)?)\b)"));
         static const QRegularExpression strings(QStringLiteral(R"("([^"\\]|\\.)*"|'([^'\\]|\\.)*')"));
         auto paint = [&](const QRegularExpression& re, const QTextCharFormat& f) {
@@ -840,6 +840,13 @@ bool DecompilePanel::renameShown(const QString& name, const QString& note, QStri
         return decompileInFile(shownStart_, error);
     }
     return decompileAt(shownStart_, error);
+}
+
+void DecompilePanel::showText(const QString& title, const QString& text) {
+    shownStart_ = 0;
+    shownInFile_ = false;
+    whatLabel_->setText(title);
+    view_->setPlainText(text.trimmed());
 }
 
 }  // namespace mmod::app

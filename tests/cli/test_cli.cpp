@@ -409,6 +409,16 @@ void CliTest::unityGame() {
     QVERIFY2(r.exit == 0 && r.out.contains("is compiled at"), qPrintable(r.out + r.err));
     r = cli({"disassemble", "mono:Game.PlayerStats:TakeDamage", "count=2"});
     QVERIFY2(r.exit == 0 && r.out.contains("(C# Game.PlayerStats.TakeDamage+0x0)"), qPrintable(r.out + r.err));
+    // The game's own C# (ILSpy), from its assembly on disk: a method, and a whole class.
+    r = cli({"csharp_source", "Game.PlayerStats", "method=TakeDamage"});
+    QVERIFY2(r.exit == 0 && r.out.contains("public void TakeDamage(float amount)") && r.out.contains("health -= amount;"),
+             qPrintable(r.out + r.err));
+    r = cli({"csharp_source", "GameManager"});
+    QVERIFY2(r.exit == 0 && r.out.contains("public class GameManager") && r.out.contains("public const int MaxPlayers = 4;"),
+             qPrintable(r.out + r.err));
+    r = cli({"csharp_source", "Game.PlayerStats", "method=Fly"});
+    QVERIFY2(r.exit != 0 && (r.out + r.err).contains("has no method Fly"), qPrintable(r.out + r.err));
+
     // Decompiled with the class's layout and the method's signature.
     r = cli({"decompile", "mono:Game.PlayerStats:TakeDamage"});
     QVERIFY2(r.exit == 0 && r.out.contains("Game_PlayerStats_TakeDamage(Game_PlayerStats *this,float amount)") &&
@@ -461,6 +471,8 @@ void CliTest::unityIl2cppGame() {
     QVERIFY(cli({"read_value", "mono:Game.GameManager.instance.level"}).out.contains("= 3"));
     r = cli({"mono_method", "Game.PlayerStats:TakeDamage"});
     QVERIFY2(r.exit == 0 && r.out.contains("\"il2cpp:Game.PlayerStats:TakeDamage\""), qPrintable(r.out + r.err));
+    r = cli({"csharp_source", "Game.PlayerStats"});
+    QVERIFY2(r.exit != 0 && (r.out + r.err).contains("IL2CPP game"), qPrintable(r.out + r.err));
     r = cli({"decompile", "il2cpp:Game.PlayerStats:TakeDamage"});
     QVERIFY2(r.exit == 0 && r.out.contains("(Game_PlayerStats *this,float amount,MethodInfo *method)") &&
                  r.out.contains("this->health = this->health - amount;"),

@@ -488,6 +488,18 @@ Unity games (Mono or IL2CPP), after mono_connect. Lists the objects of a C# clas
 | `class` | string | yes | Namespace.Class, or Class if unique |
 | `max_results` | integer | no | Default 20, at most 200 |
 
+### csharp_source
+
+Unity games that use Mono, after mono_connect: a class's (or one method's) real C# code, decompiled from the game's assembly on disk by ILSpy's decompiler. The easiest way to understand game logic in Mono games. Not for IL2CPP games (no C# is left there; use decompile on a method).
+
+`mmod-cli csharp_source <class> [max_lines=…] [method=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `class` | string | yes | Namespace.Class, or Class if unique |
+| `max_lines` | integer | no | Default 400 |
+| `method` | string | no | Optional: one method or property |
+
 ### mono_method
 
 Unity games (Mono or IL2CPP), after mono_connect. The address of a C# method's compiled code (Mono compiles it first if it hasn't run yet), for disassemble, watch_access results or Auto Assembler scripts (which can also write "mono:Namespace.Class:Method" as an address).

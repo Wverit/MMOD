@@ -6,6 +6,7 @@
 #include <mmod/core/unreal_path.hpp>
 
 #include "address_list.hpp"
+#include "csharp_source.hpp"
 #include "decompile_panel.hpp"
 #include "mono_link.hpp"
 #include "game_clock.hpp"
@@ -300,6 +301,23 @@ std::optional<std::string> LuaRuntime::decompile(mmod::Address address, std::str
         return std::nullopt;
     }
     return d.code.toStdString();
+}
+
+}  // namespace mmod::app
+
+namespace mmod::app {
+
+std::optional<std::string> LuaRuntime::csharpSource(const std::string& className, const std::string& method,
+                                                    std::string* error) {
+    auto* client = monoClient(error);
+    if (!client) return std::nullopt;
+    QString why;
+    const auto code = csharpSourceInGame(*client, QString::fromStdString(className), QString::fromStdString(method), &why);
+    if (!code) {
+        if (error) *error = why.toStdString();
+        return std::nullopt;
+    }
+    return code->toStdString();
 }
 
 }  // namespace mmod::app

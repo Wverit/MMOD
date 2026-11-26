@@ -24,6 +24,7 @@
 #include "../game_clock.hpp"
 #include "../lua_runtime.hpp"
 #include "../analysis.hpp"
+#include "../csharp_source.hpp"
 #include "../decompile_panel.hpp"
 #include "../function_notes.hpp"
 #include "../mono_link.hpp"
@@ -386,6 +387,14 @@ QJsonArray Toolbox::definitions() {
                       schema({{"class", stringProp("Namespace.Class, or Class if unique")},
                               {"max_results", intProp("Default 20, at most 200")}},
                              {"class"})));
+    tools.append(tool("csharp_source",
+                      "Unity games that use Mono, after mono_connect: a class's (or one method's) real C# code, "
+                      "decompiled from the game's assembly on disk by ILSpy's decompiler. The easiest way to understand "
+                      "game logic in Mono games. Not for IL2CPP games (no C# is left there; use decompile on a method).",
+                      schema({{"class", stringProp("Namespace.Class, or Class if unique")},
+                              {"method", stringProp("Optional: one method or property")},
+                              {"max_lines", intProp("Default 400")}},
+                             {"class"})));
     tools.append(tool("mono_method",
                       "Unity games (Mono or IL2CPP), after mono_connect. The address of a C# method's compiled code "
                       "(Mono compiles it first if it hasn't run yet), for disassemble, watch_access results or "
@@ -452,6 +461,7 @@ ToolResult Toolbox::run(const ToolCall& call) {
         if (n == "mono_describe") return monoDescribe(call.input);
         if (n == "mono_find_objects") return monoFindObjects(call.input);
         if (n == "mono_method") return monoMethod(call.input);
+        if (n == "csharp_source") return csharpSourceTool(call.input);
         if (n == "read_value") return readValue(call.input);
         if (n == "scan_first") return scan(call.input, true);
         if (n == "scan_next") return scan(call.input, false);
@@ -1795,6 +1805,24 @@ ToolResult Toolbox::monoFindObjects(const QJsonObject& input) const {
     }
     lines << "mono_describe one to see its fields and values.";
     return {lines.join('\n')};
+}
+
+ToolResult Toolbox::csharpSourceTool(const QJsonObject& input) const {
+    QString error;
+    const auto client = mono(&error);
+    if (!client) return {error, true};
+    const QString className = input.value("class").toString().trimmed();
+    const QString method = input.value("method").toString().trimmed();
+    const auto source = csharpSourceInGame(*client, className, method, &error);
+    if (!source) return {error, true};
+    QStringList lines = source->split('\n');
+    const int max = std::clamp(input.value("max_lines").toInt(400), 10, 5000);
+    const int total = static_cast<int>(lines.size());
+    if (total > max) {
+        lines = lines.mid(0, max);
+        lines << QStringLiteral("// ... %1 more lines (raise max_lines, or ask for one method)").arg(total - max);
+    }
+    return {QStringLiteral("C# source of %1:\n").arg(method.isEmpty() ? className : className + "." + method) + lines.join('\n')};
 }
 
 ToolResult Toolbox::monoMethod(const QJsonObject& input) const {

@@ -715,6 +715,13 @@ void MemoryPanelTest::unityPanel() {
     QCOMPARE(model->rowCount(), 1);
     QCOMPARE(model->entry(0).source, QStringLiteral("mono:Game.GameManager.instance.player.gold"));
 
+    // The class's C# source, shown in the Decompile tab.
+    QVERIFY(panel->showClass(QStringLiteral("Game.PlayerStats")));
+    window.findChild<QPushButton*>(QStringLiteral("unityCSharpButton"))->click();
+    auto* decompiled = window.findChild<mmod::app::DecompilePanel*>(QStringLiteral("decompilePanel"));
+    QTRY_VERIFY2(decompiled->code().contains(QStringLiteral("public void TakeDamage(float amount)")), qPrintable(decompiled->code()));
+    QCOMPARE(tabs->currentWidget(), static_cast<QWidget*>(decompiled));
+
     // Objects of a class.
     QVERIFY(panel->showClass(QStringLiteral("Game.PlayerStats")));
     QCOMPARE(panel->findObjects(), 2);
