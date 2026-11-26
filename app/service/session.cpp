@@ -43,8 +43,8 @@ QJsonObject tool(const QString& name, const QString& description, const QJsonObj
 QJsonArray Session::sessionToolDefinitions() {
     QJsonArray tools;
     tools.append(tool("attach",
-                      "Attaches to a running game by process name (e.g. MISERY-Win64-Shipping.exe, or part of it "
-                      "like MISERY) or PID, and checks whether it's an Unreal Engine 5 game. Replaces any earlier "
+                      "Attaches to a running game by process name (e.g. MyGame-Win64-Shipping.exe, or part of it "
+                      "like MyGame) or PID, and checks whether it's an Unreal Engine 5 game. Replaces any earlier "
                       "attachment. For single-player or offline play only.",
                       schema({{"target", QJsonObject{{"type", "string"}, {"description", "Process name (or part of it) or PID"}}}},
                              {"target"})));
@@ -219,7 +219,7 @@ std::uint32_t Session::findProcess(const QString& target, QStringList* others, Q
     if (isNumber) return number;
 
     // Every program whose name contains the text. Games often run next to a small launcher with
-    // the plain name (MISERY.exe beside MISERY-Win64-Shipping.exe), so prefer user programs, then
+    // the plain name (MyGame.exe beside MyGame-Win64-Shipping.exe), so prefer user programs, then
     // the one using the most memory: that's the game.
     struct Match {
         std::uint32_t pid;

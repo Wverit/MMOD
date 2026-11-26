@@ -120,7 +120,7 @@ QString docs() {
        << "## Quick start"
        << ""
        << "```"
-       << "mmod-cli attach MISERY"
+       << "mmod-cli attach MyGame"
        << "mmod-cli describe player.PlayerInventory filter=health"
        << "mmod-cli freeze player.PlayerInventory.CurrentHealth description=Health reason=\"Infinite health\""
        << "mmod-cli status"

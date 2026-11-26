@@ -16,18 +16,12 @@ run the hunt for you.
   to get around anti-cheat and is not meant for use in online sessions with
   other players.
 
-## First target game: MISERY
+## First target: Unreal Engine 5
 
-- Unreal Engine 5, Steam app 2119830.
-- Main program: `MISERY-Win64-Shipping.exe`
-  (`C:\Program Files (x86)\Steam\steamapps\common\MISERY\MISERY\Binaries\Win64\`).
-- No anti-cheat files found in the install.
-- It supports 1–10 player online co-op, so MMOD is used in **solo or offline
-  sessions only**.
-
-Because MISERY is an Unreal game, the Unreal object browser moves up the
-milestone list: listing objects by name (`BP_PlayerCharacter → Health`) is far
-faster than hunting for values by trial and error.
+The first game MMOD was built against is an Unreal Engine 5 (5.4) game with online co-op, so
+MMOD is used there in **solo or offline sessions only**. Because it's an Unreal game, the Unreal
+object browser moves up the milestone list: listing objects by name
+(`BP_PlayerCharacter → Health`) is far faster than hunting for values by trial and error.
 
 ## Stack
 
@@ -64,9 +58,7 @@ mmod/
 ## Milestones
 
 Status: milestones 1–15 are done, plus selectable UI themes, pointer entries and the pointer
-scanner (moved up from milestone 8). Milestone 4 was verified on MISERY (UE 5.4) on 2026-11-25:
-names at `+0x7D07400`, objects at `+0x7DBE160`, GWorld at `+0x7F3E2A0`; survival stats in
-`BP_PlayerInventory_C` (e.g. `CurrentHealth` at `+0x9E8`).
+scanner (moved up from milestone 8). Milestone 4 was verified on a UE 5.4 game on 2026-11-25.
 
 1. **Skeleton:** Qt main window with docking panels, a process list, attach to
    a game, the core library kept separate from the UI, and a test-target program.
@@ -78,7 +70,7 @@ names at `+0x7D07400`, objects at `+0x7DBE160`, GWorld at `+0x7F3E2A0`; survival
    - scans run on every CPU core
 3. **Address list:** save, edit, freeze and label addresses, saved in the
    project file.
-4. **Unreal Engine browser (for MISERY):**
+4. **Unreal Engine browser:**
    - Find the engine's object table (GUObjectArray) and name table
      (FNamePool) using byte-pattern signatures.
    - List every object, its class and its fields (with offsets) by name.
@@ -115,13 +107,13 @@ names at `+0x7D07400`, objects at `+0x7DBE160`, GWorld at `+0x7F3E2A0`; survival
     fields with live values, methods, objects in memory), Mono paths (`mono:Class.static.field`)
     everywhere addresses are taken, `"mono:Class:Method"` in Auto Assembler, the `mono` Lua
     table and the `mono_` agent tools; read through the game's own Mono runtime via the in-game
-    helper. Verified on Burglin' Gnomes (Unity Mono, solo) on 2026-11-25. Unity IL2CPP **(done)**:
+    helper. Verified on a Unity Mono game (solo) on 2026-11-25. Unity IL2CPP **(done)**:
     the same features through GameAssembly.dll's il2cpp_* API (`il2cpp:` paths); verified read-only
-    on Phasmophobia (singleplayer) on 2026-11-25.
+    on a Unity IL2CPP game (singleplayer) on 2026-11-25.
 14. **Static analysis (done):** Ghidra's decompiler (C++, from radareorg/ghidra-native 0.7.3;
     x86-64 compiled to .sla at build time) on the game's code (Memory/Unity tabs, `decompile`,
     Lua `decompile`) and on EXE/DLL files opened from disk (PE sections, imports, exports and the
-    x64 function table). Verified on Phasmophobia (IL2CPP code, read only). Possible next step:
+    x64 function table). Verified on a Unity IL2CPP game (read only). Possible next step:
     C# decompiling for Mono games with ILSpy (needs .NET).
 15. **Standalone trainers (done):** File > Export Trainer writes a single-file trainer
     (`MMOD-Trainer.exe`, plain Win32 with the C runtime built in, plus the chosen cheats appended):
@@ -180,7 +172,7 @@ find the answer.
 
 - **Antivirus:** any tool that reads another program's memory can be flagged.
   MMOD gets built from source on this machine, which avoids most of it.
-- **Game updates:** a MISERY patch can move addresses and object layouts. The
+- **Game updates:** a game patch can move addresses and object layouts. The
   engine browser and signature scans keep working where raw addresses would
   break.
 - **Unreal versions:** UE5 changed some internal layouts (FName storage,

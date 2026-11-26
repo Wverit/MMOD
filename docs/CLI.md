@@ -25,7 +25,7 @@ recent one.
 ## Quick start
 
 ```
-mmod-cli attach MISERY
+mmod-cli attach MyGame
 mmod-cli describe player.PlayerInventory filter=health
 mmod-cli freeze player.PlayerInventory.CurrentHealth description=Health reason="Infinite health"
 mmod-cli status
@@ -65,7 +65,7 @@ is attached for the other. Read-only tools are marked with `readOnlyHint`.
 
 ### attach
 
-Attaches to a running game by process name (e.g. MISERY-Win64-Shipping.exe, or part of it like MISERY) or PID, and checks whether it's an Unreal Engine 5 game. Replaces any earlier attachment. For single-player or offline play only.
+Attaches to a running game by process name (e.g. MyGame-Win64-Shipping.exe, or part of it like MyGame) or PID, and checks whether it's an Unreal Engine 5 game. Replaces any earlier attachment. For single-player or offline play only.
 
 `mmod-cli attach <target>`
 
