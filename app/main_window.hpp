@@ -108,6 +108,7 @@ private:
 
     // Menu actions.
     void newProjectAction();
+    void exportTrainerAction();
     void openProjectAction();
     bool saveProjectAction();
     bool saveProjectAsAction();

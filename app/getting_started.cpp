@@ -44,7 +44,8 @@ a value, right-click it in the Address List: <i>Find out what writes to this add
 <tr><td><b>Assistant</b></td><td>Ask Claude to do it for you ("find my stamina"); every change it wants is shown to you first.</td></tr>
 </table>
 <p>The toolbar's <b>Game speed</b> makes the whole game run faster or slower. <b>File &gt; Save</b>
-keeps your address list, scripts and notes for next time.</p>
+keeps your address list, scripts and notes for next time. <b>File &gt; Export Trainer</b> turns them
+into a small program of its own, with a hotkey for each cheat.</p>
 
 <h3>Practice first</h3>
 <p>The practice program is a small console "game" with known values (health 100, stamina, gold,

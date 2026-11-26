@@ -1,0 +1,250 @@
+#include "runtime.hpp"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <cwctype>
+#include <exception>
+
+#include <mmod/core/helper.hpp>
+#include <mmod/core/pointer.hpp>
+
+namespace mmod::trainer {
+namespace {
+
+std::string utf8(const std::wstring& text) {
+    if (text.empty()) return {};
+    const int n = WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0, nullptr, nullptr);
+    std::string out(static_cast<std::size_t>(n), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), n, nullptr, nullptr);
+    return out;
+}
+
+bool sameName(const std::wstring& a, const std::wstring& b) {
+    return a.size() == b.size() && std::equal(a.begin(), a.end(), b.begin(), [](wchar_t x, wchar_t y) {
+               return std::towlower(x) == std::towlower(y);
+           });
+}
+
+}  // namespace
+
+Runtime::Runtime(Spec spec) : spec_(std::move(spec)) {
+    on_.assign(spec_.cheats.size(), false);
+    keyWasDown_.assign(spec_.cheats.size(), true);  // keys already held at start don't count
+    for (const Cheat& c : spec_.cheats) keys_.push_back(c.hotkey.empty() ? std::vector<int>{} : scripting::parse_hotkey(c.hotkey));
+    keyDown_ = [](int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; };
+    lua_ = std::make_unique<scripting::LuaEngine>(*this);
+    setStatus(State::Waiting, "Waiting for " + utf8(spec_.process) + " to start…");
+}
+
+Runtime::~Runtime() {
+    allOff();
+    lua_.reset();
+}
+
+void Runtime::setKeysForTests(std::function<bool(int key)> keyDown) {
+    keyDown_ = std::move(keyDown);
+    lua_->setInputForTests(keyDown_, [] { return true; });
+}
+
+std::string Runtime::owner(std::size_t index) const {
+    return "cheat " + std::to_string(index + 1) + ": " + spec_.cheats[index].name;
+}
+
+void Runtime::log(const std::string& text) {
+    if (log_) log_(text);
+}
+
+void Runtime::print(const std::string&, const std::string& text) {
+    log(text);
+}
+
+void Runtime::setStatus(State state, std::string text) {
+    state_ = state;
+    status_ = std::move(text);
+}
+
+bool Runtime::poll() {
+    bool changed = false;
+    if (process_ && !process_->is_running()) {
+        detach(true);
+        log(utf8(spec_.process) + " has closed; every cheat is off.");
+        changed = true;
+    }
+    if (!process_) {
+        const std::uint64_t now = GetTickCount64();
+        if (lastLook_ == 0 || now - lastLook_ >= 1000) {
+            lastLook_ = now;
+            std::uint32_t pid = testPid_;
+            if (!pid) {
+                for (const ProcessInfo& p : list_processes()) {
+                    if (sameName(p.name, spec_.process)) {
+                        pid = p.pid;
+                        break;
+                    }
+                }
+            }
+            if (!pid) {
+                if (state_ != State::Waiting) {
+                    setStatus(State::Waiting, "Waiting for " + utf8(spec_.process) + " to start…");
+                    changed = true;
+                }
+                refusedPid_ = 0;
+            } else if (pid != refusedPid_) {
+                attach(pid);
+                changed = true;
+            }
+        }
+    }
+    if (process_) {
+        freeze();
+        lua_->update();
+    }
+    if (checkHotkeys()) changed = true;
+    return changed;
+}
+
+void Runtime::attach(std::uint32_t pid) {
+    std::unique_ptr<Process> process;
+    try {
+        process = std::make_unique<Process>(Process::open(pid));
+    } catch (const std::exception&) {
+        refusedPid_ = pid;
+        setStatus(State::NoAccess, utf8(spec_.process) + " is running, but the trainer can't open it. Try running the "
+                                                         "trainer as administrator.");
+        return;
+    }
+    ModuleMap modules(process->modules());
+    const auto findings = detect_anti_cheat(*process, modules);
+    if (anti_cheat_running(findings)) {
+        refusedPid_ = pid;
+        setStatus(State::AntiCheat, utf8(spec_.process) + " runs anti-cheat (" + describe_anti_cheat(findings) +
+                                        "), so the trainer stays out of it. Trainers are for single-player, offline games.");
+        return;
+    }
+    process_ = std::move(process);
+    modules_ = std::move(modules);
+    assembler_ = std::make_shared<AutoAssembler>(*process_);
+    assembler_->set_modules(modules_);
+    // Unreal paths in Lua scripts need the Unreal reader; it's only looked for when a script uses them.
+    std::shared_ptr<unreal::Reader> reader;
+    for (const Cheat& c : spec_.cheats) {
+        if (c.kind == Cheat::Kind::Lua && c.script.find("unreal") != std::string::npos) {
+            std::string why;
+            reader = std::shared_ptr<unreal::Reader>(unreal::Reader::attach(*process_, modules_, &why));
+            break;
+        }
+    }
+    lua_->setTarget(process_.get(), modules_, reader, assembler_);
+    setStatus(State::Attached, utf8(spec_.process) + " is running (PID " + std::to_string(process_->pid()) + ").");
+    log("Found " + utf8(spec_.process) + ".");
+}
+
+void Runtime::detach(bool gameClosed) {
+    if (!process_) return;
+    if (!gameClosed) {
+        allOff();
+    } else {
+        for (std::size_t i = 0; i < on_.size(); ++i) {
+            if (on_[i] && assembler_) assembler_->forget(owner(i));
+            on_[i] = false;
+        }
+    }
+    lua_->setTarget(nullptr, {}, nullptr, nullptr);  // stops every Lua script (onDisable only if the game is still there)
+    assembler_.reset();
+    process_.reset();
+    modules_ = {};
+    setStatus(State::Waiting, "Waiting for " + utf8(spec_.process) + " to start…");
+}
+
+bool Runtime::set(std::size_t index, bool on, std::string* error) {
+    auto fail = [&](std::string why) {
+        if (error) *error = std::move(why);
+        return false;
+    };
+    if (index >= spec_.cheats.size()) return fail("There's no such cheat.");
+    if (on_[index] == on) return true;
+    const Cheat& c = spec_.cheats[index];
+    if (!process_) {
+        if (!on) {
+            on_[index] = false;
+            return true;
+        }
+        return fail(state_ == State::Waiting ? "Start " + utf8(spec_.process) + " first." : status_);
+    }
+    switch (c.kind) {
+    case Cheat::Kind::Value: {
+        if (on) {
+            const auto at = mmod::resolve(*process_, modules_, c.path);
+            if (!at) return fail(c.name + " can't be found right now (try again once you're in the game).");
+            if (!process_->write(*at, c.bytes.data(), c.bytes.size())) return fail(c.name + " couldn't be changed.");
+        }
+        break;
+    }
+    case Cheat::Kind::AutoAssembler: {
+        const auto result = assembler_->run(c.script, on ? ScriptSection::Enable : ScriptSection::Disable, owner(index));
+        if (!result.ok) {
+            return fail(c.name + ": " + result.error +
+                        (result.line > 0 ? " (line " + std::to_string(result.line) + ")" : std::string()));
+        }
+        break;
+    }
+    case Cheat::Kind::Lua: {
+        if (on) {
+            const auto result = lua_->run(c.script, owner(index));
+            for (const auto& line : result.output) log(line);
+            if (!result.ok) {
+                lua_->stop(owner(index), false);
+                return fail(c.name + ": " + result.error +
+                            (result.line > 0 ? " (line " + std::to_string(result.line) + ")" : std::string()));
+            }
+        } else {
+            lua_->stop(owner(index));
+        }
+        break;
+    }
+    }
+    on_[index] = on;
+    log(c.name + (on ? " on." : " off."));
+    return true;
+}
+
+void Runtime::allOff() {
+    for (std::size_t i = on_.size(); i-- > 0;) {
+        if (!on_[i]) continue;
+        std::string why;
+        if (!set(i, false, &why)) {
+            log(why);
+            on_[i] = false;
+        }
+    }
+}
+
+void Runtime::freeze() {
+    for (std::size_t i = 0; i < on_.size(); ++i) {
+        const Cheat& c = spec_.cheats[i];
+        if (!on_[i] || c.kind != Cheat::Kind::Value || c.bytes.empty()) continue;
+        const auto at = mmod::resolve(*process_, modules_, c.path);
+        if (!at) continue;  // e.g. between levels: kept until it's there again
+        std::vector<std::uint8_t> now(c.bytes.size());
+        if (process_->read(*at, now.data(), now.size()) == now.size() && now == c.bytes) continue;
+        process_->write(*at, c.bytes.data(), c.bytes.size());
+    }
+}
+
+bool Runtime::checkHotkeys() {
+    bool changed = false;
+    for (std::size_t i = 0; i < keys_.size(); ++i) {
+        if (keys_[i].empty()) continue;
+        const bool down = std::all_of(keys_[i].begin(), keys_[i].end(), [&](int k) { return keyDown_(k); });
+        if (down && !keyWasDown_[i]) {
+            std::string why;
+            if (!set(i, !on_[i], &why)) log(why);
+            changed = true;
+        }
+        keyWasDown_[i] = down;
+    }
+    return changed;
+}
+
+}  // namespace mmod::trainer

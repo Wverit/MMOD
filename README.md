@@ -8,7 +8,18 @@ offline games. See [docs/PLAN.md](docs/PLAN.md) for the full plan and milestones
 **Status:** milestones 1–12 done (6: memory viewer and disassembly, 7: what writes/accesses
 an address, 8: pointer scanner, 9: data dissector, 10: assembler and Auto Assembler scripts,
 11: Lua scripting, 12: speedhack, 13: Unity games, Mono and IL2CPP, 14: decompiler and files
-from disk).
+from disk, 15: standalone trainers).
+
+- **Standalone trainers (File > Export Trainer):** turns the address list and the Scripts tab into
+  a small program of its own, for people who don't have MMOD. Tick what goes in: address list
+  entries are kept at the value you enter, Auto Assembler scripts are enabled and disabled, Lua
+  scripts run and stop (with their timers and hotkeys). Each cheat gets a hotkey (F1, F2, ... to
+  start with; any key names such as `Ctrl+Shift+H` or `Numpad1`). The trainer is a single EXE (a
+  copy of `MMOD-Trainer.exe` with the cheats added, about 5 MB, no other files needed): it waits
+  for the game, attaches by itself, refuses games that run anti-cheat, and switches every cheat
+  off when it's closed or the game exits. Entries need an address that survives a restart (a
+  `Game.exe+offset` address or a pointer chain); plain addresses and C# (Mono) paths can't go in.
+  A game update can stop a trainer from working, as with any trainer.
 
 - **Decompile tab (Ghidra's decompiler):** any function of the game as C. Right-click code in the
   Memory tab for **Decompile this function** (or a C# method in the Unity tab, or type an address,

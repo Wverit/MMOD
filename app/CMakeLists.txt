@@ -19,6 +19,8 @@ qt_add_library(mmod_app STATIC
     csharp_source.cpp
     csharp_source.hpp
     format.hpp
+    export_trainer.cpp
+    export_trainer.hpp
     function_notes.cpp
     function_notes.hpp
     getting_started.cpp
@@ -78,7 +80,7 @@ qt_add_resources(mmod "branding"
 set_target_properties(mmod PROPERTIES OUTPUT_NAME MMOD)
 target_link_libraries(mmod PRIVATE mmod_app)
 # MMOD-Helper.dll is loaded into games from next to MMOD.exe.
-add_dependencies(mmod mmod_helper)
+add_dependencies(mmod mmod_helper mmod_trainer_build)
 
 # Copy the Qt DLLs next to MMOD.exe after each build so it runs straight from the build folder.
 get_target_property(_qmake Qt6::qmake IMPORTED_LOCATION)

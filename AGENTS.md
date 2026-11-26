@@ -26,6 +26,7 @@ All tests must pass before committing. If `build\debug\bin\MMOD.exe` is running,
 | `app/ai/` | The AI assistant: `toolbox.*` defines and runs every tool; `assistant.*` is the Claude API loop. |
 | `app/service/` | The session and pipe server behind `mmod-cli`. |
 | `tools/cli/` | `mmod-cli` (CLI + MCP server). |
+| `tools/trainer/` | `MMOD-Trainer.exe`, what File > Export Trainer copies: `runtime.*` (no Qt) and a Win32 window. Built by a second CMake build of this tree (`MMOD_TRAINER_ONLY`, static C runtime) so trainers are one file. The cheat format is `core/.../trainer.hpp`. |
 | `tests/` | Core tests (Catch2), GUI/assistant/CLI tests (Qt Test). |
 
 ## Keeping the CLI, MCP server and assistant in sync (required)

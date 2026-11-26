@@ -12,7 +12,9 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
 # Put every executable in one folder so the app, tests and test target sit together.
-set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+if(NOT CMAKE_RUNTIME_OUTPUT_DIRECTORY)  # the trainer's own build is told where (see tools/trainer)
+    set(CMAKE_RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin)
+endif()
 
 if(MSVC)
     add_compile_options(/W4 /permissive- /utf-8 /Zc:__cplusplus)
@@ -20,6 +22,15 @@ endif()
 add_compile_definitions(UNICODE _UNICODE NOMINMAX WIN32_LEAN_AND_MEAN MMOD_VERSION="${PROJECT_VERSION}")
 
 option(MMOD_BUILD_TESTS "Build the MMOD unit tests" ON)
+# Only MMOD-Trainer.exe, with the C runtime linked in (tools/trainer builds it this way, as a
+# separate build, so exported trainers are a single file). No Qt.
+option(MMOD_TRAINER_ONLY "Build only the standalone trainer program" OFF)
+if(MMOD_TRAINER_ONLY)
+    add_subdirectory(core)
+    add_subdirectory(scripting)
+    add_subdirectory(tools/trainer)
+    return()
+endif()
 
 # Found once here so every subdirectory (app, tests) sees the same Qt targets.
 set(_mmod_qt_components Widgets Concurrent Network)
@@ -38,6 +49,7 @@ add_subdirectory(tools/csharp)
 add_subdirectory(tools/fake_mono)
 add_subdirectory(tools/fake_il2cpp)
 add_subdirectory(tools/test_target)
+add_subdirectory(tools/trainer)
 add_subdirectory(tools/ue_probe)
 add_subdirectory(tools/cli)
 

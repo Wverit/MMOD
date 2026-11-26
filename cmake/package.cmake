@@ -1,6 +1,7 @@
 # What goes into a release (scripts\package.cmd makes the zip with CPack):
 #   MMOD.exe, mmod-cli.exe, MMOD-Helper.dll       the program, its command line, its in-game helper
 #   MMOD-TestTarget.exe                            the practice program
+#   MMOD-Trainer.exe                               what exported trainers are made from
 #   ghidra/x86/                                    the decompiler's x86-64 language files
 #   Qt DLLs and plugins (windeployqt), the Visual C++ runtime DLLs (app-local)
 #   README.md, LICENSE, NOTICE, docs/CLI.md, docs/LUA.md, THIRD_PARTY_NOTICES.txt
@@ -9,6 +10,8 @@
 install(TARGETS mmod mmod_cli mmod_helper RUNTIME DESTINATION . COMPONENT mmod LIBRARY DESTINATION . COMPONENT mmod)
 # The practice program (Help > Open the practice program, and the Getting started guide).
 install(TARGETS mmod_test_target RUNTIME DESTINATION . COMPONENT mmod)
+# The standalone trainer program that File > Export trainer copies (built by tools/trainer).
+install(PROGRAMS ${CMAKE_BINARY_DIR}/bin/MMOD-Trainer.exe DESTINATION . COMPONENT mmod)
 
 # C# source for Unity Mono games (built when the .NET SDK is there).
 if(MMOD_HAVE_CSHARP)

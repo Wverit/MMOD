@@ -20,10 +20,11 @@ add_executable(mmod_core_tests
     test_process.cpp
     test_scanner.cpp
     test_unreal.cpp
+    test_trainer.cpp
     test_value.cpp
     test_xref.cpp
 )
-target_link_libraries(mmod_core_tests PRIVATE mmod::core mmod::scripting mmod::decompiler Catch2::Catch2WithMain)
+target_link_libraries(mmod_core_tests PRIVATE mmod::core mmod::scripting mmod::decompiler mmod_trainer_runtime Catch2::Catch2WithMain)
 target_compile_definitions(mmod_core_tests PRIVATE
     MMOD_TEST_TARGET_PATH_W=L"$<TARGET_FILE:mmod_test_target>"
     MMOD_HELPER_PATH_W=L"$<TARGET_FILE:mmod_helper>"

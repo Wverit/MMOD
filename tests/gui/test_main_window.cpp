@@ -24,6 +24,7 @@
 #include <cstdint>
 
 #include <QFile>
+#include <QFileInfo>
 #include <QSpinBox>
 #include <QTabWidget>
 #include <QTemporaryDir>
@@ -31,9 +32,11 @@
 
 #include <mmod/core/process.hpp>
 #include <mmod/core/scanner.hpp>
+#include <mmod/core/trainer.hpp>
 #include <mmod/core/unreal_path.hpp>
 
 #include "address_list.hpp"
+#include "export_trainer.hpp"
 #include "format.hpp"
 #include "main_window.hpp"
 #include "pointer_scan_dialog.hpp"
@@ -49,6 +52,7 @@ private slots:
     void addressText();
     void hoveredItemsReadable();
     void liveGame();
+    void exportTrainer();
     void cleanupTestCase();
 
 private:
@@ -638,6 +642,83 @@ void MainWindowTest::liveGame() {
     QTest::qWait(600);
     QCOMPARE(window.findChild<QTabWidget*>(QStringLiteral("mainTabs"))->currentWidget()->objectName(), QStringLiteral("unrealPanel"));
     screenshot(&window, QStringLiteral("live-game"));
+}
+
+void MainWindowTest::exportTrainer() {
+    using mmod::app::AddressEntry;
+    mmod::app::AddressListModel model;
+    AddressEntry health;  // a pointer from the EXE, frozen at 250
+    health.description = QStringLiteral("Health");
+    health.module = QStringLiteral("Game.exe");
+    health.offset = 0x1A2B0;
+    health.offsets = {0x30};
+    health.type = mmod::ValueType::Int32;
+    health.length = 4;
+    health.frozen = true;
+    const std::int32_t v = 250;
+    health.frozenBytes = QByteArray(reinterpret_cast<const char*>(&v), 4);
+    model.addEntry(health);
+    AddressEntry plain;  // a plain address: no use after a restart
+    plain.description = QStringLiteral("Somewhere");
+    plain.offset = 0x1234;
+    model.addEntry(plain);
+    AddressEntry gold;  // not frozen: needs a value typed in
+    gold.description = QStringLiteral("Gold");
+    gold.module = QStringLiteral("Game.exe");
+    gold.offset = 0x40;
+    gold.type = mmod::ValueType::Double;
+    gold.length = 8;
+    model.addEntry(gold);
+    QList<mmod::app::ScriptsPanel::Script> scripts{{QStringLiteral("Speed"), QStringLiteral("print(1)"), false, true}};
+
+    mmod::app::ExportTrainerDialog dialog(model, scripts, QStringLiteral("Game.exe"));
+    auto* table = dialog.findChild<QTableWidget*>(QStringLiteral("trainerCheats"));
+    auto* title = dialog.findChild<QLineEdit*>(QStringLiteral("trainerTitle"));
+    QVERIFY(table && title);
+    QCOMPARE(title->text(), QStringLiteral("Game trainer"));
+    QCOMPARE(table->rowCount(), 4);
+    QCOMPARE(table->item(0, 0)->checkState(), Qt::Checked);    // frozen: in
+    QCOMPARE(table->item(0, 2)->text(), QStringLiteral("250"));
+    QCOMPARE(table->item(0, 3)->text(), QStringLiteral("F1"));
+    QCOMPARE(table->item(1, 0)->checkState(), Qt::Unchecked);  // plain address: can't be used
+    QVERIFY(!(table->item(1, 0)->flags() & Qt::ItemIsEnabled));
+    QCOMPARE(table->item(2, 0)->checkState(), Qt::Unchecked);
+    QCOMPARE(table->item(3, 0)->checkState(), Qt::Checked);    // scripts: in
+
+    // Gold ticked with no value, then a bad hotkey, then a hotkey used twice: each refused.
+    QString error;
+    table->item(2, 0)->setCheckState(Qt::Checked);
+    QVERIFY(!dialog.spec(&error));
+    QVERIFY2(error.contains(QStringLiteral("value")), qPrintable(error));
+    table->item(2, 2)->setText(QStringLiteral("9999.5"));
+    table->item(2, 3)->setText(QStringLiteral("Ctrl+Banana"));
+    QVERIFY(!dialog.spec(&error));
+    QVERIFY2(error.contains(QStringLiteral("Banana")), qPrintable(error));
+    table->item(2, 3)->setText(QStringLiteral("f1"));
+    QVERIFY(!dialog.spec(&error));
+    QVERIFY2(error.contains(QStringLiteral("twice")), qPrintable(error));
+    table->item(2, 3)->setText(QStringLiteral("Ctrl+G"));
+
+    const auto spec = dialog.spec(&error);
+    QVERIFY2(spec, qPrintable(error));
+    QCOMPARE(spec->cheats.size(), std::size_t{3});
+    QCOMPARE(spec->cheats[0].path.offsets, std::vector<std::int64_t>{0x30});
+    QCOMPARE(spec->cheats[1].name, std::string("Gold"));
+    QCOMPARE(spec->cheats[1].hotkey, std::string("Ctrl+G"));
+    QVERIFY(spec->cheats[2].kind == mmod::trainer::Cheat::Kind::Lua);
+
+    // Written as a copy of MMOD-Trainer.exe with the cheats at the end.
+    QVERIFY2(QFileInfo::exists(mmod::app::ExportTrainerDialog::runtimePath()), "MMOD-Trainer.exe wasn't built");
+    QTemporaryDir dir;
+    const QString out = dir.filePath(QStringLiteral("Game trainer.exe"));
+    QVERIFY2(dialog.exportTo(out, &error), qPrintable(error));
+    std::string problem;
+    const auto back = mmod::trainer::embedded_spec(out.toStdWString(), &problem);
+    QVERIFY2(back, problem.c_str());
+    QCOMPARE(back->title, std::string("Game trainer"));
+    QCOMPARE(back->process, std::wstring(L"Game.exe"));
+    QCOMPARE(back->cheats.size(), std::size_t{3});
+    QVERIFY(QFileInfo(out).size() > QFileInfo(mmod::app::ExportTrainerDialog::runtimePath()).size());
 }
 
 void MainWindowTest::cleanupTestCase() {

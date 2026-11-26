@@ -1,0 +1,235 @@
+#include "mmod/core/trainer.hpp"
+
+#include <windows.h>
+
+#include <cstring>
+#include <fstream>
+#include <iterator>
+#include <system_error>
+
+namespace mmod::trainer {
+namespace {
+
+// The end of a trainer: [spec][spec size: 8 bytes][kMagic: 16 bytes].
+constexpr char kMagic[16] = {'M', 'M', 'O', 'D', '-', 'T', 'R', 'A', 'I', 'N', 'E', 'R', '-', 'v', '1', '\0'};
+constexpr std::uint32_t kFormat = 1;
+constexpr std::size_t kMaxSpec = std::size_t{64} << 20;
+
+std::string utf8(const std::wstring& text) {
+    if (text.empty()) return {};
+    const int n = WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0, nullptr, nullptr);
+    std::string out(static_cast<std::size_t>(n), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), n, nullptr, nullptr);
+    return out;
+}
+
+std::wstring wide(const std::string& text) {
+    if (text.empty()) return {};
+    const int n = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
+    std::wstring out(static_cast<std::size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), n);
+    return out;
+}
+
+class Writer {
+public:
+    void u8(std::uint8_t v) { out.push_back(v); }
+    void u32(std::uint32_t v) { raw(&v, sizeof v); }
+    void u64(std::uint64_t v) { raw(&v, sizeof v); }
+    void text(const std::string& s) {
+        u32(static_cast<std::uint32_t>(s.size()));
+        raw(s.data(), s.size());
+    }
+    void bytes(const std::vector<std::uint8_t>& b) {
+        u32(static_cast<std::uint32_t>(b.size()));
+        raw(b.data(), b.size());
+    }
+    std::vector<std::uint8_t> out;
+
+private:
+    void raw(const void* p, std::size_t n) {
+        const auto* b = static_cast<const std::uint8_t*>(p);
+        out.insert(out.end(), b, b + n);
+    }
+};
+
+class Reader {
+public:
+    explicit Reader(const std::vector<std::uint8_t>& in) : in_(in) {}
+    bool ok() const { return ok_; }
+    std::uint8_t u8() {
+        std::uint8_t v = 0;
+        raw(&v, sizeof v);
+        return v;
+    }
+    std::uint32_t u32() {
+        std::uint32_t v = 0;
+        raw(&v, sizeof v);
+        return v;
+    }
+    std::uint64_t u64() {
+        std::uint64_t v = 0;
+        raw(&v, sizeof v);
+        return v;
+    }
+    std::string text() {
+        const std::uint32_t n = u32();
+        if (!fits(n)) return {};
+        std::string s(reinterpret_cast<const char*>(in_.data() + at_), n);
+        at_ += n;
+        return s;
+    }
+    std::vector<std::uint8_t> bytes() {
+        const std::uint32_t n = u32();
+        if (!fits(n)) return {};
+        std::vector<std::uint8_t> b(in_.begin() + static_cast<std::ptrdiff_t>(at_),
+                                    in_.begin() + static_cast<std::ptrdiff_t>(at_ + n));
+        at_ += n;
+        return b;
+    }
+    bool fits(std::size_t n) {
+        if (!ok_ || n > in_.size() - at_) ok_ = false;
+        return ok_;
+    }
+
+private:
+    void raw(void* p, std::size_t n) {
+        if (!fits(n)) return;
+        std::memcpy(p, in_.data() + at_, n);
+        at_ += n;
+    }
+    const std::vector<std::uint8_t>& in_;
+    std::size_t at_ = 0;
+    bool ok_ = true;
+};
+
+bool read_file(const std::filesystem::path& path, std::vector<std::uint8_t>* out, std::string* error) {
+    std::ifstream in(path, std::ios::binary);
+    if (!in) {
+        if (error) *error = "Can't open " + path.filename().string() + ".";
+        return false;
+    }
+    out->assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
+    return true;
+}
+
+// Where the runtime itself ends in a file (its size when there's no spec), and the spec's bytes.
+std::size_t split(const std::vector<std::uint8_t>& file, std::vector<std::uint8_t>* spec) {
+    constexpr std::size_t tail = sizeof(std::uint64_t) + sizeof kMagic;
+    if (file.size() < tail || std::memcmp(file.data() + file.size() - sizeof kMagic, kMagic, sizeof kMagic) != 0) {
+        return file.size();
+    }
+    std::uint64_t size = 0;
+    std::memcpy(&size, file.data() + file.size() - tail, sizeof size);
+    if (size > file.size() - tail || size > kMaxSpec) return file.size();
+    const std::size_t start = file.size() - tail - static_cast<std::size_t>(size);
+    if (spec) spec->assign(file.begin() + static_cast<std::ptrdiff_t>(start), file.end() - static_cast<std::ptrdiff_t>(tail));
+    return start;
+}
+
+}  // namespace
+
+std::vector<std::uint8_t> write_spec(const Spec& spec) {
+    Writer w;
+    w.u32(kFormat);
+    w.text(spec.title);
+    w.text(utf8(spec.process));
+    w.u32(static_cast<std::uint32_t>(spec.cheats.size()));
+    for (const Cheat& c : spec.cheats) {
+        w.u8(static_cast<std::uint8_t>(c.kind));
+        w.text(c.name);
+        w.text(c.hotkey);
+        w.text(utf8(c.path.module));
+        w.u64(c.path.base);
+        w.u32(static_cast<std::uint32_t>(c.path.offsets.size()));
+        for (const std::int64_t o : c.path.offsets) w.u64(static_cast<std::uint64_t>(o));
+        w.text(std::string(to_string(c.type)));
+        w.bytes(c.bytes);
+        w.text(c.script);
+    }
+    return std::move(w.out);
+}
+
+std::optional<Spec> read_spec(const std::vector<std::uint8_t>& bytes, std::string* error) {
+    auto fail = [&](const char* why) -> std::optional<Spec> {
+        if (error) *error = why;
+        return std::nullopt;
+    };
+    Reader r(bytes);
+    const std::uint32_t format = r.u32();
+    if (!r.ok()) return fail("The trainer's cheat list is damaged.");
+    if (format != kFormat) return fail("This trainer was made by a newer version of MMOD.");
+    Spec spec;
+    spec.title = r.text();
+    spec.process = wide(r.text());
+    const std::uint32_t count = r.u32();
+    if (!r.ok() || count > 10'000) return fail("The trainer's cheat list is damaged.");
+    for (std::uint32_t i = 0; i < count && r.ok(); ++i) {
+        Cheat c;
+        const std::uint8_t kind = r.u8();
+        if (kind < 1 || kind > 3) return fail("The trainer has a cheat of an unknown kind.");
+        c.kind = static_cast<Cheat::Kind>(kind);
+        c.name = r.text();
+        c.hotkey = r.text();
+        c.path.module = wide(r.text());
+        c.path.base = static_cast<Address>(r.u64());
+        const std::uint32_t offsets = r.u32();
+        if (!r.fits(std::size_t{offsets} * 8)) break;
+        for (std::uint32_t k = 0; k < offsets; ++k) c.path.offsets.push_back(static_cast<std::int64_t>(r.u64()));
+        const auto type = value_type_from_string(r.text());
+        if (r.ok() && !type) return fail("The trainer has a value of an unknown type.");
+        c.type = type.value_or(ValueType::Int32);
+        c.bytes = r.bytes();
+        c.script = r.text();
+        spec.cheats.push_back(std::move(c));
+    }
+    if (!r.ok()) return fail("The trainer's cheat list is damaged.");
+    return spec;
+}
+
+bool make_trainer(const std::filesystem::path& runtime, const Spec& spec, const std::filesystem::path& out,
+                  std::string* error) {
+    std::vector<std::uint8_t> file;
+    if (!read_file(runtime, &file, error)) return false;
+    file.resize(split(file, nullptr));  // a trainer given as the runtime: drop its cheats
+    const std::vector<std::uint8_t> body = write_spec(spec);
+    file.insert(file.end(), body.begin(), body.end());
+    const std::uint64_t size = body.size();
+    const auto* s = reinterpret_cast<const std::uint8_t*>(&size);
+    file.insert(file.end(), s, s + sizeof size);
+    file.insert(file.end(), kMagic, kMagic + sizeof kMagic);
+
+    // Written next to the target, then moved over it: no half-written trainers.
+    std::filesystem::path temp = out;
+    temp += L".partial";
+    {
+        std::ofstream o(temp, std::ios::binary | std::ios::trunc);
+        if (!o || !o.write(reinterpret_cast<const char*>(file.data()), static_cast<std::streamsize>(file.size()))) {
+            if (error) *error = "Can't write " + out.filename().string() + ".";
+            return false;
+        }
+    }
+    if (!MoveFileExW(temp.c_str(), out.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        const DWORD code = GetLastError();
+        std::error_code ec;
+        std::filesystem::remove(temp, ec);
+        if (error) {
+            *error = "Can't write " + out.filename().string() + ": " + std::system_category().message(static_cast<int>(code));
+        }
+        return false;
+    }
+    return true;
+}
+
+std::optional<Spec> embedded_spec(const std::filesystem::path& exe, std::string* error) {
+    std::vector<std::uint8_t> file;
+    if (!read_file(exe, &file, error)) return std::nullopt;
+    std::vector<std::uint8_t> spec;
+    if (split(file, &spec) == file.size()) {
+        if (error) error->clear();
+        return std::nullopt;
+    }
+    return read_spec(spec, error);
+}
+
+}  // namespace mmod::trainer

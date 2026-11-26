@@ -73,6 +73,7 @@
 #include "csharp_source.hpp"
 #include "decompile_panel.hpp"
 #include "getting_started.hpp"
+#include "export_trainer.hpp"
 #include "function_notes.hpp"
 #include "mono_link.hpp"
 #include "unity_panel.hpp"
@@ -509,6 +510,9 @@ void MainWindow::buildMenus() {
     recentMenu_ = file->addMenu(tr("Open &Recent"));
     file->addAction(tr("&Save Project"), QKeySequence::Save, this, &MainWindow::saveProjectAction);
     file->addAction(tr("Save Project &As…"), QKeySequence::SaveAs, this, &MainWindow::saveProjectAsAction);
+    auto* exportTrainer = file->addAction(tr("Export &Trainer…"), this, &MainWindow::exportTrainerAction);
+    exportTrainer->setObjectName(QStringLiteral("exportTrainerAction"));
+    exportTrainer->setStatusTip(tr("Make a small program, separate from MMOD, that switches values and scripts on and off"));
     file->addSeparator();
     file->addAction(refreshAction_);
     file->addAction(attachAction_);
@@ -895,6 +899,18 @@ bool MainWindow::saveProject(const QString& path, QString* error) {
     updateTitle();
     log(tr("Saved %1.").arg(QDir::toNativeSeparators(projectPath_)));
     return true;
+}
+
+void MainWindow::exportTrainerAction() {
+    const QString processName = process_ ? QString::fromStdWString(process_->name()) : lastProcessName_;
+    if (addressPanel_->model()->rowCount() == 0 && scriptsPanel_->scripts().isEmpty()) {
+        QMessageBox::information(this, tr("Export trainer"),
+                                 tr("A trainer is made from the address list and the Scripts tab, and both are empty. "
+                                    "Find a value first (Scanner tab), or write a script."));
+        return;
+    }
+    ExportTrainerDialog dialog(*addressPanel_->model(), scriptsPanel_->scripts(), processName, this);
+    dialog.exec();
 }
 
 void MainWindow::newProjectAction() {

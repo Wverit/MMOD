@@ -1,0 +1,89 @@
+#pragma once
+
+#include <functional>
+#include <memory>
+#include <string>
+#include <vector>
+
+#include <mmod/core/autoassembler.hpp>
+#include <mmod/core/process.hpp>
+#include <mmod/core/trainer.hpp>
+#include <mmod/core/unreal.hpp>
+#include <mmod/scripting/lua_engine.hpp>
+
+namespace mmod::trainer {
+
+// What a standalone trainer does, without its window: waits for the game, attaches, switches
+// cheats on and off, keeps values frozen, runs Lua timers and reads hotkeys. No Qt, so it builds
+// into the single-file MMOD-Trainer.exe; the tests drive it directly.
+//
+// Call poll() every 50 ms or so, on one thread.
+class Runtime final : public scripting::LuaHost {
+public:
+    explicit Runtime(Spec spec);
+    ~Runtime() override;
+    Runtime(const Runtime&) = delete;
+    Runtime& operator=(const Runtime&) = delete;
+
+    const Spec& spec() const { return spec_; }
+
+    enum class State {
+        Waiting,     // the game isn't running
+        Attached,
+        AntiCheat,   // the game runs anti-cheat: the trainer stays out
+        NoAccess,    // the game is running but couldn't be opened
+    };
+    State state() const { return state_; }
+    // One line for people, e.g. "Waiting for Game.exe…" or "Game.exe is running (PID 1234)".
+    const std::string& status() const { return status_; }
+    std::uint32_t pid() const { return process_ ? process_->pid() : 0; }
+
+    // Attaches when the game has started, notices when it has closed, keeps values frozen, runs
+    // Lua timers and hotkeys, and switches cheats whose hotkey was just pressed. Returns true if
+    // anything people can see changed (state, status, cheats switched).
+    bool poll();
+
+    // Switches cheat `index` on or off. False with *error if it couldn't be (nothing changed).
+    bool set(std::size_t index, bool on, std::string* error);
+    bool isOn(std::size_t index) const { return index < on_.size() && on_[index]; }
+    // Switches every cheat off (as when the trainer closes).
+    void allOff();
+
+    // Messages for the log: what happened, what went wrong, what Lua scripts printed.
+    void setLog(std::function<void(const std::string&)> log) { log_ = std::move(log); }
+
+    // Tests: attach to this process instead of looking for the game by name, and read the
+    // keyboard from here instead of GetAsyncKeyState.
+    void setPidForTests(std::uint32_t pid) { testPid_ = pid; }
+    void setKeysForTests(std::function<bool(int key)> keyDown);
+
+    // LuaHost
+    void print(const std::string& owner, const std::string& text) override;
+
+private:
+    void attach(std::uint32_t pid);
+    void detach(bool gameClosed);
+    void freeze();
+    bool checkHotkeys();
+    void log(const std::string& text);
+    void setStatus(State state, std::string text);
+    std::string owner(std::size_t index) const;
+
+    Spec spec_;
+    std::vector<bool> on_;
+    std::vector<std::vector<int>> keys_;  // each cheat's hotkey (virtual-key codes)
+    std::vector<bool> keyWasDown_;
+    State state_ = State::Waiting;
+    std::string status_;
+    std::unique_ptr<Process> process_;
+    ModuleMap modules_;
+    std::shared_ptr<AutoAssembler> assembler_;
+    std::unique_ptr<scripting::LuaEngine> lua_;
+    std::function<void(const std::string&)> log_;
+    std::function<bool(int)> keyDown_;
+    std::uint32_t testPid_ = 0;
+    std::uint32_t refusedPid_ = 0;  // a game that has anti-cheat or couldn't be opened: not retried
+    std::uint64_t lastLook_ = 0;    // GetTickCount64() when the game was last looked for
+};
+
+}  // namespace mmod::trainer

@@ -63,7 +63,7 @@ mmod/
 
 ## Milestones
 
-Status: milestones 1–14 are done, plus selectable UI themes, pointer entries and the pointer
+Status: milestones 1–15 are done, plus selectable UI themes, pointer entries and the pointer
 scanner (moved up from milestone 8). Milestone 4 was verified on MISERY (UE 5.4) on 2026-11-25:
 names at `+0x7D07400`, objects at `+0x7DBE160`, GWorld at `+0x7F3E2A0`; survival stats in
 `BP_PlayerInventory_C` (e.g. `CurrentHealth` at `+0x9E8`).
@@ -123,6 +123,10 @@ names at `+0x7D07400`, objects at `+0x7DBE160`, GWorld at `+0x7F3E2A0`; survival
     Lua `decompile`) and on EXE/DLL files opened from disk (PE sections, imports, exports and the
     x64 function table). Verified on Phasmophobia (IL2CPP code, read only). Possible next step:
     C# decompiling for Mono games with ILSpy (needs .NET).
+15. **Standalone trainers (done):** File > Export Trainer writes a single-file trainer
+    (`MMOD-Trainer.exe`, plain Win32 with the C runtime built in, plus the chosen cheats appended):
+    values kept at a value, Auto Assembler and Lua scripts, a hotkey each. It waits for the game,
+    refuses anti-cheat games, and switches everything off when it closes or the game exits.
 
 **Not planned:** the packet inspection/editing and hypervisor (DBVM-style)
 modules from the original spec (`Prompt #1.txt`). Packet editing targets
