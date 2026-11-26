@@ -103,10 +103,15 @@ private:
     bool ok_ = true;
 };
 
+// A file's name as UTF-8 (path::string() throws for names the ANSI code page can't hold).
+std::string nameOf(const std::filesystem::path& path) {
+    return utf8(path.filename().wstring());
+}
+
 bool read_file(const std::filesystem::path& path, std::vector<std::uint8_t>* out, std::string* error) {
     std::ifstream in(path, std::ios::binary);
     if (!in) {
-        if (error) *error = "Can't open " + path.filename().string() + ".";
+        if (error) *error = "Can't open " + nameOf(path) + ".";
         return false;
     }
     out->assign(std::istreambuf_iterator<char>(in), std::istreambuf_iterator<char>());
@@ -204,8 +209,14 @@ bool make_trainer(const std::filesystem::path& runtime, const Spec& spec, const 
     temp += L".partial";
     {
         std::ofstream o(temp, std::ios::binary | std::ios::trunc);
-        if (!o || !o.write(reinterpret_cast<const char*>(file.data()), static_cast<std::streamsize>(file.size()))) {
-            if (error) *error = "Can't write " + out.filename().string() + ".";
+        if (o) o.write(reinterpret_cast<const char*>(file.data()), static_cast<std::streamsize>(file.size()));
+        if (o) o.flush();
+        const bool written = static_cast<bool>(o);
+        o.close();
+        if (!written || o.fail()) {
+            std::error_code ec;
+            std::filesystem::remove(temp, ec);
+            if (error) *error = "Can't write " + nameOf(out) + " (is the disk full?).";
             return false;
         }
     }
@@ -214,7 +225,7 @@ bool make_trainer(const std::filesystem::path& runtime, const Spec& spec, const 
         std::error_code ec;
         std::filesystem::remove(temp, ec);
         if (error) {
-            *error = "Can't write " + out.filename().string() + ": " + std::system_category().message(static_cast<int>(code));
+            *error = "Can't write " + nameOf(out) + ": " + std::system_category().message(static_cast<int>(code));
         }
         return false;
     }

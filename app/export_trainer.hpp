@@ -5,6 +5,7 @@
 
 #include <mmod/core/trainer.hpp>
 
+#include "address_list.hpp"
 #include "scripts_panel.hpp"
 
 class QLabel;
@@ -33,6 +34,10 @@ public:
     // Where MMOD-Trainer.exe is (next to MMOD.exe).
     static QString runtimePath();
 
+    // What the chosen scripts use that a trainer can't do (C# paths, the address list, the
+    // speedhack, ...), one line each; empty if nothing.
+    QStringList unsupported() const;
+
 private:
     void exportClicked();
 
@@ -41,7 +46,7 @@ private:
         int entry = -1;  // address list row (Value)
         ScriptsPanel::Script script;
     };
-    const AddressListModel& entries_;
+    QList<AddressEntry> entries_;  // copied: the address list may change while the dialog is open
     QList<Row> rows_;
     QLineEdit* title_ = nullptr;
     QLineEdit* process_ = nullptr;

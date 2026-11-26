@@ -339,12 +339,14 @@ Decompiled decompileInGame(const mmod::Process& process, const mmod::ModuleMap& 
             if (auto wanted = client->method_named(csharpMethod); wanted && wanted->code == m->code) {
                 wanted->size = m->size;
                 wanted->others = m->others;
-                sharedNote = QStringLiteral("// The compiler merged identical methods: this code is also %1+ other C# method%2 "
-                                            "(e.g. %3).\n")
+                // Another of the methods, when the code index lists a different one first.
+                const QString example = wanted->name == m->name
+                                            ? QString()
+                                            : QStringLiteral(" (e.g. %1)").arg(QString::fromStdString(m->name));
+                sharedNote = QStringLiteral("// The compiler merged identical methods: this code is also %1+ other C# method%2%3.\n")
                                  .arg(*m->others)
                                  .arg(*m->others == 1 ? QString() : QStringLiteral("s"))
-                                 .arg(QString::fromStdString(m->name));
-                if (wanted->name == m->name) sharedNote.clear();
+                                 .arg(example);
                 m = wanted;
                 asked = true;
             }

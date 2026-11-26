@@ -15,6 +15,7 @@
 #include <QTableWidget>
 #include <QVBoxLayout>
 
+#include <algorithm>
 #include <cstring>
 #include <span>
 
@@ -41,13 +42,38 @@ QString unusable(const AddressEntry& e) {
 
 }  // namespace
 
+QStringList ExportTrainerDialog::unsupported() const {
+    // What only MMOD's window offers (see LuaHost: the trainer has none of it, and no in-game helper).
+    static const std::vector<std::pair<QString, QString>> features = {
+        {QStringLiteral("mono:"), QObject::tr("Unity C# paths (mono:/il2cpp:)")},
+        {QStringLiteral("il2cpp:"), QObject::tr("Unity C# paths (mono:/il2cpp:)")},
+        {QStringLiteral("mono."), QObject::tr("the mono table (Unity C# code)")},
+        {QStringLiteral("addressList"), QObject::tr("MMOD's address list")},
+        {QStringLiteral("setSpeed"), QObject::tr("the speedhack (setSpeed)")},
+        {QStringLiteral("readStruct"), QObject::tr("structs saved in the Dissect tab (readStruct)")},
+        {QStringLiteral("decompile("), QObject::tr("the decompiler")},
+    };
+    QStringList out;
+    for (int r = 0; r < table_->rowCount(); ++r) {
+        const Row& row = rows_.at(r);
+        if (row.kind == Row::Kind::Value || table_->item(r, NameColumn)->checkState() != Qt::Checked) continue;
+        QStringList uses;
+        for (const auto& [text, what] : features) {
+            if (row.script.text.contains(text) && !uses.contains(what)) uses << what;
+        }
+        if (!uses.isEmpty()) out << tr("%1: %2").arg(row.script.name, uses.join(QStringLiteral(", ")));
+    }
+    return out;
+}
+
 QString ExportTrainerDialog::runtimePath() {
     return QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("MMOD-Trainer.exe"));
 }
 
 ExportTrainerDialog::ExportTrainerDialog(const AddressListModel& entries, const QList<ScriptsPanel::Script>& scripts,
                                          const QString& processName, QWidget* parent)
-    : QDialog(parent), entries_(entries) {
+    : QDialog(parent) {
+    for (int i = 0; i < entries.rowCount(); ++i) entries_.append(entries.entry(i));
     setObjectName(QStringLiteral("exportTrainerDialog"));
     setWindowTitle(tr("Export trainer"));
     resize(720, 480);
@@ -161,7 +187,7 @@ std::optional<mmod::trainer::Spec> ExportTrainerDialog::spec(QString* error) con
     spec.process = process_->text().trimmed().toStdWString();
     if (spec.title.empty()) return fail(tr("Give the trainer a title."));
     if (spec.process.empty()) return fail(tr("Enter the game's program name (e.g. Game.exe)."));
-    QStringList keysUsed;
+    std::vector<std::pair<std::vector<int>, QString>> keysUsed;  // as keys: "Ctrl+F1" is "F1+Control"
     for (int r = 0; r < table_->rowCount(); ++r) {
         if (table_->item(r, NameColumn)->checkState() != Qt::Checked) continue;
         const Row& row = rows_.at(r);
@@ -171,17 +197,18 @@ std::optional<mmod::trainer::Spec> ExportTrainerDialog::spec(QString* error) con
         const QString key = table_->item(r, HotkeyColumn)->text().trimmed();
         if (!key.isEmpty()) {
             std::string problem;
-            if (mmod::scripting::parse_hotkey(key.toStdString(), &problem).empty()) {
-                return fail(tr("%1: %2").arg(name, QString::fromStdString(problem)));
+            auto keys = mmod::scripting::parse_hotkey(key.toStdString(), &problem);
+            if (keys.empty()) return fail(tr("%1: %2").arg(name, QString::fromStdString(problem)));
+            std::sort(keys.begin(), keys.end());
+            keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
+            for (const auto& [used, by] : keysUsed) {
+                if (used == keys) return fail(tr("%1: the hotkey %2 is already %3's.").arg(name, key, by));
             }
-            if (keysUsed.contains(key, Qt::CaseInsensitive)) {
-                return fail(tr("%1: the hotkey %2 is used twice.").arg(name, key));
-            }
-            keysUsed << key;
+            keysUsed.emplace_back(keys, name);
             cheat.hotkey = key.toStdString();
         }
         if (row.kind == Row::Kind::Value) {
-            const AddressEntry& e = entries_.entry(row.entry);
+            const AddressEntry& e = entries_.at(row.entry);
             const QString value = table_->item(r, ValueColumn)->text().trimmed();
             if (value.isEmpty()) return fail(tr("%1: enter the value to keep.").arg(name));
             try {
@@ -225,6 +252,14 @@ void ExportTrainerDialog::exportClicked() {
     if (!spec(&error)) {
         QMessageBox::warning(this, windowTitle(), error);
         return;
+    }
+    if (const QStringList missing = unsupported(); !missing.isEmpty()) {
+        const auto answer = QMessageBox::question(
+            this, windowTitle(),
+            tr("Some scripts use things a trainer can't do on its own, so those parts will fail in the trainer:\n\n%1\n\n"
+               "Export anyway?")
+                .arg(missing.join('\n')));
+        if (answer != QMessageBox::Yes) return;
     }
     QString name = title_->text().trimmed();
     for (const QChar bad : QStringLiteral("\\/:*?\"<>|")) name.replace(bad, QLatin1Char('_'));

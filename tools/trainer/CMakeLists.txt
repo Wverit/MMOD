@@ -5,9 +5,54 @@ target_include_directories(mmod_trainer_runtime PUBLIC ${CMAKE_CURRENT_SOURCE_DI
 target_link_libraries(mmod_trainer_runtime PUBLIC mmod::scripting mmod::core)
 
 if(MMOD_TRAINER_ONLY)
-    add_executable(mmod_trainer WIN32 main.cpp trainer.rc)
+    # The licences of what's built into the EXE (MMOD, Lua, Zydis/Zycore, AsmJit/AsmTK), shown by
+    # the trainer's Licences button: an exported trainer is passed around on its own.
+    include(FetchContent)
+    foreach(_dep Zydis asmjit asmtk lua)
+        FetchContent_GetProperties(${_dep})
+    endforeach()
+    file(READ "${lua_SOURCE_DIR}/src/lua.h" _lua)
+    string(FIND "${_lua}" "Copyright (C) 1994" _at REVERSE)
+    string(SUBSTRING "${_lua}" ${_at} -1 _lua_licence)
+    string(REPLACE "*" "" _lua_licence "${_lua_licence}")
+    set(_notices "This trainer was made with MMOD. It contains the following software.
+")
+    foreach(_part
+            "MMOD|${CMAKE_SOURCE_DIR}/LICENSE"
+            "Zydis|${zydis_SOURCE_DIR}/LICENSE"
+            "Zycore|${zydis_SOURCE_DIR}/dependencies/zycore/LICENSE"
+            "AsmJit|${asmjit_SOURCE_DIR}/LICENSE.md"
+            "AsmTK|${asmtk_SOURCE_DIR}/LICENSE.md")
+        string(REPLACE "|" ";" _pair "${_part}")
+        list(GET _pair 0 _name)
+        list(GET _pair 1 _file)
+        file(READ "${_file}" _text)
+        string(APPEND _notices "
+==== ${_name} ====
+
+${_text}
+")
+    endforeach()
+    string(APPEND _notices "
+==== Lua 5.4 ====
+
+${_lua_licence}
+")
+    file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/notices.txt" "${_notices}")
+    file(TO_CMAKE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../../app/resources/mmod.ico" MMOD_ICON)
+    file(TO_CMAKE_PATH "${CMAKE_CURRENT_BINARY_DIR}/notices.txt" MMOD_NOTICES)
+    configure_file(trainer.rc.in "${CMAKE_CURRENT_BINARY_DIR}/trainer.rc" @ONLY)
+
+    add_executable(mmod_trainer WIN32 main.cpp "${CMAKE_CURRENT_BINARY_DIR}/trainer.rc")
     target_link_libraries(mmod_trainer PRIVATE mmod_trainer_runtime comctl32)
     set_target_properties(mmod_trainer PROPERTIES OUTPUT_NAME MMOD-Trainer)
+    return()
+endif()
+
+# The second build below assumes one configuration per build folder (the Ninja presets).
+if(CMAKE_CONFIGURATION_TYPES)
+    message(WARNING "MMOD-Trainer.exe is only built with single-configuration generators (the Ninja presets); "
+                    "File > Export Trainer won't work in this build.")
     return()
 endif()
 
@@ -42,5 +87,5 @@ ExternalProject_Add(mmod_trainer_build
     BUILD_BYPRODUCTS ${CMAKE_BINARY_DIR}/bin/MMOD-Trainer.exe
     USES_TERMINAL_BUILD ON
 )
-# Downloaded by the main build first.
-add_dependencies(mmod_trainer_build mmod_core mmod_scripting)
+# Built along with MMOD.exe, which copies it for File > Export Trainer.
+add_dependencies(mmod mmod_trainer_build)

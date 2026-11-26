@@ -25,7 +25,7 @@ using mmod::trainer::Runtime;
 
 constexpr UINT_PTR kTimer = 1;
 constexpr UINT kSync = WM_APP + 1;
-enum : int { kList = 100, kLog = 101 };
+enum : int { kList = 100, kLog = 101, kLicences = 102 };
 
 std::wstring wide(const std::string& text) {
     if (text.empty()) return {};
@@ -33,6 +33,60 @@ std::wstring wide(const std::string& text) {
     std::wstring out(static_cast<std::size_t>(n), L'\0');
     MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), n);
     return out;
+}
+
+// The licences built into the trainer (the NOTICES resource), in a window of their own.
+LRESULT CALLBACK textProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
+    if (message == WM_SIZE) {
+        if (HWND edit = GetWindow(hwnd, GW_CHILD)) MoveWindow(edit, 0, 0, LOWORD(lParam), HIWORD(lParam), TRUE);
+        return 0;
+    }
+    if (message == WM_DESTROY) {
+        if (auto font = reinterpret_cast<HFONT>(GetWindowLongPtrW(hwnd, GWLP_USERDATA))) DeleteObject(font);
+    }
+    return DefWindowProcW(hwnd, message, wParam, lParam);
+}
+
+void showLicences(HWND owner, HINSTANCE instance) {
+    std::wstring text = L"(The licence texts are missing from this trainer.)";
+    if (HRSRC res = FindResourceW(instance, L"NOTICES", MAKEINTRESOURCEW(10))) {  // RT_RCDATA
+        if (HGLOBAL data = LoadResource(instance, res)) {
+            const auto* bytes = static_cast<const char*>(LockResource(data));
+            const std::string utf8(bytes, SizeofResource(instance, res));
+            text.clear();
+            for (const wchar_t ch : wide(utf8)) {
+                if (ch == L'\n') text += L'\r';
+                if (ch != L'\r') text += ch;
+            }
+        }
+    }
+    static bool registered = false;
+    if (!registered) {
+        WNDCLASSEXW wc{sizeof wc};
+        wc.lpfnWndProc = textProc;
+        wc.hInstance = instance;
+        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        wc.hIcon = LoadIconW(instance, L"IDI_ICON1");
+        wc.lpszClassName = L"MMODTrainerText";
+        RegisterClassExW(&wc);
+        registered = true;
+    }
+    const int dpi = static_cast<int>(GetDpiForWindow(owner));
+    HWND window = CreateWindowExW(0, L"MMODTrainerText", L"Licences", WS_OVERLAPPEDWINDOW | WS_VISIBLE, CW_USEDEFAULT,
+                                  CW_USEDEFAULT, MulDiv(640, dpi, 96), MulDiv(520, dpi, 96), owner, nullptr, instance, nullptr);
+    if (!window) return;
+    HWND edit = CreateWindowExW(0, WC_EDITW, L"", WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY, 0, 0, 0, 0,
+                                window, nullptr, instance, nullptr);
+    NONCLIENTMETRICSW metrics{sizeof metrics};
+    SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof metrics, &metrics, 0, static_cast<UINT>(dpi));
+    HFONT font = CreateFontIndirectW(&metrics.lfMessageFont);
+    SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(font));
+    SendMessageW(edit, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+    SendMessageW(edit, EM_SETLIMITTEXT, 1 << 20, 0);
+    SetWindowTextW(edit, text.c_str());
+    RECT r;
+    GetClientRect(window, &r);
+    MoveWindow(edit, 0, 0, r.right, r.bottom, TRUE);
 }
 
 struct Window {
@@ -43,6 +97,7 @@ struct Window {
     HWND list = nullptr;
     HWND log = nullptr;
     HWND footer = nullptr;
+    HWND licences = nullptr;
     HFONT font = nullptr;
     HFONT titleFont = nullptr;
     HBRUSH background = nullptr;
@@ -52,8 +107,8 @@ struct Window {
     int px(int value) const { return MulDiv(value, static_cast<int>(dpi), 96); }
 
     void makeFonts() {
-        if (font) DeleteObject(font);
-        if (titleFont) DeleteObject(titleFont);
+        HFONT oldFont = font;
+        HFONT oldTitle = titleFont;
         NONCLIENTMETRICSW metrics{sizeof metrics};
         SystemParametersInfoForDpi(SPI_GETNONCLIENTMETRICS, sizeof metrics, &metrics, 0, dpi);
         font = CreateFontIndirectW(&metrics.lfMessageFont);
@@ -61,10 +116,12 @@ struct Window {
         big.lfHeight = big.lfHeight * 3 / 2;
         big.lfWeight = FW_SEMIBOLD;
         titleFont = CreateFontIndirectW(&big);
-        for (HWND h : {status, list, log, footer}) SendMessageW(h, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+        for (HWND h : {status, list, log, footer, licences}) SendMessageW(h, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
         SendMessageW(title, WM_SETFONT, reinterpret_cast<WPARAM>(titleFont), TRUE);
         ListView_SetColumnWidth(list, 1, px(110));
         ListView_SetColumnWidth(list, 2, px(110));
+        if (oldFont) DeleteObject(oldFont);  // only once nothing uses them
+        if (oldTitle) DeleteObject(oldTitle);
     }
 
     void layout() {
@@ -78,19 +135,21 @@ struct Window {
         MoveWindow(status, x, y, w, px(36), TRUE);
         y += px(40);
         const int logHeight = px(90);
-        const int footerHeight = px(20);
+        const int footerHeight = px(26);
         const int listHeight = std::max(px(60), static_cast<int>(r.bottom) - y - logHeight - footerHeight - px(28));
         MoveWindow(list, x, y, w, listHeight, TRUE);
         y += listHeight + px(8);
         MoveWindow(log, x, y, w, logHeight, TRUE);
         y += logHeight + px(6);
-        MoveWindow(footer, x, y, w, footerHeight, TRUE);
+        const int button = px(90);
+        MoveWindow(footer, x, y + px(4), w - button - px(8), footerHeight - px(4), TRUE);
+        MoveWindow(licences, x + w - button, y, button, footerHeight, TRUE);
         ListView_SetColumnWidth(list, 0, std::max(px(80), w - px(224) - GetSystemMetricsForDpi(SM_CXVSCROLL, dpi)));
     }
 
     void addLog(const std::string& text) {
         const std::wstring line = wide(text) + L"\r\n";
-        if (GetWindowTextLengthW(log) > 30000) SetWindowTextW(log, L"");
+        if (GetWindowTextLengthW(log) > 200000) SetWindowTextW(log, L"");
         const int end = GetWindowTextLengthW(log);
         SendMessageW(log, EM_SETSEL, end, end);
         SendMessageW(log, EM_REPLACESEL, FALSE, reinterpret_cast<LPARAM>(line.c_str()));
@@ -148,14 +207,17 @@ struct Window {
         log = CreateWindowExW(WS_EX_CLIENTEDGE, WC_EDITW, L"",
                               WS_CHILD | WS_VISIBLE | WS_VSCROLL | ES_MULTILINE | ES_READONLY | ES_AUTOVSCROLL, 0, 0, 0,
                               0, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kLog)), instance, nullptr);
+        SendMessageW(log, EM_SETLIMITTEXT, 1 << 20, 0);
         footer = CreateWindowExW(0, WC_STATICW,
-                                 L"Made with MMOD. For single-player and offline games. Back up your saves first.",
-                                 WS_CHILD | WS_VISIBLE | SS_NOPREFIX, 0, 0, 0, 0, hwnd, nullptr, instance, nullptr);
+                                 L"Made with MMOD, for single-player and offline games.",
+                                 WS_CHILD | WS_VISIBLE | SS_NOPREFIX | SS_ENDELLIPSIS, 0, 0, 0, 0, hwnd, nullptr, instance, nullptr);
+        licences = CreateWindowExW(0, WC_BUTTONW, L"Licences", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_PUSHBUTTON, 0, 0, 0, 0,
+                                   hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kLicences)), instance, nullptr);
         dpi = GetDpiForWindow(hwnd);
         makeFonts();
         fill();
         runtime->setLog([this](const std::string& text) { addLog(text); });
-        addLog("Tick a cheat (or press its hotkey) to switch it on. Closing the trainer switches every cheat off.");
+        addLog("Tick a cheat (or press its hotkey) to switch it on. Closing the trainer switches every cheat off. Back up your saves first.");
         runtime->poll();
         sync();
         layout();
@@ -184,6 +246,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
         w->makeFonts();
         const auto* r = reinterpret_cast<const RECT*>(lParam);
         SetWindowPos(hwnd, nullptr, r->left, r->top, r->right - r->left, r->bottom - r->top, SWP_NOZORDER | SWP_NOACTIVATE);
+        w->layout();  // also when the size stayed the same
         return 0;
     }
     case WM_GETMINMAXINFO:
@@ -199,7 +262,10 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
         }
         break;
     case WM_TIMER:
-        if (wParam == kTimer && w->runtime->poll()) w->sync();
+        if (wParam == kTimer) {
+            w->runtime->setHotkeysEnabled(GetForegroundWindow() != hwnd);
+            if (w->runtime->poll()) w->sync();
+        }
         return 0;
     case WM_NOTIFY: {
         const auto* header = reinterpret_cast<const NMHDR*>(lParam);
@@ -219,6 +285,12 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
     case kSync:
         w->sync();
         return 0;
+    case WM_COMMAND:
+        if (LOWORD(wParam) == kLicences) {
+            showLicences(hwnd, reinterpret_cast<HINSTANCE>(GetWindowLongPtrW(hwnd, GWLP_HINSTANCE)));
+            return 0;
+        }
+        break;
     case WM_CLOSE:
         KillTimer(hwnd, kTimer);
         w->runtime->allOff();

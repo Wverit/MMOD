@@ -3,6 +3,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cwctype>
 #include <exception>
 
@@ -18,6 +19,15 @@ std::string utf8(const std::wstring& text) {
     std::string out(static_cast<std::size_t>(n), '\0');
     WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), n, nullptr, nullptr);
     return out;
+}
+
+// Whether a Lua script uses Unreal paths or the unreal table.
+bool usesUnreal(std::string script) {
+    for (char& ch : script) ch = static_cast<char>(std::tolower(static_cast<unsigned char>(ch)));
+    for (const char* hint : {"unreal", "\"player", "'player", "\"world", "'world", "object:"}) {
+        if (script.find(hint) != std::string::npos) return true;
+    }
+    return false;
 }
 
 bool sameName(const std::wstring& a, const std::wstring& b) {
@@ -96,6 +106,9 @@ bool Runtime::poll() {
             }
         }
     }
+    if (process_ && GetTickCount64() - lastModules_ >= 1000) {
+        if (refreshModules()) changed = true;
+    }
     if (process_) {
         freeze();
         lua_->update();
@@ -124,18 +137,12 @@ void Runtime::attach(std::uint32_t pid) {
     }
     process_ = std::move(process);
     modules_ = std::move(modules);
+    lastModules_ = GetTickCount64();
     assembler_ = std::make_shared<AutoAssembler>(*process_);
     assembler_->set_modules(modules_);
-    // Unreal paths in Lua scripts need the Unreal reader; it's only looked for when a script uses them.
-    std::shared_ptr<unreal::Reader> reader;
-    for (const Cheat& c : spec_.cheats) {
-        if (c.kind == Cheat::Kind::Lua && c.script.find("unreal") != std::string::npos) {
-            std::string why;
-            reader = std::shared_ptr<unreal::Reader>(unreal::Reader::attach(*process_, modules_, &why));
-            break;
-        }
-    }
-    lua_->setTarget(process_.get(), modules_, reader, assembler_);
+    // Unreal paths in Lua scripts need the Unreal reader: looked for when such a script is switched
+    // on (the game may only just have started now).
+    lua_->setTarget(process_.get(), modules_, nullptr, assembler_);
     setStatus(State::Attached, utf8(spec_.process) + " is running (PID " + std::to_string(process_->pid()) + ").");
     log("Found " + utf8(spec_.process) + ".");
 }
@@ -157,6 +164,34 @@ void Runtime::detach(bool gameClosed) {
     setStatus(State::Waiting, "Waiting for " + utf8(spec_.process) + " to start…");
 }
 
+bool Runtime::refreshModules() {
+    lastModules_ = GetTickCount64();
+    std::vector<ModuleInfo> list = process_->modules();
+    if (list.empty()) return false;  // closing, or not readable right now
+    ModuleMap fresh(std::move(list));
+    const auto& before = modules_.modules();
+    const auto& now = fresh.modules();
+    if (std::equal(before.begin(), before.end(), now.begin(), now.end(),
+                   [](const ModuleInfo& a, const ModuleInfo& b) { return a.base == b.base && a.name == b.name; })) {
+        return false;
+    }
+    modules_ = std::move(fresh);
+    assembler_->set_modules(modules_);
+    lua_->setModules(modules_);
+    // Anti-cheat loaded after the trainer found the game: everything off, and the trainer stays out.
+    const auto findings = detect_anti_cheat_modules(modules_);
+    if (anti_cheat_running(findings)) {
+        const std::uint32_t pid = process_->pid();
+        detach(false);
+        refusedPid_ = pid;
+        setStatus(State::AntiCheat, utf8(spec_.process) + " runs anti-cheat (" + describe_anti_cheat(findings) +
+                                        "), so the trainer switched every cheat off and stays out of it.");
+        log(status_);
+        return true;
+    }
+    return false;
+}
+
 bool Runtime::set(std::size_t index, bool on, std::string* error) {
     auto fail = [&](std::string why) {
         if (error) *error = std::move(why);
@@ -171,6 +206,10 @@ bool Runtime::set(std::size_t index, bool on, std::string* error) {
             return true;
         }
         return fail(state_ == State::Waiting ? "Start " + utf8(spec_.process) + " first." : status_);
+    }
+    if (on) {
+        // DLLs the game loaded since the last look (a value or script may be in one).
+        if (refreshModules() || !process_) return fail(status_);
     }
     switch (c.kind) {
     case Cheat::Kind::Value: {
@@ -191,6 +230,14 @@ bool Runtime::set(std::size_t index, bool on, std::string* error) {
     }
     case Cheat::Kind::Lua: {
         if (on) {
+            // Unreal paths ("player.Pawn.Health", unreal.object(...)) need the Unreal reader. It's
+            // looked for now rather than when the game appeared: by now the engine has started.
+            if (!lua_->reader() && usesUnreal(c.script)) {
+                std::string why;
+                auto reader = std::shared_ptr<unreal::Reader>(unreal::Reader::attach(*process_, modules_, &why));
+                if (!reader) log("Unreal Engine wasn't found in the game (" + why + "); Unreal paths won't work yet.");
+                lua_->setReader(std::move(reader));
+            }
             const auto result = lua_->run(c.script, owner(index));
             for (const auto& line : result.output) log(line);
             if (!result.ok) {
@@ -234,15 +281,30 @@ void Runtime::freeze() {
 
 bool Runtime::checkHotkeys() {
     bool changed = false;
+    std::vector<bool> down(keys_.size(), false);
     for (std::size_t i = 0; i < keys_.size(); ++i) {
         if (keys_[i].empty()) continue;
-        const bool down = std::all_of(keys_[i].begin(), keys_[i].end(), [&](int k) { return keyDown_(k); });
-        if (down && !keyWasDown_[i]) {
+        down[i] = hotkeysOn_ && std::all_of(keys_[i].begin(), keys_[i].end(), [&](int k) { return keyDown_(k); });
+    }
+    // Ctrl+F1 held also holds F1: only the hotkey with more keys counts.
+    auto within = [](const std::vector<int>& small, const std::vector<int>& big) {
+        return small.size() < big.size() &&
+               std::all_of(small.begin(), small.end(), [&](int k) { return std::find(big.begin(), big.end(), k) != big.end(); });
+    };
+    for (std::size_t i = 0; i < keys_.size(); ++i) {
+        if (!down[i]) continue;
+        for (std::size_t j = 0; j < keys_.size(); ++j) {
+            if (j != i && down[j] && within(keys_[i], keys_[j])) down[i] = false;
+        }
+    }
+    for (std::size_t i = 0; i < keys_.size(); ++i) {
+        if (keys_[i].empty()) continue;
+        if (down[i] && !keyWasDown_[i]) {
             std::string why;
             if (!set(i, !on_[i], &why)) log(why);
             changed = true;
         }
-        keyWasDown_[i] = down;
+        keyWasDown_[i] = down[i];
     }
     return changed;
 }

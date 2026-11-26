@@ -409,7 +409,7 @@ DWORD WINAPI indexGameCode(void*) {
         }
     }
     g_api.thread_detach(thread);
-    g_gameCode = 2;
+    if (!g_stopIndexing) g_gameCode = 2;  // a cancelled index (MMOD leaving) isn't complete
     HMODULE self = nullptr;
     GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
                        reinterpret_cast<LPCWSTR>(&indexGameCode), &self);

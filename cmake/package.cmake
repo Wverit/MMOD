@@ -11,7 +11,7 @@ install(TARGETS mmod mmod_cli mmod_helper RUNTIME DESTINATION . COMPONENT mmod L
 # The practice program (Help > Open the practice program, and the Getting started guide).
 install(TARGETS mmod_test_target RUNTIME DESTINATION . COMPONENT mmod)
 # The standalone trainer program that File > Export trainer copies (built by tools/trainer).
-install(PROGRAMS ${CMAKE_BINARY_DIR}/bin/MMOD-Trainer.exe DESTINATION . COMPONENT mmod)
+install(PROGRAMS ${CMAKE_BINARY_DIR}/bin/MMOD-Trainer.exe DESTINATION . COMPONENT mmod OPTIONAL)
 
 # C# source for Unity Mono games (built when the .NET SDK is there).
 if(MMOD_HAVE_CSHARP)

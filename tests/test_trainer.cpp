@@ -264,3 +264,66 @@ TEST_CASE("a trainer freezes values, runs code changes and Lua, and switches the
     CHECK(std::any_of(log.begin(), log.end(), [](const std::string& l) { return l.find("has closed") != std::string::npos; }));
     CHECK_FALSE(runtime.isOn(0));
 }
+
+TEST_CASE("a trainer takes in DLLs the game loads later, and Ctrl+F1 doesn't also press F1") {
+    TestTarget target;
+    const std::wstring dll = MMOD_HELPER_PATH_W;
+    const std::wstring dllName = std::filesystem::path(dll).filename().wstring();
+
+    Spec spec;
+    spec.title = "Late DLL";
+    spec.process = exeName();
+    Cheat inDll;  // a value in a DLL the game hasn't loaded yet (its "MZ" header, written back unchanged)
+    inDll.kind = Cheat::Kind::Value;
+    inDll.name = "In the DLL";
+    inDll.hotkey = "F1";
+    inDll.path = {dllName, 0, {}};
+    inDll.type = mmod::ValueType::Bytes;
+    inDll.bytes = {'M', 'Z'};
+    Cheat withCtrl = inDll;
+    withCtrl.name = "With Ctrl";
+    withCtrl.hotkey = "Ctrl+F1";
+    withCtrl.path = {exeName(), 0, {}};
+    spec.cheats = {inDll, withCtrl};
+
+    Runtime runtime(spec);
+    std::set<int> held;
+    runtime.setKeysForTests([&](int key) { return held.contains(key); });
+    runtime.setPidForTests(target.pid());
+    run(runtime, 50ms);
+    REQUIRE(runtime.state() == Runtime::State::Attached);
+    std::string error;
+    CHECK_FALSE(runtime.set(0, true, &error));  // not loaded yet
+
+    // The game loads the DLL now (here: LoadLibraryW on a thread in it).
+    HANDLE game = OpenProcess(PROCESS_ALL_ACCESS, FALSE, target.pid());
+    REQUIRE(game);
+    const std::size_t bytes = (dll.size() + 1) * sizeof(wchar_t);
+    void* remote = VirtualAllocEx(game, nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    REQUIRE(remote);
+    REQUIRE(WriteProcessMemory(game, remote, dll.c_str(), bytes, nullptr));
+    auto* loadLibrary = reinterpret_cast<LPTHREAD_START_ROUTINE>(
+        reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "LoadLibraryW")));
+    HANDLE thread = CreateRemoteThread(game, nullptr, 0, loadLibrary, remote, 0, nullptr);
+    REQUIRE(thread);
+    WaitForSingleObject(thread, 5000);
+    CloseHandle(thread);
+    CloseHandle(game);
+
+    INFO(error);
+    CHECK(runtime.set(0, true, &error));  // found now
+    CHECK(runtime.isOn(0));
+    REQUIRE(runtime.set(0, false, &error));
+
+    // Ctrl+F1: only the Ctrl+F1 cheat, not the F1 one too.
+    held = {VK_CONTROL, VK_F1};
+    run(runtime, 100ms);
+    CHECK(runtime.isOn(1));
+    CHECK_FALSE(runtime.isOn(0));
+    held.clear();
+    run(runtime, 50ms);
+    held = {VK_F1};
+    run(runtime, 100ms);
+    CHECK(runtime.isOn(0));
+    CHECK(runtime.isOn(1));
+}

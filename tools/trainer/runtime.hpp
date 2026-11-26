@@ -56,6 +56,8 @@ public:
     // keyboard from here instead of GetAsyncKeyState.
     void setPidForTests(std::uint32_t pid) { testPid_ = pid; }
     void setKeysForTests(std::function<bool(int key)> keyDown);
+    // Off while the trainer's own window has the keyboard (Space would also tick the selected row).
+    void setHotkeysEnabled(bool on) { hotkeysOn_ = on; }
 
     // LuaHost
     void print(const std::string& owner, const std::string& text) override;
@@ -64,6 +66,8 @@ private:
     void attach(std::uint32_t pid);
     void detach(bool gameClosed);
     void freeze();
+    // Takes in DLLs the game loaded since; re-checks for anti-cheat. True if that ended the attachment.
+    bool refreshModules();
     bool checkHotkeys();
     void log(const std::string& text);
     void setStatus(State state, std::string text);
@@ -84,6 +88,8 @@ private:
     std::uint32_t testPid_ = 0;
     std::uint32_t refusedPid_ = 0;  // a game that has anti-cheat or couldn't be opened: not retried
     std::uint64_t lastLook_ = 0;    // GetTickCount64() when the game was last looked for
+    std::uint64_t lastModules_ = 0; // ... and when its DLLs were last listed
+    bool hotkeysOn_ = true;
 };
 
 }  // namespace mmod::trainer

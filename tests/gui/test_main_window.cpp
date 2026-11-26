@@ -669,7 +669,7 @@ void MainWindowTest::exportTrainer() {
     gold.type = mmod::ValueType::Double;
     gold.length = 8;
     model.addEntry(gold);
-    QList<mmod::app::ScriptsPanel::Script> scripts{{QStringLiteral("Speed"), QStringLiteral("print(1)"), false, true}};
+    QList<mmod::app::ScriptsPanel::Script> scripts{{QStringLiteral("Speed"), QStringLiteral("setSpeed(2)"), false, true}};
 
     mmod::app::ExportTrainerDialog dialog(model, scripts, QStringLiteral("Game.exe"));
     auto* table = dialog.findChild<QTableWidget*>(QStringLiteral("trainerCheats"));
@@ -696,8 +696,15 @@ void MainWindowTest::exportTrainer() {
     QVERIFY2(error.contains(QStringLiteral("Banana")), qPrintable(error));
     table->item(2, 3)->setText(QStringLiteral("f1"));
     QVERIFY(!dialog.spec(&error));
-    QVERIFY2(error.contains(QStringLiteral("twice")), qPrintable(error));
+    QVERIFY2(error.contains(QStringLiteral("already")), qPrintable(error));
+    table->item(2, 3)->setText(QStringLiteral("G+Control"));
+    table->item(3, 3)->setText(QStringLiteral("Ctrl+G"));  // the same keys, written differently
+    QVERIFY(!dialog.spec(&error));
+    QVERIFY2(error.contains(QStringLiteral("already")), qPrintable(error));
+    table->item(3, 3)->setText(QStringLiteral("F4"));
     table->item(2, 3)->setText(QStringLiteral("Ctrl+G"));
+    QCOMPARE(dialog.unsupported().size(), 1);  // the trainer has no speedhack
+    QVERIFY(dialog.unsupported().front().contains(QStringLiteral("speedhack")));
 
     const auto spec = dialog.spec(&error);
     QVERIFY2(spec, qPrintable(error));
