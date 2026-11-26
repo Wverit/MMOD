@@ -110,6 +110,15 @@ struct MethodAt {
     std::string name;  // "Game.PlayerStats.TakeDamage"
     Address code = 0;  // where the method's compiled code starts
     std::uint32_t size = 0;
+    // IL2CPP: how many other C# methods are known to have this same code. The linker merges
+    // methods whose machine code is identical (empty constructors, getters of the same field
+    // offset in unrelated classes), so code can belong to many methods and `name` is just one of
+    // them. A lower bound (methods outside the game's own assemblies are only counted once MMOD
+    // has looked at their class); nullopt while MMOD is still indexing the game's methods. Mono: 0.
+    std::optional<std::uint32_t> others = 0;
+    bool shared() const { return others.value_or(0) > 0; }
+    // `name`, or for shared code "System.Object..ctor (code shared with 12+ other methods)".
+    std::string label() const;
 };
 
 class Client {

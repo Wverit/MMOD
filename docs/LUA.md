@@ -134,7 +134,7 @@ class has that name; nested classes are `Outer+Inner`.
 | `mono.instances(class [, max])` | the addresses of the class's objects in memory (default at most 100) |
 | `mono.method("Class:Method")` | the address of the method's compiled code (it's compiled first if it hasn't run) |
 | `mono.source(class [, method])` | Mono games: the class's (or one method's) C# source, decompiled from the game's assembly on disk (needs the .NET runtime), or `nil, reason` |
-| `mono.methodAt(address)` | the C# method some code belongs to (`"Namespace.Class.Method"`) and where it starts |
+| `mono.methodAt(address)` | the C# method some code belongs to (`"Namespace.Class.Method"`), where it starts, and how many other methods share that code (IL2CPP merges methods whose code is identical, so the name is then one of several; `nil` while MMOD is still indexing) |
 
 Paths start at a class's static field and follow fields from there: object fields are followed,
 struct fields are entered, and `[i]` picks an element of an array or `List`. The `mono:` in front

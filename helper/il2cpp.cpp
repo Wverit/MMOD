@@ -5,7 +5,8 @@
 //
 //   info                 -> "ok GameAssembly.dll <domain> il2cpp"
 //   assemblies, types <image>, class <image> <token>, find <namespace>\t<name>[\t<image>],
-//   describe <class>, jit <method>, method-at <address>, object-class <object>  (see mono.cpp)
+//   describe <class>, jit <method>, method-at <address>, object-class <object>  (see mono.cpp;
+//   method-at adds "\t<other methods sharing the code>\t<1 once every game method is indexed>")
 //
 // In IL2CPP an object starts with its class (not a vtable), so the class description's "vtable"
 // column is the class itself: that's what objects of the class begin with.
@@ -115,6 +116,10 @@ std::unordered_map<std::uintptr_t, std::unordered_map<U32, std::uintptr_t>> g_by
 // Methods by where their code starts, for method-at: the methods of classes MMOD has looked at,
 // and (once, when that isn't enough) every method of the game's own assemblies.
 std::unordered_map<std::uintptr_t, void*> g_starts;
+// How many other methods share a start: the linker merges methods whose compiled code is
+// identical (empty constructors, getters of the same offset in unrelated classes), so one piece
+// of code can belong to many methods. g_starts keeps the first one seen.
+std::unordered_map<std::uintptr_t, U32> g_sharedBy;
 std::unordered_set<std::uintptr_t> g_indexed;
 // Indexing the game's own code takes a while in a big game (tens of seconds), so it runs on a
 // thread of its own: 0 = not started, 1 = running, 2 = done.
@@ -352,10 +357,15 @@ std::string types(void* image) {
     return out;
 }
 
+void addStart(std::uintptr_t code, void* method) {
+    const auto [it, fresh] = g_starts.emplace(code, method);
+    if (!fresh && it->second != method) ++g_sharedBy[code];
+}
+
 void indexMethod(void* method) {
     const auto key = reinterpret_cast<std::uintptr_t>(method);
     if (!g_indexed.insert(key).second) return;
-    if (void* code = methodCode(method)) g_starts.emplace(reinterpret_cast<std::uintptr_t>(code), method);
+    if (void* code = methodCode(method)) addStart(reinterpret_cast<std::uintptr_t>(code), method);
 }
 
 void indexKnownMethods() {
@@ -395,8 +405,7 @@ DWORD WINAPI indexGameCode(void*) {
         std::lock_guard lock(g_lock);
         for (const auto& [code, method] : found) {
             g_methods.insert(reinterpret_cast<std::uintptr_t>(method));
-            g_indexed.insert(reinterpret_cast<std::uintptr_t>(method));
-            g_starts.emplace(code, method);
+            if (g_indexed.insert(reinterpret_cast<std::uintptr_t>(method)).second) addStart(code, method);
         }
     }
     g_api.thread_detach(thread);
@@ -524,17 +533,19 @@ std::string answerLocked(const std::string& request) {
         const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(reinterpret_cast<const char*>(g_api.module) + dos->e_lfanew);
         if (a < base || a >= base + nt->OptionalHeader.SizeOfImage) return "error that isn't in C# code";
         indexKnownMethods();
+        // The game's own methods are indexed in any case: they show which code is shared.
+        if (g_gameCode == 0) startIndexingGameCode();
         std::uintptr_t start = 0;
         std::uintptr_t size = 0;
         void* method = findMethod(a, &start, &size);
-        if (!method && g_gameCode == 0) startIndexingGameCode();
         if (!method && g_gameCode == 1) return "error MMOD is still learning where the game's C# methods are (try again shortly)";
         if (!method) return "error that isn't the code of a C# method MMOD knows (describe its class first)";
         void* klass = g_api.method_get_class ? g_api.method_get_class(method) : nullptr;
         if (klass) g_classes.insert(reinterpret_cast<std::uintptr_t>(klass));
         return "ok " + hex(method) + "\t" + hex(klass) + "\t" + clean(klass ? g_api.class_get_namespace(klass) : "") + "\t" +
                clean(klass ? g_api.class_get_name(klass) : "") + "." + clean(g_api.method_get_name(method)) + "\t" +
-               hex(start) + "\t" + hex(static_cast<U32>(size));
+               hex(start) + "\t" + hex(static_cast<U32>(size)) + "\t" +
+               hex(g_sharedBy.count(start) ? g_sharedBy[start] : 0) + "\t" + (g_gameCode == 2 ? "1" : "0");
     }
     if (command == "object-class") {
         if (args.size() != 1 || !parse(args[0], &a) || a < 0x10000) return "error object-class needs an object address";

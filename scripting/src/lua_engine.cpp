@@ -1286,7 +1286,13 @@ int l_monoMethodAt(lua_State* L) {
     }
     lua_pushlstring(L, m->name.data(), m->name.size());
     lua_pushinteger(L, static_cast<lua_Integer>(m->code));
-    return 2;
+    // How many other methods share this code (IL2CPP merges identical ones); nil while unknown.
+    if (m->others) {
+        lua_pushinteger(L, static_cast<lua_Integer>(*m->others));
+    } else {
+        lua_pushnil(L);
+    }
+    return 3;
 }
 
 int l_unrealIsUnreal(lua_State* L) {

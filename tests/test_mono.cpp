@@ -145,6 +145,33 @@ TEST_CASE("Unity (Mono and IL2CPP): assemblies, classes, fields and methods") {
     CHECK_FALSE(game.client->method_at(0x1000, &error));
 }
 
+TEST_CASE("IL2CPP code shared by several C# methods is reported as shared") {
+    MonoGame game(L"--il2cpp");
+    std::string error;
+    const auto health = game.client->method_address("Game.PlayerStats:get_Health", &error);
+    const auto take = game.client->method_address("Game.PlayerStats:TakeDamage", &error);
+    REQUIRE(health);
+    REQUIRE(take);
+    // The game's methods are indexed in the background; until then the count isn't known.
+    std::optional<mmod::mono::MethodAt> shared;
+    for (int i = 0; i < 100; ++i) {
+        shared = game.client->method_at(*health, &error);
+        if (shared && shared->others) break;
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    INFO(error);
+    REQUIRE(shared);
+    REQUIRE(shared->others);
+    CHECK(*shared->others == 1);  // Game.Inventory.get_Weight has the same code
+    CHECK(shared->shared());
+    CHECK_THAT(shared->label(), ContainsSubstring("shared with 1+ other method)"));
+    const auto alone = game.client->method_at(*take, &error);
+    REQUIRE(alone);
+    REQUIRE(alone->others);
+    CHECK(*alone->others == 0);
+    CHECK(alone->label() == "Game.PlayerStats.TakeDamage");
+}
+
 TEST_CASE("Unity paths (Mono and IL2CPP) lead from a static field through the game's objects") {
     const std::wstring runtime = GENERATE(std::wstring(L"--mono"), std::wstring(L"--il2cpp"));
     MonoGame game(runtime);

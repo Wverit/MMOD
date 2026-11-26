@@ -501,6 +501,11 @@ std::optional<Address> Client::method_address(std::string_view text, std::string
     return compile(m->handle, error);
 }
 
+std::string MethodAt::label() const {
+    if (!shared()) return name;
+    return name + " (code shared with " + std::to_string(*others) + "+ other method" + (*others == 1 ? "" : "s") + ")";
+}
+
 std::optional<MethodAt> Client::method_at(Address code, std::string* error) {
     const auto reply = ask("method-at " + hex(code), error);
     if (!reply) return std::nullopt;
@@ -515,6 +520,10 @@ std::optional<MethodAt> Client::method_at(Address code, std::string* error) {
     m.name = cols[2].empty() ? cols[3] : cols[2] + "." + cols[3];
     m.code = hexNumber(cols[4]);
     m.size = static_cast<std::uint32_t>(hexNumber(cols[5]));
+    if (cols.size() >= 8) {  // IL2CPP: other methods with the same code, and whether that count is final
+        const auto others = static_cast<std::uint32_t>(hexNumber(cols[6]));
+        m.others = others > 0 || cols[7] == "1" ? std::optional<std::uint32_t>(others) : std::nullopt;
+    }
     if (m.klass) {
         if (const auto c = describe(m.klass)) {
             const auto dot = cols[3].rfind('.');

@@ -104,13 +104,19 @@ QString hex(std::uint64_t v) {
     return QStringLiteral("%1").arg(v, 0, 16).toUpper();
 }
 
+// The decompiler's name for a C# method's code. Code the linker shared between several methods
+// says so (System_Object__ctor_and_12_more), since the name is only one of them.
+std::string csharpName(const mmod::mono::MethodAt& m) {
+    return m.shared() ? m.name + "_and_" + std::to_string(*m.others) + "_more" : m.name;
+}
+
 // A name for code in the game: the C# method, an export or import, else Module+offset.
 std::string nameInGame(const mmod::Process& process, const mmod::ModuleMap& modules, mmod::Address at) {
     if (const auto note = FunctionNotes::instance().find(FunctionNotes::keyFor(process, modules, at)); note && !note->name.isEmpty()) {
         return note->name.toStdString();
     }
     if (auto client = MonoLink::instance().client(process.pid())) {
-        if (const auto m = client->method_at(at); m && m->code == at) return m->name;
+        if (const auto m = client->method_at(at); m && m->code == at) return csharpName(*m);
     }
     if (auto symbol = mmod::module_symbol(process, modules, at); !symbol.empty()) return symbol;
     if (const auto* m = modules.find(at)) {
@@ -326,9 +332,15 @@ Decompiled decompileInGame(const mmod::Process& process, const mmod::ModuleMap& 
         csharp.emplace(*entry.decompiler, *client);
         if (const auto m = client->method_at(address)) {
             start = m->code;
-            name = m->name;
+            name = csharpName(*m);
             found = true;
-            csharp->describeMethod(*m, 2);  // its signature, and its class's fields two levels deep
+            // Its signature, and its class's fields two levels deep. Not for code shared by several
+            // methods: which one's signature (and `this`) applies depends on the caller.
+            if (!m->shared()) {
+                csharp->describeMethod(*m, 2);
+            } else {
+                entry.decompiler->name_function(start, name, false);  // drop a signature given before it was known
+            }
         }
     }
     if (!found) {
@@ -352,7 +364,10 @@ Decompiled decompileInGame(const mmod::Process& process, const mmod::ModuleMap& 
                     // A C# method: its name and signature.
                     std::optional<mmod::mono::MethodAt> method;
                     if (client) method = client->method_at(*i.target);
-                    if (method && method->code == *i.target) {
+                    if (method && method->code == *i.target && method->shared()) {
+                        // Code shared by several C# methods: named as such, with no one method's signature.
+                        entry.decompiler->name_function(*i.target, nameInGame(process, modules, *i.target), false);
+                    } else if (method && method->code == *i.target) {
                         csharp->describeMethod(*method, 0);
                         const auto note = FunctionNotes::instance().find(FunctionNotes::keyFor(process, modules, *i.target));
                         if (note && !note->name.isEmpty()) entry.decompiler->name_function(*i.target, note->name.toStdString());

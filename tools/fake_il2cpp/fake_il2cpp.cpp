@@ -162,6 +162,9 @@ struct World {
         player.methods = {{reinterpret_cast<void*>(&take_damage), "TakeDamage", &player, &nothing, {&single}, 0x86, {"amount"}},
                           {reinterpret_cast<void*>(&get_health), "get_Health", &player, &single, {}, 0x886}};
         inventory.fields = {{"coins", &int32, 0x10, 0x06}, {"items", &int32, 0x14, 0x06}};
+        // The same machine code as PlayerStats.get_Health (a float at +0x10): IL2CPP games' linker
+        // merges identical methods like this, so one piece of code belongs to both.
+        inventory.methods = {{reinterpret_cast<void*>(&get_health), "get_Weight", &inventory, &single, {}, 0x886}};
         manager.fields = {{"instance", &manager.type, 0x00, 0x16}, {"difficulty", &difficulty.type, 0x08, 0x16},
                           {"MaxPlayers", &int32, 0x00, 0x56}, {"player", &player.type, 0x10, 0x06},
                           {"level", &int32, 0x18, 0x06}};

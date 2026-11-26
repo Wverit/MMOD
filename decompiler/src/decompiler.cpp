@@ -33,7 +33,8 @@ std::string identifier(const std::string& name) {
     return out;
 }
 
-ghidra::Funcdata* renameFunction(ghidra::Architecture& arch, ghidra::Funcdata* fd, const std::string& name);
+ghidra::Funcdata* renameFunction(ghidra::Architecture& arch, ghidra::Funcdata* fd, const std::string& name,
+                                 bool keepSignature = true);
 
 // The decompiler's view of memory: whatever the CodeSource reads.
 class SourceImage final : public ghidra::LoadImage {
@@ -193,7 +194,7 @@ void Decompiler::name_code_pointer(Address slot, const std::string& name) {
     }
 }
 
-void Decompiler::name_function(Address entry, const std::string& name) {
+void Decompiler::name_function(Address entry, const std::string& name, bool keep_signature) {
     std::lock_guard lock(g_lock);
     auto& arch = *impl_->arch;
     try {
@@ -201,7 +202,10 @@ void Decompiler::name_function(Address entry, const std::string& name) {
         ghidra::Scope* scope = arch.symboltab->getGlobalScope();
         if (ghidra::Funcdata* fd = scope->findFunction(addr)) {
             // Known already: renamed if the name changed (e.g. you renamed it).
-            if (fd->getName() != identifier(name)) renameFunction(arch, fd, identifier(name));
+            const bool signed_ = fd->getFuncProto().isInputLocked();
+            if (fd->getName() != identifier(name) || (!keep_signature && signed_)) {
+                renameFunction(arch, fd, identifier(name), keep_signature);
+            }
             return;
         }
         scope->addFunction(addr, identifier(name));
@@ -222,10 +226,11 @@ ghidra::TypeStruct* structNamed(ghidra::Architecture& arch, const std::string& n
 
 // A function's name can't change in place: it's removed and added again under the new name,
 // keeping a signature that was set (set_signature).
-ghidra::Funcdata* renameFunction(ghidra::Architecture& arch, ghidra::Funcdata* fd, const std::string& name) {
+ghidra::Funcdata* renameFunction(ghidra::Architecture& arch, ghidra::Funcdata* fd, const std::string& name,
+                                 bool keepSignature) {
     ghidra::Scope* scope = arch.symboltab->getGlobalScope();
     const ghidra::Address addr = fd->getAddress();
-    const bool locked = fd->getFuncProto().isInputLocked();
+    const bool locked = keepSignature && fd->getFuncProto().isInputLocked();
     ghidra::PrototypePieces pieces;
     if (locked) fd->getFuncProto().getPieces(pieces);
     scope->removeSymbol(fd->getSymbol());

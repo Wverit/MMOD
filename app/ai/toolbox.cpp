@@ -826,7 +826,7 @@ QString Toolbox::where(mmod::Address address) const {
     if (process_ && QThread::currentThread() == QCoreApplication::instance()->thread()) {
         if (auto client = MonoLink::instance().client(process_->pid())) {
             if (const auto m = client->method_at(address)) {
-                return text + QStringLiteral(" (C# %1+0x%2)").arg(QString::fromStdString(m->name)).arg(address - m->code, 0, 16);
+                return text + QStringLiteral(" (C# %1+0x%2)").arg(QString::fromStdString(m->label())).arg(address - m->code, 0, 16);
             }
         }
     }
