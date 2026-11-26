@@ -268,6 +268,17 @@ Shows the game's machine code at an address as x86-64 instructions (Intel syntax
 | `count` | integer | no | Instructions; default 20, at most 80 |
 | `target` | string | yes | Code address, e.g. Game.exe+1A2B0 or 7FF61234ABCD |
 
+### decompile
+
+Decompiles the game's function containing an address to C (Ghidra's decompiler): easier to follow than disassembly, e.g. for the code watch_access found writing a value. The function's start is found by itself (C# methods in Unity games, the module's function table, or the padding before small functions). Names are guesses (param_1, iVar1); calls are named by C# method, export or import where known.
+
+`mmod-cli decompile <target> [max_lines=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `max_lines` | integer | no | Default 300 |
+| `target` | string | yes | Any address in the function: Game.exe+1A2B0, 7FF61234ABCD, mono:Namespace.Class:Method |
+
 ### watch_access
 
 Finds the game code that writes (or reads, or runs) a value: watches it with a CPU breakpoint for a few seconds while the game runs and lists each instruction and how often it hit. Ask the user to make the value change in the game during the watch (for hunger, just wait). Only one watch per game at a time. Each instruction comes with where it was called from; when the instruction is shared code (memcpy in a runtime DLL, common in Unreal Blueprint games) the callers are the interesting part, and freeze_value is usually the better fix. In Unreal games each instruction also lists the Blueprint functions that were running (e.g. BP_PlayerInventory_C.UpdateHunger). Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...), a Mono path in Unity games after mono_connect (mono:Namespace.Class.staticField.field..., mono:object:<hex>.field; il2cpp: works the same), or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.

@@ -1,0 +1,447 @@
+#include "decompile_panel.hpp"
+
+#include <QApplication>
+#include <QClipboard>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QFontDatabase>
+#include <QHBoxLayout>
+#include <QHeaderView>
+#include <QLabel>
+#include <QLineEdit>
+#include <QMessageBox>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QRegularExpression>
+#include <QSplitter>
+#include <QSyntaxHighlighter>
+#include <QTreeWidget>
+#include <QVBoxLayout>
+
+#include <map>
+
+#include <mmod/core/disasm.hpp>
+#include <mmod/core/mono.hpp>
+#include <mmod/decompiler/decompiler.hpp>
+
+#include "format.hpp"
+#include "mono_link.hpp"
+#include "target_text.hpp"
+#include "theme.hpp"
+
+namespace mmod::app {
+namespace {
+
+constexpr int kMaxListed = 20000;
+
+// C keywords, numbers, strings and comments, in the theme's colours.
+class CHighlighter final : public QSyntaxHighlighter {
+public:
+    explicit CHighlighter(QTextDocument* doc) : QSyntaxHighlighter(doc) {
+        const bool dark = QApplication::palette().color(QPalette::Base).lightness() < 128;
+        keyword_.setForeground(dark ? QColor(0x56, 0x9C, 0xD6) : QColor(0x00, 0x33, 0xB3));
+        keyword_.setFontWeight(QFont::Bold);
+        type_.setForeground(dark ? QColor(0x4E, 0xC9, 0xB0) : QColor(0x26, 0x7F, 0x99));
+        number_.setForeground(dark ? QColor(0xB5, 0xCE, 0xA8) : QColor(0x09, 0x86, 0x58));
+        string_.setForeground(dark ? QColor(0xCE, 0x91, 0x78) : QColor(0xA3, 0x15, 0x15));
+        comment_.setForeground(dark ? QColor(0x6A, 0x99, 0x55) : QColor(0x00, 0x80, 0x00));
+    }
+
+protected:
+    void highlightBlock(const QString& text) override {
+        static const QRegularExpression keywords(QStringLiteral(
+            R"(\b(if|else|while|do|for|return|break|continue|goto|switch|case|default)\b)"));
+        static const QRegularExpression types(QStringLiteral(
+            R"(\b(void|bool|byte|ushort|uint|ulonglong|sbyte|short|int|longlong|float|double|float10|char|wchar_t|undefined[248]?|code)\b)"));
+        static const QRegularExpression numbers(QStringLiteral(R"(\b(0x[0-9a-fA-F]+|\d+(\.\d+)?)\b)"));
+        static const QRegularExpression strings(QStringLiteral(R"("([^"\\]|\\.)*"|'([^'\\]|\\.)*')"));
+        auto paint = [&](const QRegularExpression& re, const QTextCharFormat& f) {
+            for (auto it = re.globalMatch(text); it.hasNext();) {
+                const auto m = it.next();
+                setFormat(static_cast<int>(m.capturedStart()), static_cast<int>(m.capturedLength()), f);
+            }
+        };
+        paint(numbers, number_);
+        paint(types, type_);
+        paint(keywords, keyword_);
+        paint(strings, string_);
+        // Comments: /* ... */ across lines.
+        int start = previousBlockState() == 1 ? 0 : static_cast<int>(text.indexOf(QStringLiteral("/*")));
+        setCurrentBlockState(0);
+        while (start >= 0) {
+            const int end = static_cast<int>(text.indexOf(QStringLiteral("*/"), start));
+            const int length = end < 0 ? static_cast<int>(text.size()) - start : end - start + 2;
+            setFormat(start, length, comment_);
+            if (end < 0) {
+                setCurrentBlockState(1);
+                break;
+            }
+            start = static_cast<int>(text.indexOf(QStringLiteral("/*"), start + length));
+        }
+    }
+
+private:
+    QTextCharFormat keyword_, type_, number_, string_, comment_;
+};
+
+// The decompiler kept per game (making one loads the x86-64 language: a moment).
+struct GameDecompiler {
+    const mmod::Process* process = nullptr;
+    std::unique_ptr<mmod::decompiler::Decompiler> decompiler;
+    std::shared_ptr<mmod::ModuleMap> modules;
+};
+std::map<std::uint32_t, GameDecompiler>& games() {
+    static std::map<std::uint32_t, GameDecompiler> map;
+    return map;
+}
+
+QString hex(std::uint64_t v) {
+    return QStringLiteral("%1").arg(v, 0, 16).toUpper();
+}
+
+// A name for code in the game: the C# method, an export or import, else Module+offset.
+std::string nameInGame(const mmod::Process& process, const mmod::ModuleMap& modules, mmod::Address at) {
+    if (auto client = MonoLink::instance().client(process.pid())) {
+        if (const auto m = client->method_at(at); m && m->code == at) return m->name;
+    }
+    if (auto symbol = mmod::module_symbol(process, modules, at); !symbol.empty()) return symbol;
+    if (const auto* m = modules.find(at)) {
+        return std::string(m->name.begin(), m->name.end()) + "+" + hex(at - m->base).toStdString();
+    }
+    return {};
+}
+
+}  // namespace
+
+Decompiled decompileInGame(const mmod::Process& process, const mmod::ModuleMap& modules, mmod::Address address) {
+    Decompiled d;
+    auto& entry = games()[process.pid()];
+    if (entry.process != &process || !entry.decompiler) {
+        entry = {};
+        entry.process = &process;
+        entry.modules = std::make_shared<mmod::ModuleMap>(modules);
+        mmod::decompiler::CodeSource source;
+        source.read = [&process](mmod::Address at, void* out, std::size_t size) { return process.read(at, out, size); };
+        source.name = [&process, mods = entry.modules](mmod::Address at) { return nameInGame(process, *mods, at); };
+        std::string error;
+        entry.decompiler = mmod::decompiler::Decompiler::create(source, mmod::decompiler::default_language_dir(), &error);
+        if (!entry.decompiler) {
+            d.error = QString::fromStdString(error);
+            games().erase(process.pid());
+            return d;
+        }
+    }
+    *entry.modules = modules;
+    // Where the function starts.
+    mmod::Address start = address;
+    std::string name;
+    bool found = false;
+    if (auto client = MonoLink::instance().client(process.pid())) {
+        if (const auto m = client->method_at(address)) {
+            start = m->code;
+            name = m->name;
+            found = true;
+        }
+    }
+    if (!found) {
+        if (const auto s = mmod::function_start(process, modules, address)) start = *s;
+        name = nameInGame(process, modules, start);
+    }
+    // Name the import slots the function calls through, so calls read as Sleep(...).
+    {
+        const auto bounds = mmod::function_bounds(process, modules, start);
+        const mmod::Address end = bounds ? bounds->second : start + 0x800;
+        static const QRegularExpression slot(QStringLiteral(R"(^(call|jmp) qword ptr \[(0x[0-9A-Fa-f]+)\])"));
+        for (mmod::Address at = start; at < end;) {
+            const auto code = mmod::disassemble(process, at, 64);
+            if (code.empty()) break;
+            for (const auto& i : code) {
+                if (i.address >= end) break;
+                // Direct calls to functions with real names (C# methods, exports).
+                if (i.target && i.text.rfind("call", 0) == 0 && *i.target != start) {
+                    const std::string callee = nameInGame(process, modules, *i.target);
+                    if (!callee.empty() && callee.find('+') == std::string::npos) entry.decompiler->name_function(*i.target, callee);
+                }
+                const auto m = slot.match(QString::fromStdString(i.text));
+                if (m.hasMatch()) {
+                    const mmod::Address target = m.captured(2).mid(2).toULongLong(nullptr, 16);
+                    if (const auto symbol = mmod::module_symbol(process, modules, target); !symbol.empty()) {
+                        entry.decompiler->name_code_pointer(target, symbol);
+                    }
+                }
+            }
+            at = code.back().address + code.back().length;
+        }
+    }
+    const auto r = entry.decompiler->decompile(start, name);
+    d.ok = r.ok;
+    d.code = QString::fromStdString(r.code).trimmed();
+    d.error = QString::fromStdString(r.error);
+    d.start = start;
+    d.name = QString::fromStdString(name);
+    return d;
+}
+
+void forgetGameDecompiler(std::uint32_t pid) {
+    games().erase(pid);
+}
+
+DecompilePanel::DecompilePanel(QWidget* parent) : QWidget(parent) {
+    auto* layout = new QVBoxLayout(this);
+    layout->setContentsMargins(4, 4, 4, 4);
+    auto* top = new QHBoxLayout;
+    targetEdit_ = new QLineEdit(this);
+    targetEdit_->setObjectName(QStringLiteral("decompileTargetEdit"));
+    targetEdit_->setPlaceholderText(tr("Code to decompile: Game.exe+1A2B0, an address, or mono:Class:Method"));
+    targetEdit_->setClearButtonEnabled(true);
+    decompileButton_ = new QPushButton(tr("Decompile"), this);
+    decompileButton_->setObjectName(QStringLiteral("decompileButton"));
+    openButton_ = new QPushButton(tr("Open file…"), this);
+    openButton_->setObjectName(QStringLiteral("decompileOpenFileButton"));
+    openButton_->setToolTip(tr("Open an EXE or DLL from disk to study it without running it"));
+    auto* copy = new QPushButton(tr("Copy"), this);
+    copy->setObjectName(QStringLiteral("decompileCopyButton"));
+    top->addWidget(targetEdit_, 1);
+    top->addWidget(decompileButton_);
+    top->addWidget(openButton_);
+    top->addWidget(copy);
+    layout->addLayout(top);
+    whatLabel_ = new QLabel(tr("Decompile a function of the attached game (right-click code in the Memory tab), or open "
+                               "a file from disk."),
+                            this);
+    whatLabel_->setObjectName(QStringLiteral("decompileWhatLabel"));
+    whatLabel_->setWordWrap(true);
+    whatLabel_->setTextInteractionFlags(Qt::TextSelectableByMouse);
+    layout->addWidget(whatLabel_);
+
+    auto* splitter = new QSplitter(Qt::Horizontal, this);
+    fileSide_ = new QWidget(splitter);
+    auto* side = new QVBoxLayout(fileSide_);
+    side->setContentsMargins(0, 0, 0, 0);
+    filterEdit_ = new QLineEdit(fileSide_);
+    filterEdit_->setObjectName(QStringLiteral("decompileFilterEdit"));
+    filterEdit_->setPlaceholderText(tr("Find functions by name"));
+    filterEdit_->setClearButtonEnabled(true);
+    functions_ = new QTreeWidget(fileSide_);
+    functions_->setObjectName(QStringLiteral("decompileFunctionList"));
+    functions_->setHeaderLabels({tr("Function"), tr("Address")});
+    functions_->setRootIsDecorated(false);
+    functions_->setUniformRowHeights(true);
+    functions_->setColumnWidth(0, 240);
+    auto* close = new QPushButton(tr("Close file"), fileSide_);
+    close->setObjectName(QStringLiteral("decompileCloseFileButton"));
+    side->addWidget(filterEdit_);
+    side->addWidget(functions_, 1);
+    side->addWidget(close);
+    fileSide_->hide();
+    view_ = new QPlainTextEdit(splitter);
+    view_->setObjectName(QStringLiteral("decompileView"));
+    view_->setReadOnly(true);
+    view_->setLineWrapMode(QPlainTextEdit::NoWrap);
+    view_->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    new CHighlighter(view_->document());
+    splitter->addWidget(fileSide_);
+    splitter->addWidget(view_);
+    splitter->setStretchFactor(1, 3);
+    layout->addWidget(splitter, 1);
+
+    auto run = [this] {
+        QString error;
+        if (!decompileText(targetEdit_->text(), &error)) QMessageBox::warning(this, tr("Couldn't decompile"), error);
+    };
+    connect(decompileButton_, &QPushButton::clicked, this, run);
+    connect(targetEdit_, &QLineEdit::returnPressed, this, run);
+    connect(openButton_, &QPushButton::clicked, this, &DecompilePanel::chooseFile);
+    connect(close, &QPushButton::clicked, this, &DecompilePanel::closeFile);
+    connect(copy, &QPushButton::clicked, this, [this] { QApplication::clipboard()->setText(view_->toPlainText()); });
+    connect(filterEdit_, &QLineEdit::textChanged, this, &DecompilePanel::fillFunctions);
+    connect(functions_, &QTreeWidget::itemActivated, this, [this](QTreeWidgetItem* item) {
+        QString error;
+        if (!decompileInFile(item->data(0, Qt::UserRole).toULongLong(), &error)) {
+            QMessageBox::warning(this, tr("Couldn't decompile"), error);
+        }
+    });
+}
+
+DecompilePanel::~DecompilePanel() = default;
+
+void DecompilePanel::setProcess(mmod::Process* process, const mmod::ModuleMap& modules) {
+    if (process_ && process_ != process) forgetGameDecompiler(process_->pid());
+    process_ = process;
+    modules_ = modules;
+}
+
+QString DecompilePanel::code() const {
+    return view_->toPlainText();
+}
+
+void DecompilePanel::show(const Decompiled& d, const QString& where) {
+    shownStart_ = d.start;
+    whatLabel_->setText(where);
+    view_->setPlainText(d.ok ? d.code : tr("// Couldn't decompile: %1").arg(d.error));
+}
+
+bool DecompilePanel::decompileAt(mmod::Address address, QString* error) {
+    if (!process_) {
+        if (error) *error = tr("Attach to a game first, or open a file.");
+        return false;
+    }
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    const Decompiled d = decompileInGame(*process_, modules_, address);
+    QApplication::restoreOverrideCursor();
+    const QString where = d.start != address ? tr("%1, the function starting at %2 (containing %3)")
+                                                   .arg(d.name.isEmpty() ? tr("The game's code") : d.name,
+                                                        addressWhere(d.start, modules_), addressWhere(address, modules_))
+                                             : tr("%1 at %2").arg(d.name.isEmpty() ? tr("The function") : d.name,
+                                                                   addressWhere(d.start, modules_));
+    show(d, where);
+    targetEdit_->setText(addressWhere(d.start, modules_));
+    if (!d.ok && error) *error = d.error;
+    emit logMessage(d.ok ? tr("Decompiled %1.").arg(addressWhere(d.start, modules_))
+                         : tr("Couldn't decompile %1: %2").arg(addressWhere(address, modules_), d.error));
+    return d.ok;
+}
+
+bool DecompilePanel::decompileText(const QString& text, QString* error) {
+    const QString t = text.trimmed();
+    if (t.isEmpty()) {
+        if (error) *error = tr("Type an address, Module.exe+offset or mono:Class:Method.");
+        return false;
+    }
+    if (file_ && (!process_ || !t.contains('+'))) {
+        bool ok = false;
+        const auto at = t.startsWith(QStringLiteral("0x"), Qt::CaseInsensitive) ? t.mid(2).toULongLong(&ok, 16) : t.toULongLong(&ok, 16);
+        if (ok) return decompileInFile(at, error);
+    }
+    QString why;
+    const auto at = resolveTargetText(t, process_, modules_, nullptr, &why);
+    if (!at) {
+        if (error) *error = why;
+        return false;
+    }
+    return decompileAt(*at, error);
+}
+
+void DecompilePanel::chooseFile() {
+    const QString path = QFileDialog::getOpenFileName(this, tr("Open a program or DLL"), QString(),
+                                                      tr("Programs and DLLs (*.exe *.dll);;All files (*)"));
+    if (path.isEmpty()) return;
+    QString error;
+    if (!openFile(path, &error)) QMessageBox::warning(this, tr("Couldn't open it"), error);
+}
+
+bool DecompilePanel::openFile(const QString& path, QString* error) {
+    std::string why;
+    auto image = mmod::PeImage::from_file(path.toStdWString(), &why);
+    if (!image) {
+        if (error) *error = QString::fromStdString(why);
+        return false;
+    }
+    if (!image->is_64bit()) {
+        if (error) *error = tr("%1 is a 32-bit program; MMOD's decompiler reads 64-bit code.").arg(QFileInfo(path).fileName());
+        return false;
+    }
+    file_ = std::move(image);
+    fileName_ = QFileInfo(path).fileName();
+    const mmod::PeImage* img = &*file_;
+    mmod::decompiler::CodeSource source;
+    source.read = [img](mmod::Address at, void* out, std::size_t size) -> std::size_t {
+        if (at < img->image_base() || at - img->image_base() >= img->image_size()) return 0;
+        return img->read(static_cast<std::uint32_t>(at - img->image_base()), out, size);
+    };
+    source.name = [img](mmod::Address at) -> std::string {
+        if (at < img->image_base()) return {};
+        return img->name_at(static_cast<std::uint32_t>(at - img->image_base()));
+    };
+    std::string problem;
+    fileDecompiler_ = mmod::decompiler::Decompiler::create(source, mmod::decompiler::default_language_dir(), &problem);
+    if (!fileDecompiler_) {
+        file_.reset();
+        if (error) *error = QString::fromStdString(problem);
+        return false;
+    }
+    for (const auto& imp : file_->imports()) {
+        fileDecompiler_->name_code_pointer(file_->image_base() + imp.slot_rva, imp.dll + "!" + imp.name);
+    }
+    for (const auto& e : file_->exports()) {
+        if (!e.name.empty() && e.forward.empty()) fileDecompiler_->name_function(file_->image_base() + e.rva, e.name);
+    }
+    fileSide_->show();
+    fillFunctions(filterEdit_->text());
+    whatLabel_->setText(tr("%1 (from disk): %n function(s) in its function table, %2 exports, %3 imports. "
+                           "Double-click a function to decompile it.",
+                           nullptr, static_cast<int>(file_->functions().size()))
+                            .arg(fileName_)
+                            .arg(file_->exports().size())
+                            .arg(file_->imports().size()));
+    emit logMessage(tr("Opened %1 from disk.").arg(path));
+    return true;
+}
+
+void DecompilePanel::closeFile() {
+    file_.reset();
+    fileDecompiler_.reset();
+    functions_->clear();
+    fileSide_->hide();
+    whatLabel_->setText(tr("Decompile a function of the attached game (right-click code in the Memory tab), or open a "
+                           "file from disk."));
+}
+
+void DecompilePanel::fillFunctions(const QString& filter) {
+    functions_->clear();
+    if (!file_) return;
+    const mmod::Address base = file_->image_base();
+    int listed = 0;
+    auto add = [&](const QString& name, std::uint32_t rva) {
+        if (listed >= kMaxListed) return;
+        if (!filter.isEmpty() && !name.contains(filter, Qt::CaseInsensitive)) return;
+        auto* item = new QTreeWidgetItem(functions_, {name, formatAddress(base + rva)});
+        item->setData(0, Qt::UserRole, static_cast<qulonglong>(base + rva));
+        ++listed;
+    };
+    if (file_->entry_rva()) add(tr("(entry point)"), file_->entry_rva());
+    for (const auto& e : file_->exports()) {
+        if (!e.forward.empty()) continue;
+        const auto* s = file_->section_at(e.rva);
+        if (!s || !s->executable()) continue;
+        add(e.name.empty() ? QStringLiteral("#%1").arg(e.ordinal) : QString::fromStdString(e.name), e.rva);
+    }
+    for (const auto& f : file_->functions()) {
+        if (!file_->name_at(f.start).empty()) continue;  // listed by name above
+        add(QStringLiteral("FUN_%1").arg(hex(base + f.start)), f.start);
+    }
+}
+
+bool DecompilePanel::decompileInFile(mmod::Address address, QString* error) {
+    if (!file_ || !fileDecompiler_) {
+        if (error) *error = tr("Open a file first.");
+        return false;
+    }
+    const mmod::Address base = file_->image_base();
+    if (address < base || address - base >= file_->image_size()) {
+        if (error) *error = tr("%1 isn't inside %2 (it's at %3 to %4).")
+                                .arg(formatAddress(address), fileName_, formatAddress(base), formatAddress(base + file_->image_size()));
+        return false;
+    }
+    const auto rva = static_cast<std::uint32_t>(address - base);
+    mmod::Address start = address;
+    if (const auto f = file_->function_at(rva)) start = base + f->start;
+    const std::string name = file_->name_at(static_cast<std::uint32_t>(start - base));
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    const auto r = fileDecompiler_->decompile(start, name);
+    QApplication::restoreOverrideCursor();
+    Decompiled d;
+    d.ok = r.ok;
+    d.code = QString::fromStdString(r.code).trimmed();
+    d.error = QString::fromStdString(r.error);
+    d.start = start;
+    d.name = QString::fromStdString(name);
+    show(d, tr("%1 in %2 (from disk) at %3 (+%4)")
+                .arg(d.name.isEmpty() ? QStringLiteral("FUN_%1").arg(hex(start)) : d.name, fileName_, formatAddress(start),
+                     hex(start - base)));
+    targetEdit_->setText(formatAddress(start));
+    if (!d.ok && error) *error = d.error;
+    return d.ok;
+}
+
+}  // namespace mmod::app

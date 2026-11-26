@@ -1,0 +1,86 @@
+// Ghidra's decompiler through MMOD's wrapper: functions of this test program, read from its own
+// memory like MMOD reads a game's.
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include <mmod/decompiler/decompiler.hpp>
+
+#include <windows.h>
+
+#include <filesystem>
+
+using Catch::Matchers::ContainsSubstring;
+
+namespace {
+
+struct Health {
+    int current;
+    int maximum;
+};
+
+// What a game does with a value; the decompiler should show the same logic.
+extern "C" __declspec(noinline) int take_damage_for_test(Health* h, int amount) {
+    h->current -= amount;
+    if (h->current < 0) h->current = 0;
+    return h->current * 100 / h->maximum;
+}
+
+// A call through a pointer stored in memory, like a call to an imported function.
+extern "C" void (*volatile g_imported_for_test)(int) = nullptr;
+extern "C" __declspec(noinline) void call_import_for_test(int x) {
+    g_imported_for_test(x + 1);
+}
+
+std::filesystem::path languages() {
+    return std::filesystem::path(MMOD_GHIDRA_DIR_W);
+}
+
+}  // namespace
+
+TEST_CASE("the decompiler turns a function's machine code into C") {
+    auto self = mmod::Process::open(GetCurrentProcessId());
+    const mmod::ModuleMap modules(self.modules());
+    std::string error;
+    auto decompiler = mmod::decompiler::Decompiler::create(mmod::decompiler::process_source(self, modules), languages(), &error);
+    INFO(error);
+    REQUIRE(decompiler);
+    const auto entry = reinterpret_cast<mmod::Address>(&take_damage_for_test);
+    const auto r = decompiler->decompile(entry, "take_damage");
+    INFO(r.error);
+    REQUIRE(r.ok);
+    INFO(r.code);
+    CHECK_THAT(r.code, ContainsSubstring("take_damage("));
+    CHECK_THAT(r.code, ContainsSubstring("100"));
+    CHECK_THAT(r.code, ContainsSubstring("return"));
+    CHECK_THAT(r.code, ContainsSubstring("if"));
+    // Again (a second run of the same function), and an unnamed one gets a name from the source.
+    CHECK(decompiler->decompile(entry).ok);
+    const auto unnamed = decompiler->decompile(reinterpret_cast<mmod::Address>(&GetCurrentProcessId));
+    INFO(unnamed.error);
+    CHECK(unnamed.ok);
+    // Unreadable memory is an error, not a crash.
+    const auto nothing = decompiler->decompile(0x10);
+    CHECK_FALSE(nothing.ok);
+    CHECK_FALSE(nothing.error.empty());
+}
+
+TEST_CASE("calls through a named pointer read by name") {
+    auto self = mmod::Process::open(GetCurrentProcessId());
+    const mmod::ModuleMap modules(self.modules());
+    std::string error;
+    auto decompiler = mmod::decompiler::Decompiler::create(mmod::decompiler::process_source(self, modules), languages(), &error);
+    REQUIRE(decompiler);
+    decompiler->name_code_pointer(reinterpret_cast<mmod::Address>(&g_imported_for_test), "KERNEL32.dll!Beep");
+    const auto r = decompiler->decompile(reinterpret_cast<mmod::Address>(&call_import_for_test), "call_import");
+    INFO(r.error);
+    REQUIRE(r.ok);
+    INFO(r.code);
+    CHECK_THAT(r.code, ContainsSubstring("Beep"));
+}
+
+TEST_CASE("the decompiler says what's missing") {
+    std::string error;
+    CHECK_FALSE(mmod::decompiler::Decompiler::create({}, "C:\nowhere", &error));
+    CHECK_THAT(error, ContainsSubstring("x86-64 language file is missing"));
+}

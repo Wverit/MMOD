@@ -153,6 +153,17 @@ print(mono.methodAt(mono.method("PlayerHealth:FixedUpdate")))         -- PlayerH
 
 In Auto Assembler scripts, write a method as a quoted name: `"mono:PlayerHealth:FixedUpdate"+1A:`.
 
+## Decompiling
+
+| Function | |
+|---|---|
+| `decompile(address)` | the function containing `address` as C (Ghidra's decompiler), or `nil, reason` |
+
+```lua
+print(decompile("Game.exe+1A2B0"))                 -- any address inside the function
+print(decompile("mono:PlayerHealth:FixedUpdate"))   -- a C# method in a Unity game
+```
+
 ## Scanning
 
 ```lua

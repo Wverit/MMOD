@@ -31,6 +31,7 @@ qt_standard_project_setup()
 
 add_subdirectory(core)
 add_subdirectory(scripting)
+add_subdirectory(decompiler)
 add_subdirectory(helper)
 add_subdirectory(app)
 add_subdirectory(tools/fake_mono)

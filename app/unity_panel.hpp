@@ -49,6 +49,7 @@ signals:
     void addPath(const mmod::PointerPath& path, mmod::ValueType type, int length, const QString& description,
                  const QString& source);
     void browseMemoryRequested(quint64 address);
+    void decompileRequested(quint64 address);
     void logMessage(const QString& message);
     void connected();
 

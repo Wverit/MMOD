@@ -1,0 +1,90 @@
+#pragma once
+
+#include <QWidget>
+
+#include <memory>
+#include <optional>
+
+#include <mmod/core/pe.hpp>
+#include <mmod/core/process.hpp>
+
+class QLabel;
+class QLineEdit;
+class QPlainTextEdit;
+class QPushButton;
+class QTreeWidget;
+
+namespace mmod::decompiler {
+class Decompiler;
+}
+
+namespace mmod::app {
+
+// A function decompiled to C, wherever it came from.
+struct Decompiled {
+    bool ok = false;
+    QString code;
+    QString error;
+    mmod::Address start = 0;  // where the function starts
+    QString name;
+};
+
+// Decompiles the function containing `address` in the game: its start comes from the C# runtime
+// (Unity games, once connected), the module's function table, or the padding before it. Names
+// callees by C# method, export or import, else Module+offset. GUI thread only (it may ask the
+// in-game helper for names).
+Decompiled decompileInGame(const mmod::Process& process, const mmod::ModuleMap& modules, mmod::Address address);
+// Drops what was kept for a game (call when detaching).
+void forgetGameDecompiler(std::uint32_t pid);
+
+// The Decompile tab: Ghidra's decompiler on the attached game's code, or on an EXE/DLL opened
+// from disk (its functions listed by export name and from its function table).
+class DecompilePanel final : public QWidget {
+    Q_OBJECT
+public:
+    explicit DecompilePanel(QWidget* parent = nullptr);
+    ~DecompilePanel() override;
+
+    void setProcess(mmod::Process* process, const mmod::ModuleMap& modules);
+    void setModules(const mmod::ModuleMap& modules) { modules_ = modules; }
+
+    // Decompiles the function containing `address` in the game.
+    bool decompileAt(mmod::Address address, QString* error = nullptr);
+    // Decompiles what `text` names: an address, Module+offset, a pointer chain or mono:Class:Method
+    // (in the game), or, with a file open and no game target, an address in the file.
+    bool decompileText(const QString& text, QString* error = nullptr);
+    // Opens an EXE or DLL from disk and lists its functions.
+    bool openFile(const QString& path, QString* error = nullptr);
+    // Decompiles the function containing `address` in the open file (addresses as the file
+    // expects to be loaded: image base + RVA).
+    bool decompileInFile(mmod::Address address, QString* error = nullptr);
+    void closeFile();
+    QString code() const;
+
+signals:
+    void logMessage(const QString& message);
+    void browseMemoryRequested(quint64 address);
+
+private:
+    void show(const Decompiled& d, const QString& where);
+    void chooseFile();
+    void fillFunctions(const QString& filter);
+
+    mmod::Process* process_ = nullptr;
+    mmod::ModuleMap modules_;
+    std::optional<mmod::PeImage> file_;
+    QString fileName_;
+    std::unique_ptr<mmod::decompiler::Decompiler> fileDecompiler_;
+    mmod::Address shownStart_ = 0;
+
+    QLineEdit* targetEdit_ = nullptr;
+    QPushButton* decompileButton_ = nullptr;
+    QPushButton* openButton_ = nullptr;
+    QLabel* whatLabel_ = nullptr;
+    QLineEdit* filterEdit_ = nullptr;
+    QTreeWidget* functions_ = nullptr;
+    QWidget* fileSide_ = nullptr;
+    QPlainTextEdit* view_ = nullptr;
+};
+
+}  // namespace mmod::app

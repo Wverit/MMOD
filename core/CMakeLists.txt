@@ -42,6 +42,7 @@ add_library(mmod_core STATIC
     src/dissect.cpp
     src/helper.cpp
     src/mono.cpp
+    src/pe.cpp
     src/pointer.cpp
     src/process.cpp
     src/scanner.cpp

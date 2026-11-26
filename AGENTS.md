@@ -21,6 +21,7 @@ All tests must pass before committing. If `build\debug\bin\MMOD.exe` is running,
 | `helper/` | `MMOD-Helper.dll`, loaded into games (no anti-cheat) by `core/src/helper.cpp`; static C runtime, no Qt. |
 | `scripting/` | The Lua engine (`LuaEngine`) and its functions. No Qt. Documented in `docs/LUA.md`; keep that in step. |
 | `app/` | The Qt window, the address list, themes. |
+| `decompiler/` | Ghidra's decompiler (fetched and built here) and MMOD's wrapper (`mmod::decompiler`). |
 | `app/ai/` | The AI assistant: `toolbox.*` defines and runs every tool; `assistant.*` is the Claude API loop. |
 | `app/service/` | The session and pipe server behind `mmod-cli`. |
 | `tools/cli/` | `mmod-cli` (CLI + MCP server). |

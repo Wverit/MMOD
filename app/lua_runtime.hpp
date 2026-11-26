@@ -67,6 +67,7 @@ public:
     std::optional<double> clockSpeed() override;
     bool setClockSpeed(double speed, std::string* error) override;
     mmod::mono::Client* monoClient(std::string* error) override;
+    std::optional<std::string> decompile(mmod::Address address, std::string* error) override;
 
 signals:
     void printed(const QString& owner, const QString& text);

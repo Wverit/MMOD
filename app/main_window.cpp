@@ -69,6 +69,7 @@
 #include "project_file.hpp"
 #include "scan_panel.hpp"
 #include "theme.hpp"
+#include "decompile_panel.hpp"
 #include "mono_link.hpp"
 #include "unity_panel.hpp"
 #include "unreal_panel.hpp"
@@ -161,6 +162,14 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(unityPanel_, &UnityPanel::addPath, addressPanel_, &AddressListPanel::addSourcedPath);
     connect(unityPanel_, &UnityPanel::logMessage, this, &MainWindow::log);
     connect(unityPanel_, &UnityPanel::browseMemoryRequested, this, &MainWindow::showMemory);
+    auto decompile = [this](quint64 at) {
+        QString error;
+        decompilePanel_->decompileAt(at, &error);
+        tabs_->setCurrentWidget(decompilePanel_);
+    };
+    connect(unityPanel_, &UnityPanel::decompileRequested, this, decompile);
+    connect(memoryPanel_, &MemoryPanel::decompileRequested, this, decompile);
+    connect(decompilePanel_, &DecompilePanel::logMessage, this, &MainWindow::log);
     // Connected to a Unity game's C# code: address list entries made from Mono paths are found
     // again (they lead somewhere new after the game restarts).
     connect(&MonoLink::instance(), &MonoLink::connected, this, [this](quint32 pid) {
@@ -277,6 +286,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     scanPanel_->setProcess(nullptr);
     unrealPanel_->setProcess(nullptr, {});
     unityPanel_->setProcess(nullptr, {});
+    decompilePanel_->setProcess(nullptr, {});
     if (watchDialog_) watchDialog_->close();
     memoryPanel_->setProcess(nullptr, {});
     dissectPanel_->setProcess(nullptr, {});
@@ -370,6 +380,11 @@ void MainWindow::buildDocks() {
     memoryPanel_ = new MemoryPanel(this);
     memoryPanel_->setObjectName(QStringLiteral("memoryPanel"));
     tabs_->addTab(memoryPanel_, tr("Memory"));
+
+    // Decompiler (the game's code, or files from disk)
+    decompilePanel_ = new DecompilePanel(this);
+    decompilePanel_->setObjectName(QStringLiteral("decompilePanel"));
+    tabs_->addTab(decompilePanel_, tr("Decompile"));
 
     // Data dissector
     dissectPanel_ = new DissectPanel(this);
@@ -999,6 +1014,7 @@ bool MainWindow::attachTo(std::uint32_t pid, bool interactive, QString* error) {
     refreshModules();
     unrealPanel_->setProcess(&*process_, mmod::ModuleMap(process_->modules()));
     unityPanel_->setProcess(&*process_, mmod::ModuleMap(process_->modules()));
+    decompilePanel_->setProcess(&*process_, mmod::ModuleMap(process_->modules()));
     memoryPanel_->setProcess(&*process_, mmod::ModuleMap(process_->modules()));
     dissectPanel_->setProcess(&*process_, mmod::ModuleMap(process_->modules()));
     scriptsPanel_->setProcess(&*process_, mmod::ModuleMap(process_->modules()));
@@ -1084,6 +1100,7 @@ void MainWindow::refreshModules() {
     scanPanel_->setModules(map);
     addressPanel_->setProcess(&*process_, map);
     unrealPanel_->setModules(map);
+    decompilePanel_->setModules(map);
     // A Unity game attached to early, before its Mono runtime loaded.
     if (!unityPanel_->isUnityGame() && mmod::mono::supported(map)) unityPanel_->setProcess(&*process_, map);
     memoryPanel_->setModules(map);

@@ -21,6 +21,8 @@ qt_add_library(mmod_app STATIC
     theme.hpp
     main_window.cpp
     main_window.hpp
+    decompile_panel.cpp
+    decompile_panel.hpp
     dissect_panel.cpp
     scripts_panel.cpp
     scripts_panel.hpp
@@ -53,7 +55,7 @@ qt_add_library(mmod_app STATIC
     unreal_panel.hpp
 )
 target_include_directories(mmod_app PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(mmod_app PUBLIC mmod::core mmod::scripting Qt6::Widgets Qt6::Concurrent Qt6::Network advapi32)
+target_link_libraries(mmod_app PUBLIC mmod::core mmod::scripting mmod::decompiler Qt6::Widgets Qt6::Concurrent Qt6::Network advapi32)
 
 qt_add_executable(mmod WIN32
     main.cpp

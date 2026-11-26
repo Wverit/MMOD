@@ -23,6 +23,7 @@
 #include "../address_list.hpp"
 #include "../game_clock.hpp"
 #include "../lua_runtime.hpp"
+#include "../decompile_panel.hpp"
 #include "../mono_link.hpp"
 #include "../format.hpp"
 
@@ -213,6 +214,16 @@ QJsonArray Toolbox::definitions() {
                       "module+offset for each. Use it on addresses found by watch_access.",
                       schema({{"target", stringProp("Code address, e.g. Game.exe+1A2B0 or 7FF61234ABCD")},
                               {"count", intProp("Instructions; default 20, at most 80")}},
+                             {"target"})));
+    tools.append(tool("decompile",
+                      "Decompiles the game's function containing an address to C (Ghidra's decompiler): easier to "
+                      "follow than disassembly, e.g. for the code watch_access found writing a value. The function's "
+                      "start is found by itself (C# methods in Unity games, the module's function table, or the "
+                      "padding before small functions). Names are guesses (param_1, iVar1); calls are named by C# "
+                      "method, export or import where known.",
+                      schema({{"target", stringProp("Any address in the function: Game.exe+1A2B0, 7FF61234ABCD, "
+                                                    "mono:Namespace.Class:Method")},
+                              {"max_lines", intProp("Default 300")}},
                              {"target"})));
     tools.append(tool("watch_access",
                       "Finds the game code that writes (or reads, or runs) a value: watches it with a CPU breakpoint "
@@ -419,6 +430,7 @@ ToolResult Toolbox::run(const ToolCall& call) {
         if (n == "add_to_address_list") return addToAddressList(call.input);
         if (n == "read_memory") return readMemory(call.input);
         if (n == "disassemble") return disassembleAt(call.input);
+        if (n == "decompile") return decompileAt(call.input);
         if (n == "watch_access") return watchAccess(call.input);
         if (n == "dissect") return dissect(call.input);
         if (n == "assemble") return assembleCode(call.input);
@@ -852,6 +864,24 @@ ToolResult Toolbox::disassembleAt(const QJsonObject& input) const {
         lines << line;
     }
     return {lines.join('\n')};
+}
+
+ToolResult Toolbox::decompileAt(const QJsonObject& input) const {
+    QString error;
+    const auto at = resolveAddress(input.value("target").toString(), &error);
+    if (!at) return {error, true};
+    const auto d = decompileInGame(*process_, modules_, *at);
+    if (!d.ok) return {QStringLiteral("Couldn't decompile the code at %1: %2").arg(where(*at), d.error), true};
+    QStringList lines = d.code.split('\n');
+    const int max = std::clamp(input.value("max_lines").toInt(300), 10, 2000);
+    const int total = static_cast<int>(lines.size());
+    if (total > max) {
+        lines = lines.mid(0, max);
+        lines << QStringLiteral("// ... %1 more lines (raise max_lines)").arg(total - max);
+    }
+    QString head = QStringLiteral("%1, starting at %2").arg(d.name.isEmpty() ? QStringLiteral("The function") : d.name, where(d.start));
+    if (d.start != *at) head += QStringLiteral(" (it contains %1)").arg(where(*at));
+    return {head + ":\n" + lines.join('\n')};
 }
 
 ToolResult Toolbox::watchAccess(const QJsonObject& input) {

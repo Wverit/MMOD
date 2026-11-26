@@ -6,6 +6,7 @@
 #include <mmod/core/unreal_path.hpp>
 
 #include "address_list.hpp"
+#include "decompile_panel.hpp"
 #include "mono_link.hpp"
 #include "game_clock.hpp"
 #include "target_text.hpp"
@@ -282,6 +283,23 @@ mmod::mono::Client* LuaRuntime::monoClient(std::string* error) {
         return nullptr;
     }
     return client.get();  // kept alive by MonoLink while connected
+}
+
+}  // namespace mmod::app
+
+namespace mmod::app {
+
+std::optional<std::string> LuaRuntime::decompile(mmod::Address address, std::string* error) {
+    if (!process_) {
+        if (error) *error = "Attach to a game first.";
+        return std::nullopt;
+    }
+    const auto d = decompileInGame(*process_, modules_, address);
+    if (!d.ok) {
+        if (error) *error = d.error.toStdString();
+        return std::nullopt;
+    }
+    return d.code.toStdString();
 }
 
 }  // namespace mmod::app

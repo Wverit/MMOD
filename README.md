@@ -5,7 +5,18 @@ offline games. See [docs/PLAN.md](docs/PLAN.md) for the full plan and milestones
 
 **Status:** milestones 1–12 done (6: memory viewer and disassembly, 7: what writes/accesses
 an address, 8: pointer scanner, 9: data dissector, 10: assembler and Auto Assembler scripts,
-11: Lua scripting, 12: speedhack, 13: Unity games, Mono and IL2CPP).
+11: Lua scripting, 12: speedhack, 13: Unity games, Mono and IL2CPP, 14: decompiler and files
+from disk).
+
+- **Decompile tab (Ghidra's decompiler):** any function of the game as C. Right-click code in the
+  Memory tab for **Decompile this function** (or a C# method in the Unity tab, or type an address,
+  `Game.exe+1A2B0` or `mono:Class:Method`): MMOD finds where the function starts (the C# runtime,
+  the module's function table, or the padding before small functions) and names calls by C#
+  method, export or import (`(*Sleep)(20)`). **Open file…** studies an EXE or DLL from disk
+  without running it: its functions (entry point, exports, and everything in its function table)
+  are listed, and double-clicking one decompiles it. Agents get `decompile`; Lua `decompile(addr)`.
+  The decompiler is Ghidra's C++ decompiler (Apache 2.0, from radareorg/ghidra-native), with the
+  x86-64 language compiled at build time.
 
 - **Unity games (Mono and IL2CPP), the Unity tab:** MMOD reads a Unity game's C# code by asking
   the game's own C# runtime through its in-game helper: Mono, or for IL2CPP games the il2cpp_*

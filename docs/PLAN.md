@@ -40,7 +40,8 @@ faster than hunting for values by trial and error.
 | Scripting | Lua 5.4 (its C API; Lua is compiled as C++ so script errors unwind safely) |
 | Logging / tests | spdlog / Catch2 |
 | Networking (AI) | Qt Network (`QNetworkAccessManager`) |
-| Later | Ghidra decompiler (C++ library), ILSpy decompiler (for Unity games) |
+| Decompiler | Ghidra's decompiler (C++ library, Apache 2.0) with zlib |
+| Later | ILSpy decompiler (C#, for Unity Mono games) |
 
 ## Architecture
 
@@ -62,7 +63,7 @@ mmod/
 
 ## Milestones
 
-Status: milestones 1–13 are done, plus selectable UI themes, pointer entries and the pointer
+Status: milestones 1–14 are done, plus selectable UI themes, pointer entries and the pointer
 scanner (moved up from milestone 8). Milestone 4 was verified on MISERY (UE 5.4) on 2026-11-25:
 names at `+0x7D07400`, objects at `+0x7DBE160`, GWorld at `+0x7F3E2A0`; survival stats in
 `BP_PlayerInventory_C` (e.g. `CurrentHealth` at `+0x9E8`).
@@ -117,7 +118,11 @@ names at `+0x7D07400`, objects at `+0x7DBE160`, GWorld at `+0x7F3E2A0`; survival
     helper. Verified on Burglin' Gnomes (Unity Mono, solo) on 2026-11-25. Unity IL2CPP **(done)**:
     the same features through GameAssembly.dll's il2cpp_* API (`il2cpp:` paths); verified read-only
     on Phasmophobia (singleplayer) on 2026-11-25.
-14. **Static analysis:** open files on disk, Ghidra's decompiler.
+14. **Static analysis (done):** Ghidra's decompiler (C++, from radareorg/ghidra-native 0.7.3;
+    x86-64 compiled to .sla at build time) on the game's code (Memory/Unity tabs, `decompile`,
+    Lua `decompile`) and on EXE/DLL files opened from disk (PE sections, imports, exports and the
+    x64 function table). Verified on Phasmophobia (IL2CPP code, read only). Possible next step:
+    C# decompiling for Mono games with ILSpy (needs .NET).
 
 **Not planned:** the packet inspection/editing and hypervisor (DBVM-style)
 modules from the original spec (`Prompt #1.txt`). Packet editing targets

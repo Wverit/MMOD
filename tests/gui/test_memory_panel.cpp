@@ -36,6 +36,7 @@
 #include "scripts_panel.hpp"
 #include "hex_view.hpp"
 #include "game_clock.hpp"
+#include "decompile_panel.hpp"
 #include "unity_panel.hpp"
 #include "lua_runtime.hpp"
 #include "main_window.hpp"
@@ -54,6 +55,7 @@ private slots:
     void inGameHelper();
     void gameClockSpeed();
     void unityPanel();
+    void decompileTab();
     void liveGame();
     void cleanupTestCase();
 
@@ -230,7 +232,7 @@ void MemoryPanelTest::dissectData() {
     auto* status = window.findChild<QLabel*>(QStringLiteral("dissectStatusLabel"));
     auto* layoutCombo = window.findChild<QComboBox*>(QStringLiteral("dissectLayoutCombo"));
     QVERIFY(tabs && dissect && table && status && layoutCombo);
-    QCOMPARE(tabs->tabText(5), QStringLiteral("Dissect"));
+    QCOMPARE(tabs->tabText(6), QStringLiteral("Dissect"));
     search->setText(QStringLiteral("MMOD-TestTarget"));
     for (int r = 0; r < processes->model()->rowCount(); ++r) {
         if (processes->model()->index(r, 1).data().toString() == QString::number(pid_)) processes->selectRow(r);
@@ -335,7 +337,7 @@ void MemoryPanelTest::scriptsAndAssembler() {
     auto* editor = window.findChild<QPlainTextEdit*>(QStringLiteral("scriptEditor"));
     auto* status = window.findChild<QLabel*>(QStringLiteral("scriptStatus"));
     QVERIFY(tabs && scripts && memory && list && editor && status);
-    QCOMPARE(tabs->tabText(6), QStringLiteral("Scripts"));
+    QCOMPARE(tabs->tabText(7), QStringLiteral("Scripts"));
     search->setText(QStringLiteral("MMOD-TestTarget"));
     for (int r = 0; r < processes->model()->rowCount(); ++r) {
         if (processes->model()->index(r, 1).data().toString() == QString::number(pid_)) processes->selectRow(r);
@@ -732,6 +734,56 @@ void MemoryPanelTest::unityPanel() {
     window.findChild<QAction*>(QStringLiteral("detachAction"))->trigger();
     again.kill();
     again.waitForFinished(5000);
+    window.newProject();
+}
+
+// The Decompile tab: the game's hunger code as C, and the practice program opened from disk, with
+// its functions listed and calls through imports named.
+void MemoryPanelTest::decompileTab() {
+    mmod::app::MainWindow window;
+    window.resize(1440, 900);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    window.findChild<QAction*>(QStringLiteral("refreshProcessesAction"))->trigger();
+    window.findChild<QLineEdit*>(QStringLiteral("searchBox"))->setText(QStringLiteral("MMOD-TestTarget"));
+    auto* processes = window.findChild<QTableView*>(QStringLiteral("processView"));
+    for (int r = 0; r < processes->model()->rowCount(); ++r) {
+        if (processes->model()->index(r, 1).data().toString() == QString::number(pid_)) processes->selectRow(r);
+    }
+    window.findChild<QAction*>(QStringLiteral("attachAction"))->trigger();
+    auto* panel = window.findChild<mmod::app::DecompilePanel*>(QStringLiteral("decompilePanel"));
+    QVERIFY(panel);
+
+    // From the Memory tab's "Decompile this function" (the hunger instruction is inside it).
+    auto* memory = window.findChild<mmod::app::MemoryPanel*>(QStringLiteral("memoryPanel"));
+    emit memory->decompileRequested(hungerCode_);
+    auto* tabs = window.findChild<QTabWidget*>(QStringLiteral("mainTabs"));
+    QCOMPARE(tabs->currentWidget(), static_cast<QWidget*>(panel));
+    QVERIFY2(panel->code().contains(QStringLiteral("+ -1;")), qPrintable(panel->code()));
+    QVERIFY(window.findChild<QLabel*>(QStringLiteral("decompileWhatLabel"))->text().contains(QStringLiteral("MMOD-TestTarget.exe+")));
+    QString error;
+    QVERIFY(!panel->decompileText(QStringLiteral("nonsense"), &error));
+    QVERIFY(!error.isEmpty());
+
+    // The practice program from disk.
+    QVERIFY2(panel->openFile(QStringLiteral(MMOD_TEST_TARGET_PATH), &error), qPrintable(error));
+    auto* list = window.findChild<QTreeWidget*>(QStringLiteral("decompileFunctionList"));
+    QVERIFY(list->topLevelItemCount() > 20);
+    QCOMPARE(list->topLevelItem(0)->text(0), QStringLiteral("(entry point)"));
+    // Somewhere it calls Sleep (the hunger timer): a call through an import reads by name.
+    bool sawSleep = false;
+    for (int i = 0; i < list->topLevelItemCount() && !sawSleep; ++i) {
+        if (panel->decompileInFile(list->topLevelItem(i)->data(0, Qt::UserRole).toULongLong())) {
+            sawSleep = panel->code().contains(QStringLiteral("(*Sleep)(")) || panel->code().contains(QStringLiteral("Sleep("));
+        }
+    }
+    QVERIFY2(sawSleep, "no decompiled function of the practice program calls Sleep by name");
+    window.findChild<QLineEdit*>(QStringLiteral("decompileFilterEdit"))->setText(QStringLiteral("entry"));
+    QCOMPARE(list->topLevelItemCount(), 1);
+    QVERIFY(!panel->decompileInFile(0x10, &error));
+    QVERIFY(error.contains(QStringLiteral("isn't inside")));
+    panel->closeFile();
+    QVERIFY(!window.findChild<QWidget*>(QStringLiteral("decompileFunctionList"))->isVisible());
     window.newProject();
 }
 

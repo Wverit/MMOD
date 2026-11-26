@@ -392,6 +392,8 @@ void MemoryPanel::codeContextMenu(const QPoint& position) {
         QString error;
         if (!assembleAt(at, code, &error)) QMessageBox::warning(this, tr("Assemble"), error);
     });
+    menu.addAction(tr("Decompile this function"), this, [this, at] { emit decompileRequested(at); });
+    menu.addSeparator();
     menu.addAction(tr("Create a code injection script here"), this, [this, at] { emit injectionRequested(at, false); });
     menu.addAction(tr("Create an AOB injection script here (survives updates)"), this, [this, at] { emit injectionRequested(at, true); });
     menu.addSeparator();

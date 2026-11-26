@@ -594,6 +594,14 @@ void UnityPanel::showMenu(const QPoint& at) {
         const QString symbol = QStringLiteral("\"%1%2:%3\"").arg(QString::fromStdString(client_->prefix()),
                                                                   QString::fromStdString(shown_->full_name),
                                                                   QString::fromStdString(node.method.name));
+        menu.addAction(tr("Decompile it"), this, [this, node] {
+            std::string why;
+            if (const auto code = client_->compile(node.method.handle, &why)) {
+                emit decompileRequested(*code);
+            } else {
+                QMessageBox::warning(this, tr("No code"), QString::fromStdString(why));
+            }
+        });
         menu.addAction(tr("Show its code in Memory"), this, [this, node] {
             std::string why;
             if (const auto code = client_->compile(node.method.handle, &why)) {

@@ -214,6 +214,10 @@ void CliTest::stopHungerDraining() {
     QVERIFY2(hit.hasMatch(), qPrintable(r.out));
     QVERIFY(drains());  // the watch detached cleanly
 
+    // The code that writes, decompiled: one line that takes 1 off.
+    r = cli({"decompile", hit.captured(1)});
+    QVERIFY2(r.exit == 0 && r.out.contains("+ -1;") && r.out.contains("starting at"), qPrintable(r.out + r.err));
+
     r = cli({"disable_instruction", hit.captured(1), "Stop hunger draining"});
     QVERIFY2(r.exit == 0 && r.out.contains("is disabled"), qPrintable(r.out + r.err));
     QVERIFY(!drains());

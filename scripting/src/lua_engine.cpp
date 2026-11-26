@@ -50,6 +50,11 @@ bool LuaHost::setClockSpeed(double, std::string* error) {
     return false;
 }
 
+std::optional<std::string> LuaHost::decompile(Address, std::string* error) {
+    if (error) *error = "The decompiler isn't available here.";
+    return std::nullopt;
+}
+
 mono::Client* LuaHost::monoClient(std::string* error) {
     if (error) *error = "Unity (Mono) games can't be reached from here.";
     return nullptr;
@@ -1016,6 +1021,22 @@ void pushMonoClass(lua_State* L, mono::Client& client, const mono::ClassInfo& c)
     lua_setfield(L, -2, "methods");
 }
 
+int l_decompile(lua_State* L) {
+    LuaEngine& e = engine(L);
+    const Address at = addressArg(L, 1);
+    std::string error;
+    const auto began = std::chrono::steady_clock::now();
+    const auto code = e.host().decompile(at, &error);
+    e.extendDeadline(std::chrono::steady_clock::now() - began);
+    if (!code) {
+        lua_pushnil(L);
+        lua_pushlstring(L, error.data(), error.size());
+        return 2;
+    }
+    lua_pushlstring(L, code->data(), code->size());
+    return 1;
+}
+
 int l_monoIsMono(lua_State* L) {
     LuaEngine& e = engine(L);
     lua_pushboolean(L, e.process() && mono::supported(e.modules()));
@@ -1824,6 +1845,7 @@ LuaEngine::LuaEngine(LuaHost& host) : host_(host) {
         {"methodAt", safe<l_monoMethodAt>},   {nullptr, nullptr}};
     luaL_newlib(L_, monoFunctions);
     lua_setglobal(L_, "mono");
+    lua_register(L_, "decompile", safe<l_decompile>);
 
     const luaL_Reg listFunctions[] = {{"count", safe<l_listCount>},         {"get", safe<l_listGet>},
                                       {"getValue", safe<l_listGetValue>},   {"setValue", safe<l_listSetValue>},

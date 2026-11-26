@@ -59,6 +59,8 @@ public:
     // A Unity game's C# runtime (Mono), connecting to it if needed (that loads MMOD's helper).
     // Null with *error when it isn't a Mono game or can't be reached.
     virtual mono::Client* monoClient(std::string* error);
+    // The function containing `address` as C (Ghidra's decompiler), or nullopt with *error.
+    virtual std::optional<std::string> decompile(Address address, std::string* error);
 };
 
 // The outcome of running (or checking) a piece of Lua.
