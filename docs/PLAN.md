@@ -121,7 +121,7 @@ scanner (moved up from milestone 8). Milestone 4 was verified on a UE 5.4 game o
     refuses anti-cheat games, and switches everything off when it closes or the game exits.
 
 **Not planned:** the packet inspection/editing and hypervisor (DBVM-style)
-modules from the original spec (`Prompt #1.txt`). Packet editing targets
+modules from the original spec. Packet editing targets
 online games, and a hypervisor's main use is hiding from anti-cheat. Both are
 outside MMOD's single-player scope.
 
