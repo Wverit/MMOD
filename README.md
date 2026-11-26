@@ -252,7 +252,7 @@ break a save.
 
 ## License
 
-MMOD is licensed under the [Apache License 2.0](LICENSE). Copyright 2026 Wverit (see
-[NOTICE](NOTICE)). It includes third-party software under their own licences (Qt under the LGPL
-v3, Ghidra's decompiler under Apache 2.0, zlib, Zydis, AsmJit/AsmTK and Lua): see
+MMOD is licensed under the [MIT License](LICENSE). Copyright (c) 2026 Wverit. It includes
+third-party software under their own licences (Qt under the LGPL v3, Ghidra's decompiler under
+Apache 2.0, zlib, Zydis, AsmJit/AsmTK, Lua and, for C# source, ILSpy's decompiler): see
 [THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).

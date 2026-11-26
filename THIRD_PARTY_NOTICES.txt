@@ -1,4 +1,4 @@
-MMOD itself is licensed under the Apache License 2.0 (LICENSE, NOTICE). It includes or uses the
+MMOD itself is licensed under the MIT License (LICENSE). It includes or uses the
 following third-party software; their licence texts are in the licenses/ folder next to this file.
 
 Qt 6.8.3 (Widgets, Gui, Core, Network, Concurrent, Svg and plugins)
