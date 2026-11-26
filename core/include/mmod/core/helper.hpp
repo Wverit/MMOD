@@ -42,6 +42,19 @@ std::string describe_anti_cheat(const std::vector<AntiCheatFinding>& findings);
 
 inline constexpr std::wstring_view kHelperDllName = L"MMOD-Helper.dll";
 
+// The speedhack's state in the game.
+struct ClockSpeed {
+    double speed = 1.0;      // 1 = normal
+    double ahead_ms = 0.0;   // how far the game's clocks are ahead of real time (negative: behind)
+    bool hooked = false;     // the clock functions are hooked
+    std::string functions;   // which, e.g. "QueryPerformanceCounter,GetTickCount,GetTickCount64,timeGetTime"
+    std::string skipped;     // functions that couldn't be hooked safely ("" if none)
+};
+
+// The fastest and slowest the game's clocks can be set to.
+inline constexpr double kMinClockSpeed = 0.01;
+inline constexpr double kMaxClockSpeed = 20.0;
+
 // Where MMOD-Helper.dll is: next to the running program.
 std::filesystem::path default_helper_path();
 
@@ -64,8 +77,15 @@ public:
                                        std::chrono::milliseconds timeout = std::chrono::seconds(3));
     // "pong <version> <pid>" from the helper, or nullopt.
     std::optional<std::string> ping(std::string* error = nullptr);
-    // Asks the helper to remove itself from the game and waits until it's gone.
+    // Asks the helper to remove itself from the game (taking out its hooks first) and waits until
+    // it's gone.
     bool unload(const Process& process, std::string* error);
+
+    // The speedhack: the game's clocks (QueryPerformanceCounter, GetTickCount, GetTickCount64,
+    // timeGetTime) run at `speed` times normal from now on (clamped to kMin/kMaxClockSpeed). Time
+    // carries on smoothly from where it is; it never jumps or runs backwards.
+    bool set_clock_speed(double speed, std::string* error);
+    std::optional<ClockSpeed> clock_speed(std::string* error = nullptr);
 
     std::uint32_t pid() const { return pid_; }
 
@@ -76,7 +96,9 @@ private:
     void* pipe_ = nullptr;  // HANDLE
 };
 
-// Whether MMOD-Helper.dll is loaded in the game right now.
+// Whether MMOD-Helper.dll (or its copy) is loaded in the game right now.
 bool helper_loaded(const Process& process);
+// The copy of `dll` that games load (in %TEMP%\MMOD, named after its version), made if needed.
+std::optional<std::filesystem::path> staged_helper_path(const std::filesystem::path& dll, std::string* error);
 
 }  // namespace mmod

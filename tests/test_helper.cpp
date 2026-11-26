@@ -8,6 +8,7 @@
 
 #include <array>
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <fstream>
 #include <thread>
@@ -73,9 +74,13 @@ TEST_CASE("the helper loads into a game, answers, and unloads cleanly") {
         INFO(error);
         REQUIRE(helper);
         CHECK(mmod::helper_loaded(process));
+        // The game loaded a copy: MMOD's own DLL stays free to be rebuilt or updated.
+        HANDLE file = CreateFileW(dll.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        CHECK(file != INVALID_HANDLE_VALUE);
+        if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
         const auto pong = helper->ping(&error);
         REQUIRE(pong);
-        CHECK(*pong == "pong 1 " + std::to_string(target.pid()));
+        CHECK(*pong == "pong 2 " + std::to_string(target.pid()));
         const auto unknown = helper->request("make coffee", &error);
         REQUIRE(unknown);
         CHECK_THAT(*unknown, ContainsSubstring("unknown command"));
@@ -117,6 +122,96 @@ TEST_CASE("the helper isn't loaded where anti-cheat runs, or without its DLL") {
     CHECK_FALSE(mmod::HelperConnection::load(process, real, L"C:\\nowhere\\MMOD-Helper.dll", &error));
     CHECK_THAT(error, ContainsSubstring("missing"));
     CHECK_FALSE(mmod::HelperConnection::connect(target.pid(), &error));
+}
+
+TEST_CASE("the speedhack speeds up and slows down the game's clocks, smoothly, and comes out cleanly") {
+    TestTarget target;
+    const Address clocks = target.address("clocks");
+    const Address hunger = target.address("hunger");
+    REQUIRE(clocks != 0);
+    auto process = mmod::Process::open(target.pid());
+    auto read = [&] {
+        std::array<double, 4> v{};
+        process.read(clocks, v.data(), sizeof(v));
+        return v;
+    };
+    // The functions in the game before: put back exactly when the helper leaves.
+    auto* qpc = reinterpret_cast<std::uint8_t*>(GetProcAddress(GetModuleHandleW(L"ntdll.dll"), "RtlQueryPerformanceCounter"));
+    std::array<std::uint8_t, 12> original{};
+    process.read(reinterpret_cast<Address>(qpc), original.data(), original.size());
+
+    std::string error;
+    auto helper = mmod::HelperConnection::load(process, mmod::ModuleMap(process.modules()), MMOD_HELPER_PATH_W, &error);
+    INFO(error);
+    REQUIRE(helper);
+    auto status = helper->clock_speed(&error);
+    REQUIRE(status);
+    CHECK_FALSE(status->hooked);  // nothing is hooked until a speed is set
+
+    // Measures each clock's speed over `ms`, checking it never goes backwards meanwhile.
+    auto measure = [&](int ms) {
+        const auto start = std::chrono::steady_clock::now();
+        const auto first = read();
+        auto last = first;
+        bool backwards = false;
+        while (std::chrono::steady_clock::now() - start < std::chrono::milliseconds(ms)) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(15));
+            const auto now = read();
+            for (int i = 0; i < 4; ++i) backwards = backwards || now[i] < last[i];
+            last = now;
+        }
+        const double real = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        CHECK_FALSE(backwards);
+        std::array<double, 4> rate{};
+        for (int i = 0; i < 4; ++i) rate[i] = (last[i] - first[i]) / real;
+        return rate;
+    };
+    auto about = [](double value, double expected) { return value > expected * 0.8 && value < expected * 1.2; };
+
+    REQUIRE(helper->set_clock_speed(2.0, &error));
+    status = helper->clock_speed(&error);
+    REQUIRE(status);
+    CHECK(status->hooked);
+    CHECK(status->speed == 2.0);
+    CHECK_THAT(status->functions, ContainsSubstring("QueryPerformanceCounter") && ContainsSubstring("GetTickCount64") &&
+                                      ContainsSubstring("timeGetTime"));
+    CHECK(status->skipped.empty());
+    auto rate = measure(800);
+    CHECK(about(rate[0], 2.0));  // QueryPerformanceCounter
+    CHECK(about(rate[1], 2.0));  // GetTickCount64
+    CHECK(about(rate[2], 2.0));  // timeGetTime
+    CHECK(about(rate[3], 1.0));  // the wall clock is left alone
+    CHECK(helper->clock_speed()->ahead_ms > 300);
+
+    REQUIRE(helper->set_clock_speed(0.5, &error));
+    rate = measure(800);
+    CHECK(about(rate[0], 0.5));
+    CHECK(about(rate[1], 0.5));
+    CHECK(about(rate[2], 0.5));
+    CHECK(about(rate[3], 1.0));
+
+    // Out-of-range speeds are clamped; 1 is normal again (the clocks stay where they got to).
+    REQUIRE(helper->set_clock_speed(500, &error));
+    CHECK(helper->clock_speed()->speed == mmod::kMaxClockSpeed);
+    REQUIRE(helper->set_clock_speed(0.25, &error));
+    rate = measure(1600);  // fall behind real time, so leaving can only jump the clocks forward
+    REQUIRE(helper->set_clock_speed(1.0, &error));
+    rate = measure(500);
+    CHECK(about(rate[0], 1.0));
+    CHECK(helper->clock_speed()->ahead_ms < 0);
+
+    // Leaving: the functions are exactly as they were, and the game carries on.
+    REQUIRE(helper->unload(process, &error));
+    CHECK_FALSE(mmod::helper_loaded(process));
+    std::array<std::uint8_t, 12> after{};
+    process.read(reinterpret_cast<Address>(qpc), after.data(), after.size());
+    CHECK(after == original);
+    CHECK(target.running());
+    rate = measure(400);
+    CHECK(about(rate[0], 1.0));
+    const auto h = process.read<std::int32_t>(hunger).value_or(0);
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    CHECK(process.read<std::int32_t>(hunger).value_or(0) < h);
 }
 
 TEST_CASE("the practice program's clocks keep pace with real time") {

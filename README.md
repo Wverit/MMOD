@@ -3,9 +3,20 @@
 A fast, modern game-modding and runtime-analysis tool for Windows x64, for single-player and
 offline games. See [docs/PLAN.md](docs/PLAN.md) for the full plan and milestones.
 
-**Status:** milestones 1–11 done (6: memory viewer and disassembly, 7: what writes/accesses
+**Status:** milestones 1–12 done (6: memory viewer and disassembly, 7: what writes/accesses
 an address, 8: pointer scanner, 9: data dissector, 10: assembler and Auto Assembler scripts,
-11: Lua scripting).
+11: Lua scripting, 12: speedhack).
+
+- **Speedhack (any game without anti-cheat):** the toolbar's Game speed box makes the game's
+  clocks run faster or slower (0.01x to 20x). MMOD's in-game helper replaces the Windows
+  functions games read time from (QueryPerformanceCounter, GetTickCount, GetTickCount64,
+  timeGetTime); speed changes carry on smoothly from the current moment, so time never jumps or
+  runs backwards, and the wall clock (file and save times) is left alone. In Unreal games the box
+  offers both **World time** (Unreal's time dilation) and **Game clock** (the speedhack). Detaching
+  puts the clocks back to normal and removes the helper, unless the clocks are ahead of real
+  time (after running fast): then the helper stays in at normal speed until the game closes,
+  because removing it would turn the game's clocks back. Agents: `set_game_speed` with
+  `method=clock` (needs approval, undo); Lua: `setSpeed(x)` / `getSpeed()`.
 
 - **In-game helper and anti-cheat check:** some features need a little MMOD code running inside
   the game (the speedhack, next). `MMOD-Helper.dll` is loaded into the game, answers MMOD over a

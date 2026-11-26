@@ -4,8 +4,11 @@
 // It answers on a named pipe, \\.\pipe\mmod-helper-<game PID>, that only the same Windows user
 // can open and that refuses connections from other computers. One request per message, one
 // reply per message (plain text):
-//   ping    -> "pong <protocol version> <PID>"
-//   unload  -> "bye", then the helper removes itself from the game
+//   ping       -> "pong <protocol version> <PID>"
+//   speed <x>  -> "ok <status>": the game's clocks run at x times normal speed from now on
+//   status     -> the speedhack's status (see speedhack.hpp)
+//   unload     -> "bye", then the helper takes its hooks out and removes itself from the game
+//                 ("error ..." if it can't safely do that right now)
 // Anything else -> "error unknown command: <text>"
 //
 // DllMain only starts a thread; everything happens there (nothing runs under the loader lock).
@@ -14,12 +17,15 @@
 #include <sddl.h>
 
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <string>
 
+#include "speedhack.hpp"
+
 namespace {
 
-constexpr int kProtocolVersion = 1;
+constexpr int kProtocolVersion = 2;
 
 HMODULE g_module = nullptr;
 
@@ -53,7 +59,18 @@ std::string answer(const std::string& request, bool* unload) {
         std::snprintf(reply, sizeof(reply), "pong %d %lu", kProtocolVersion, GetCurrentProcessId());
         return reply;
     }
+    if (request.rfind("speed ", 0) == 0) {
+        char* end = nullptr;
+        const double speed = std::strtod(request.c_str() + 6, &end);
+        if (end == request.c_str() + 6) return "error the speed isn't a number";
+        std::string error;
+        if (!speedhack::set_speed(speed, &error)) return "error " + error;
+        return "ok " + speedhack::status();
+    }
+    if (request == "status") return speedhack::status();
     if (request == "unload") {
+        std::string error;
+        if (!speedhack::remove(g_module, &error)) return "error " + error;
         *unload = true;
         return "bye";
     }

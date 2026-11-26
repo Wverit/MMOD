@@ -18,6 +18,7 @@
 class QAction;
 class QCheckBox;
 class QDockWidget;
+class QComboBox;
 class QDoubleSpinBox;
 class QLabel;
 class QLineEdit;
@@ -30,6 +31,8 @@ class QTableView;
 class QTimer;
 
 namespace mmod::app {
+
+class GameClock;
 
 class AccessWatchDialog;
 class AddressListPanel;
@@ -81,6 +84,10 @@ public:
     ScriptsPanel* scriptsPanel() const { return scriptsPanel_; }
     // The Dissect tab on whatever `text` points at (address, chain or Unreal path).
     bool showDissect(const QString& text, QString* error = nullptr);
+    // Sets the game's speed: Unreal's world time dilation, or (`clock`, any game) the speedhack.
+    // No questions asked (the toolbar asks before the speedhack's first use).
+    bool setGameSpeed(double speed, bool clock, QString* error = nullptr);
+    GameClock* gameClock() const { return gameClock_.get(); }
     // Tools > Test the in-game helper, without the question first. Returns what happened.
     QString testHelper(bool* ok = nullptr);
 
@@ -144,8 +151,11 @@ private:
     service::Server* agentServer_ = nullptr;
     QAction* agentAccessAction_ = nullptr;
     QAction* followAgentsAction_ = nullptr;  // the tabs show what agents do
-    QWidget* speedBox_ = nullptr;            // toolbar: the game's speed (Unreal games)
+    QWidget* speedBox_ = nullptr;            // toolbar: the game's speed
     QDoubleSpinBox* speedSpin_ = nullptr;
+    QComboBox* speedMethod_ = nullptr;       // Unreal games: world time dilation or the game clock
+    std::shared_ptr<GameClock> gameClock_;   // the speedhack
+    bool clockConfirmed_ = false;            // the user agreed to the helper for this game
     void refreshGameSpeed();
     void followAgent(const service::Activity& activity);
     qint64 lastAgentCommand_ = 0;  // ms since epoch; to bring the panel forward after a quiet spell

@@ -62,7 +62,7 @@ mmod/
 
 ## Milestones
 
-Status: milestones 1–11 are done, plus selectable UI themes, pointer entries and the pointer
+Status: milestones 1–12 are done, plus selectable UI themes, pointer entries and the pointer
 scanner (moved up from milestone 8). Milestone 4 was verified on MISERY (UE 5.4) on 2026-11-25:
 names at `+0x7D07400`, objects at `+0x7DBE160`, GWorld at `+0x7F3E2A0`; survival stats in
 `BP_PlayerInventory_C` (e.g. `CurrentHealth` at `+0x9E8`).
@@ -107,8 +107,9 @@ names at `+0x7D07400`, objects at `+0x7DBE160`, GWorld at `+0x7F3E2A0`; survival
     (LoadLibrary on a thread in the game), a private named pipe to talk to it, clean unloading;
     an anti-cheat check that refuses to load it where anti-cheat runs; game time by every Windows
     clock in the practice program.
-12. **Speedhack:** speed the game up or slow it down by hooking its timing
-    functions (for single-player use).
+12. **Speedhack (done):** the game's clocks (QueryPerformanceCounter, GetTickCount,
+    GetTickCount64, timeGetTime) run faster or slower through the in-game helper; smooth
+    speed changes, wall clock untouched; toolbar, agents (`set_game_speed method=clock`), Lua.
 13. **Other engines:** Unity (.NET/Mono): classes, fields and methods, with
     Mono helpers available to Lua and Auto Assembler. Then Unity IL2CPP.
 14. **Static analysis:** open files on disk, Ghidra's decompiler.

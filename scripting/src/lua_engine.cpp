@@ -44,6 +44,11 @@ bool LuaHost::setAddressValue(int, const std::string&, std::string* error) {
     return false;
 }
 
+bool LuaHost::setClockSpeed(double, std::string* error) {
+    if (error) *error = "The speedhack isn't available here.";
+    return false;
+}
+
 bool LuaHost::setAddressFrozen(int, bool, std::string* error) {
     if (error) *error = "The address list isn't available here.";
     return false;
@@ -1266,6 +1271,25 @@ int l_sleep(lua_State* L) {
     return 0;
 }
 
+// setSpeed(x): the speedhack (the game's clocks run x times as fast; 1 = normal).
+int l_setSpeed(lua_State* L) {
+    needProcess(L);
+    const double speed = luaL_checknumber(L, 1);
+    std::string error;
+    if (!engine(L).host().setClockSpeed(speed, &error)) luaL_error(L, "%s", error.c_str());
+    lua_pushboolean(L, true);
+    return 1;
+}
+
+int l_getSpeed(lua_State* L) {
+    if (const auto speed = engine(L).host().clockSpeed()) {
+        lua_pushnumber(L, *speed);
+    } else {
+        lua_pushnil(L);
+    }
+    return 1;
+}
+
 int l_getTickCount(lua_State* L) {
     lua_pushinteger(L, static_cast<lua_Integer>(GetTickCount64()));
     return 1;
@@ -1539,6 +1563,10 @@ LuaEngine::LuaEngine(LuaHost& host) : host_(host) {
         {"createHotkey", safe<l_createHotkey>},
         {"sleep", safe<l_sleep>},
         {"getTickCount", safe<l_getTickCount>},
+        {"setSpeed", safe<l_setSpeed>},
+        {"getSpeed", safe<l_getSpeed>},
+        {"speedhack_setSpeed", safe<l_setSpeed>},  // Cheat Engine's names
+        {"speedhack_getSpeed", safe<l_getSpeed>},
     };
     lua_pushglobaltable(L_);
     for (const auto& f : globals) {

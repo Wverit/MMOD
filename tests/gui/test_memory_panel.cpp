@@ -17,6 +17,8 @@
 #include <QComboBox>
 #include <QListWidget>
 #include <QTemporaryDir>
+#include <QElapsedTimer>
+#include <QDoubleSpinBox>
 #include <QtTest>
 
 #include <cstdint>
@@ -32,6 +34,7 @@
 #include "dissect_panel.hpp"
 #include "scripts_panel.hpp"
 #include "hex_view.hpp"
+#include "game_clock.hpp"
 #include "lua_runtime.hpp"
 #include "main_window.hpp"
 #include "memory_panel.hpp"
@@ -47,6 +50,7 @@ private slots:
     void luaScripts();
     void gameRestartWithScripts();
     void inGameHelper();
+    void gameClockSpeed();
     void liveGame();
     void cleanupTestCase();
 
@@ -609,11 +613,95 @@ void MemoryPanelTest::inGameHelper() {
 
     const QString result = window.testHelper(&ok);
     QVERIFY2(ok, qPrintable(result));
-    QVERIFY2(result.contains(QStringLiteral("answered (pong 1 %1)").arg(pid_)), qPrintable(result));
+    QVERIFY2(result.contains(QStringLiteral("answered (pong 2 %1)").arg(pid_)), qPrintable(result));
     auto process = mmod::Process::open(pid_);
     QVERIFY(!mmod::helper_loaded(process));
     QVERIFY(window.findChild<QPlainTextEdit*>(QStringLiteral("logView"))->toPlainText().contains(QStringLiteral("its helper loaded")));
     window.newProject();
+}
+
+// The speedhack from the toolbar (and Lua): the practice program's clocks run at 2x; detaching
+// while they're ahead of real time leaves the helper in at normal speed, and once they're behind
+// the helper leaves the game.
+void MemoryPanelTest::gameClockSpeed() {
+    QProcess game;
+    game.start(QStringLiteral(MMOD_TEST_TARGET_PATH), {});
+    QVERIFY(game.waitForStarted(5000));
+    const QRegularExpression line(QStringLiteral(R"(clocks\s+\(4 doubles\) at 0x([0-9A-Fa-f]+))"));
+    QString output;
+    for (int i = 0; i < 50 && !line.match(output).hasMatch(); ++i) {
+        game.waitForReadyRead(100);
+        output += QString::fromLocal8Bit(game.readAllStandardOutput());
+    }
+    QVERIFY2(line.match(output).hasMatch(), qPrintable(output));
+    const auto clocks = static_cast<mmod::Address>(line.match(output).captured(1).toULongLong(nullptr, 16));
+    const auto pid = static_cast<std::uint32_t>(game.processId());
+    auto process = mmod::Process::open(pid);
+    auto rate = [&](int ms) {
+        double a = 0;
+        double b = 0;
+        process.read(clocks, &a, sizeof a);  // QueryPerformanceCounter's
+        QElapsedTimer timer;
+        timer.start();
+        QTest::qWait(ms);
+        process.read(clocks, &b, sizeof b);
+        return (b - a) / (static_cast<double>(timer.elapsed()) / 1000.0);
+    };
+
+    mmod::app::MainWindow window;
+    window.resize(1440, 900);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto attach = [&] {
+        window.findChild<QAction*>(QStringLiteral("refreshProcessesAction"))->trigger();
+        window.findChild<QLineEdit*>(QStringLiteral("searchBox"))->setText(QStringLiteral("MMOD-TestTarget"));
+        auto* processes = window.findChild<QTableView*>(QStringLiteral("processView"));
+        for (int r = 0; r < processes->model()->rowCount(); ++r) {
+            if (processes->model()->index(r, 1).data().toString() == QString::number(pid)) processes->selectRow(r);
+        }
+        window.findChild<QAction*>(QStringLiteral("attachAction"))->trigger();
+    };
+    auto* log = window.findChild<QPlainTextEdit*>(QStringLiteral("logView"));
+    auto* spin = window.findChild<QDoubleSpinBox*>(QStringLiteral("gameSpeedSpin"));
+    auto* method = window.findChild<QComboBox*>(QStringLiteral("gameSpeedMethod"));
+    QVERIFY(spin && method);
+    attach();
+    // The fake Unreal engine makes it an Unreal game: both methods are offered.
+    QTRY_VERIFY_WITH_TIMEOUT(method->isVisible(), 10000);
+    method->setCurrentIndex(1);  // Game clock
+
+    QString error;
+    QVERIFY2(window.setGameSpeed(2.0, true, &error), qPrintable(error));
+    QVERIFY(window.gameClock()->active());
+    QTRY_COMPARE(spin->value(), 2.0);
+    const double fast = rate(700);
+    QVERIFY2(fast > 1.6 && fast < 2.4, qPrintable(QString::number(fast)));
+    // Lua shares it.
+    auto* scripts = window.findChild<mmod::app::ScriptsPanel*>(QStringLiteral("scriptsPanel"));
+    QVERIFY(scripts->runConsole(QStringLiteral("setSpeed(3)")));
+    QVERIFY(scripts->runConsole(QStringLiteral("assert(getSpeed() == 3)")));
+    QCOMPARE(window.gameClock()->speed(), 3.0);
+
+    // Detach while the clocks are ahead: they go back to 1x, the helper stays.
+    window.findChild<QAction*>(QStringLiteral("detachAction"))->trigger();
+    QVERIFY2(log->toPlainText().contains(QStringLiteral("stays in the game")), qPrintable(log->toPlainText().right(400)));
+    QVERIFY(mmod::helper_loaded(process));
+    const double normal = rate(500);
+    QVERIFY2(normal > 0.8 && normal < 1.2, qPrintable(QString::number(normal)));
+
+    // Attaching again picks the helper up; running slow makes the clocks fall behind, and then
+    // the helper leaves on detach.
+    attach();
+    QVERIFY(window.gameClock()->active());
+    QVERIFY2(window.setGameSpeed(0.1, true, &error), qPrintable(error));
+    QTest::qWait(3000);
+    QVERIFY(window.setGameSpeed(1.0, true, &error));
+    window.findChild<QAction*>(QStringLiteral("detachAction"))->trigger();
+    QVERIFY2(log->toPlainText().contains(QStringLiteral("helper has left the game")), qPrintable(log->toPlainText().right(400)));
+    QVERIFY(!mmod::helper_loaded(process));
+    QVERIFY(game.state() == QProcess::Running);
+    game.kill();
+    game.waitForFinished(5000);
 }
 
 // Optional: the same flow on a real Unreal game. Set MMOD_LIVE_GAME to its process name (e.g.

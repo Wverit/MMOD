@@ -49,6 +49,9 @@ public:
     virtual bool setAddressFrozen(int index, bool frozen, std::string* error);
     // A struct saved in the Dissect tab, by name (case-insensitive).
     virtual std::optional<StructDef> structDef(const std::string&) { return std::nullopt; }
+    // The speedhack: how fast the game's clocks run (1 = normal), and changing it.
+    virtual std::optional<double> clockSpeed() { return std::nullopt; }
+    virtual bool setClockSpeed(double speed, std::string* error);
 };
 
 // The outcome of running (or checking) a piece of Lua.

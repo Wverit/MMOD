@@ -166,6 +166,17 @@ function onDisable() autoAssemble(script, true) end
 
 Descriptions are matched without regard to case.
 
+## Game speed (the speedhack)
+
+| Function | |
+|---|---|
+| `setSpeed(x)` | the game's clocks run at x times normal speed (0.01 to 20; 1 = normal); MMOD's helper goes into the game the first time (refused if anti-cheat is running) |
+| `getSpeed()` | the current speed |
+
+Cheat Engine's names `speedhack_setSpeed` and `speedhack_getSpeed` work too. In Unreal games,
+`unreal.setGameSpeed(x)` changes the world's time dilation instead. An agent's script that changes
+the speed has it put back by undo.
+
 ## Timers, hotkeys and time
 
 ```lua

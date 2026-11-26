@@ -82,6 +82,7 @@ public:
     }
     void shareAssembler(std::shared_ptr<mmod::AutoAssembler> assembler) { toolbox_.shareAssembler(std::move(assembler)); }
     void shareLua(std::shared_ptr<LuaRuntime> lua) { toolbox_.shareLua(std::move(lua)); }
+    void shareClock(std::shared_ptr<GameClock> clock) { toolbox_.shareClock(std::move(clock)); }
     void setModules(const mmod::ModuleMap& modules);
     void setReader(std::shared_ptr<mmod::unreal::Reader> reader);
 
@@ -110,6 +111,7 @@ private:
     std::shared_ptr<mmod::unreal::Reader> reader_;
     ai::Toolbox toolbox_;
     std::shared_ptr<LuaRuntime> ownLua_;  // standalone: Lua scripts run here
+    std::shared_ptr<GameClock> ownClock_;  // standalone: the speedhack
     QJsonObject projectExtras_;  // project sections this service doesn't use (kept when saving)
     QString lastProcessName_;
     QTimer* freezeTimer_ = nullptr;

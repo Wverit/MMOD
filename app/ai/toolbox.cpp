@@ -20,6 +20,7 @@
 #include <thread>
 
 #include "../address_list.hpp"
+#include "../game_clock.hpp"
 #include "../lua_runtime.hpp"
 #include "../format.hpp"
 
@@ -111,6 +112,9 @@ QString Change::summary() const {
             return QObject::tr("Run the %1 part of the script \"%2\" (%3)")
                 .arg(enable ? QStringLiteral("[ENABLE]") : QStringLiteral("[DISABLE]"), scriptName, currentText);
         case Kind::Lua: return QObject::tr("Run the Lua script \"%1\" (%2)").arg(scriptName, currentText);
+        case Kind::Clock:
+            return QObject::tr("Make %1's clocks run at %2x (the speedhack: MMOD's helper goes into the game; it's %3x now)")
+                .arg(target, valueText, currentText);
         case Kind::Helper:
             return QObject::tr("Load MMOD's helper (MMOD-Helper.dll) into %1, check that it answers, and remove it again")
                 .arg(target);
@@ -234,12 +238,16 @@ QJsonArray Toolbox::definitions() {
                               {"size", intProp("Bytes to compare when there's no Unreal layout; default 256, at most 4096")}},
                              {"target"})));
     tools.append(tool("set_game_speed",
-                      "Unreal Engine games only. Makes the whole game run faster or slower (the world's time "
-                      "dilation, like Unreal's slomo command): 1 is normal, 2 twice as fast, 0.5 half speed; 0.01 to "
-                      "20. Everything speeds up, including timers such as hunger. Resets when a new map loads. The "
-                      "user is asked to approve it first; undo puts the old speed back. Single-player only.",
+                      "Makes the whole game run faster or slower: 1 is normal, 2 twice as fast, 0.5 half speed; 0.01 "
+                      "to 20. Everything speeds up, including timers such as hunger. Two ways: 'world' (Unreal Engine "
+                      "games only) sets the world's time dilation, like Unreal's slomo command, and resets when a new "
+                      "map loads; 'clock' (the speedhack, any game without anti-cheat) makes the game's clocks run "
+                      "faster or slower through MMOD's in-game helper. 'auto' (default) uses world in Unreal games and "
+                      "clock otherwise. The user is asked to approve it first; undo puts the old speed back. "
+                      "Single-player only.",
                       schema({{"speed", QJsonObject{{"type", "number"}, {"description", "e.g. 2 or 0.5"}}},
-                              {"reason", stringProp("One sentence for the user explaining the change")}},
+                              {"reason", stringProp("One sentence for the user explaining the change")},
+                              {"method", enumProp({"auto", "world", "clock"}, "Default auto")}},
                              {"speed", "reason"})));
     tools.append(tool("assemble",
                       "Assembles x86-64 instructions (Intel syntax, one per line) as Auto Assembler code: numbers are "
@@ -455,6 +463,12 @@ ToolResult Toolbox::getContext() const {
             }
         } else {
             out << "Not recognised as an Unreal Engine 5 game (or still being checked): use the memory scanner.";
+        }
+        if (clock_) {
+            out << (clock_->active()
+                        ? QStringLiteral("Game clock (speedhack): %1x (MMOD's helper is in the game; set_game_speed method=clock changes it).")
+                              .arg(clock_->speed())
+                        : QStringLiteral("Game clock (speedhack): normal (set_game_speed method=clock speeds it up)."));
         }
         out << QStringLiteral("Anti-cheat: %1")
                    .arg(QString::fromStdString(mmod::describe_anti_cheat(mmod::detect_anti_cheat(*process_, modules_))));
@@ -1101,12 +1115,30 @@ std::variant<ToolResult, Change> Toolbox::prepare(const ToolCall& call) {
 
     QJsonObject input = call.input;
     if (call.name == "set_game_speed") {
-        // The world's time dilation (see mmod::unreal::kGameSpeedPath).
-        if (!reader_) return ToolResult{"The game speed can only be set in Unreal Engine games.", true};
         const QJsonValue given = input.value("speed");
         bool ok = given.isDouble();
         const double wanted = given.isString() ? given.toString().toDouble(&ok) : given.toDouble();
         if (!ok) return ToolResult{"speed must be a number, e.g. 2 or 0.5.", true};
+        const QString method = input.value("method").toString("auto");
+        if (method != "auto" && method != "world" && method != "clock") return ToolResult{"method must be auto, world or clock.", true};
+        if (method == "clock" || (method == "auto" && !reader_)) {
+            // The speedhack (the game's clocks).
+            if (!clock_) return ToolResult{"The speedhack isn't available here.", true};
+            const auto findings = mmod::detect_anti_cheat_modules(mmod::ModuleMap(process_->modules()));
+            if (mmod::anti_cheat_running(findings)) {
+                return ToolResult{QString::fromStdString(mmod::describe_anti_cheat(findings)), true};
+            }
+            Change change;
+            change.kind = Change::Kind::Clock;
+            change.speed = std::clamp(wanted, mmod::kMinClockSpeed, mmod::kMaxClockSpeed);
+            change.target = QString::fromStdWString(process_->name());
+            change.valueText = QString::number(change.speed);
+            change.currentText = QString::number(clock_->speed());
+            change.reason = input.value("reason").toString().trimmed();
+            return change;
+        }
+        // The world's time dilation (see mmod::unreal::kGameSpeedPath).
+        if (!reader_) return ToolResult{"The world speed can only be set in Unreal Engine games; use method clock.", true};
         const double speed = std::clamp(wanted, double(mmod::unreal::kMinGameSpeed), double(mmod::unreal::kMaxGameSpeed));
         input["target"] = QString::fromUtf8(mmod::unreal::kGameSpeedPath.data(), static_cast<qsizetype>(mmod::unreal::kGameSpeedPath.size()));
         input["value"] = QString::number(speed);
@@ -1154,6 +1186,19 @@ ToolResult Toolbox::testHelper(const mmod::Process& process, const mmod::ModuleM
 }
 
 ToolResult Toolbox::apply(const Change& change) {
+    if (change.kind == Change::Kind::Clock) {
+        if (!clock_) return {"The speedhack isn't available here.", true};
+        const double previous = clock_->speed();
+        QString error;
+        if (!clock_->setSpeed(change.speed, &error)) return {"The game's clocks couldn't be changed: " + error, true};
+        UndoEntry entry;
+        entry.label = QStringLiteral("game clock speed %1x").arg(change.speed);
+        entry.clockSpeed = previous;
+        undo_.push_back(entry);
+        return {QStringLiteral("Approved and done: %1's clocks run at %2x (the speedhack). Undo puts them back to %3x.")
+                    .arg(change.target, change.valueText)
+                    .arg(previous)};
+    }
     if (change.kind == Change::Kind::Helper) return testHelper(*process_, mmod::ModuleMap(process_->modules()));
     if (change.kind == Change::Kind::Lua) {
         if (!lua_) return {"Lua scripting isn't available here.", true};
@@ -1252,6 +1297,11 @@ QString Toolbox::undoLast() {
     if (undo_.empty() || !process_) return {};
     const UndoEntry entry = undo_.back();
     undo_.pop_back();
+    if (entry.clockSpeed) {
+        if (!clock_) return {};
+        QString error;
+        return clock_->setSpeed(*entry.clockSpeed, &error) ? entry.label : QString();
+    }
     if (!entry.luaOwner.isEmpty()) {
         if (!lua_) return {};
         lua_->undo(entry.luaOwner);

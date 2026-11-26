@@ -15,6 +15,8 @@ qt_add_library(mmod_app STATIC
     assistant_panel.cpp
     assistant_panel.hpp
     format.hpp
+    game_clock.cpp
+    game_clock.hpp
     theme.cpp
     theme.hpp
     main_window.cpp

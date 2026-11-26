@@ -1,6 +1,7 @@
 #include "session.hpp"
 
 #include "../lua_runtime.hpp"
+#include "../game_clock.hpp"
 
 #include <windows.h>
 #include <psapi.h>
@@ -86,6 +87,9 @@ Session::Session(QObject* parent) : QObject(parent), ownModel_(std::make_unique<
     ownLua_ = std::make_shared<LuaRuntime>();
     ownLua_->setAddressList(model_);
     toolbox_.shareLua(ownLua_, false);
+    ownClock_ = std::make_shared<GameClock>();
+    toolbox_.shareClock(ownClock_);
+    ownLua_->setGameClock(ownClock_);
     freezeTimer_ = new QTimer(this);
     freezeTimer_->setInterval(100);
     connect(freezeTimer_, &QTimer::timeout, model_, &AddressListModel::applyFreezes);
@@ -110,6 +114,7 @@ void Session::setTarget(mmod::Process* process, const mmod::ModuleMap& modules) 
     modules_ = modules;
     toolbox_.setProcess(process, modules);
     if (ownLua_) ownLua_->setTarget(process, modules, toolbox_.assembler());
+    if (ownClock_) ownClock_->setProcess(process);
     if (!process) {
         reader_.reset();
         toolbox_.setReader(nullptr);

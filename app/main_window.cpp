@@ -6,6 +6,7 @@
 #include <mmod/core/helper.hpp>
 #include <mmod/core/unreal_path.hpp>
 #include "lua_runtime.hpp"
+#include "game_clock.hpp"
 #include "scripts_panel.hpp"
 #include "hex_view.hpp"
 #include "memory_panel.hpp"
@@ -19,6 +20,7 @@
 #include <QDir>
 #include <QSizePolicy>
 #include <QPushButton>
+#include <QComboBox>
 #include <QDoubleSpinBox>
 #include <QDockWidget>
 #include <QFile>
@@ -259,6 +261,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     memoryPanel_->setProcess(nullptr, {});
     dissectPanel_->setProcess(nullptr, {});
     scriptsPanel_->setProcess(nullptr, {});
+    if (gameClock_) gameClock_->setProcess(nullptr);  // the game's clocks back to normal
     if (pointerDialog_) pointerDialog_->setProcess(nullptr);
     QSettings settings;
     settings.setValue("window/geometry", saveGeometry());
@@ -363,6 +366,11 @@ void MainWindow::buildDocks() {
     tabs_->addTab(assistantPanel_, tr("Assistant"));
     // Lua scripts see the address list and the Dissect tab's saved structs; the assistant and
     // agents run theirs in the same engine, so they show up in the Scripts tab.
+    // The speedhack, shared by the toolbar, agents and Lua.
+    gameClock_ = std::make_shared<GameClock>();
+    connect(gameClock_.get(), &GameClock::speedChanged, this, [this] { refreshGameSpeed(); });
+    assistantPanel_->toolbox()->shareClock(gameClock_);
+    scriptsPanel_->luaRuntime()->setGameClock(gameClock_);
     scriptsPanel_->luaRuntime()->setAddressList(addressPanel_->model());
     scriptsPanel_->luaRuntime()->setStructLookup([this](const QString& name) { return dissectPanel_->savedLayout(name); });
     assistantPanel_->toolbox()->shareLua(scriptsPanel_->luaRuntime());
@@ -527,7 +535,7 @@ void MainWindow::buildToolbar() {
         moduleProxy_->setFilterFixedString(text);
     });
 
-    // The game's speed (Unreal games: the world's time dilation).
+    // The game's speed: Unreal's world time dilation, or the speedhack (the game's clocks).
     auto* spacer = new QWidget(toolbar);
     spacer->setSizePolicy(QSizePolicy::Expanding, QSizePolicy::Preferred);
     toolbar->addWidget(spacer);
@@ -544,10 +552,18 @@ void MainWindow::buildToolbar() {
     speedSpin_->setSuffix(QStringLiteral("x"));
     speedSpin_->setValue(1.0);
     speedSpin_->setKeyboardTracking(false);
-    speedSpin_->setToolTip(tr("How fast the whole game runs (Unreal's time dilation): 1x is normal, 2x twice as "
-                              "fast, 0.5x half speed. It resets when a new map loads. Single-player only."));
+    speedMethod_ = new QComboBox(speedBox_);
+    speedMethod_->setObjectName(QStringLiteral("gameSpeedMethod"));
+    speedMethod_->addItem(tr("World time"));
+    speedMethod_->addItem(tr("Game clock"));
+    speedMethod_->setToolTip(tr("World time: Unreal's time dilation (resets when a new map loads).\n"
+                                "Game clock: the speedhack, through MMOD's helper in the game (any game without "
+                                "anti-cheat)."));
+    speedMethod_->hide();
+    connect(speedMethod_, &QComboBox::currentIndexChanged, this, [this] { refreshGameSpeed(); });
     auto* normal = new QPushButton(tr("Normal"), speedBox_);
     normal->setObjectName(QStringLiteral("gameSpeedNormalButton"));
+    speedLayout->addWidget(speedMethod_);
     speedLayout->addWidget(speedSpin_);
     speedLayout->addWidget(normal);
     toolbar->addWidget(speedBox_);
@@ -555,13 +571,28 @@ void MainWindow::buildToolbar() {
     connect(normal, &QPushButton::clicked, this, [this] { speedSpin_->setValue(1.0); });
     connect(speedSpin_, &QDoubleSpinBox::valueChanged, this, [this](double value) {
         if (!speedSpin_->property("userChange").toBool()) return;  // set by refreshGameSpeed()
-        const auto reader = unrealPanel_->reader();
-        if (!process_ || !reader) return;
-        std::string error;
-        if (mmod::unreal::set_game_speed(*reader, *process_, mmod::ModuleMap(process_->modules()), static_cast<float>(value), &error)) {
-            log(tr("Game speed set to %1x.").arg(value));
+        if (!process_) return;
+        const bool clock = !unrealPanel_->reader() || speedMethod_->currentIndex() == 1;
+        if (clock && !clockConfirmed_ && !gameClock_->active() && value != 1.0) {
+            const auto answer = QMessageBox::question(
+                this, tr("Game clock speed"),
+                tr("To change the speed of the game's clock, MMOD loads its small helper (MMOD-Helper.dll) into %1. "
+                   "It's refused if anti-cheat is running in the game. Only do this with single-player games.\n\n"
+                   "Continue?")
+                    .arg(QString::fromStdWString(process_->name())));
+            if (answer != QMessageBox::Yes) {
+                refreshGameSpeed();
+                return;
+            }
+            clockConfirmed_ = true;
+        }
+        QString error;
+        if (setGameSpeed(value, clock, &error)) {
+            log(clock ? tr("The game's clock runs at %1x.").arg(value) : tr("Game speed set to %1x.").arg(value));
         } else {
-            log(tr("Couldn't set the game speed: %1").arg(QString::fromStdString(error)));
+            log(tr("Couldn't set the game speed: %1").arg(error));
+            QMessageBox::warning(this, tr("Game speed"), error);
+            refreshGameSpeed();
         }
     });
     speedSpin_->setProperty("userChange", true);
@@ -948,6 +979,9 @@ bool MainWindow::attachTo(std::uint32_t pid, bool interactive, QString* error) {
     agentSession_->shareAssembler(scriptsPanel_->assembler());
     assistantPanel_->toolbox()->shareAssembler(scriptsPanel_->assembler());
     agentSession_->shareLua(scriptsPanel_->luaRuntime());
+    agentSession_->shareClock(gameClock_);
+    gameClock_->setProcess(&*process_);
+    clockConfirmed_ = false;
     // Go to the scanner; if this turns out to be an Unreal game, the Unreal tab follows.
     tabs_->setCurrentWidget(scanPanel_);
     autoShowUnreal_ = true;
@@ -982,6 +1016,7 @@ void MainWindow::detach() {
     scriptsPanel_->setProcess(nullptr, {});
     if (speedBox_) speedBox_->hide();
     assistantPanel_->assistant()->stop();  // a tool may be using the process
+    if (const QString clock = gameClock_->setProcess(nullptr); !clock.isEmpty()) log(clock);
     assistantPanel_->toolbox()->setProcess(nullptr, {});
     agentSession_->setTarget(nullptr, {});
     if (pointerDialog_) pointerDialog_->setProcess(nullptr);  // keeps its results for a rescan
@@ -1195,14 +1230,46 @@ bool MainWindow::showDissect(const QString& text, QString* error) {
 
 namespace mmod::app {
 
+bool MainWindow::setGameSpeed(double speed, bool clock, QString* error) {
+    if (!process_) {
+        if (error) *error = tr("Attach to a game first.");
+        return false;
+    }
+    if (clock) return gameClock_->setSpeed(speed, error);
+    const auto reader = unrealPanel_->reader();
+    if (!reader) {
+        if (error) *error = tr("World time only exists in Unreal Engine games; use the game clock.");
+        return false;
+    }
+    std::string problem;
+    if (!mmod::unreal::set_game_speed(*reader, *process_, mmod::ModuleMap(process_->modules()), static_cast<float>(speed), &problem)) {
+        if (error) *error = QString::fromStdString(problem);
+        return false;
+    }
+    refreshGameSpeed();
+    return true;
+}
+
 // Shows the game's current speed (it can change: the game, an agent, a new map).
 void MainWindow::refreshGameSpeed() {
-    const auto reader = unrealPanel_->reader();
-    if (!process_ || !reader) {
+    if (!process_) {
         speedBox_->hide();
         return;
     }
-    const auto speed = mmod::unreal::game_speed(*reader, *process_, mmod::ModuleMap(process_->modules()));
+    const auto reader = unrealPanel_->reader();
+    speedMethod_->setVisible(reader != nullptr);
+    const bool clock = !reader || speedMethod_->currentIndex() == 1;
+    speedSpin_->setToolTip(clock ? tr("How fast the game's clock runs (the speedhack): 1x is normal, 2x twice as fast, "
+                                      "0.5x half speed. MMOD's helper goes into the game the first time. Single-player "
+                                      "only.")
+                                 : tr("How fast the whole game runs (Unreal's time dilation): 1x is normal, 2x twice as "
+                                      "fast, 0.5x half speed. It resets when a new map loads. Single-player only."));
+    std::optional<double> speed;
+    if (clock) {
+        speed = gameClock_->speed();
+    } else if (const auto world = mmod::unreal::game_speed(*reader, *process_, mmod::ModuleMap(process_->modules()))) {
+        speed = *world;
+    }
     speedBox_->setVisible(speed.has_value());
     if (!speed || speedSpin_->hasFocus()) return;
     if (std::abs(speedSpin_->value() - *speed) > 0.001) {

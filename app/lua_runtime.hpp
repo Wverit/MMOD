@@ -20,6 +20,10 @@
 class QTimer;
 
 namespace mmod::app {
+class GameClock;
+}
+
+namespace mmod::app {
 
 // MMOD's Lua engine with the app around it: scripts see the address list, the Dissect tab's saved
 // structs and every address text the window understands, and their timers and hotkeys run from
@@ -39,6 +43,7 @@ public:
     void setReader(std::shared_ptr<mmod::unreal::Reader> reader);
     void setAssembler(std::shared_ptr<mmod::AutoAssembler> assembler);
     void setAddressList(AddressListModel* model) { addressList_ = model; }
+    void setGameClock(std::shared_ptr<GameClock> clock) { clock_ = std::move(clock); }
     void setStructLookup(std::function<std::optional<mmod::StructDef>(const QString&)> lookup) {
         structs_ = std::move(lookup);
     }
@@ -59,6 +64,8 @@ public:
     bool setAddressValue(int index, const std::string& value, std::string* error) override;
     bool setAddressFrozen(int index, bool frozen, std::string* error) override;
     std::optional<mmod::StructDef> structDef(const std::string& name) override;
+    std::optional<double> clockSpeed() override;
+    bool setClockSpeed(double speed, std::string* error) override;
 
 signals:
     void printed(const QString& owner, const QString& text);
@@ -77,6 +84,7 @@ private:
     std::shared_ptr<mmod::unreal::Reader> reader_;
     std::shared_ptr<mmod::AutoAssembler> assembler_;
     QPointer<AddressListModel> addressList_;
+    std::shared_ptr<GameClock> clock_;
     std::function<std::optional<mmod::StructDef>(const QString&)> structs_;
     std::vector<std::string> lastRunning_;
 };

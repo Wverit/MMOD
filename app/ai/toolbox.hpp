@@ -19,6 +19,7 @@
 
 namespace mmod::app {
 class AddressListModel;
+class GameClock;
 class LuaRuntime;
 }
 
@@ -39,7 +40,9 @@ struct ToolResult {
 struct Change {
     // Patch: NOPs; Script: run an Auto Assembler script; Lua: run a Lua script; Helper: load MMOD's
     // in-game helper, check it answers, and remove it again.
-    enum class Kind { Write, Freeze, Patch, Script, Lua, Helper };
+    // Clock: the speedhack (the game's clocks through MMOD's helper).
+    enum class Kind { Write, Freeze, Patch, Script, Lua, Helper, Clock };
+    double speed = 1.0;     // Clock: the new speed
     Kind kind = Kind::Write;
     mmod::PointerPath path;
     mmod::ValueType type = mmod::ValueType::Int32;
@@ -73,6 +76,8 @@ public:
     std::shared_ptr<mmod::AutoAssembler> assembler() const { return assembler_; }
     // The Lua engine scripts run in: the Scripts tab's (`shownInWindow`, so agents' scripts show up
     // there) or the background service's own.
+    // The speedhack for the attached game (the window's, so the toolbar shows agents' changes).
+    void shareClock(std::shared_ptr<GameClock> clock) { clock_ = std::move(clock); }
     void shareLua(std::shared_ptr<LuaRuntime> lua, bool shownInWindow = true) {
         lua_ = std::move(lua);
         luaInWindow_ = shownInWindow;
@@ -118,6 +123,7 @@ private:
         QString scriptName;
         bool scriptEnabled = false;
         QString luaOwner;    // a Lua script run: undo stops it and puts back what it wrote
+        std::optional<double> clockSpeed;  // a speedhack change: undo sets this speed again
     };
 
     std::optional<Target> resolveTarget(const QJsonObject& input, QString* error) const;
@@ -155,6 +161,7 @@ private:
     std::shared_ptr<mmod::AutoAssembler> assembler_;
     std::shared_ptr<LuaRuntime> lua_;
     bool luaInWindow_ = true;
+    std::shared_ptr<GameClock> clock_;
     std::function<QString()> scanBusy_;  // non-empty: why scans can't run right now
     mmod::ScanProgress scanProgress_;
     bool writesAllowed_ = true;

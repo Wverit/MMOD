@@ -5,6 +5,7 @@
 #include <mmod/core/unreal_path.hpp>
 
 #include "address_list.hpp"
+#include "game_clock.hpp"
 #include "target_text.hpp"
 
 namespace mmod::app {
@@ -212,6 +213,29 @@ bool LuaRuntime::setAddressFrozen(int index, bool frozen, std::string* error) {
                                Qt::CheckStateRole);
                 return;
             }
+        }
+    });
+    return true;
+}
+
+std::optional<double> LuaRuntime::clockSpeed() {
+    if (!clock_) return std::nullopt;
+    return clock_->speed();
+}
+
+bool LuaRuntime::setClockSpeed(double speed, std::string* error) {
+    if (!clock_) return LuaHost::setClockSpeed(speed, error);
+    const double previous = clock_->speed();
+    QString problem;
+    if (!clock_->setSpeed(speed, &problem)) {
+        *error = problem.toStdString();
+        return false;
+    }
+    // Undo (an agent's run_lua) puts the old speed back.
+    engine_->addUndoAction([clock = std::weak_ptr<GameClock>(clock_), previous] {
+        if (const auto c = clock.lock()) {
+            QString ignored;
+            c->setSpeed(previous, &ignored);
         }
     });
     return true;

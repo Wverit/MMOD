@@ -150,7 +150,15 @@ void CliTest::stopHungerDraining() {
     // The anti-cheat check is in the context, and the in-game helper loads, answers and goes again.
     QVERIFY(cli({"get_context"}).out.contains("Anti-cheat: None found."));
     r = cli({"test_helper", "Testing the in-game helper"});
-    QVERIFY2(r.exit == 0 && r.out.contains("answered (pong 1 "), qPrintable(r.out + r.err));
+    QVERIFY2(r.exit == 0 && r.out.contains("answered (pong 2 "), qPrintable(r.out + r.err));
+
+    // The speedhack: set, shown in the context, undone.
+    r = cli({"set_game_speed", "2", "Testing the speedhack", "method=clock"});
+    QVERIFY2(r.exit == 0 && r.out.contains("clocks run at 2x"), qPrintable(r.out + r.err));
+    QVERIFY(cli({"get_context"}).out.contains("Game clock (speedhack): 2x"));
+    r = cli({"undo"});
+    QVERIFY2(r.exit == 0 && r.out.contains("game clock speed 2x"), qPrintable(r.out + r.err));
+    QVERIFY(cli({"get_context"}).out.contains("Game clock (speedhack): 1x"));
 
     // Lua: checked, run (its output comes back; its timer keeps running between commands), undone.
     r = cli({"check_lua", "print(1)\nif then"});

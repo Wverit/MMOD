@@ -3,6 +3,8 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cstdio>
+#include <cwchar>
 #include <cwctype>
 #include <system_error>
 #include <thread>
@@ -143,11 +145,36 @@ std::filesystem::path default_helper_path() {
 }
 
 bool helper_loaded(const Process& process) {
-    const std::wstring wanted = lower(kHelperDllName);
+    // MMOD-Helper.dll, or a copy of it (see staged_helper_path).
     for (const auto& m : process.modules()) {
-        if (lower(m.name) == wanted) return true;
+        const std::wstring name = lower(m.name);
+        if (name.starts_with(L"mmod-helper") && name.ends_with(L".dll")) return true;
     }
     return false;
+}
+
+std::optional<std::filesystem::path> staged_helper_path(const std::filesystem::path& dll, std::string* error) {
+    // Games load a copy, named after the DLL's size and time, so a game holding it never locks
+    // the file MMOD is built or updated into.
+    std::error_code ec;
+    const auto size = std::filesystem::file_size(dll, ec);
+    const auto time = std::filesystem::last_write_time(dll, ec).time_since_epoch().count();
+    if (ec) {
+        if (error) *error = "Can't read " + narrow(dll.wstring()) + ".";
+        return std::nullopt;
+    }
+    const auto folder = std::filesystem::temp_directory_path(ec) / "MMOD";
+    std::filesystem::create_directories(folder, ec);
+    wchar_t name[64];
+    std::swprintf(name, 64, L"MMOD-Helper-%llx-%llx.dll", static_cast<unsigned long long>(time),
+                  static_cast<unsigned long long>(size));
+    const auto copy = folder / name;
+    if (!std::filesystem::exists(copy, ec) &&
+        !std::filesystem::copy_file(dll, copy, std::filesystem::copy_options::overwrite_existing, ec)) {
+        if (error) *error = "Can't copy the helper to " + narrow(copy.wstring()) + " (" + ec.message() + ").";
+        return std::nullopt;
+    }
+    return copy;
 }
 
 std::unique_ptr<HelperConnection> HelperConnection::connect(std::uint32_t pid, std::string* error) {
@@ -208,7 +235,9 @@ std::unique_ptr<HelperConnection> HelperConnection::load(const Process& process,
     }
     // LoadLibraryW(path) on a new thread in the game. kernel32.dll is at the same address in
     // every process of a Windows session, so our LoadLibraryW is the game's too.
-    const std::wstring path = std::filesystem::absolute(dll, ec).wstring();
+    const auto staged = staged_helper_path(dll, &problem);
+    if (!staged) return nullptr;
+    const std::wstring path = std::filesystem::absolute(*staged, ec).wstring();
     const std::size_t bytes = (path.size() + 1) * sizeof(wchar_t);
     void* remote = VirtualAllocEx(game.h, nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
     if (!remote) {
@@ -305,10 +334,53 @@ std::optional<std::string> HelperConnection::ping(std::string* error) {
     return reply;
 }
 
+namespace {
+
+std::optional<ClockSpeed> parseClockSpeed(const std::string& text) {
+    // "speed <x> ahead_ms <ms> hooks <names|none> skipped <names|none>"
+    ClockSpeed s;
+    char hooks[256]{};
+    char skipped[256]{};
+    if (sscanf_s(text.c_str(), "speed %lf ahead_ms %lf hooks %255s skipped %255s", &s.speed, &s.ahead_ms, hooks,
+                 static_cast<unsigned>(sizeof(hooks)), skipped, static_cast<unsigned>(sizeof(skipped))) != 4) {
+        return std::nullopt;
+    }
+    s.functions = std::string(hooks) == "none" ? "" : hooks;
+    s.skipped = std::string(skipped) == "none" ? "" : skipped;
+    s.hooked = !s.functions.empty();
+    return s;
+}
+
+}  // namespace
+
+bool HelperConnection::set_clock_speed(double speed, std::string* error) {
+    speed = std::clamp(speed, kMinClockSpeed, kMaxClockSpeed);
+    char command[64];
+    std::snprintf(command, sizeof(command), "speed %.6g", speed);
+    const auto reply = request(command, error);
+    if (!reply) return false;
+    if (!reply->starts_with("ok ")) {
+        if (error) *error = reply->starts_with("error ") ? reply->substr(6) : "Unexpected answer from the helper: " + *reply;
+        return false;
+    }
+    return true;
+}
+
+std::optional<ClockSpeed> HelperConnection::clock_speed(std::string* error) {
+    const auto reply = request("status", error);
+    if (!reply) return std::nullopt;
+    auto parsed = parseClockSpeed(*reply);
+    if (!parsed && error) *error = "Unexpected answer from the helper: " + *reply;
+    return parsed;
+}
+
 bool HelperConnection::unload(const Process& process, std::string* error) {
-    const auto reply = request("unload", error);
+    const auto reply = request("unload", error, std::chrono::seconds(5));
     if (!reply || *reply != "bye") {
-        if (error && reply) *error = "Unexpected answer from the helper: " + *reply;
+        if (error && reply) {
+            *error = reply->starts_with("error ") ? "The helper can't leave the game right now: " + reply->substr(6)
+                                                  : "Unexpected answer from the helper: " + *reply;
+        }
         return false;
     }
     CloseHandle(pipe_);
