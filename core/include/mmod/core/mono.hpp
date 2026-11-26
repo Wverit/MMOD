@@ -1,10 +1,12 @@
 #pragma once
 
-// Unity games (Mono): the game's C# classes, fields and methods, read by asking the game's own
-// Mono runtime through MMOD's in-game helper (see helper/mono.cpp), so nothing depends on how a
-// particular Mono version lays out its internals. Only the objects themselves are read directly:
-// a Mono object is {vtable, sync, fields...}, and a field's offset (from Mono) is from the start
-// of the object.
+// Unity games: the game's C# classes, fields and methods, read by asking the game's own C#
+// runtime through MMOD's in-game helper (helper/mono.cpp for Mono, helper/il2cpp.cpp for IL2CPP),
+// so nothing depends on how a particular runtime version lays out its internals. Only the
+// objects themselves are read directly: an object is {vtable (Mono) or class (IL2CPP), monitor,
+// fields...}, and a field's offset is from the start of the object. Both runtimes lay out
+// strings, arrays and Lists the same way, so everything below works for both; paths start with
+// mono: or il2cpp: (either works in either kind of game).
 
 #include <cstdint>
 #include <filesystem>
@@ -24,9 +26,10 @@
 namespace mmod::mono {
 
 // Whether the game runs C# on Mono (a Mono runtime DLL is loaded), or is a Unity IL2CPP game
-// (GameAssembly.dll; not supported yet).
+// (GameAssembly.dll), or either.
 bool present(const ModuleMap& modules);
 bool is_il2cpp(const ModuleMap& modules);
+bool supported(const ModuleMap& modules);
 
 // Mono's type codes (MONO_TYPE_*) for the ones MMOD treats specially.
 namespace type_code {
@@ -116,7 +119,10 @@ public:
                                           const std::filesystem::path& helper_dll, std::string* error);
     explicit Client(std::unique_ptr<HelperConnection> helper) : helper_(std::move(helper)) {}
 
-    const std::string& runtime() const { return runtime_; }  // e.g. "mono-2.0-bdwgc.dll"
+    const std::string& runtime() const { return runtime_; }  // e.g. "mono-2.0-bdwgc.dll", "GameAssembly.dll"
+    bool il2cpp() const { return il2cpp_; }
+    // How paths are written for this game: "mono:" or "il2cpp:".
+    std::string prefix() const { return il2cpp_ ? "il2cpp:" : "mono:"; }
     std::uint32_t pid() const { return helper_->pid(); }
 
     std::optional<std::vector<Assembly>> assemblies(std::string* error = nullptr);
@@ -153,6 +159,7 @@ private:
 
     std::unique_ptr<HelperConnection> helper_;
     std::string runtime_;
+    bool il2cpp_ = false;
     std::optional<std::vector<Assembly>> assemblies_;
     std::map<Address, std::vector<TypeEntry>> types_;
     std::map<Address, ClassInfo> classes_;
@@ -167,7 +174,13 @@ private:
 // case-sensitive, like C#. The result is a plain pointer chain from the static field, so it keeps
 // working as the game's objects change (until the game restarts).
 
-bool is_path(std::string_view text);  // starts with "mono:"
+bool is_path(std::string_view text);  // starts with "mono:" or "il2cpp:"
+// The path without its "mono:" / "il2cpp:" (and surrounding spaces).
+std::string path_body(std::string_view text);
+// "mono:Namespace.Class:Method": a method (its code), not a field.
+bool is_method_path(std::string_view text);
+// "mono:object:<hex>...": starts at an object found in memory (not found again after a restart).
+bool is_object_path(std::string_view text);
 
 struct PathTarget {
     PointerPath path;      // to the field (or to the element)
@@ -188,7 +201,7 @@ std::optional<std::string> read_string(const Process& process, Address object, s
 // Every object of the class in the game's memory (objects whose first 8 bytes are its vtable),
 // up to `max`. With `fields` (the class's fields, inherited ones too: Client::all_fields), places
 // that only hold the vtable pointer by chance are left out: an object's bools must be 0 or 1 and
-// its references must be null or lead to an object.
+// its references must be null or lead to an object (and in IL2CPP games, its monitor is empty).
 std::vector<Address> find_instances(const Process& process, const ClassInfo& klass, std::size_t max = 1000,
                                     const std::vector<Field>* fields = nullptr);
 

@@ -710,9 +710,9 @@ ai::ToolResult MainWindow::hostAttach(std::uint32_t pid) {
     }
     QString text = tr("Attached to %1 (PID %2) in MMOD's window.").arg(QString::fromStdWString(process_->name())).arg(pid);
     if (unityPanel_->isUnityGame()) {
-        text += tr(" A Unity game (Mono): mono_connect reads its C# classes.");
+        text += tr(" A Unity game: mono_connect reads its C# classes.");
     } else if (!unrealPanel_->isReady()) {
-        text += tr(" Not an Unreal Engine 5 or Unity (Mono) game; use the memory scanner.");
+        text += tr(" Not an Unreal Engine 5 or Unity game; use the memory scanner.");
     }
     return {text};
 }
@@ -1085,7 +1085,7 @@ void MainWindow::refreshModules() {
     addressPanel_->setProcess(&*process_, map);
     unrealPanel_->setModules(map);
     // A Unity game attached to early, before its Mono runtime loaded.
-    if (!unityPanel_->isUnityGame() && mmod::mono::present(map)) unityPanel_->setProcess(&*process_, map);
+    if (!unityPanel_->isUnityGame() && mmod::mono::supported(map)) unityPanel_->setProcess(&*process_, map);
     memoryPanel_->setModules(map);
     dissectPanel_->setModules(map);
     scriptsPanel_->setModules(map);

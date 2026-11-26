@@ -3,4 +3,4 @@
 add_executable(mmod_test_target main.cpp fake_unreal.cpp fake_unreal.hpp)
 set_target_properties(mmod_test_target PROPERTIES OUTPUT_NAME MMOD-TestTarget)
 target_link_libraries(mmod_test_target PRIVATE winmm)  # timeGetTime, for the clocks
-add_dependencies(mmod_test_target mmod_fake_mono)  # loaded with --mono
+add_dependencies(mmod_test_target mmod_fake_mono mmod_fake_il2cpp)  # loaded with --mono / --il2cpp

@@ -115,15 +115,16 @@ print(player)                                     -- "Unreal object player (BP_.
 
 A field name that doesn't exist raises an error (catch it with `pcall` when you're unsure).
 
-## Unity games (Mono)
+## Unity games (Mono and IL2CPP)
 
-The first `mono` call connects to the game's C# runtime (loading MMOD's helper into the game;
-refused where anti-cheat runs). Class names are `Namespace.Class`, or just `Class` when only one
+The `mono` functions work in both kinds of Unity game. The first call connects to the game's C#
+runtime (loading MMOD's helper into the game; refused where anti-cheat runs). Paths can start
+with `mono:` or `il2cpp:` in either. Class names are `Namespace.Class`, or just `Class` when only one
 class has that name; nested classes are `Outer+Inner`.
 
 | Function | |
 |---|---|
-| `mono.isMono()` | true for a Unity game that uses Mono |
+| `mono.isMono()` | true for a Unity game (Mono or IL2CPP) |
 | `mono.connect()` | connects now (otherwise the first call does) |
 | `mono.find(class [, assembly])` | `{name=, assembly=, parent=, isStruct=, vtable=, staticData=, fields={ {name=, type=, offset=, static=, const=}, ... }, methods={ {name=, parameters=, returns=, static=}, ... } }`, or `nil, reason` |
 | `mono.classes([text [, assembly]])` | the full names of classes whose name contains `text` |

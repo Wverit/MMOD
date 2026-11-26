@@ -43,7 +43,7 @@ std::string describe_anti_cheat(const std::vector<AntiCheatFinding>& findings);
 inline constexpr std::wstring_view kHelperDllName = L"MMOD-Helper.dll";
 // The helper's protocol version (its "pong"). An older helper found in a game is swapped for
 // the current one.
-inline constexpr int kHelperProtocol = 3;
+inline constexpr int kHelperProtocol = 4;
 
 // The speedhack's state in the game.
 struct ClockSpeed {
@@ -100,6 +100,7 @@ private:
     std::uint32_t pid_ = 0;
     void* pipe_ = nullptr;  // HANDLE
     int protocol_ = 0;
+    bool reconnect_ = false;  // the last request timed out: the next one opens a fresh connection
 };
 
 // Whether MMOD-Helper.dll (or its copy) is loaded in the game right now.

@@ -1,0 +1,8 @@
+# A stand-in for a Unity IL2CPP game's runtime, for the tests (see fake_il2cpp.cpp). Built as
+# bin/fake_il2cpp/GameAssembly.dll; MMOD-TestTarget.exe loads it when started with --il2cpp.
+add_library(mmod_fake_il2cpp SHARED fake_il2cpp.cpp)
+set_target_properties(mmod_fake_il2cpp PROPERTIES
+    OUTPUT_NAME GameAssembly
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin/fake_il2cpp
+    MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
+)

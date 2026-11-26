@@ -46,7 +46,7 @@ mmod::AutoAssembler::SymbolResolver monoSymbols(std::uint32_t pid) {
         if (!mmod::mono::is_path(name)) return std::nullopt;
         auto client = MonoLink::instance().client(pid);
         if (!client) return std::nullopt;
-        if (name.find(':', 5) == std::string::npos) return std::nullopt;  // not Class:Method
+        if (!mmod::mono::is_method_path(name)) return std::nullopt;  // not Class:Method
         return client->method_address(name);
     };
 }

@@ -40,7 +40,7 @@ std::optional<mmod::Address> resolveTargetText(const QString& text, const mmod::
         }
         std::string why;
         const std::string t = text.trimmed().toStdString();
-        if (t.find(':', 5) != std::string::npos) {  // mono:Class:Method -> its code
+        if (mmod::mono::is_method_path(t)) {  // mono:Class:Method -> its code
             const auto at = client->method_address(t, &why);
             if (!at) problem = QString::fromStdString(why);
             return at;

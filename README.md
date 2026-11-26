@@ -5,10 +5,11 @@ offline games. See [docs/PLAN.md](docs/PLAN.md) for the full plan and milestones
 
 **Status:** milestones 1–12 done (6: memory viewer and disassembly, 7: what writes/accesses
 an address, 8: pointer scanner, 9: data dissector, 10: assembler and Auto Assembler scripts,
-11: Lua scripting, 12: speedhack), and milestone 13's first half (Unity games that use Mono).
+11: Lua scripting, 12: speedhack, 13: Unity games, Mono and IL2CPP).
 
-- **Unity games (Mono), the Unity tab:** MMOD reads a Unity game's C# code by asking the game's
-  own Mono runtime through its in-game helper (so it works across Mono versions). **Connect**
+- **Unity games (Mono and IL2CPP), the Unity tab:** MMOD reads a Unity game's C# code by asking
+  the game's own C# runtime through its in-game helper: Mono, or for IL2CPP games the il2cpp_*
+  functions in GameAssembly.dll (so it works across versions of both). **Connect**
   (it asks first; refused where anti-cheat runs) lists the game's classes (Assembly-CSharp, or
   any assembly), with each class's fields and methods. Static fields show live values and expand
   into the objects they lead to; **Find objects** lists a class's objects in memory. Double-click
@@ -20,8 +21,11 @@ an address, 8: pointer scanner, 9: data dissector, 10: assembler and Auto Assemb
   `"mono:PlayerHealth:FixedUpdate"`, and the disassembly names C# methods. Lua: `mono.find`,
   `mono.read`/`mono.write`, `mono.instances`, `mono.method`; agents: `mono_connect` (needs
   approval), `mono_find_classes`, `mono_describe`, `mono_find_objects`, `mono_method`, and mono
-  paths in `read_value`/`write_value`/`add_to_address_list`. Tested on Burglin' Gnomes (solo).
-  Unity IL2CPP games aren't supported yet (the Unity tab says so; the scanner works as usual).
+  paths in `read_value`/`write_value`/`add_to_address_list`. In IL2CPP games paths are shown as
+  `il2cpp:...` (either prefix works in either kind of game); the disassembly names C# methods
+  from GameAssembly.dll's function tables (the game's own code is indexed in the background the
+  first time it's needed). Tested on Burglin' Gnomes (Mono, solo) and Phasmophobia (IL2CPP,
+  singleplayer, read only).
 
 - **Speedhack (any game without anti-cheat):** the toolbar's Game speed box makes the game's
   clocks run faster or slower (0.01x to 20x). MMOD's in-game helper replaces the Windows

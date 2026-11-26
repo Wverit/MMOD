@@ -462,6 +462,13 @@ std::string answerLocked(const std::string& request) {
 
 }  // namespace
 
+bool present() {
+    for (const char* name : {"mono-2.0-bdwgc.dll", "mono-2.0-sgen.dll", "mono-2.0.dll", "mono.dll"}) {
+        if (GetModuleHandleA(name)) return true;
+    }
+    return false;
+}
+
 std::string answer(const std::string& request) {
     std::lock_guard lock(g_lock);
     try {

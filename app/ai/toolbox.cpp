@@ -66,7 +66,8 @@ const QStringList kScanValueTypes{"int8", "int16", "int32", "int64", "float", "d
 
 const QString kTargetHelp =
     "Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...), "
-    "a Mono path in Unity games after mono_connect (mono:Namespace.Class.staticField.field..., mono:object:<hex>.field), "
+    "a Mono path in Unity games after mono_connect (mono:Namespace.Class.staticField.field..., mono:object:<hex>.field; "
+    "il2cpp: works the same), "
     "or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.";
 
 std::optional<mmod::ScanType> scanTypeFrom(const QString& text) {
@@ -316,12 +317,12 @@ QJsonArray Toolbox::definitions() {
                       "shows what anti-cheat MMOD found); MMOD is for single-player and offline games.",
                       schema({{"reason", stringProp("One sentence for the user explaining why")}}, {"reason"})));
     tools.append(tool("mono_connect",
-                      "Unity games that use Mono (get_context says so): connects to the game's C# runtime so the "
+                      "Unity games, Mono or IL2CPP (get_context says so): connects to the game's C# runtime so the "
                       "mono_ tools and mono: paths work. Loads MMOD's helper into the game; the user is asked to "
                       "approve it first. Refused if anti-cheat is running. The helper leaves when MMOD detaches.",
                       schema({{"reason", stringProp("One sentence for the user explaining why")}}, {"reason"})));
     tools.append(tool("mono_find_classes",
-                      "Unity (Mono) games, after mono_connect. Finds C# classes whose full name contains `query` "
+                      "Unity games (Mono or IL2CPP), after mono_connect. Finds C# classes whose full name contains `query` "
                       "(case-insensitive), e.g. 'Health', 'Player', 'Inventory'. The game's own code is in the "
                       "Assembly-CSharp assembly (the default); pass assembly='*' for every assembly.",
                       schema({{"query", stringProp("Part of the class name")},
@@ -329,7 +330,7 @@ QJsonArray Toolbox::definitions() {
                               {"max_results", intProp("Default 50, at most 500")}},
                              {"query"})));
     tools.append(tool("mono_describe",
-                      "Unity (Mono) games, after mono_connect. With a class name (Namespace.Class, or just Class if "
+                      "Unity games (Mono or IL2CPP), after mono_connect. With a class name (Namespace.Class, or just Class if "
                       "unique; nested as Outer+Inner): its fields (static ones with live values) and methods. With a "
                       "Mono path (mono:Game.GameManager.instance.player, mono:object:<hex>): the fields of the object "
                       "or struct it leads to, with live values. Static fields start paths (look for singletons like "
@@ -339,14 +340,14 @@ QJsonArray Toolbox::definitions() {
                               {"max_fields", intProp("Default 150")}},
                              {"target"})));
     tools.append(tool("mono_find_objects",
-                      "Unity (Mono) games, after mono_connect. Lists the objects of a C# class in the game's memory, "
+                      "Unity games (Mono or IL2CPP), after mono_connect. Lists the objects of a C# class in the game's memory, "
                       "as mono:object:<hex> paths (use them with mono_describe, read_value, write_value, "
                       "add_to_address_list; they're valid until the object goes away).",
                       schema({{"class", stringProp("Namespace.Class, or Class if unique")},
                               {"max_results", intProp("Default 20, at most 200")}},
                              {"class"})));
     tools.append(tool("mono_method",
-                      "Unity (Mono) games, after mono_connect. The address of a C# method's compiled code "
+                      "Unity games (Mono or IL2CPP), after mono_connect. The address of a C# method's compiled code "
                       "(Mono compiles it first if it hasn't run yet), for disassemble, watch_access results or "
                       "Auto Assembler scripts (which can also write \"mono:Namespace.Class:Method\" as an address).",
                       schema({{"method", stringProp("Namespace.Class:Method, e.g. PlayerHealth:TakeDamage")}}, {"method"})));
@@ -457,7 +458,7 @@ std::optional<Toolbox::Target> Toolbox::resolveTarget(const QJsonObject& input, 
         t.type = type->first;
         t.length = type->second;
         t.label = QString::fromStdString(found->description);
-        if (!text.contains(QStringLiteral(":object:"), Qt::CaseInsensitive)) t.source = text;
+        if (!mmod::mono::is_object_path(text.toStdString())) t.source = text;
         return t;
     }
     if (isUnrealPath(text)) {
@@ -535,14 +536,17 @@ ToolResult Toolbox::getContext() const {
                 out << QStringLiteral("Game speed: %1x (set_game_speed changes it).").arg(*speed);
             }
         }
-        if (mmod::mono::present(modules_)) {
+        if (mmod::mono::supported(modules_)) {
+            const bool il2cpp = !mmod::mono::present(modules_);
+            const QString kind = il2cpp ? "IL2CPP" : "Mono";
+            const QString prefix = il2cpp ? "il2cpp:" : "mono:";
             out << (MonoLink::instance().client(process_->pid())
-                        ? QStringLiteral("Unity game (Mono): connected to its C# code. mono_find_classes, mono_describe, "
-                                         "mono_find_objects and mono: paths work.")
-                        : QStringLiteral("Unity game (Mono): call mono_connect (the user approves it) to read its C# "
-                                         "classes; then mono_find_classes, mono_describe and mono: paths work."));
-        } else if (mmod::mono::is_il2cpp(modules_)) {
-            out << "Unity IL2CPP game: MMOD can't read its classes yet; use the memory scanner.";
+                        ? QStringLiteral("Unity game (%1): connected to its C# code. mono_find_classes, mono_describe, "
+                                         "mono_find_objects and %2 paths work.")
+                              .arg(kind, prefix)
+                        : QStringLiteral("Unity game (%1): call mono_connect (the user approves it) to read its C# "
+                                         "classes; then mono_find_classes, mono_describe and %2 paths work.")
+                              .arg(kind, prefix));
         } else if (!reader_) {
             out << "Not recognised as an Unreal Engine 5 or Unity (Mono) game (or still being checked): use the memory scanner.";
         }
@@ -1164,12 +1168,8 @@ std::variant<ToolResult, Change> Toolbox::prepare(const ToolCall& call) {
         return change;
     }
     if (call.name == "mono_connect") {
-        if (!mmod::mono::present(mmod::ModuleMap(process_->modules()))) {
-            return ToolResult{mmod::mono::is_il2cpp(mmod::ModuleMap(process_->modules()))
-                                  ? "This is an IL2CPP Unity game; MMOD only reads Unity games that use Mono so far. Use "
-                                    "the memory scanner."
-                                  : "This isn't a Unity game that uses Mono.",
-                              true};
+        if (!mmod::mono::supported(mmod::ModuleMap(process_->modules()))) {
+            return ToolResult{"This isn't a Unity game (Mono or IL2CPP).", true};
         }
         if (auto existing = MonoLink::instance().client(process_->pid()); existing && existing->helper().ping()) {
             return ToolResult{"Already connected to the game's C# code; the mono_ tools and mono: paths work."};
@@ -1422,9 +1422,8 @@ ToolResult Toolbox::apply(const Change& change) {
 // ---- Unity (Mono) ---------------------------------------------------------------------------------
 
 std::shared_ptr<mmod::mono::Client> Toolbox::mono(QString* error) const {
-    if (!mmod::mono::present(modules_)) {
-        *error = mmod::mono::is_il2cpp(modules_) ? "This is an IL2CPP Unity game; MMOD only reads Unity games that use Mono so far."
-                                                 : "This isn't a Unity game that uses Mono.";
+    if (!mmod::mono::supported(modules_)) {
+        *error = "This isn't a Unity game (Mono or IL2CPP).";
         return nullptr;
     }
     auto client = MonoLink::instance().client(process_->pid());
@@ -1512,10 +1511,10 @@ ToolResult Toolbox::monoDescribe(const QJsonObject& input) const {
         std::optional<mmod::mono::ClassInfo> klass;
         std::optional<mmod::Address> base;  // where the object's fields are counted from
         bool inlineStruct = false;
-        const auto lower = target.toLower();
-        const bool objectRoot = lower.startsWith("mono:object:") && !target.mid(12).contains('.');
+        const QString body = QString::fromStdString(mmod::mono::path_body(t));
+        const bool objectRoot = mmod::mono::is_object_path(t) && !body.contains('.');
         if (objectRoot) {
-            const mmod::Address object = target.mid(12).toULongLong(nullptr, 16);
+            const mmod::Address object = body.mid(7).toULongLong(nullptr, 16);
             klass = client->object_class(object, &why);
             if (!klass) return {QString::fromStdString(why), true};
             base = object;
@@ -1598,7 +1597,7 @@ ToolResult Toolbox::monoDescribe(const QJsonObject& input) const {
             ++shown;
             if (f.is_static()) {
                 QString value;
-                const QString path = "mono:" + QString::fromStdString(klass->full_name) + "." + QString::fromStdString(f.name);
+                const QString path = QString::fromStdString(client->prefix() + klass->full_name) + "." + QString::fromStdString(f.name);
                 if (f.is_const()) {
                     value = "(constant)";
                 } else if (f.is_thread_static()) {
@@ -1625,6 +1624,7 @@ ToolResult Toolbox::monoDescribe(const QJsonObject& input) const {
                                                              QString::fromStdString(m.return_type));
         }
         if (!methods.isEmpty()) lines << "Methods (mono_method gives their code's address):" << methods;
+        shown += static_cast<int>(methods.size());
     }
     if (skipped) lines << QStringLiteral("  ... %1 more (use filter or max_fields).").arg(skipped);
     if (shown == 0 && !filter.isEmpty()) lines << QStringLiteral("  (nothing matches '%1')").arg(filter);
@@ -1646,7 +1646,7 @@ ToolResult Toolbox::monoFindObjects(const QJsonObject& input) const {
     QStringList lines{QStringLiteral("%1 object(s) of %2:").arg(objects.size() > max ? QStringLiteral("%1+").arg(max) : QString::number(objects.size()),
                                                                   QString::fromStdString(klass->full_name))};
     for (std::size_t i = 0; i < objects.size() && i < max; ++i) {
-        lines << QStringLiteral("  mono:object:%1").arg(QString::number(objects[i], 16).toUpper());
+        lines << QStringLiteral("  %1object:%2").arg(QString::fromStdString(client->prefix()), QString::number(objects[i], 16).toUpper());
     }
     lines << "mono_describe one to see its fields and values.";
     return {lines.join('\n')};
@@ -1660,8 +1660,9 @@ ToolResult Toolbox::monoMethod(const QJsonObject& input) const {
     std::string why;
     const auto at = client->method_address(text.toStdString(), &why);
     if (!at) return {QString::fromStdString(why), true};
-    return {QStringLiteral("%1 is compiled at %2. In Auto Assembler scripts it can be written as \"mono:%1\".")
-                .arg(text.startsWith("mono:") ? text.mid(5) : text, formatAddress(*at))};
+    const QString name = mmod::mono::is_path(text.toStdString()) ? QString::fromStdString(mmod::mono::path_body(text.toStdString())) : text;
+    return {QStringLiteral("%1 is compiled at %2. In Auto Assembler scripts it can be written as \"%3%1\".")
+                .arg(name, formatAddress(*at), QString::fromStdString(client->prefix()))};
 }
 
 QString Toolbox::undoLast() {

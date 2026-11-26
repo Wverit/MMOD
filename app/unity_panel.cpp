@@ -149,20 +149,18 @@ void UnityPanel::setProcess(mmod::Process* process, const mmod::ModuleMap& modul
     assemblyBox_->clear();
     classLabel_->clear();
     refreshTimer_->stop();
-    mono_ = process && mmod::mono::present(modules);
+    mono_ = process && mmod::mono::supported(modules);
     if (!process) {
         statusLabel_->setText(tr("Attach to a Unity game to browse its C# classes."));
     } else if (mono_) {
-        statusLabel_->setText(tr("A Unity game (Mono). Connect to browse its C# classes."));
+        statusLabel_->setText(mmod::mono::present(modules) ? tr("A Unity game (Mono). Connect to browse its C# classes.")
+                                                           : tr("A Unity game (IL2CPP). Connect to browse its C# classes."));
         if (auto existing = MonoLink::instance().client(process->pid())) {
             client_ = existing;
             finishConnect();
         }
-    } else if (mmod::mono::is_il2cpp(modules)) {
-        statusLabel_->setText(tr("A Unity IL2CPP game: MMOD reads Unity games that use Mono (IL2CPP isn't supported "
-                                 "yet). The memory scanner works as usual."));
     } else {
-        statusLabel_->setText(tr("Not a Unity (Mono) game."));
+        statusLabel_->setText(tr("Not a Unity game."));
     }
     updateControls();
 }
@@ -299,7 +297,7 @@ void UnityPanel::showClassInfo(const mmod::mono::ClassInfo& klass) {
     const auto fields = client_->all_fields(klass);
     auto* statics = new QTreeWidgetItem(tree_, {tr("Static fields")});
     auto* instance = new QTreeWidgetItem(tree_, {tr("Fields")});
-    const QString base = QStringLiteral("mono:") + QString::fromStdString(klass.full_name);
+    const QString base = QString::fromStdString(client_->prefix() + klass.full_name);
     for (const auto& f : fields) {
         if (f.is_static()) {
             addField(statics, base + "." + QString::fromStdString(f.name), f, !f.is_const() && !f.is_thread_static());
@@ -508,7 +506,7 @@ int UnityPanel::findObjects() {
         item->setChildIndicatorPolicy(QTreeWidgetItem::ShowIndicator);
         Node node;
         node.object = object;
-        node.path = QStringLiteral("mono:object:") + hexText(object);
+        node.path = QString::fromStdString(client_->prefix()) + QStringLiteral("object:") + hexText(object);
         item->setToolTip(NameColumn, node.path);
         nodes_[item] = node;
     }
@@ -581,8 +579,9 @@ void UnityPanel::addSelectedToList() {
     const auto vt = mmod::mono::value_type_of(it->second.field);
     if (!vt) return;
     // Objects found in memory are at fixed addresses: no source to find them by again.
-    const QString source = it->second.path.startsWith(QStringLiteral("mono:object:")) ? QString() : it->second.path;
-    emit addPath(*it->second.pointer, vt->first, vt->second, it->second.path.mid(5), source);
+    const std::string path = it->second.path.toStdString();
+    const QString source = mmod::mono::is_object_path(path) ? QString() : it->second.path;
+    emit addPath(*it->second.pointer, vt->first, vt->second, QString::fromStdString(mmod::mono::path_body(path)), source);
 }
 
 void UnityPanel::showMenu(const QPoint& at) {
@@ -592,8 +591,9 @@ void UnityPanel::showMenu(const QPoint& at) {
     const Node node = it->second;
     QMenu menu(this);
     if (node.isMethod && shown_) {
-        const QString symbol = QStringLiteral("\"mono:%1:%2\"").arg(QString::fromStdString(shown_->full_name),
-                                                                    QString::fromStdString(node.method.name));
+        const QString symbol = QStringLiteral("\"%1%2:%3\"").arg(QString::fromStdString(client_->prefix()),
+                                                                  QString::fromStdString(shown_->full_name),
+                                                                  QString::fromStdString(node.method.name));
         menu.addAction(tr("Show its code in Memory"), this, [this, node] {
             std::string why;
             if (const auto code = client_->compile(node.method.handle, &why)) {

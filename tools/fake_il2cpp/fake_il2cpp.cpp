@@ -1,0 +1,290 @@
+// A tiny stand-in for a Unity IL2CPP game's runtime (GameAssembly.dll), for MMOD's tests: it
+// exports the il2cpp_* functions MMOD's helper calls, answering from the same small made-up game
+// as tools/fake_mono (Game.PlayerStats, Game.Inventory, Game.GameManager, an enum and a nested
+// class), laid out the way IL2CPP lays it out: an object starts with its class, then its monitor,
+// then its fields; a MethodInfo starts with the method's compiled code.
+// MMOD-TestTarget.exe loads it when started with --il2cpp.
+
+#include <windows.h>
+
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <string>
+#include <vector>
+
+#define EXPORT extern "C" __declspec(dllexport)
+
+namespace {
+
+using U32 = std::uint32_t;
+struct Class;
+struct Image;
+
+struct Type {
+    int code = 0;
+    const char* name = "";
+    Class* klass = nullptr;
+};
+
+struct Field {
+    const char* name;
+    Type* type;
+    std::size_t offset;
+    int flags;
+};
+
+struct Method {
+    void* code;  // first, like IL2CPP's MethodInfo::methodPointer
+    const char* name;
+    Class* klass;   // followed by a pointer, like in MethodInfo (so it never looks like an object)
+    Type* returns;
+    std::vector<Type*> params;
+    U32 flags;
+};
+
+struct Class {
+    const char* ns;
+    const char* name;
+    Image* image;
+    U32 token;
+    Class* parent;
+    Class* outer;
+    std::int32_t size;
+    bool value_type;
+    Type* enum_base;
+    std::vector<Field> fields;
+    std::vector<Method> methods;
+    Type type{};
+    alignas(8) unsigned char statics[64]{};
+    bool has_statics = false;
+    int flags = 0x100001;
+};
+
+struct Image {
+    const char* name;
+    const char* file;
+    std::vector<Class*> classes;
+};
+
+struct Assembly {
+    Image* image;
+};
+
+struct StringObject {
+    void* klass;
+    void* monitor;
+    std::int32_t length;
+    wchar_t chars[16];
+};
+struct InventoryObject {
+    void* klass;
+    void* monitor;
+    std::int32_t coins;
+    std::int32_t items;
+};
+struct PlayerObject {
+    void* klass;
+    void* monitor;
+    float health;
+    std::int32_t gold;
+    double speed;
+    StringObject* name;
+    InventoryObject* inventory;
+    std::uint8_t alive;
+};
+struct ManagerObject {
+    void* klass;
+    void* monitor;
+    PlayerObject* player;
+    std::int32_t level;
+};
+struct ManagerStatics {
+    ManagerObject* instance;
+    std::int32_t difficulty;
+};
+
+__declspec(noinline) void take_damage(PlayerObject* self, float amount) {
+    self->health = self->health - amount;
+}
+__declspec(noinline) float get_health(PlayerObject* self) {
+    return self->health;
+}
+__declspec(noinline) void manager_update(ManagerObject* self) {
+    take_damage(self->player, 0.0f);
+}
+
+struct World {
+    Image corlib{"mscorlib.dll", "mscorlib.dll"};
+    Image game{"Assembly-CSharp.dll", "Assembly-CSharp.dll"};
+    std::vector<Assembly> assemblies{{&corlib}, {&game}};
+    std::vector<void*> assemblyList;
+    Class object{"System", "Object", &corlib, 0x02000002, nullptr, nullptr, 0x10, false, nullptr, {}, {}};
+    Class string{"System", "String", &corlib, 0x02000003, &object, nullptr, 0x14, false, nullptr, {}, {}};
+    Class player{"Game", "PlayerStats", &game, 0x02000002, &object, nullptr, 0x38, false, nullptr, {}, {}};
+    Class inventory{"Game", "Inventory", &game, 0x02000003, &object, nullptr, 0x18, false, nullptr, {}, {}};
+    Class manager{"Game", "GameManager", &game, 0x02000004, &object, nullptr, 0x20, false, nullptr, {}, {}};
+    Class difficulty{"Game", "Difficulty", &game, 0x02000005, nullptr, nullptr, 0x14, true, nullptr, {}, {}};
+    Class settings{"", "Settings", &game, 0x02000006, &object, &manager, 0x18, false, nullptr, {}, {}};
+    Type single{0x0C, "System.Single"};
+    Type int32{0x08, "System.Int32"};
+    Type float64{0x0D, "System.Double"};
+    Type boolean{0x02, "System.Boolean"};
+    Type nothing{0x01, "System.Void"};
+    PlayerObject* the_player = nullptr;
+    PlayerObject* spare_player = nullptr;
+    PlayerObject* stray = nullptr;
+    ManagerObject* the_manager = nullptr;
+
+    World() {
+        for (Class* c : {&object, &string, &player, &inventory, &manager, &difficulty, &settings}) {
+            c->type = {c->value_type ? 0x11 : 0x12, nullptr, c};
+        }
+        object.type.name = "System.Object";
+        string.type = {0x0E, "System.String", &string};
+        player.type.name = "Game.PlayerStats";
+        inventory.type.name = "Game.Inventory";
+        manager.type.name = "Game.GameManager";
+        difficulty.type.name = "Game.Difficulty";
+        settings.type.name = "Game.GameManager.Settings";
+        difficulty.enum_base = &int32;
+        difficulty.flags = 0x101;
+        settings.flags = 0x100002;
+        corlib.classes = {&object, &string};
+        game.classes = {&player, &inventory, &manager, &difficulty, &settings};
+        for (auto& a : assemblies) assemblyList.push_back(&a);
+
+        player.fields = {{"health", &single, 0x10, 0x01}, {"gold", &int32, 0x14, 0x06},
+                         {"speed", &float64, 0x18, 0x01}, {"name", &string.type, 0x20, 0x06},
+                         {"inventory", &inventory.type, 0x28, 0x06}, {"alive", &boolean, 0x30, 0x06},
+                         {"count", &int32, 0x00, 0x16}};
+        player.methods = {{reinterpret_cast<void*>(&take_damage), "TakeDamage", &player, &nothing, {&single}, 0x86},
+                          {reinterpret_cast<void*>(&get_health), "get_Health", &player, &single, {}, 0x886}};
+        inventory.fields = {{"coins", &int32, 0x10, 0x06}, {"items", &int32, 0x14, 0x06}};
+        manager.fields = {{"instance", &manager.type, 0x00, 0x16}, {"difficulty", &difficulty.type, 0x08, 0x16},
+                          {"MaxPlayers", &int32, 0x00, 0x56}, {"player", &player.type, 0x10, 0x06},
+                          {"level", &int32, 0x18, 0x06}};
+        manager.methods = {{reinterpret_cast<void*>(&manager_update), "Update", &manager, &nothing, {}, 0x81}};
+        difficulty.fields = {{"value__", &int32, 0x10, 0x606}};
+        settings.fields = {{"volume", &single, 0x10, 0x06}};
+        player.has_statics = manager.has_statics = true;
+
+        auto* name = new StringObject{&string, nullptr, 5, {}};
+        wcscpy_s(name->chars, L"Gnome");
+        auto* bag = new InventoryObject{&inventory, nullptr, 42, 3};
+        the_player = new PlayerObject{&player, nullptr, 100.0f, 250, 1.5, name, bag, 1};
+        spare_player = new PlayerObject{&player, nullptr, 50.0f, 7, 1.0, name, bag, 1};
+        the_manager = new ManagerObject{&manager, nullptr, the_player, 3};
+        stray = new PlayerObject{&player, nullptr, 0.0f, 0, 0.0, reinterpret_cast<StringObject*>(0x123458), nullptr, 7};
+        auto* statics = reinterpret_cast<ManagerStatics*>(manager.statics);
+        statics->instance = the_manager;
+        statics->difficulty = 2;
+        *reinterpret_cast<std::int32_t*>(player.statics) = 2;
+    }
+};
+
+World& world() {
+    static World* w = new World;
+    return *w;
+}
+
+char* copy(const char* s) {
+    const std::size_t n = std::strlen(s) + 1;
+    char* out = static_cast<char*>(std::malloc(n));
+    std::memcpy(out, s, n);
+    return out;
+}
+
+int g_domain = 0;
+LONG g_attached = 0;
+
+template <class T>
+T* next(std::vector<T>& list, void** iter) {
+    auto index = reinterpret_cast<std::uintptr_t>(*iter);
+    if (index >= list.size()) return nullptr;
+    *iter = reinterpret_cast<void*>(index + 1);
+    return &list[index];
+}
+
+}  // namespace
+
+// ---- For the test target -------------------------------------------------------------------------
+
+EXPORT void* fake_il2cpp_player() { return world().the_player; }
+EXPORT void* fake_il2cpp_manager() { return world().the_manager; }
+EXPORT void fake_il2cpp_frame() {
+    reinterpret_cast<void (*)(ManagerObject*)>(world().manager.methods[0].code)(world().the_manager);
+}
+EXPORT LONG fake_il2cpp_attached_threads() { return g_attached; }
+
+// ---- The IL2CPP API ------------------------------------------------------------------------------
+
+EXPORT void* il2cpp_domain_get() { return &g_domain; }
+EXPORT void* il2cpp_thread_attach(void*) {
+    InterlockedIncrement(&g_attached);
+    return new int(1);
+}
+EXPORT void il2cpp_thread_detach(void* thread) {
+    InterlockedDecrement(&g_attached);
+    delete static_cast<int*>(thread);
+}
+EXPORT void** il2cpp_domain_get_assemblies(void*, std::size_t* count) {
+    *count = world().assemblyList.size();
+    return world().assemblyList.data();
+}
+EXPORT void* il2cpp_assembly_get_image(void* assembly) { return static_cast<Assembly*>(assembly)->image; }
+EXPORT const char* il2cpp_image_get_name(void* image) { return static_cast<Image*>(image)->name; }
+EXPORT const char* il2cpp_image_get_filename(void* image) { return static_cast<Image*>(image)->file; }
+EXPORT std::size_t il2cpp_image_get_class_count(void* image) { return static_cast<Image*>(image)->classes.size(); }
+EXPORT void* il2cpp_image_get_class(void* image, std::size_t index) {
+    auto& list = static_cast<Image*>(image)->classes;
+    return index < list.size() ? list[index] : nullptr;
+}
+EXPORT void* il2cpp_class_from_name(void* image, const char* ns, const char* name) {
+    for (Class* c : static_cast<Image*>(image)->classes) {
+        if (!c->outer && std::strcmp(c->name, name) == 0 && std::strcmp(c->ns, ns) == 0) return c;
+    }
+    return nullptr;  // (nested classes aren't found by name, like in IL2CPP)
+}
+EXPORT const char* il2cpp_class_get_name(void* klass) { return static_cast<Class*>(klass)->name; }
+EXPORT const char* il2cpp_class_get_namespace(void* klass) { return static_cast<Class*>(klass)->ns; }
+EXPORT void* il2cpp_class_get_parent(void* klass) { return static_cast<Class*>(klass)->parent; }
+EXPORT void* il2cpp_class_get_image(void* klass) { return static_cast<Class*>(klass)->image; }
+EXPORT void* il2cpp_class_get_declaring_type(void* klass) { return static_cast<Class*>(klass)->outer; }
+EXPORT U32 il2cpp_class_get_type_token(void* klass) { return static_cast<Class*>(klass)->token; }
+EXPORT int il2cpp_class_get_flags(void* klass) { return static_cast<Class*>(klass)->flags; }
+EXPORT std::int32_t il2cpp_class_instance_size(void* klass) { return static_cast<Class*>(klass)->size; }
+EXPORT bool il2cpp_class_is_valuetype(void* klass) { return static_cast<Class*>(klass)->value_type; }
+EXPORT bool il2cpp_class_is_enum(void* klass) { return static_cast<Class*>(klass)->enum_base != nullptr; }
+EXPORT bool il2cpp_class_is_generic(void*) { return false; }
+EXPORT void* il2cpp_class_enum_basetype(void* klass) { return static_cast<Class*>(klass)->enum_base; }
+EXPORT void* il2cpp_class_get_fields(void* klass, void** iter) { return next(static_cast<Class*>(klass)->fields, iter); }
+EXPORT void* il2cpp_class_get_methods(void* klass, void** iter) { return next(static_cast<Class*>(klass)->methods, iter); }
+EXPORT void* il2cpp_class_get_static_field_data(void* klass) {
+    auto* c = static_cast<Class*>(klass);
+    return c->has_statics ? c->statics : nullptr;
+}
+EXPORT void* il2cpp_class_from_type(void* type) { return static_cast<Type*>(type)->klass; }
+EXPORT const char* il2cpp_field_get_name(void* field) { return static_cast<Field*>(field)->name; }
+EXPORT void* il2cpp_field_get_type(void* field) { return static_cast<Field*>(field)->type; }
+EXPORT std::size_t il2cpp_field_get_offset(void* field) { return static_cast<Field*>(field)->offset; }
+EXPORT int il2cpp_field_get_flags(void* field) { return static_cast<Field*>(field)->flags; }
+EXPORT char* il2cpp_type_get_name(void* type) { return copy(static_cast<Type*>(type)->name); }
+EXPORT int il2cpp_type_get_type(void* type) { return static_cast<Type*>(type)->code; }
+EXPORT const char* il2cpp_method_get_name(void* method) { return static_cast<Method*>(method)->name; }
+EXPORT U32 il2cpp_method_get_param_count(void* method) { return static_cast<U32>(static_cast<Method*>(method)->params.size()); }
+EXPORT void* il2cpp_method_get_param(void* method, U32 index) {
+    auto& params = static_cast<Method*>(method)->params;
+    return index < params.size() ? params[index] : nullptr;
+}
+EXPORT void* il2cpp_method_get_return_type(void* method) { return static_cast<Method*>(method)->returns; }
+EXPORT U32 il2cpp_method_get_flags(void* method, U32* implementation) {
+    if (implementation) *implementation = 0;
+    return static_cast<Method*>(method)->flags;
+}
+EXPORT void* il2cpp_method_get_class(void* method) { return static_cast<Method*>(method)->klass; }
+EXPORT void il2cpp_free(void* p) { std::free(p); }
+
+BOOL APIENTRY DllMain(HMODULE, DWORD, LPVOID) {
+    return TRUE;
+}

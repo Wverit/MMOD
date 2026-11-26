@@ -120,24 +120,26 @@ void start_clock_thread() {
     }, nullptr, 0, nullptr);
 }
 
-// With --mono: a fake Unity game's Mono runtime (tools/fake_mono), its "game" running a frame
-// every 20 ms, for MMOD's Unity tests.
+// With --mono or --il2cpp: a fake Unity game's C# runtime (tools/fake_mono, tools/fake_il2cpp),
+// its "game" running a frame every 20 ms, for MMOD's Unity tests.
 void* g_monoPlayer = nullptr;
 void* g_monoManager = nullptr;
 
-void start_fake_mono() {
+void start_fake_mono(bool il2cpp) {
     wchar_t path[MAX_PATH];
     GetModuleFileNameW(nullptr, path, MAX_PATH);
     std::wstring dir(path);
     dir = dir.substr(0, dir.find_last_of(L'\\') + 1);
-    HMODULE mono = LoadLibraryW((dir + L"fake_mono\\mono-2.0-bdwgc.dll").c_str());
+    HMODULE mono = LoadLibraryW((dir + (il2cpp ? L"fake_il2cpp\\GameAssembly.dll" : L"fake_mono\\mono-2.0-bdwgc.dll")).c_str());
     if (!mono) {
-        std::printf("  (fake Mono runtime not found)\n");
+        std::printf("  (fake C# runtime not found)\n");
         return;
     }
-    auto player = reinterpret_cast<void* (*)()>(reinterpret_cast<void*>(GetProcAddress(mono, "fake_mono_player")));
-    auto manager = reinterpret_cast<void* (*)()>(reinterpret_cast<void*>(GetProcAddress(mono, "fake_mono_manager")));
-    static auto frame = reinterpret_cast<void (*)()>(reinterpret_cast<void*>(GetProcAddress(mono, "fake_mono_frame")));
+    const std::string prefix = il2cpp ? "fake_il2cpp_" : "fake_mono_";
+    auto symbol = [&](const char* name) { return reinterpret_cast<void*>(GetProcAddress(mono, (prefix + name).c_str())); };
+    auto player = reinterpret_cast<void* (*)()>(symbol("player"));
+    auto manager = reinterpret_cast<void* (*)()>(symbol("manager"));
+    static auto frame = reinterpret_cast<void (*)()>(symbol("frame"));
     g_monoPlayer = player();
     g_monoManager = manager();
     CreateThread(nullptr, 0, [](void*) -> DWORD {
@@ -183,7 +185,8 @@ void print() {
 
 int main(int argc, char** argv) {
     SetConsoleTitleW(L"MMOD test target");
-    if (argc > 1 && std::strcmp(argv[1], "--mono") == 0) start_fake_mono();
+    if (argc > 1 && std::strcmp(argv[1], "--mono") == 0) start_fake_mono(false);
+    if (argc > 1 && std::strcmp(argv[1], "--il2cpp") == 0) start_fake_mono(true);
     start_hunger_thread();
     start_clock_thread();
     print();

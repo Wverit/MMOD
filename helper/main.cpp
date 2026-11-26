@@ -8,7 +8,8 @@
 //   ping       -> "pong <protocol version> <PID>"
 //   speed <x>  -> "ok <status>": the game's clocks run at x times normal speed from now on
 //   status     -> the speedhack's status (see speedhack.hpp)
-//   mono ...   -> Unity (Mono) requests, see mono.cpp
+//   mono ...   -> Unity requests (the game's C# classes), see mono.cpp; answered by il2cpp.cpp in
+//                 IL2CPP games
 //   unload     -> "bye", then the helper takes its hooks out, closes every connection and removes
 //                 itself from the game ("error ..." if it can't safely do that right now)
 // Anything else -> "error unknown command: <text>"
@@ -26,12 +27,13 @@
 #include <string>
 #include <vector>
 
+#include "il2cpp.hpp"
 #include "mono.hpp"
 #include "speedhack.hpp"
 
 namespace {
 
-constexpr int kProtocolVersion = 3;
+constexpr int kProtocolVersion = 4;
 
 HMODULE g_module = nullptr;
 
@@ -67,7 +69,11 @@ std::string answer(const std::string& request, bool* unload) {
         std::snprintf(reply, sizeof(reply), "pong %d %lu", kProtocolVersion, GetCurrentProcessId());
         return reply;
     }
-    if (request.rfind("mono ", 0) == 0) return mono::answer(request.substr(5));
+    // The game's C# runtime: Mono, or IL2CPP for games compiled ahead of time.
+    if (request.rfind("mono ", 0) == 0) {
+        if (!mono::present() && il2cpp::present()) return il2cpp::answer(request.substr(5));
+        return mono::answer(request.substr(5));
+    }
     std::lock_guard lock(g_speedLock);
     if (request.rfind("speed ", 0) == 0) {
         char* end = nullptr;
@@ -171,8 +177,10 @@ DWORD WINAPI serveConnection(void* param) {
     if (unload) {
         FlushFileBuffers(pipe);
         stopOthers(self);
+        il2cpp::stop();
     }
     mono::detach_thread();
+    il2cpp::detach_thread();
     {
         std::lock_guard lock(g_connectionsLock);
         for (auto it = g_connections.begin(); it != g_connections.end(); ++it) {

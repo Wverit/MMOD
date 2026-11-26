@@ -281,10 +281,10 @@ ai::ToolResult Session::attach(const QJsonObject& input) {
         aliveTicks_ = 0;
         aliveTimer_->start();
         result.content = QStringLiteral("Attached to %1 (PID %2).").arg(lastProcessName_).arg(pid);
-        if (mmod::mono::present(modules_)) {
-            result.content += QStringLiteral(" A Unity game (Mono): mono_connect reads its C# classes.");
+        if (mmod::mono::supported(modules_)) {
+            result.content += QStringLiteral(" A Unity game: mono_connect reads its C# classes.");
         } else if (!reader_) {
-            result.content += QStringLiteral(" Not an Unreal Engine 5 or Unity (Mono) game (%1); use the memory scanner.")
+            result.content += QStringLiteral(" Not an Unreal Engine 5 or Unity game (%1); use the memory scanner.")
                                   .arg(QString::fromStdString(unrealError));
         }
     }

@@ -35,6 +35,12 @@ std::vector<std::string> splitOn(std::string_view text, char separator) {
     return parts;
 }
 
+// IL2CPP names assemblies by their file ("Assembly-CSharp.dll"), Mono without the ".dll".
+std::string assemblyName(std::string name) {
+    if (name.size() > 4 && lower(name.substr(name.size() - 4)) == ".dll") name.resize(name.size() - 4);
+    return name;
+}
+
 std::uint64_t hexNumber(const std::string& text) {
     return std::strtoull(text.c_str(), nullptr, 16);
 }
@@ -96,6 +102,10 @@ bool is_il2cpp(const ModuleMap& modules) {
     return false;
 }
 
+bool supported(const ModuleMap& modules) {
+    return present(modules) || is_il2cpp(modules);
+}
+
 bool Field::is_reference() const noexcept {
     switch (type_code) {
         case type_code::String:
@@ -116,10 +126,8 @@ std::unique_ptr<Client> Client::attach(const Process& process, const ModuleMap& 
                                        const std::filesystem::path& helper_dll, std::string* error) {
     std::string ignored;
     std::string& problem = error ? *error : ignored;
-    if (!present(modules)) {
-        problem = is_il2cpp(modules) ? "This is an IL2CPP Unity game; MMOD reads Unity games that use Mono (IL2CPP isn't "
-                                       "supported yet)."
-                                     : "This game doesn't run C# on Mono (no Mono runtime is loaded).";
+    if (!supported(modules)) {
+        problem = "This isn't a Unity game (neither a Mono runtime nor GameAssembly.dll is loaded).";
         return nullptr;
     }
     auto helper = HelperConnection::load(process, modules, helper_dll, &problem);
@@ -128,6 +136,7 @@ std::unique_ptr<Client> Client::attach(const Process& process, const ModuleMap& 
     const auto info = client->ask("info", &problem);
     if (!info) return nullptr;
     client->runtime_ = info->substr(0, info->find(' '));
+    client->il2cpp_ = info->ends_with(" il2cpp");
     return client;
 }
 
@@ -161,7 +170,7 @@ std::optional<std::vector<Assembly>> Client::assemblies(std::string* error) {
     for (const auto& line : splitOn(*reply, '\n')) {
         const auto cols = splitOn(line, '\t');
         if (cols.size() < 3) continue;
-        list.push_back({hexNumber(cols[0]), cols[1], cols[2]});
+        list.push_back({hexNumber(cols[0]), assemblyName(cols[1]), cols[2]});
     }
     // The game's own code first, then the rest by name.
     std::stable_sort(list.begin(), list.end(), [](const Assembly& a, const Assembly& b) {
@@ -240,7 +249,7 @@ std::optional<ClassInfo> Client::parseClass(const std::string& reply, std::strin
             c.value_type = cols[9] == "1";
             c.vtable = hexNumber(cols[10]);
             c.static_data = hexNumber(cols[11]);
-            c.assembly = cols[12];
+            c.assembly = assemblyName(cols[12]);
         } else if (cols[0] == "F" && cols.size() >= 7) {
             Field f;
             f.name = cols[1];
@@ -457,8 +466,7 @@ std::optional<Address> Client::compile(Address method, std::string* error) {
 }
 
 std::optional<Address> Client::method_address(std::string_view text, std::string* error) {
-    std::string t(text);
-    if (t.starts_with("mono:")) t = t.substr(5);
+    std::string t = is_path(text) ? path_body(text) : std::string(text);
     auto split = t.rfind(':');
     if (split == std::string::npos) split = t.rfind('.');
     if (split == std::string::npos || split == 0 || split + 1 >= t.size()) {
@@ -503,7 +511,23 @@ std::optional<MethodAt> Client::method_at(Address code, std::string* error) {
 
 bool is_path(std::string_view text) {
     while (!text.empty() && text.front() == ' ') text.remove_prefix(1);
-    return text.size() > 5 && lower(text.substr(0, 5)) == "mono:";
+    return (text.size() > 5 && lower(text.substr(0, 5)) == "mono:") || (text.size() > 7 && lower(text.substr(0, 7)) == "il2cpp:");
+}
+
+std::string path_body(std::string_view text) {
+    while (!text.empty() && text.front() == ' ') text.remove_prefix(1);
+    while (!text.empty() && text.back() == ' ') text.remove_suffix(1);
+    if (text.size() >= 5 && lower(text.substr(0, 5)) == "mono:") return std::string(text.substr(5));
+    if (text.size() >= 7 && lower(text.substr(0, 7)) == "il2cpp:") return std::string(text.substr(7));
+    return std::string(text);
+}
+
+bool is_object_path(std::string_view text) {
+    return is_path(text) && lower(path_body(text)).starts_with("object:");
+}
+
+bool is_method_path(std::string_view text) {
+    return is_path(text) && !is_object_path(text) && path_body(text).find(':') != std::string::npos;
 }
 
 namespace {
@@ -557,10 +581,10 @@ std::optional<PathTarget> resolve_path(Client& client, const Process& process, s
     while (!body.empty() && body.front() == ' ') body.erase(0, 1);
     while (!body.empty() && body.back() == ' ') body.pop_back();
     if (!is_path(body)) {
-        problem = "A Mono path starts with mono:, e.g. mono:Game.GameManager.instance.player.health.";
+        problem = "A Mono path starts with mono: (or il2cpp:), e.g. mono:Game.GameManager.instance.player.health.";
         return std::nullopt;
     }
-    body = body.substr(5);
+    body = path_body(body);
     const auto parts = splitOn(body, '.');
     const ModuleMap noModules;
     PathTarget target;
@@ -777,20 +801,28 @@ std::optional<std::string> read_string(const Process& process, Address object, s
 namespace {
 
 // Whether `value` (a reference field's contents) is null or leads to something shaped like an
-// object: {vtable -> {class, ...}, ...}.
+// object: {vtable -> {class, ...}, ...} in Mono, {class -> {image, ...}, ...} in IL2CPP.
 bool plausibleReference(const Process& process, Address value) {
     if (value == 0) return true;
     if ((value & 7) != 0 || value < 0x10000 || value >= 0x800000000000) return false;
     const auto vtable = process.read<Address>(value);
     if (!vtable || (*vtable & 7) != 0 || *vtable < 0x10000 || *vtable >= 0x800000000000) return false;
-    const auto klass = process.read<Address>(*vtable);
-    return klass && *klass >= 0x10000 && *klass < 0x800000000000 && (*klass & 7) == 0;
+    // Mono: vtable -> class; IL2CPP: class -> its first field (the image). Either way a pointer.
+    const auto next = process.read<Address>(*vtable);
+    return next && *next >= 0x10000 && *next < 0x800000000000;
 }
 
 bool plausibleObject(const Process& process, Address object, const ClassInfo& klass, const std::vector<Field>& fields) {
     const std::size_t size = std::clamp<std::size_t>(klass.instance_size, kObjectHeader, 0x10000);
     std::vector<std::uint8_t> bytes(size);
     if (process.read(object, bytes.data(), size) != size) return false;
+    // IL2CPP: objects start with their class, which IL2CPP's own data points at all over the
+    // place. An object's monitor (lock) is almost always empty; in that data the next field isn't.
+    if (klass.vtable == klass.handle) {
+        Address monitor = 0;
+        std::memcpy(&monitor, bytes.data() + 8, 8);
+        if (monitor != 0) return false;
+    }
     for (const auto& f : fields) {
         if (f.is_static() || f.offset + 8 > size) continue;
         if (f.type_code == type_code::Boolean && bytes[f.offset] > 1) return false;

@@ -294,10 +294,26 @@ std::optional<std::string> HelperConnection::request(std::string_view text, std:
                                                      std::chrono::milliseconds timeout) {
     std::string ignored;
     std::string& problem = error ? *error : ignored;
-    if (!pipe_) {
+    if (!pipe_ && !reconnect_) {
         problem = "Not connected to the helper.";
         return std::nullopt;
     }
+    if (!pipe_) {
+        // The last request timed out: its answer may still arrive on that connection, so a fresh
+        // one is used instead.
+        auto fresh = connect(pid_, &problem);
+        if (!fresh) return std::nullopt;
+        pipe_ = fresh->pipe_;
+        fresh->pipe_ = nullptr;
+        reconnect_ = false;
+    }
+    // Drops the connection after a timeout (see above).
+    auto abandon = [this] {
+        CancelIo(pipe_);
+        CloseHandle(pipe_);
+        pipe_ = nullptr;
+        reconnect_ = true;
+    };
     Handle event{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
     OVERLAPPED write{};
     write.hEvent = event.h;
@@ -308,7 +324,7 @@ std::optional<std::string> HelperConnection::request(std::string_view text, std:
     }
     if (WaitForSingleObject(event.h, static_cast<DWORD>(timeout.count())) != WAIT_OBJECT_0 ||
         !GetOverlappedResult(pipe_, &write, &done, FALSE)) {
-        CancelIo(pipe_);
+        abandon();
         problem = "The helper didn't take the request.";
         return std::nullopt;
     }
@@ -328,6 +344,7 @@ std::optional<std::string> HelperConnection::request(std::string_view text, std:
         if (WaitForSingleObject(event.h, static_cast<DWORD>(timeout.count())) != WAIT_OBJECT_0) {
             CancelIo(pipe_);
             GetOverlappedResult(pipe_, &read, &done, TRUE);
+            abandon();
             problem = "The helper didn't answer in time.";
             return std::nullopt;
         }

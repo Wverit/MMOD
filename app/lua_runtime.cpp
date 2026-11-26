@@ -149,7 +149,7 @@ bool LuaRuntime::addAddress(const std::string& target, const std::string& type, 
         path = found->path;
         valueType = vt->first;
         length = vt->second;
-        if (!text.contains(QStringLiteral(":object:"), Qt::CaseInsensitive)) source = text;
+        if (!mmod::mono::is_object_path(text.toStdString())) source = text;
     } else if (isUnrealPathText(text)) {
         if (!reader_ || !process_) {
             *error = "Unreal paths only work in Unreal Engine games.";
@@ -271,8 +271,8 @@ mmod::mono::Client* LuaRuntime::monoClient(std::string* error) {
         if (error) *error = "Attach to a game first.";
         return nullptr;
     }
-    if (!mmod::mono::present(mmod::ModuleMap(process_->modules()))) {
-        if (error) *error = "This isn't a Unity game that uses Mono.";
+    if (!mmod::mono::supported(mmod::ModuleMap(process_->modules()))) {
+        if (error) *error = "This isn't a Unity game (Mono or IL2CPP).";
         return nullptr;
     }
     QString why;

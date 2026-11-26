@@ -4,6 +4,7 @@
 // health 100, gold 250, speed 1.5, name "Gnome", inventory -> coins 42).
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <mmod/core/mono.hpp>
@@ -17,13 +18,16 @@ using mmod::Address;
 
 namespace {
 
+// The practice program with a fake C# runtime: "--mono" (mono-2.0-bdwgc.dll) or "--il2cpp"
+// (GameAssembly.dll). Both play the same made-up game.
 struct MonoGame {
-    TestTarget target{L"--mono"};
+    explicit MonoGame(const std::wstring& runtime = L"--mono") : target(runtime) { connect(); }
+    TestTarget target;
     mmod::Process process = mmod::Process::open(target.pid());
     mmod::ModuleMap modules{process.modules()};
     std::unique_ptr<mmod::mono::Client> client;
 
-    MonoGame() {
+    void connect() {
         std::string error;
         client = mmod::mono::Client::attach(process, modules, MMOD_HELPER_PATH_W, &error);
         INFO(error);
@@ -56,14 +60,20 @@ TEST_CASE("a game without Mono isn't taken for a Unity game") {
     CHECK_FALSE(mmod::mono::is_il2cpp(modules));
     std::string error;
     CHECK_FALSE(mmod::mono::Client::attach(process, modules, MMOD_HELPER_PATH_W, &error));
-    CHECK_THAT(error, ContainsSubstring("doesn't run C# on Mono"));
+    CHECK_THAT(error, ContainsSubstring("isn't a Unity game"));
     CHECK_FALSE(mmod::helper_loaded(process));  // nothing was loaded into it
 }
 
-TEST_CASE("Mono: assemblies, classes, fields and methods") {
-    MonoGame game;
-    CHECK(mmod::mono::present(game.modules));
-    CHECK(game.client->runtime() == "mono-2.0-bdwgc.dll");
+TEST_CASE("Unity (Mono and IL2CPP): assemblies, classes, fields and methods") {
+    const std::wstring runtime = GENERATE(std::wstring(L"--mono"), std::wstring(L"--il2cpp"));
+    const bool il2cpp = runtime == L"--il2cpp";
+    MonoGame game(runtime);
+    CHECK(mmod::mono::supported(game.modules));
+    CHECK(mmod::mono::present(game.modules) == !il2cpp);
+    CHECK(mmod::mono::is_il2cpp(game.modules) == il2cpp);
+    CHECK(game.client->runtime() == (il2cpp ? "GameAssembly.dll" : "mono-2.0-bdwgc.dll"));
+    CHECK(game.client->il2cpp() == il2cpp);
+    CHECK(game.client->prefix() == (il2cpp ? "il2cpp:" : "mono:"));
 
     std::string error;
     const auto assemblies = game.client->assemblies(&error);
@@ -132,8 +142,10 @@ TEST_CASE("Mono: assemblies, classes, fields and methods") {
     CHECK_FALSE(game.client->method_at(0x1000, &error));
 }
 
-TEST_CASE("Mono paths lead from a static field through the game's objects") {
-    MonoGame game;
+TEST_CASE("Unity paths (Mono and IL2CPP) lead from a static field through the game's objects") {
+    const std::wstring runtime = GENERATE(std::wstring(L"--mono"), std::wstring(L"--il2cpp"));
+    MonoGame game(runtime);
+    if (runtime == L"--il2cpp") CHECK(game.read<float>("il2cpp:Game.GameManager.instance.player.health") == 100.0f);
     const Address player = game.target.address("mono player");
     REQUIRE(player != 0);
 
@@ -198,6 +210,13 @@ TEST_CASE("Mono paths lead from a static field through the game's objects") {
     fails("mono:Game.GameManager.instance.level[2]", "isn't an array");
     CHECK_FALSE(mmod::mono::is_path("Game.exe+10"));
     CHECK(mmod::mono::is_path(" MONO:Game.GameManager.instance"));
+    CHECK(mmod::mono::is_path("il2cpp:Game.GameManager.instance"));
+    CHECK(mmod::mono::path_body(" il2cpp:Game.X.y ") == "Game.X.y");
+    CHECK(mmod::mono::is_method_path("mono:Game.PlayerStats:TakeDamage"));
+    CHECK(mmod::mono::is_method_path("il2cpp:Game.PlayerStats:TakeDamage"));
+    CHECK_FALSE(mmod::mono::is_method_path("mono:object:1234.health"));
+    CHECK_FALSE(mmod::mono::is_method_path("mono:Game.GameManager.instance"));
+    CHECK(mmod::mono::is_object_path("il2cpp:object:1234.health"));
 }
 
 TEST_CASE("the helper serves several connections and leaves cleanly with Mono attached") {

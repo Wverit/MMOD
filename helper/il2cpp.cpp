@@ -1,0 +1,559 @@
+// Unity IL2CPP games inside the game: the same requests and answers as mono.cpp, answered by the
+// game's IL2CPP runtime (GameAssembly.dll's exported il2cpp_* API, which Unity keeps for its own
+// use). IL2CPP has no JIT: every method's code was compiled ahead of time into GameAssembly.dll,
+// and its address is the first field of the method's MethodInfo.
+//
+//   info                 -> "ok GameAssembly.dll <domain> il2cpp"
+//   assemblies, types <image>, class <image> <token>, find <namespace>\t<name>[\t<image>],
+//   describe <class>, jit <method>, method-at <address>, object-class <object>  (see mono.cpp)
+//
+// In IL2CPP an object starts with its class (not a vtable), so the class description's "vtable"
+// column is the class itself: that's what objects of the class begin with.
+
+#include "il2cpp.hpp"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <atomic>
+#include <utility>
+#include <cstdint>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <map>
+#include <mutex>
+#include <string>
+#include <unordered_map>
+#include <unordered_set>
+#include <vector>
+
+namespace il2cpp {
+namespace {
+
+using U32 = std::uint32_t;
+
+struct Api {
+    HMODULE module = nullptr;
+    void* (*domain_get)() = nullptr;
+    void* (*thread_attach)(void*) = nullptr;
+    void (*thread_detach)(void*) = nullptr;
+    void** (*domain_get_assemblies)(void*, std::size_t*) = nullptr;
+    void* (*assembly_get_image)(void*) = nullptr;
+    const char* (*image_get_name)(void*) = nullptr;
+    const char* (*image_get_filename)(void*) = nullptr;
+    std::size_t (*image_get_class_count)(void*) = nullptr;
+    void* (*image_get_class)(void*, std::size_t) = nullptr;
+    void* (*class_from_name)(void*, const char*, const char*) = nullptr;
+    const char* (*class_get_name)(void*) = nullptr;
+    const char* (*class_get_namespace)(void*) = nullptr;
+    void* (*class_get_parent)(void*) = nullptr;
+    void* (*class_get_image)(void*) = nullptr;
+    void* (*class_get_declaring_type)(void*) = nullptr;
+    U32 (*class_get_type_token)(void*) = nullptr;
+    int (*class_get_flags)(void*) = nullptr;
+    std::int32_t (*class_instance_size)(void*) = nullptr;
+    bool (*class_is_valuetype)(void*) = nullptr;
+    bool (*class_is_enum)(void*) = nullptr;
+    bool (*class_is_generic)(void*) = nullptr;
+    void* (*class_enum_basetype)(void*) = nullptr;
+    void* (*class_get_fields)(void*, void**) = nullptr;
+    void* (*class_get_methods)(void*, void**) = nullptr;
+    void* (*class_get_static_field_data)(void*) = nullptr;
+    void* (*class_from_type)(void*) = nullptr;
+    const char* (*field_get_name)(void*) = nullptr;
+    void* (*field_get_type)(void*) = nullptr;
+    std::size_t (*field_get_offset)(void*) = nullptr;
+    int (*field_get_flags)(void*) = nullptr;
+    char* (*type_get_name)(void*) = nullptr;
+    int (*type_get_type)(void*) = nullptr;
+    const char* (*method_get_name)(void*) = nullptr;
+    U32 (*method_get_param_count)(void*) = nullptr;
+    void* (*method_get_param)(void*, U32) = nullptr;
+    void* (*method_get_return_type)(void*) = nullptr;
+    U32 (*method_get_flags)(void*, U32*) = nullptr;
+    void* (*method_get_class)(void*) = nullptr;
+    void (*free)(void*) = nullptr;
+};
+
+constexpr int kTypeValueType = 0x11;
+constexpr int kTypeVar = 0x13;
+constexpr int kTypeGenericInstance = 0x15;
+constexpr int kTypeMVar = 0x1E;
+constexpr U32 kMethodAbstract = 0x400;
+
+std::mutex g_lock;
+Api g_api;
+bool g_looked = false;
+std::unordered_set<std::uintptr_t> g_images;
+std::unordered_set<std::uintptr_t> g_classes;
+std::unordered_set<std::uintptr_t> g_methods;
+std::unordered_map<std::uintptr_t, std::unordered_map<U32, void*>> g_byToken;  // image -> token -> class
+// Methods by where their code starts, for method-at: the methods of classes MMOD has looked at,
+// and (once, when that isn't enough) every method of the game's own assemblies.
+std::unordered_map<std::uintptr_t, void*> g_starts;
+std::unordered_set<std::uintptr_t> g_indexed;
+// Indexing the game's own code takes a while in a big game (tens of seconds), so it runs on a
+// thread of its own: 0 = not started, 1 = running, 2 = done.
+std::atomic<int> g_gameCode{0};
+std::atomic<bool> g_stopIndexing{false};
+HANDLE g_indexThread = nullptr;
+thread_local void* t_thread = nullptr;
+
+template <class F>
+void look(HMODULE m, F& fn, const char* name) {
+    fn = reinterpret_cast<F>(reinterpret_cast<void*>(GetProcAddress(m, name)));
+}
+
+bool load(std::string* error) {
+    if (!g_looked) {
+        g_looked = true;
+        if (HMODULE m = GetModuleHandleA("GameAssembly.dll")) {
+            g_api.module = m;
+            look(m, g_api.domain_get, "il2cpp_domain_get");
+            look(m, g_api.thread_attach, "il2cpp_thread_attach");
+            look(m, g_api.thread_detach, "il2cpp_thread_detach");
+            look(m, g_api.domain_get_assemblies, "il2cpp_domain_get_assemblies");
+            look(m, g_api.assembly_get_image, "il2cpp_assembly_get_image");
+            look(m, g_api.image_get_name, "il2cpp_image_get_name");
+            look(m, g_api.image_get_filename, "il2cpp_image_get_filename");
+            look(m, g_api.image_get_class_count, "il2cpp_image_get_class_count");
+            look(m, g_api.image_get_class, "il2cpp_image_get_class");
+            look(m, g_api.class_from_name, "il2cpp_class_from_name");
+            look(m, g_api.class_get_name, "il2cpp_class_get_name");
+            look(m, g_api.class_get_namespace, "il2cpp_class_get_namespace");
+            look(m, g_api.class_get_parent, "il2cpp_class_get_parent");
+            look(m, g_api.class_get_image, "il2cpp_class_get_image");
+            look(m, g_api.class_get_declaring_type, "il2cpp_class_get_declaring_type");
+            look(m, g_api.class_get_type_token, "il2cpp_class_get_type_token");
+            look(m, g_api.class_get_flags, "il2cpp_class_get_flags");
+            look(m, g_api.class_instance_size, "il2cpp_class_instance_size");
+            look(m, g_api.class_is_valuetype, "il2cpp_class_is_valuetype");
+            look(m, g_api.class_is_enum, "il2cpp_class_is_enum");
+            look(m, g_api.class_is_generic, "il2cpp_class_is_generic");
+            look(m, g_api.class_enum_basetype, "il2cpp_class_enum_basetype");
+            look(m, g_api.class_get_fields, "il2cpp_class_get_fields");
+            look(m, g_api.class_get_methods, "il2cpp_class_get_methods");
+            look(m, g_api.class_get_static_field_data, "il2cpp_class_get_static_field_data");
+            look(m, g_api.class_from_type, "il2cpp_class_from_type");
+            look(m, g_api.field_get_name, "il2cpp_field_get_name");
+            look(m, g_api.field_get_type, "il2cpp_field_get_type");
+            look(m, g_api.field_get_offset, "il2cpp_field_get_offset");
+            look(m, g_api.field_get_flags, "il2cpp_field_get_flags");
+            look(m, g_api.type_get_name, "il2cpp_type_get_name");
+            look(m, g_api.type_get_type, "il2cpp_type_get_type");
+            look(m, g_api.method_get_name, "il2cpp_method_get_name");
+            look(m, g_api.method_get_param_count, "il2cpp_method_get_param_count");
+            look(m, g_api.method_get_param, "il2cpp_method_get_param");
+            look(m, g_api.method_get_return_type, "il2cpp_method_get_return_type");
+            look(m, g_api.method_get_flags, "il2cpp_method_get_flags");
+            look(m, g_api.method_get_class, "il2cpp_method_get_class");
+            look(m, g_api.free, "il2cpp_free");
+        }
+    }
+    if (!g_api.module) {
+        *error = "there's no IL2CPP runtime in this game";
+        return false;
+    }
+    const void* required[] = {g_api.domain_get, g_api.thread_attach, g_api.thread_detach, g_api.domain_get_assemblies,
+                              g_api.assembly_get_image, g_api.image_get_name, g_api.image_get_class_count,
+                              g_api.image_get_class, g_api.class_get_name, g_api.class_get_namespace,
+                              g_api.class_get_parent, g_api.class_get_image, g_api.class_get_type_token,
+                              g_api.class_get_fields, g_api.class_get_methods, g_api.field_get_name,
+                              g_api.field_get_type, g_api.field_get_offset, g_api.field_get_flags, g_api.type_get_name,
+                              g_api.type_get_type, g_api.method_get_name, g_api.free};
+    for (const void* f : required) {
+        if (!f) {
+            *error = "GameAssembly.dll doesn't export the IL2CPP functions MMOD needs";
+            return false;
+        }
+    }
+    if (!g_api.domain_get()) {
+        *error = "IL2CPP hasn't started in this game yet";
+        return false;
+    }
+    if (!t_thread) t_thread = g_api.thread_attach(g_api.domain_get());
+    return true;
+}
+
+std::string hex(std::uint64_t v) {
+    char text[24];
+    std::snprintf(text, sizeof(text), "%llX", static_cast<unsigned long long>(v));
+    return text;
+}
+std::string hex(const void* p) {
+    return hex(reinterpret_cast<std::uintptr_t>(p));
+}
+std::string clean(const char* text) {
+    std::string s = text ? text : "";
+    for (char& c : s) {
+        if (c == '\t' || c == '\n' || c == '\r') c = ' ';
+    }
+    return s;
+}
+std::string owned(char* text) {
+    std::string s = clean(text);
+    if (text) g_api.free(text);
+    return s;
+}
+bool parse(const std::string& text, std::uintptr_t* value) {
+    if (text.empty()) return false;
+    char* end = nullptr;
+    *value = static_cast<std::uintptr_t>(std::strtoull(text.c_str(), &end, 16));
+    return end && *end == '\0';
+}
+std::vector<std::string> split(const std::string& text) {
+    std::vector<std::string> parts;
+    std::size_t at = 0;
+    while (at <= text.size()) {
+        const auto tab = text.find('\t', at);
+        parts.push_back(text.substr(at, tab == std::string::npos ? std::string::npos : tab - at));
+        if (tab == std::string::npos) break;
+        at = tab + 1;
+    }
+    return parts;
+}
+bool readable(const void* p, std::size_t size) {
+    MEMORY_BASIC_INFORMATION mbi{};
+    if (!p || !VirtualQuery(p, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT) return false;
+    if (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) return false;
+    return reinterpret_cast<const char*>(p) + size <= reinterpret_cast<const char*>(mbi.BaseAddress) + mbi.RegionSize;
+}
+
+std::vector<void*> images() {
+    std::size_t count = 0;
+    void** assemblies = g_api.domain_get_assemblies(g_api.domain_get(), &count);
+    std::vector<void*> list;
+    for (std::size_t i = 0; assemblies && i < count; ++i) {
+        if (void* image = g_api.assembly_get_image(assemblies[i])) {
+            list.push_back(image);
+            g_images.insert(reinterpret_cast<std::uintptr_t>(image));
+        }
+    }
+    return list;
+}
+bool knownImage(std::uintptr_t image) {
+    if (g_images.count(image)) return true;
+    images();
+    return g_images.count(image) != 0;
+}
+
+std::string typeName(void* type) {
+    return type ? owned(g_api.type_get_name(type)) : "?";
+}
+
+int typeCode(void* type, void** klassOut) {
+    *klassOut = nullptr;
+    int code = g_api.type_get_type(type);
+    // A generic parameter (T) has no class of its own.
+    if (code == kTypeVar || code == kTypeMVar || !g_api.class_from_type) return code;
+    void* klass = g_api.class_from_type(type);
+    if (code == kTypeValueType && klass && g_api.class_is_enum && g_api.class_is_enum(klass) && g_api.class_enum_basetype) {
+        if (void* base = g_api.class_enum_basetype(klass)) code = g_api.type_get_type(base);
+    }
+    *klassOut = klass;
+    return code;
+}
+
+void* methodCode(void* method) {
+    // MethodInfo starts with methodPointer (the compiled code), in every IL2CPP version.
+    if (!readable(method, sizeof(void*))) return nullptr;
+    return *static_cast<void**>(method);
+}
+
+std::string describe(void* klass) {
+    g_classes.insert(reinterpret_cast<std::uintptr_t>(klass));
+    void* image = g_api.class_get_image(klass);
+    if (image) g_images.insert(reinterpret_cast<std::uintptr_t>(image));
+    void* parent = g_api.class_get_parent(klass);
+    if (parent) g_classes.insert(reinterpret_cast<std::uintptr_t>(parent));
+    void* outer = g_api.class_get_declaring_type ? g_api.class_get_declaring_type(klass) : nullptr;
+    if (outer) g_classes.insert(reinterpret_cast<std::uintptr_t>(outer));
+    const bool open = g_api.class_is_generic && g_api.class_is_generic(klass);
+    // Static fields: their memory once the class is set up (null before).
+    void* statics = !open && g_api.class_get_static_field_data ? g_api.class_get_static_field_data(klass) : nullptr;
+    std::string out = "ok\nC\t" + hex(klass) + "\t" + hex(image) + "\t" + hex(g_api.class_get_type_token(klass)) + "\t" +
+                      clean(g_api.class_get_namespace(klass)) + "\t" + clean(g_api.class_get_name(klass)) + "\t" +
+                      hex(outer) + "\t" + hex(parent) + "\t" +
+                      hex(static_cast<U32>(g_api.class_instance_size ? g_api.class_instance_size(klass) : 0)) + "\t" +
+                      (g_api.class_is_valuetype && g_api.class_is_valuetype(klass) ? "1" : "0") + "\t" +
+                      (open ? std::string("0") : hex(klass)) + "\t" + hex(statics) + "\t" +
+                      clean(image ? g_api.image_get_name(image) : "") + "\n";
+    void* iter = nullptr;
+    while (void* field = g_api.class_get_fields(klass, &iter)) {
+        void* type = g_api.field_get_type(field);
+        void* fieldClass = nullptr;
+        const int code = type ? typeCode(type, &fieldClass) : 0;
+        if (fieldClass) g_classes.insert(reinterpret_cast<std::uintptr_t>(fieldClass));
+        const std::size_t offset = g_api.field_get_offset(field);
+        out += "F\t" + clean(g_api.field_get_name(field)) + "\t" + typeName(type) + "\t" + hex(static_cast<U32>(code)) +
+               "\t" + hex(static_cast<U32>(offset)) + "\t" + hex(static_cast<U32>(g_api.field_get_flags(field))) + "\t" +
+               hex(fieldClass) + "\n";
+    }
+    iter = nullptr;
+    while (void* method = g_api.class_get_methods(klass, &iter)) {
+        g_methods.insert(reinterpret_cast<std::uintptr_t>(method));
+        U32 implementation = 0;
+        const U32 flags = g_api.method_get_flags ? g_api.method_get_flags(method, &implementation) : 0;
+        const U32 count = g_api.method_get_param_count ? g_api.method_get_param_count(method) : 0;
+        std::string params;
+        for (U32 i = 0; i < count && g_api.method_get_param; ++i) {
+            params += (i ? "," : "") + typeName(g_api.method_get_param(method, i));
+        }
+        out += "M\t" + hex(method) + "\t" + clean(g_api.method_get_name(method)) + "\t" + params + "\t" + hex(flags) +
+               "\t" + hex(count) + "\t" +
+               (g_api.method_get_return_type ? typeName(g_api.method_get_return_type(method)) : "") + "\n";
+    }
+    return out;
+}
+
+std::string types(void* image) {
+    const std::size_t count = g_api.image_get_class_count(image);
+    auto& byToken = g_byToken[reinterpret_cast<std::uintptr_t>(image)];
+    std::string out = "ok\n";
+    for (std::size_t i = 0; i < count; ++i) {
+        void* klass = g_api.image_get_class(image, i);
+        if (!klass) continue;
+        const U32 token = g_api.class_get_type_token(klass);
+        const std::string name = clean(g_api.class_get_name(klass));
+        if (name == "<Module>") continue;
+        byToken[token] = klass;
+        void* outer = g_api.class_get_declaring_type ? g_api.class_get_declaring_type(klass) : nullptr;
+        out += hex(token) + "\t" + clean(g_api.class_get_namespace(klass)) + "\t" + name + "\t" +
+               hex(outer ? g_api.class_get_type_token(outer) : 0) + "\t" +
+               hex(static_cast<U32>(g_api.class_get_flags ? g_api.class_get_flags(klass) : 0)) + "\n";
+    }
+    return out;
+}
+
+void indexMethod(void* method) {
+    const auto key = reinterpret_cast<std::uintptr_t>(method);
+    if (!g_indexed.insert(key).second) return;
+    if (void* code = methodCode(method)) g_starts.emplace(reinterpret_cast<std::uintptr_t>(code), method);
+}
+
+void indexKnownMethods() {
+    for (const auto m : g_methods) indexMethod(reinterpret_cast<void*>(m));
+}
+
+// Every method of Assembly-CSharp*.dll (the game's own code), on a thread of its own. It doesn't
+// hold g_lock while it asks IL2CPP (the runtime's own locks keep that safe), only to add what
+// it found.
+DWORD WINAPI indexGameCode(void*) {
+    void* thread = g_api.thread_attach(g_api.domain_get());
+    std::vector<void*> classes;
+    {
+        std::lock_guard lock(g_lock);
+        for (void* image : images()) {
+            if (std::strncmp(g_api.image_get_name(image), "Assembly-CSharp", 15) != 0) continue;
+            const std::size_t count = g_api.image_get_class_count(image);
+            for (std::size_t i = 0; i < count; ++i) {
+                if (void* klass = g_api.image_get_class(image, i)) classes.push_back(klass);
+            }
+        }
+    }
+    std::vector<std::pair<std::uintptr_t, void*>> found;
+    try {
+        for (void* klass : classes) {
+            if (g_stopIndexing) break;
+            if (g_api.class_is_generic && g_api.class_is_generic(klass)) continue;
+            void* iter = nullptr;
+            while (void* method = g_api.class_get_methods(klass, &iter)) {
+                if (void* code = methodCode(method)) found.emplace_back(reinterpret_cast<std::uintptr_t>(code), method);
+            }
+        }
+    } catch (...) {
+    }
+    {
+        std::lock_guard lock(g_lock);
+        for (const auto& [code, method] : found) {
+            g_methods.insert(reinterpret_cast<std::uintptr_t>(method));
+            g_indexed.insert(reinterpret_cast<std::uintptr_t>(method));
+            g_starts.emplace(code, method);
+        }
+    }
+    g_api.thread_detach(thread);
+    g_gameCode = 2;
+    HMODULE self = nullptr;
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
+                       reinterpret_cast<LPCWSTR>(&indexGameCode), &self);
+    FreeLibraryAndExitThread(self, 0);  // the reference taken when it started
+}
+
+void startIndexingGameCode() {
+    int expected = 0;
+    if (!g_gameCode.compare_exchange_strong(expected, 1)) return;
+    HMODULE self = nullptr;  // the thread's own reference to the helper
+    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(&indexGameCode), &self);
+    g_indexThread = CreateThread(nullptr, 0, indexGameCode, nullptr, 0, nullptr);
+    if (!g_indexThread) {
+        FreeLibrary(self);
+        g_gameCode = 2;
+    }
+}
+
+// The function `address` is in, from the module's unwind tables (exact, and instant): its start
+// and size. {0, 0} for code without an entry (small leaf functions).
+std::pair<std::uintptr_t, std::uintptr_t> functionAt(std::uintptr_t address) {
+    DWORD64 base = 0;
+    PRUNTIME_FUNCTION f = RtlLookupFunctionEntry(address, &base, nullptr);
+    if (!f) return {0, 0};
+    // A piece of a function split by the compiler points back to the main part.
+    for (int i = 0; i < 32; ++i) {
+        const auto* info = reinterpret_cast<const BYTE*>(base + f->UnwindData);
+        if (!((info[0] >> 3) & UNW_FLAG_CHAININFO)) break;
+        const BYTE codes = info[2];
+        f = reinterpret_cast<PRUNTIME_FUNCTION>(const_cast<BYTE*>(info) + 4 + ((codes + 1) & ~1) * 2);
+    }
+    return {base + f->BeginAddress, f->EndAddress - f->BeginAddress};
+}
+
+// The known method whose code contains `address`, with its start and size.
+void* findMethod(std::uintptr_t address, std::uintptr_t* start, std::uintptr_t* size) {
+    const auto [begin, length] = functionAt(address);
+    if (begin) {
+        const auto it = g_starts.find(begin);
+        if (it == g_starts.end()) return nullptr;
+        *start = begin;
+        *size = length;
+        return it->second;
+    }
+    // No unwind entry: a small leaf function, so its start is close by.
+    void* best = nullptr;
+    for (const auto& [code, method] : g_starts) {
+        if (code <= address && address - code < 0x80 && (!best || code > *start)) {
+            best = method;
+            *start = code;
+        }
+    }
+    *size = best ? address - *start + 1 : 0;
+    return best;
+}
+
+std::string answerLocked(const std::string& request) {
+    std::string error;
+    if (!load(&error)) return "error " + error;
+    const auto space = request.find(' ');
+    const std::string command = request.substr(0, space);
+    const std::vector<std::string> args = space == std::string::npos ? std::vector<std::string>{} : split(request.substr(space + 1));
+    std::uintptr_t a = 0;
+    std::uintptr_t b = 0;
+
+    if (command == "info") return "ok GameAssembly.dll " + hex(g_api.domain_get()) + " il2cpp";
+    if (command == "assemblies") {
+        std::string out = "ok\n";
+        for (void* image : images()) {
+            out += hex(image) + "\t" + clean(g_api.image_get_name(image)) + "\t" +
+                   clean(g_api.image_get_filename ? g_api.image_get_filename(image) : "") + "\n";
+        }
+        return out;
+    }
+    if (command == "types") {
+        if (args.size() != 1 || !parse(args[0], &a) || !knownImage(a)) return "error unknown assembly image";
+        return types(reinterpret_cast<void*>(a));
+    }
+    if (command == "class") {
+        if (args.size() != 2 || !parse(args[0], &a) || !knownImage(a)) return "error unknown assembly image";
+        if (!parse(args[1], &b)) return "error that isn't a type token";
+        auto& byToken = g_byToken[a];
+        if (byToken.empty()) types(reinterpret_cast<void*>(a));
+        const auto it = byToken.find(static_cast<U32>(b));
+        if (it == byToken.end()) return "error no such type";
+        return describe(it->second);
+    }
+    if (command == "find") {
+        if (args.size() < 2 || !g_api.class_from_name) return "error find needs a namespace and a name";
+        std::vector<void*> where;
+        if (args.size() >= 3) {
+            if (!parse(args[2], &a) || !knownImage(a)) return "error unknown assembly image";
+            where.push_back(reinterpret_cast<void*>(a));
+        } else {
+            where = images();
+        }
+        for (void* image : where) {
+            if (void* klass = g_api.class_from_name(image, args[0].c_str(), args[1].c_str())) return describe(klass);
+        }
+        return "error no class " + (args[0].empty() ? args[1] : args[0] + "." + args[1]);
+    }
+    if (command == "describe") {
+        if (args.size() != 1 || !parse(args[0], &a) || !g_classes.count(a)) return "error unknown class";
+        return describe(reinterpret_cast<void*>(a));
+    }
+    if (command == "jit") {
+        if (args.size() != 1 || !parse(args[0], &a) || !g_methods.count(a)) return "error unknown method";
+        void* method = reinterpret_cast<void*>(a);
+        U32 implementation = 0;
+        const U32 flags = g_api.method_get_flags ? g_api.method_get_flags(method, &implementation) : 0;
+        if (flags & kMethodAbstract) return "error that method is abstract: it has no code";
+        void* code = methodCode(method);
+        if (!code) return "error that method has no compiled code of its own (a generic method, or one the game never uses)";
+        return "ok " + hex(code);
+    }
+    if (command == "method-at") {
+        if (args.size() != 1 || !parse(args[0], &a)) return "error method-at needs an address";
+        // Only GameAssembly.dll holds compiled C# code.
+        const auto base = reinterpret_cast<std::uintptr_t>(g_api.module);
+        const auto* dos = reinterpret_cast<const IMAGE_DOS_HEADER*>(g_api.module);
+        const auto* nt = reinterpret_cast<const IMAGE_NT_HEADERS*>(reinterpret_cast<const char*>(g_api.module) + dos->e_lfanew);
+        if (a < base || a >= base + nt->OptionalHeader.SizeOfImage) return "error that isn't in C# code";
+        indexKnownMethods();
+        std::uintptr_t start = 0;
+        std::uintptr_t size = 0;
+        void* method = findMethod(a, &start, &size);
+        if (!method && g_gameCode == 0) startIndexingGameCode();
+        if (!method && g_gameCode == 1) return "error MMOD is still learning where the game's C# methods are (try again shortly)";
+        if (!method) return "error that isn't the code of a C# method MMOD knows (describe its class first)";
+        void* klass = g_api.method_get_class ? g_api.method_get_class(method) : nullptr;
+        if (klass) g_classes.insert(reinterpret_cast<std::uintptr_t>(klass));
+        return "ok " + hex(method) + "\t" + hex(klass) + "\t" + clean(klass ? g_api.class_get_namespace(klass) : "") + "\t" +
+               clean(klass ? g_api.class_get_name(klass) : "") + "." + clean(g_api.method_get_name(method)) + "\t" +
+               hex(start) + "\t" + hex(static_cast<U32>(size));
+    }
+    if (command == "object-class") {
+        if (args.size() != 1 || !parse(args[0], &a) || a < 0x10000) return "error object-class needs an object address";
+        if (!readable(reinterpret_cast<void*>(a), sizeof(void*))) return "error there's no object there";
+        void* klass = *reinterpret_cast<void**>(a);  // an IL2CPP object starts with its class
+        if (!readable(klass, 0x20)) return "error there's no object there";
+        void* image = g_api.class_get_image(klass);
+        if (!image || !knownImage(reinterpret_cast<std::uintptr_t>(image))) return "error there's no object there";
+        return describe(klass);
+    }
+    return "error unknown command: " + command;
+}
+
+}  // namespace
+
+bool present() {
+    return GetModuleHandleA("GameAssembly.dll") != nullptr;
+}
+
+void stop() {
+    g_stopIndexing = true;
+    if (g_indexThread) {
+        WaitForSingleObject(g_indexThread, 10'000);
+        CloseHandle(g_indexThread);
+        g_indexThread = nullptr;
+    }
+}
+
+std::string answer(const std::string& request) {
+    std::lock_guard lock(g_lock);
+    try {
+        return answerLocked(request);
+    } catch (...) {
+        return "error IL2CPP failed on that request";
+    }
+}
+
+void detach_thread() {
+    std::lock_guard lock(g_lock);
+    if (t_thread && g_api.thread_detach) {
+        try {
+            g_api.thread_detach(t_thread);
+        } catch (...) {
+        }
+    }
+    t_thread = nullptr;
+}
+
+}  // namespace il2cpp

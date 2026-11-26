@@ -2,6 +2,7 @@
 // Unreal and Auto Assembler functions against MMOD-TestTarget.exe.
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <mmod/core/autoassembler.hpp>
@@ -492,8 +493,9 @@ TEST_CASE("Lua reads and changes Unreal fields by path and through objects") {
     CHECK_FALSE(r.ok);
 }
 
-TEST_CASE("Lua reads and changes a Unity game's fields through Mono") {
-    TestTarget target(L"--mono");
+TEST_CASE("Lua reads and changes a Unity game's fields (Mono and IL2CPP)") {
+    const std::wstring runtime = GENERATE(std::wstring(L"--mono"), std::wstring(L"--il2cpp"));
+    TestTarget target(runtime);
     auto process = mmod::Process::open(target.pid());
     const mmod::ModuleMap modules(process.modules());
     std::string error;

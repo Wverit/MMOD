@@ -62,7 +62,7 @@ mmod/
 
 ## Milestones
 
-Status: milestones 1–12 and the Mono half of 13 are done, plus selectable UI themes, pointer entries and the pointer
+Status: milestones 1–13 are done, plus selectable UI themes, pointer entries and the pointer
 scanner (moved up from milestone 8). Milestone 4 was verified on MISERY (UE 5.4) on 2026-11-25:
 names at `+0x7D07400`, objects at `+0x7DBE160`, GWorld at `+0x7F3E2A0`; survival stats in
 `BP_PlayerInventory_C` (e.g. `CurrentHealth` at `+0x9E8`).
@@ -114,7 +114,9 @@ names at `+0x7D07400`, objects at `+0x7DBE160`, GWorld at `+0x7F3E2A0`; survival
     fields with live values, methods, objects in memory), Mono paths (`mono:Class.static.field`)
     everywhere addresses are taken, `"mono:Class:Method"` in Auto Assembler, the `mono` Lua
     table and the `mono_` agent tools; read through the game's own Mono runtime via the in-game
-    helper. Verified on Burglin' Gnomes (Unity Mono, solo) on 2026-11-25. **Next:** Unity IL2CPP.
+    helper. Verified on Burglin' Gnomes (Unity Mono, solo) on 2026-11-25. Unity IL2CPP **(done)**:
+    the same features through GameAssembly.dll's il2cpp_* API (`il2cpp:` paths); verified read-only
+    on Phasmophobia (singleplayer) on 2026-11-25.
 14. **Static analysis:** open files on disk, Ghidra's decompiler.
 
 **Not planned:** the packet inspection/editing and hypervisor (DBVM-style)

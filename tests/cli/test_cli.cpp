@@ -55,6 +55,7 @@ private slots:
     void stopHungerDraining();
     void usageAndErrors();
     void unityGame();
+    void unityIl2cppGame();
     void mcpServer();
     void cleanupTestCase();
 
@@ -153,7 +154,7 @@ void CliTest::stopHungerDraining() {
     // The anti-cheat check is in the context, and the in-game helper loads, answers and goes again.
     QVERIFY(cli({"get_context"}).out.contains("Anti-cheat: None found."));
     r = cli({"test_helper", "Testing the in-game helper"});
-    QVERIFY2(r.exit == 0 && r.out.contains("answered (pong 3 "), qPrintable(r.out + r.err));
+    QVERIFY2(r.exit == 0 && r.out.contains("answered (pong 4 "), qPrintable(r.out + r.err));
 
     // The speedhack: set, shown in the context, undone.
     r = cli({"set_game_speed", "2", "Testing the speedhack", "method=clock"});
@@ -394,6 +395,45 @@ void CliTest::unityGame() {
     // Detaching takes the helper out of the game.
     auto process = mmod::Process::open(pid);
     QVERIFY(mmod::helper_loaded(process));
+    QVERIFY(cli({"detach"}).exit == 0);
+    QTRY_VERIFY_WITH_TIMEOUT(!mmod::helper_loaded(process), 5000);
+    QVERIFY(game.state() == QProcess::Running);
+    game.kill();
+    game.waitForFinished(5000);
+}
+
+// The same tools on an IL2CPP game (the practice program with its fake GameAssembly.dll):
+// paths are written il2cpp: (mono: works too).
+void CliTest::unityIl2cppGame() {
+    QProcess game;
+    game.start(QStringLiteral(MMOD_TEST_TARGET_PATH), {QStringLiteral("--il2cpp")});
+    QVERIFY(game.waitForStarted(5000));
+    QString output;
+    for (int i = 0; i < 50 && !output.contains(QStringLiteral("[q] quit")); ++i) {
+        game.waitForReadyRead(100);
+        output += QString::fromLocal8Bit(game.readAllStandardOutput());
+    }
+    const auto pid = static_cast<std::uint32_t>(game.processId());
+    cli({"stop"});
+    QVERIFY(cli({"attach", QString::number(pid)}).exit == 0);
+    QVERIFY2(cli({"get_context"}).out.contains("Unity game (IL2CPP): call mono_connect"), qPrintable(cli({"get_context"}).out));
+    Run r = cli({"mono_connect", "Testing the Unity tools on IL2CPP"});
+    QVERIFY2(r.exit == 0 && r.out.contains("(GameAssembly.dll, 2 assemblies)"), qPrintable(r.out + r.err));
+    r = cli({"mono_describe", "Game.GameManager"});
+    QVERIFY2(r.exit == 0 && r.out.contains("(il2cpp:Game.GameManager.instance)") && r.out.contains("difficulty: Game.Difficulty = 2"),
+             qPrintable(r.out + r.err));
+    r = cli({"mono_describe", "il2cpp:Game.GameManager.instance.player"});
+    QVERIFY2(r.exit == 0 && r.out.contains("gold: System.Int32 = 250") && r.out.contains("name: System.String = \"Gnome\""),
+             qPrintable(r.out + r.err));
+    r = cli({"mono_find_objects", "Game.PlayerStats"});
+    QVERIFY2(r.exit == 0 && r.out.contains("2 object(s)") && r.out.contains("il2cpp:object:"), qPrintable(r.out + r.err));
+    QVERIFY(cli({"read_value", "il2cpp:Game.GameManager.instance.player.inventory.coins"}).out.contains("= 42"));
+    QVERIFY(cli({"read_value", "mono:Game.GameManager.instance.level"}).out.contains("= 3"));
+    r = cli({"mono_method", "Game.PlayerStats:TakeDamage"});
+    QVERIFY2(r.exit == 0 && r.out.contains("\"il2cpp:Game.PlayerStats:TakeDamage\""), qPrintable(r.out + r.err));
+    r = cli({"disassemble", "il2cpp:Game.PlayerStats:TakeDamage", "count=2"});
+    QVERIFY2(r.exit == 0 && r.out.contains("(C# Game.PlayerStats.TakeDamage+0x0)"), qPrintable(r.out + r.err));
+    auto process = mmod::Process::open(pid);
     QVERIFY(cli({"detach"}).exit == 0);
     QTRY_VERIFY_WITH_TIMEOUT(!mmod::helper_loaded(process), 5000);
     QVERIFY(game.state() == QProcess::Running);

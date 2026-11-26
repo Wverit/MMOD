@@ -9,6 +9,8 @@ namespace mono {
 // Answers one request, the text after "mono " (e.g. "assemblies"). Attaches the calling thread
 // to Mono the first time it needs to.
 std::string answer(const std::string& request);
+// Whether the game has a Mono runtime loaded.
+bool present();
 // Detaches the calling thread from Mono if it was attached. Every pipe thread calls this before it
 // exits, so the game's garbage collector never waits on a thread that's gone.
 void detach_thread();

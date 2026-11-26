@@ -958,7 +958,7 @@ mono::Client& needMono(lua_State* L) {
 mono::PathTarget needMonoTarget(lua_State* L, const std::string& path) {
     mono::Client& client = needMono(L);
     std::string error;
-    auto t = mono::resolve_path(client, *engine(L).process(), path.rfind("mono:", 0) == 0 ? path : "mono:" + path, &error);
+    auto t = mono::resolve_path(client, *engine(L).process(), mono::is_path(path) ? path : "mono:" + path, &error);
     if (!t) luaL_error(L, "%s", error.c_str());
     return *t;
 }
@@ -1018,7 +1018,7 @@ void pushMonoClass(lua_State* L, mono::Client& client, const mono::ClassInfo& c)
 
 int l_monoIsMono(lua_State* L) {
     LuaEngine& e = engine(L);
-    lua_pushboolean(L, e.process() && mono::present(e.modules()));
+    lua_pushboolean(L, e.process() && mono::supported(e.modules()));
     return 1;
 }
 
