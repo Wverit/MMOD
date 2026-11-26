@@ -167,6 +167,25 @@ void CliTest::stopHungerDraining() {
     QCOMPARE(cli({"read_value", "player.Health"}).out.trimmed(), healthBefore);
     QVERIFY(!cli({"get_context"}).out.contains("Lua scripts with timers"));
 
+    // A script that fails after enabling an Auto Assembler script can still be undone.
+    r = cli({"run_lua",
+             "assert(autoAssemble('[ENABLE]\\nalloc(clilua, 16)\\nregistersymbol(clilua)\\n"
+             "[DISABLE]\\nunregistersymbol(clilua)\\ndealloc(clilua)'))\nerror('oops')",
+             "Lua AA", "Testing undo after an error"});
+    QVERIFY2(r.exit != 0 && (r.out + r.err).contains("puts back what it changed"), qPrintable(r.out + r.err));
+    QVERIFY2(cli({"undo"}).out.contains("Lua script Lua AA"), "no undo entry for the failed script");
+    r = cli({"run_lua", "print('symbol', getAddress('clilua'))", "Lua check", "Checking the symbol is gone"});
+    QVERIFY2(r.out.contains("symbol\tnil"), qPrintable(r.out));
+    QVERIFY(cli({"undo"}).exit == 0);
+
+    // Address list changes from Lua are undone too.
+    r = cli({"run_lua", "addressList.add('player.Health', '', 'Lua HP')\naddressList.setFrozen('Lua HP', true)",
+             "Lua list", "Testing address list undo"});
+    QVERIFY2(r.exit == 0, qPrintable(r.out + r.err));
+    QVERIFY(cli({"get_context"}).out.contains("Lua HP"));
+    QVERIFY(cli({"undo"}).exit == 0);
+    QVERIFY(!cli({"get_context"}).out.contains("Lua HP"));
+
     r = cli({"disassemble", QString::number(hungerCode_, 16), "count=12"});
     QVERIFY2(r.exit == 0 && r.out.contains("MMOD-TestTarget.exe+0x") && r.out.contains("dword ptr [rcx]"), qPrintable(r.out + r.err));
 

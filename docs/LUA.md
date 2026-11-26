@@ -15,7 +15,12 @@ live in the **Scripts** tab, next to Auto Assembler scripts, and are saved in th
 
 Each script has its own globals, so two scripts can both use a variable called `target`. A script
 that runs for more than 10 seconds without returning is stopped (an endless loop); a timer or
-hotkey function gets 2 seconds. `sleep()`, scans and AOB scans don't count towards that.
+hotkey function gets 2 seconds. Time spent in scans and AOB scans doesn't count (`sleep()`
+does), but nothing runs for more than six times its limit, so a loop around scans is stopped too.
+The stop can't be caught with `pcall`.
+
+All scripts together can use up to 256 MB of memory; a script that needs more is stopped
+with an error (and the memory is given back).
 
 Scripts can't open files, run programs or load precompiled Lua: `io`, `os.execute`,
 `require`/`package`, `dofile`/`loadfile` and `debug` are not available. `os.clock`, `os.time`,
@@ -177,7 +182,8 @@ function onDisable()  -- runs when the script is unticked (or stopped by undo)
 end
 ```
 
-Hotkeys work whichever window has the keyboard, the game included. A timer or hotkey function that raises an error is stopped
+Hotkeys fire only while the game has the keyboard focus, so pressing F6 in your browser does
+nothing; `createHotkey("F6", fn, {anywhere = true})` makes one work in any window. A timer or hotkey function that raises an error is stopped
 and the error is shown in the log. `sleep(ms)` waits up to 2 seconds (it pauses MMOD's window
 meanwhile, so keep it short); `getTickCount()` gives milliseconds since Windows started.
 `print(...)` writes to the Scripts tab's log (and to the agent who ran the script).

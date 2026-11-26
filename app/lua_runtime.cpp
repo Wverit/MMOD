@@ -20,8 +20,9 @@ LuaRuntime::LuaRuntime(QObject* parent)
 }
 
 LuaRuntime::~LuaRuntime() {
-    // Scripts' onDisable() may still call back into this object.
-    engine_->stopAll();
+    // No onDisable() now: what it would use (the game, the address list) may already be gone.
+    // The window stops scripts properly (with onDisable) when it closes or detaches.
+    engine_->stopAll(false);
 }
 
 void LuaRuntime::setTarget(mmod::Process* process, const mmod::ModuleMap& modules,
@@ -51,6 +52,7 @@ void LuaRuntime::setAssembler(std::shared_ptr<mmod::AutoAssembler> assembler) {
 
 mmod::scripting::LuaResult LuaRuntime::run(const QString& code, const QString& owner, bool console) {
     auto result = engine_->run(code.toStdString(), owner.toStdString(), console);
+    if (result.ok && !console) emit scriptRan(owner, code);
     changed();
     return result;
 }
@@ -162,12 +164,26 @@ bool LuaRuntime::addAddress(const std::string& target, const std::string& type, 
         }
         length = static_cast<int>(mmod::fixed_size(valueType));
     }
-    addressList_->addPath(path, valueType, length, QString::fromStdString(description));
+    const QString label = QString::fromStdString(description);
+    addressList_->addPath(path, valueType, length, label);
+    // Undo removes the entry again.
+    engine_->addUndoAction([model = addressList_, path, label] {
+        if (!model) return;
+        for (int r = model->rowCount() - 1; r >= 0; --r) {
+            if (model->entry(r).path() == path && model->entry(r).description == label) {
+                model->removeRows(r, 1);
+                return;
+            }
+        }
+    });
     return true;
 }
 
 bool LuaRuntime::setAddressValue(int index, const std::string& value, std::string* error) {
     if (!addressList_) return LuaHost::setAddressValue(index, value, error);
+    // Remember the old value for undo.
+    const auto& entry = addressList_->entry(index);
+    if (const auto at = addressList_->resolve(entry)) engine_->remember(*at, static_cast<std::size_t>(entry.length));
     if (!addressList_->setData(addressList_->index(index, AddressListModel::ValueColumn), QString::fromStdString(value),
                                Qt::EditRole)) {
         *error = "Couldn't set '" + addressList_->entry(index).description.toStdString() + "' to " + value + ".";
@@ -178,12 +194,26 @@ bool LuaRuntime::setAddressValue(int index, const std::string& value, std::strin
 
 bool LuaRuntime::setAddressFrozen(int index, bool frozen, std::string* error) {
     if (!addressList_) return LuaHost::setAddressFrozen(index, frozen, error);
+    const AddressEntry entry = addressList_->entry(index);
+    if (entry.frozen == frozen) return true;
+    // The value as it is now (undo puts it back after unfreezing).
+    if (const auto at = addressList_->resolve(entry)) engine_->remember(*at, static_cast<std::size_t>(entry.length));
     if (!addressList_->setData(addressList_->index(index, AddressListModel::FreezeColumn),
                                frozen ? Qt::Checked : Qt::Unchecked, Qt::CheckStateRole)) {
-        *error = "Couldn't " + std::string(frozen ? "freeze '" : "unfreeze '") +
-                 addressList_->entry(index).description.toStdString() + "'.";
+        *error = "Couldn't " + std::string(frozen ? "freeze '" : "unfreeze '") + entry.description.toStdString() + "'.";
         return false;
     }
+    // Undo sets the freeze back the way it was.
+    engine_->addUndoAction([model = addressList_, path = entry.path(), label = entry.description, was = entry.frozen] {
+        if (!model) return;
+        for (int r = model->rowCount() - 1; r >= 0; --r) {
+            if (model->entry(r).path() == path && model->entry(r).description == label) {
+                model->setData(model->index(r, AddressListModel::FreezeColumn), was ? Qt::Checked : Qt::Unchecked,
+                               Qt::CheckStateRole);
+                return;
+            }
+        }
+    });
     return true;
 }
 

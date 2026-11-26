@@ -2,6 +2,7 @@
 
 #include <chrono>
 #include <cstdint>
+#include <functional>
 #include <map>
 #include <memory>
 #include <optional>
@@ -109,12 +110,27 @@ public:
     std::vector<std::string> activeOwners() const;
     // How many places the owner has written (what undo() would restore).
     std::size_t changedPlaces(const std::string& owner) const;
+    // Whether undo() has anything to put back for the owner (writes, Auto Assembler scripts,
+    // allocations, address list changes).
+    bool hasChanges(const std::string& owner) const;
 
     // Runs timers that are due and hotkeys that were just pressed. Call it often (every 10 ms or
     // so) on the thread that runs scripts. Returns true if anything ran.
     bool update();
     // Whether update() has anything to do (timers or hotkeys exist).
     bool needsUpdates() const { return !timers_.empty() || !hotkeys_.empty(); }
+
+    // How much memory all scripts together may use (default 256 MB); a script that needs more is
+    // stopped with an error.
+    void setMemoryLimit(std::size_t bytes) { budget_.limit = bytes; }
+    std::size_t memoryUsed() const { return budget_.used; }
+
+    // Tests: where hotkeys read the keyboard and whether the game has focus (normally
+    // GetAsyncKeyState and the foreground window), so no real keys are pressed.
+    void setInputForTests(std::function<bool(int key)> keyDown, std::function<bool()> gameFocused) {
+        keyDown_ = std::move(keyDown);
+        gameFocused_ = std::move(gameFocused);
+    }
 
     // How long a run (and each timer or hotkey call) may take before it's stopped.
     void setTimeLimits(std::chrono::milliseconds run, std::chrono::milliseconds callback) {
@@ -137,6 +153,7 @@ public:
         std::vector<int> keys;  // virtual-key codes, all held together
         std::string text;
         bool wasDown = true;    // don't fire for keys already held when it's created
+        bool anywhere = false;  // also when the game doesn't have the keyboard focus
     };
     struct Journal {
         struct Write {
@@ -144,11 +161,13 @@ public:
             std::vector<std::uint8_t> original;
         };
         std::vector<Write> writes;
-        std::vector<Address> allocations;
+        std::vector<std::pair<Address, std::size_t>> allocations;  // address, size
         std::vector<std::pair<std::string, std::string>> scripts;  // Auto Assembler: name, text (enabled)
+        std::vector<std::function<void()>> actions;  // the host's own undo steps (address list changes)
     };
 
     LuaHost& host() { return host_; }
+    lua_State* state() const { return L_; }
     Process* process() const { return process_; }
     const ModuleMap& modules() const { return modules_; }
     unreal::Reader* reader() const { return reader_.get(); }
@@ -157,21 +176,35 @@ public:
     const std::string& currentOwner() const { return current_; }
     // Writes through the API: remember the original bytes for undo(), then write.
     bool write(Address address, const void* data, std::size_t size, bool code = false);
-    void noteAllocation(Address address);
+    void noteAllocation(Address address, std::size_t size);
+    // freeMemory(): undo() no longer frees it (whoever allocated it) or restores writes inside it.
+    void forgetAllocation(Address address);
+    // Something the host changed for the running script (e.g. froze an address list entry) and how
+    // to reverse it; undo() runs these first, newest first.
+    void addUndoAction(std::function<void()> action);
     void noteScript(const std::string& name, const std::string& text, bool enabled);
     void printed(const std::string& text);
     int addTimer(int function, std::chrono::milliseconds interval);
-    int addHotkey(int function, std::vector<int> keys, std::string text);
+    int addHotkey(int function, std::vector<int> keys, std::string text, bool anywhere = false);
     bool removeTimer(int id);
     bool removeHotkey(int id);
     bool hasTimer(int id) const { return timers_.contains(id); }
     void setTimerInterval(int id, std::chrono::milliseconds interval);
     // Remembers the bytes at `address` for undo() (the first time this owner touches them).
     void remember(Address address, std::size_t size);
-    void clearDeadline() { deadline_ = std::chrono::steady_clock::time_point::max(); }
-    // Blocking calls (sleep, scans) don't count towards the time limit.
-    void extendDeadline(std::chrono::steady_clock::duration by) { deadline_ += by; }
-    bool pastDeadline() const { return std::chrono::steady_clock::now() > deadline_; }
+
+    // Scans don't count towards the time limit (sleep does). A run is still stopped at six times
+    // its limit however much of it was spent scanning, so a loop of scans can't block forever.
+    void extendDeadline(std::chrono::steady_clock::duration by) {
+        if (deadline_ != std::chrono::steady_clock::time_point::max()) deadline_ += by;
+    }
+    bool pastDeadline() const {
+        const auto now = std::chrono::steady_clock::now();
+        return now > deadline_ || now > hardDeadline_;
+    }
+    // Once a run has hit its limit it keeps being stopped (a pcall can't catch its way past it).
+    bool killed() const { return killed_; }
+    void kill() { killed_ = true; }
     std::chrono::milliseconds currentLimit() const { return limit_; }
 
 private:
@@ -181,8 +214,19 @@ private:
     void stopCallbacks(const std::string& owner);
     void runCallback(int function, const std::string& owner, const std::string& what);
 
+    bool gameHasFocus() const;
+
+    // Memory the Lua state has allocated, and the most it may.
+    struct Budget {
+        std::size_t used = 0;
+        std::size_t limit = std::size_t{256} << 20;
+    };
+
     LuaHost& host_;
+    Budget budget_;
     lua_State* L_ = nullptr;
+    std::function<bool(int)> keyDown_;
+    std::function<bool()> gameFocused_;
     Process* process_ = nullptr;
     ModuleMap modules_;
     std::shared_ptr<unreal::Reader> reader_;
@@ -200,6 +244,8 @@ private:
     std::string current_;  // the owner whose code is running
     std::vector<std::string>* output_ = nullptr;
     std::chrono::steady_clock::time_point deadline_ = std::chrono::steady_clock::time_point::max();
+    std::chrono::steady_clock::time_point hardDeadline_ = std::chrono::steady_clock::time_point::max();
+    bool killed_ = false;
     std::chrono::milliseconds limit_{0};
     std::chrono::milliseconds runLimit_{10'000};
     std::chrono::milliseconds callbackLimit_{2'000};

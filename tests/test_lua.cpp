@@ -10,6 +10,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <set>
 #include <thread>
 
 #include "test_target_process.hpp"
@@ -149,9 +150,11 @@ TEST_CASE("Lua stops a script that runs too long") {
     CHECK_FALSE(r.ok);
     CHECK_THAT(r.error, ContainsSubstring("stopped"));
     CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(3));
-    // sleep() doesn't count towards the limit.
-    r = lua.run("sleep(200) sleep(200) print('awake')", "Sleeper");
+    // sleep() counts towards the limit: within it is fine, past it is stopped.
+    r = lua.run("sleep(100) sleep(100) print('awake')", "Sleeper");
     CHECK(r.ok);
+    r = lua.run("sleep(200) sleep(200) print('awake')", "Oversleeper");
+    CHECK_FALSE(r.ok);
     // The engine still works afterwards, and a timer that loops forever is stopped on its own.
     REQUIRE(lua.run("createTimer(20, function() while true do end end)", "BadTimer").ok);
     CHECK(lua.isActive("BadTimer"));
@@ -160,6 +163,37 @@ TEST_CASE("Lua stops a script that runs too long") {
     CHECK(std::any_of(host.printed.begin(), host.printed.end(),
                       [](const auto& p) { return p.first == "BadTimer" && p.second.find("stopped") != std::string::npos; }));
     CHECK(lua.run("print('fine')", "After").ok);
+}
+
+TEST_CASE("Lua's time limit can't be caught, slept or scanned past") {
+    TestHost host;
+    LuaEngine lua(host);
+    lua.setTimeLimits(std::chrono::milliseconds(300), std::chrono::milliseconds(100));
+    const auto start = std::chrono::steady_clock::now();
+    // Catching the first stop doesn't buy another loop.
+    auto r = lua.run("pcall(function() while true do end end)\nwhile true do end", "Catcher");
+    CHECK_FALSE(r.ok);
+    CHECK_THAT(r.error, ContainsSubstring("stopped"));
+    r = lua.run("while true do pcall(function() while true do end end) end", "Catcher2");
+    CHECK_FALSE(r.ok);
+    // A loop of sleeps is stopped too.
+    r = lua.run("while true do sleep(50) end", "Sleeper");
+    CHECK_FALSE(r.ok);
+    CHECK_THAT(r.error, ContainsSubstring("stopped"));
+    CHECK(std::chrono::steady_clock::now() - start < std::chrono::seconds(5));
+    CHECK(lua.run("print('still fine')", "After").ok);
+}
+
+TEST_CASE("Lua's load() runs code in the script's own globals") {
+    TestHost host;
+    LuaEngine lua(host);
+    REQUIRE(lua.run("load('count = 5; print = nil')()\nassert(count == 5)", "A").ok);
+    auto r = lua.run("print(count)", "B");  // B still has print, and no count
+    REQUIRE(r.ok);
+    CHECK(r.output == std::vector<std::string>{"nil"});
+    // With an explicit environment, that one is used.
+    r = lua.run("local env = {}\nload('x = 1', 'chunk', 't', env)()\nprint(env.x, x)", "C");
+    CHECK(r.output == std::vector<std::string>{"1\tnil"});
 }
 
 TEST_CASE("Lua timers run, stop, and belong to their script; onDisable runs on stop") {
@@ -200,6 +234,55 @@ TEST_CASE("Lua timers run, stop, and belong to their script; onDisable runs on s
     CHECK(lua.activeOwners() == std::vector<std::string>{"Again"});
     lua.stopAll();
     CHECK(lua.activeOwners().empty());
+}
+
+TEST_CASE("Lua hotkeys fire while the game has focus (or anywhere, if asked)") {
+    TestHost host;
+    LuaEngine lua(host);
+    std::set<int> down;
+    bool focused = false;
+    lua.setInputForTests([&](int key) { return down.contains(key); }, [&] { return focused; });
+    REQUIRE(lua.run("createHotkey('Ctrl+F5', function() print('game key') end)\n"
+                    "createHotkey(function() print('any key') end, 'F6', {anywhere = true})", "Keys").ok);
+    auto press = [&](std::set<int> keys) {
+        down = std::move(keys);
+        lua.update();
+        down.clear();
+        lua.update();
+    };
+    auto count = [&](const std::string& text) {
+        return std::count_if(host.printed.begin(), host.printed.end(), [&](const auto& p) { return p.second == text; });
+    };
+    press({VK_CONTROL, VK_F5});  // another window has the focus
+    CHECK(count("game key") == 0);
+    press({VK_F6});
+    CHECK(count("any key") == 1);
+    focused = true;
+    press({VK_F5});  // not the whole combination
+    CHECK(count("game key") == 0);
+    press({VK_CONTROL, VK_F5});
+    CHECK(count("game key") == 1);
+    // Held down: fires once.
+    down = {VK_CONTROL, VK_F5};
+    for (int i = 0; i < 5; ++i) lua.update();
+    CHECK(count("game key") == 2);
+}
+
+TEST_CASE("Lua scripts can't use more memory than their budget") {
+    TestHost host;
+    LuaEngine lua(host);
+    lua.setMemoryLimit(std::size_t{32} << 20);
+    auto r = lua.run("local t = {}\nfor i = 1, 1e8 do t[i] = string.rep('x', 100) .. i end", "Hog");
+    CHECK_FALSE(r.ok);
+    CHECK_THAT(r.error, ContainsSubstring("32 MB"));
+    r = lua.run("local s = string.rep('x', 1e9)", "Huge");
+    CHECK_FALSE(r.ok);
+    CHECK_THAT(r.error, ContainsSubstring("memory"));
+    // The memory comes back, and scripts still run.
+    CHECK(lua.memoryUsed() < (std::size_t{8} << 20));
+    r = lua.run("local t = {} for i = 1, 1000 do t[i] = i end print(#t)", "After");
+    REQUIRE(r.ok);
+    CHECK(r.output == std::vector<std::string>{"1000"});
 }
 
 TEST_CASE("Lua hotkeys parse key names") {
@@ -275,6 +358,13 @@ TEST_CASE("Lua reads and writes the game's memory, and undo puts it back") {
     char text[17]{};
     process.read(name, text, 16);
     CHECK(std::string(text) == "MMOD_TEST_PLAYER");
+
+    // Memory a script freed itself isn't freed again by undo.
+    r = lua.run("local p = allocateMemory(4096)\nwriteInteger(p, 1)\nprint(freeMemory(p))", "Allocator");
+    REQUIRE(r.ok);
+    CHECK(r.output == std::vector<std::string>{"true"});
+    const std::string undone = lua.undo("Allocator");
+    CHECK_THAT(undone, !ContainsSubstring("freed") && !ContainsSubstring("put back"));
 
     // A timer's writes count too.
     REQUIRE(lua.run("createTimer(10, function() writeInteger(" + h + ", 1) end)", "Freezer").ok);

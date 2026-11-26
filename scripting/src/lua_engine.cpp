@@ -4,7 +4,9 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstdlib>
 #include <cstring>
+#include <new>
 #include <stdexcept>
 #include <thread>
 #include <type_traits>
@@ -58,9 +60,32 @@ constexpr std::size_t kMaxOutputLines = 1000;  // printed lines kept per run
 constexpr std::size_t kMaxReadBytes = 1 << 20;
 constexpr std::size_t kMaxAobResults = 1000;
 
+// Lua's allocator, keeping the state within its budget (returning null makes Lua raise a
+// "not enough memory" error, which stops the script).
+void* limitedAlloc(void* budget, void* block, std::size_t oldSize, std::size_t newSize) {
+    auto* b = static_cast<std::size_t*>(budget);  // {used, limit}
+    const std::size_t old = block ? oldSize : 0;  // for a new block, oldSize is a type tag
+    if (newSize == 0) {
+        std::free(block);
+        b[0] -= old;
+        return nullptr;
+    }
+    if (newSize > old && b[0] + (newSize - old) > b[1]) return nullptr;
+    void* grown = std::realloc(block, newSize);
+    if (!grown) return nullptr;
+    b[0] = b[0] - old + newSize;
+    return grown;
+}
+
 LuaEngine& engine(lua_State* L) {
     return **static_cast<LuaEngine**>(lua_getextraspace(L));
 }
+
+// Stops the running script (raises the error) if it's past its time limit. The hook checks every
+// 10,000 instructions; functions that block (sleep, scans) check when they return, since a loop
+// around them runs few instructions.
+void enforceTimeLimit(lua_State* L);
+void timeLimitHook(lua_State* L, lua_Debug*);
 
 // Every MMOD function runs inside this: a C++ exception (a bad scan value, say) becomes a Lua error
 // with the script's line, instead of escaping through Lua.
@@ -521,14 +546,16 @@ int l_allocateMemory(lua_State* L) {
         lua_pushnil(L);
         return 1;
     }
-    engine(L).noteAllocation(*at);
+    engine(L).noteAllocation(*at, size);
     lua_pushinteger(L, static_cast<lua_Integer>(*at));
     return 1;
 }
 
 int l_freeMemory(lua_State* L) {
     const Address at = addressArg(L, 1);
-    lua_pushboolean(L, needProcess(L).free(at));
+    const bool freed = needProcess(L).free(at);
+    if (freed) engine(L).forgetAllocation(at);  // so undo doesn't free it again
+    lua_pushboolean(L, freed);
     return 1;
 }
 
@@ -555,6 +582,7 @@ int l_aobScan(lua_State* L) {
     std::string error;
     const auto hits = find_pattern(p, start, end, pattern, kMaxAobResults, &error);
     engine(L).extendDeadline(std::chrono::steady_clock::now() - began);
+    enforceTimeLimit(L);
     if (!error.empty()) luaL_error(L, "%s", error.c_str());
     lua_createtable(L, static_cast<int>(hits.size()), 0);
     lua_Integer i = 1;
@@ -683,6 +711,7 @@ int l_scanFirst(lua_State* L) {
     const auto began = std::chrono::steady_clock::now();
     const auto stats = s.first_scan(*type, request);
     engine(L).extendDeadline(std::chrono::steady_clock::now() - began);
+    enforceTimeLimit(L);
     lua_pushinteger(L, static_cast<lua_Integer>(stats.matches));
     return 1;
 }
@@ -694,6 +723,7 @@ int l_scanNext(lua_State* L) {
     const auto began = std::chrono::steady_clock::now();
     const auto stats = s.next_scan(request);
     engine(L).extendDeadline(std::chrono::steady_clock::now() - began);
+    enforceTimeLimit(L);
     lua_pushinteger(L, static_cast<lua_Integer>(stats.matches));
     return 1;
 }
@@ -951,6 +981,7 @@ int l_unrealFind(lua_State* L) {
     const auto began = std::chrono::steady_clock::now();
     const auto found = reader.find_objects(text, max);
     engine(L).extendDeadline(std::chrono::steady_clock::now() - began);
+    enforceTimeLimit(L);
     lua_createtable(L, static_cast<int>(found.size()), 0);
     lua_Integer i = 1;
     for (const auto& o : found) {
@@ -1197,17 +1228,28 @@ int l_timerSetInterval(lua_State* L) {
     return 0;
 }
 
-// createHotkey("Ctrl+F5", function) -> hotkey
+// createHotkey("Ctrl+F5", function [, {anywhere = true}]) -> hotkey. Hotkeys fire while the game
+// has the keyboard focus; with anywhere, in any window.
 int l_createHotkey(lua_State* L) {
-    if (lua_isfunction(L, 1)) lua_rotate(L, 1, 1);
+    if (lua_isfunction(L, 1)) {  // (function, keys, ...) -> (keys, function, ...)
+        lua_pushvalue(L, 1);
+        lua_remove(L, 1);
+        lua_insert(L, 2);
+    }
     const char* text = luaL_checkstring(L, 1);
     luaL_checktype(L, 2, LUA_TFUNCTION);
+    bool anywhere = false;
+    if (lua_istable(L, 3)) {
+        lua_getfield(L, 3, "anywhere");
+        anywhere = lua_toboolean(L, -1);
+        lua_pop(L, 1);
+    }
     std::string error;
     auto keys = parse_hotkey(text, &error);
     if (keys.empty()) luaL_error(L, "%s", error.c_str());
     lua_pushvalue(L, 2);
     const int ref = luaL_ref(L, LUA_REGISTRYINDEX);
-    pushHandle(L, engine(L).addHotkey(ref, std::move(keys), text), kHotkeyType);
+    pushHandle(L, engine(L).addHotkey(ref, std::move(keys), text, anywhere), kHotkeyType);
     return 1;
 }
 
@@ -1216,11 +1258,11 @@ int l_hotkeyStop(lua_State* L) {
     return 0;
 }
 
+// sleep(ms): counts towards the time limit (a loop of sleeps is stopped like any other loop).
 int l_sleep(lua_State* L) {
     const auto ms = std::clamp<lua_Integer>(luaL_checkinteger(L, 1), 0, 2000);
-    const auto began = std::chrono::steady_clock::now();
     std::this_thread::sleep_for(std::chrono::milliseconds(ms));
-    engine(L).extendDeadline(std::chrono::steady_clock::now() - began);
+    enforceTimeLimit(L);
     return 0;
 }
 
@@ -1256,12 +1298,20 @@ int l_load(lua_State* L) {
     if (!lua_isnoneornil(L, 4)) {
         lua_pushvalue(L, 4);
         if (!lua_setupvalue(L, -2, 1)) lua_pop(L, 1);
+    } else if (const std::string& owner = engine(L).currentOwner(); !owner.empty()) {
+        // Like the script itself: its own globals, not the table every script shares.
+        lua_getfield(L, LUA_REGISTRYINDEX, kEnvironments);
+        lua_getfield(L, -1, owner.c_str());
+        if (lua_istable(L, -1) && lua_setupvalue(L, -3, 1)) {
+            lua_pop(L, 1);
+        } else {
+            lua_pop(L, 2);
+        }
     }
     return 1;
 }
 
 int messageHandler(lua_State* L) {
-    engine(L).clearDeadline();  // so converting the message can't hit the time limit again
     if (lua_type(L, 1) != LUA_TSTRING) {
         if (luaL_callmeta(L, 1, "__tostring") && lua_type(L, -1) == LUA_TSTRING) return 1;
         lua_pushfstring(L, "(error object is a %s value)", luaL_typename(L, 1));
@@ -1289,10 +1339,21 @@ std::string safeText(lua_State* L, int index) {
 }
 
 void timeLimitHook(lua_State* L, lua_Debug*) {
+    enforceTimeLimit(L);
+}
+
+void enforceTimeLimit(lua_State* L) {
     LuaEngine& e = engine(L);
-    if (e.pastDeadline()) {
+    if (e.killed() || e.pastDeadline()) {
+        if (!e.killed()) {
+            // From now on check every instruction (in this coroutine and the main one): the error
+            // then also lands outside any pcall the script wraps around its loop, where it can't be
+            // caught. call() puts the normal interval back.
+            lua_sethook(L, timeLimitHook, LUA_MASKCOUNT, 1);
+            lua_sethook(e.state(), timeLimitHook, LUA_MASKCOUNT, 1);
+        }
+        e.kill();
         const auto seconds = static_cast<double>(e.currentLimit().count()) / 1000.0;
-        e.clearDeadline();
         char message[96];
         std::snprintf(message, sizeof(message), "stopped: it ran for more than %g seconds (an endless loop?)", seconds);
         luaL_error(L, "%s", message);
@@ -1395,7 +1456,9 @@ std::vector<int> parse_hotkey(std::string_view text, std::string* error) {
 // ---- LuaEngine ------------------------------------------------------------------------------
 
 LuaEngine::LuaEngine(LuaHost& host) : host_(host) {
-    L_ = luaL_newstate();
+    static_assert(sizeof(Budget) == 2 * sizeof(std::size_t));
+    L_ = lua_newstate(limitedAlloc, &budget_);
+    if (!L_) throw std::bad_alloc();
     *static_cast<LuaEngine**>(lua_getextraspace(L_)) = this;
     lua_atpanic(L_, [](lua_State* L) -> int {
         const char* message = lua_tostring(L, -1);
@@ -1645,24 +1708,44 @@ LuaResult LuaEngine::call(int nargs, const std::string& owner, std::chrono::mill
     const std::string previousOwner = current_;
     auto* const previousOutput = output_;
     const auto previousDeadline = deadline_;
+    const auto previousHardDeadline = hardDeadline_;
+    const bool previousKilled = killed_;
     const auto previousLimit = limit_;
     current_ = owner;
     output_ = &r.output;
     limit_ = limit;
-    deadline_ = std::chrono::steady_clock::now() + limit;
+    const auto now = std::chrono::steady_clock::now();
+    deadline_ = now + limit;
+    hardDeadline_ = now + limit * 6;
+    killed_ = false;
     const int status = lua_pcall(L_, nargs, keepValues ? LUA_MULTRET : 0, fn);
+    const bool wasKilled = killed_;
+    if (wasKilled && !previousKilled) lua_sethook(L_, timeLimitHook, LUA_MASKCOUNT, 10'000);
     current_ = previousOwner;
     output_ = previousOutput;
     deadline_ = previousDeadline;
+    hardDeadline_ = previousHardDeadline;
+    killed_ = previousKilled;
     limit_ = previousLimit;
     if (status == LUA_OK) {
         r.ok = true;
         for (int i = fn + 1; i <= lua_gettop(L_); ++i) r.values.push_back(safeText(L_, i));
+    } else if (status == LUA_ERRMEM) {
+        r.error = "stopped: it needed more than " + std::to_string(budget_.limit >> 20) +
+                  " MB of memory (scripts share that much)";
     } else {
         r.error = lua_tostring(L_, -1) ? lua_tostring(L_, -1) : "unknown error";
         r.line = splitLine(&r.error, owner);
+        if (wasKilled && r.error.find("stopped:") == std::string::npos) {
+            // The limit hit again while handling the error (e.g. inside a __tostring).
+            char message[96];
+            std::snprintf(message, sizeof(message), "stopped: it ran for more than %g seconds (an endless loop?)",
+                          static_cast<double>(limit.count()) / 1000.0);
+            r.error = message;
+        }
     }
     lua_settop(L_, fn - 1);
+    if (status == LUA_ERRMEM) lua_gc(L_, LUA_GCCOLLECT);  // give back what the failed run held
     return r;
 }
 
@@ -1739,6 +1822,8 @@ std::string LuaEngine::undo(const std::string& owner) {
     Journal journal = std::move(it->second);
     journals_.erase(it);
     std::vector<std::string> done;
+    for (auto a = journal.actions.rbegin(); a != journal.actions.rend(); ++a) (*a)();
+    if (!journal.actions.empty()) done.push_back("undid " + std::to_string(journal.actions.size()) + " address list change(s)");
     int scripts = 0;
     for (auto s = journal.scripts.rbegin(); s != journal.scripts.rend(); ++s) {
         if (assembler_ && assembler_->run(s->second, ScriptSection::Disable, s->first).ok) ++scripts;
@@ -1754,7 +1839,7 @@ std::string LuaEngine::undo(const std::string& owner) {
     }
     if (restored > 0) done.push_back("put back " + std::to_string(restored) + " changed place(s)");
     int freed = 0;
-    for (const Address a : journal.allocations) freed += process_->free(a) ? 1 : 0;
+    for (const auto& [a, size] : journal.allocations) freed += process_->free(a) ? 1 : 0;
     if (freed > 0) done.push_back("freed " + std::to_string(freed) + " allocation(s)");
     std::string text = "Stopped " + owner;
     for (std::size_t i = 0; i < done.size(); ++i) text += (i + 1 == done.size() && i > 0 ? " and " : ", ") + done[i];
@@ -1802,10 +1887,13 @@ bool LuaEngine::update() {
         ran = true;
     }
     std::vector<int> pressed;
+    const bool focused = hotkeys_.empty() ? false : gameFocused_ ? gameFocused_() : gameHasFocus();
     for (auto& [id, h] : hotkeys_) {
         bool down = !h.keys.empty();
-        for (const int key : h.keys) down = down && (GetAsyncKeyState(key) & 0x8000) != 0;
-        if (down && !h.wasDown) pressed.push_back(id);
+        for (const int key : h.keys) {
+            down = down && (keyDown_ ? keyDown_(key) : (GetAsyncKeyState(key) & 0x8000) != 0);
+        }
+        if (down && !h.wasDown && (h.anywhere || focused)) pressed.push_back(id);
         h.wasDown = down;
     }
     for (const int id : pressed) {
@@ -1839,8 +1927,32 @@ bool LuaEngine::write(Address address, const void* data, std::size_t size, bool 
     return code ? write_code(*process_, address, data, size) : process_->write(address, data, size);
 }
 
-void LuaEngine::noteAllocation(Address address) {
-    if (!current_.empty()) journals_[current_].allocations.push_back(address);
+void LuaEngine::noteAllocation(Address address, std::size_t size) {
+    if (!current_.empty()) journals_[current_].allocations.emplace_back(address, size);
+}
+
+void LuaEngine::forgetAllocation(Address address) {
+    std::size_t size = 0;
+    for (auto& [owner, journal] : journals_) {
+        for (const auto& [a, s] : journal.allocations) {
+            if (a == address) size = s;
+        }
+        std::erase_if(journal.allocations, [&](const auto& a) { return a.first == address; });
+    }
+    if (size == 0) return;
+    for (auto& [owner, journal] : journals_) {
+        std::erase_if(journal.writes, [&](const auto& w) { return w.address >= address && w.address < address + size; });
+    }
+}
+
+void LuaEngine::addUndoAction(std::function<void()> action) {
+    if (!current_.empty()) journals_[current_].actions.push_back(std::move(action));
+}
+
+bool LuaEngine::hasChanges(const std::string& owner) const {
+    const auto it = journals_.find(owner);
+    return it != journals_.end() && (!it->second.writes.empty() || !it->second.allocations.empty() ||
+                                     !it->second.scripts.empty() || !it->second.actions.empty());
 }
 
 void LuaEngine::noteScript(const std::string& name, const std::string& text, bool enabled) {
@@ -1861,10 +1973,17 @@ int LuaEngine::addTimer(int function, std::chrono::milliseconds interval) {
     return id;
 }
 
-int LuaEngine::addHotkey(int function, std::vector<int> keys, std::string text) {
+int LuaEngine::addHotkey(int function, std::vector<int> keys, std::string text, bool anywhere) {
     const int id = nextId_++;
-    hotkeys_[id] = Hotkey{id, current_, function, std::move(keys), std::move(text), true};
+    hotkeys_[id] = Hotkey{id, current_, function, std::move(keys), std::move(text), true, anywhere};
     return id;
+}
+
+bool LuaEngine::gameHasFocus() const {
+    if (!process_) return false;
+    DWORD pid = 0;
+    const HWND window = GetForegroundWindow();
+    return window && GetWindowThreadProcessId(window, &pid) && pid == process_->pid();
 }
 
 bool LuaEngine::removeTimer(int id) {

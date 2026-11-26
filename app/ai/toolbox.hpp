@@ -70,8 +70,12 @@ public:
     // Use the window's Auto Assembler (Scripts tab), so scripts and their memory are shared.
     void shareAssembler(std::shared_ptr<mmod::AutoAssembler> assembler) { assembler_ = std::move(assembler); }
     std::shared_ptr<mmod::AutoAssembler> assembler() const { return assembler_; }
-    // The Lua engine scripts run in (the Scripts tab's, so agents' scripts show up there).
-    void shareLua(std::shared_ptr<LuaRuntime> lua) { lua_ = std::move(lua); }
+    // The Lua engine scripts run in: the Scripts tab's (`shownInWindow`, so agents' scripts show up
+    // there) or the background service's own.
+    void shareLua(std::shared_ptr<LuaRuntime> lua, bool shownInWindow = true) {
+        lua_ = std::move(lua);
+        luaInWindow_ = shownInWindow;
+    }
     void setModules(const mmod::ModuleMap& modules) { modules_ = modules; }
     void setReader(std::shared_ptr<mmod::unreal::Reader> reader) { reader_ = std::move(reader); }
     void setAddressList(AddressListModel* model) { addressList_ = model; }
@@ -146,6 +150,7 @@ private:
     std::shared_ptr<mmod::Scanner> scanner_;
     std::shared_ptr<mmod::AutoAssembler> assembler_;
     std::shared_ptr<LuaRuntime> lua_;
+    bool luaInWindow_ = true;
     std::function<QString()> scanBusy_;  // non-empty: why scans can't run right now
     mmod::ScanProgress scanProgress_;
     bool writesAllowed_ = true;

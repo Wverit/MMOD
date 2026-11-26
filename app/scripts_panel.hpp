@@ -40,6 +40,10 @@ public:
         QString text;
         bool enabled = false;
         bool lua = false;  // a Lua script (else Auto Assembler)
+        // What the script runs as in the Lua engine / Auto Assembler (its memory, timers): the
+        // name, unless an agent's script had to be listed under another name.
+        QString owner;
+        QString runsAs() const { return owner.isEmpty() ? name : owner; }
     };
 
     explicit ScriptsPanel(QWidget* parent = nullptr);
@@ -95,6 +99,8 @@ private:
     void showProblem(const QString& text, int line);
     void updateControls();
     void syncLuaState();  // the Lua scripts' checkboxes follow the engine (agents, undo, errors)
+    void luaScriptRan(const QString& owner, const QString& code);  // list scripts run from elsewhere
+    int indexOfOwner(const QString& owner, bool lua) const;
     void newScript(bool lua, const QString& starter = {});
 
     mmod::Process* process_ = nullptr;

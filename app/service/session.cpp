@@ -85,7 +85,7 @@ Session::Session(QObject* parent) : QObject(parent), ownModel_(std::make_unique<
     toolbox_.setFrontend(ai::Toolbox::Frontend::Agent);
     ownLua_ = std::make_shared<LuaRuntime>();
     ownLua_->setAddressList(model_);
-    toolbox_.shareLua(ownLua_);
+    toolbox_.shareLua(ownLua_, false);
     freezeTimer_ = new QTimer(this);
     freezeTimer_->setInterval(100);
     connect(freezeTimer_, &QTimer::timeout, model_, &AddressListModel::applyFreezes);

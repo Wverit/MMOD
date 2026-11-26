@@ -378,6 +378,7 @@ ScriptsPanel::ScriptsPanel(QWidget* parent) : QWidget(parent), lua_(std::make_sh
         log_->appendPlainText(owner == QLatin1String(kConsoleOwner) ? text : QStringLiteral("[%1] %2").arg(owner, text));
     });
     connect(lua_.get(), &LuaRuntime::stateChanged, this, &ScriptsPanel::syncLuaState);
+    connect(lua_.get(), &LuaRuntime::scriptRan, this, &ScriptsPanel::luaScriptRan);
     connect(deleteButton_, &QPushButton::clicked, this, [this] {
         if (current_.isEmpty()) return;
         if (isEnabled(current_)) {
@@ -459,6 +460,29 @@ QString ScriptsPanel::luaStarter(const QString& name) {
         if (name == QString::fromUtf8(s.name)) return QString::fromUtf8(s.text);
     }
     return {};
+}
+
+int ScriptsPanel::indexOfOwner(const QString& owner, bool lua) const {
+    for (int i = 0; i < scripts_.size(); ++i) {
+        if (scripts_[i].lua == lua && scripts_[i].runsAs() == owner) return i;
+    }
+    return -1;
+}
+
+void ScriptsPanel::luaScriptRan(const QString& owner, const QString& code) {
+    const int i = indexOfOwner(owner, true);
+    if (i >= 0) {
+        if (scripts_[i].text == code) return;  // run from this tab
+        scripts_[i].text = code;               // run again by an agent, with new code
+        if (current_.compare(scripts_[i].name, Qt::CaseInsensitive) == 0) showSelected();
+    } else {
+        // Ran from an agent or the assistant: list it, under a free name if its own is taken.
+        QString unique = owner;
+        for (int n = 2; indexOf(unique) >= 0; ++n) unique = QStringLiteral("%1 (%2)").arg(owner).arg(n);
+        scripts_.append({unique, code, false, true, unique == owner ? QString() : owner});
+    }
+    fillList();
+    emit scriptsChanged();
 }
 
 int ScriptsPanel::indexOf(const QString& name) const {
@@ -588,8 +612,9 @@ bool ScriptsPanel::setEnabled(const QString& name, bool enabled, QString* error)
         if (scripts_[i].enabled == enabled) return true;
         if (current_.compare(name, Qt::CaseInsensitive) != 0) select(name);
         const QString scriptName = scripts_[i].name;
+        const QString owner = scripts_[i].runsAs();
         if (!enabled) {
-            lua_->stop(scriptName);  // syncLuaState() unticks it
+            lua_->stop(owner);  // syncLuaState() unticks it
             if (const int k = indexOf(scriptName); k >= 0) scripts_[k].enabled = false;
             reportLua(mmod::scripting::LuaResult{true}, tr("%1 stopped.").arg(scriptName));
             emit logMessage(tr("Stopped the Lua script %1.").arg(scriptName));
@@ -597,7 +622,7 @@ bool ScriptsPanel::setEnabled(const QString& name, bool enabled, QString* error)
             updateControls();
             return true;
         }
-        const auto result = lua_->run(scripts_[i].text, scriptName);
+        const auto result = lua_->run(scripts_[i].text, owner);
         reportLua(result, tr("%1 is running.").arg(scriptName));
         if (!result.ok) {
             if (error) {
@@ -607,7 +632,7 @@ bool ScriptsPanel::setEnabled(const QString& name, bool enabled, QString* error)
             fillList();  // undo the checkbox
             return false;
         }
-        if (const int k = indexOf(scriptName); k >= 0) scripts_[k].enabled = lua_->isRunning(scriptName);
+        if (const int k = indexOf(scriptName); k >= 0) scripts_[k].enabled = lua_->isRunning(owner);
         emit logMessage(tr("Ran the Lua script %1.").arg(scriptName));
         fillList();
         updateControls();
@@ -620,7 +645,7 @@ bool ScriptsPanel::setEnabled(const QString& name, bool enabled, QString* error)
     if (scripts_[i].enabled == enabled) return true;
     const auto result = assembler_->run(scripts_[i].text.toStdString(),
                                         enabled ? mmod::ScriptSection::Enable : mmod::ScriptSection::Disable,
-                                        scripts_[i].name.toStdString());
+                                        scripts_[i].runsAs().toStdString());
     if (current_.compare(name, Qt::CaseInsensitive) != 0) select(name);
     report(result, enabled ? tr("%1 enabled.").arg(scripts_[i].name) : tr("%1 disabled.").arg(scripts_[i].name));
     if (!result.ok) {
@@ -641,7 +666,7 @@ bool ScriptsPanel::setEnabled(const QString& name, bool enabled, QString* error)
 bool ScriptsPanel::check(const QString& name, QString* report_) {
     const int i = indexOf(name);
     if (i >= 0 && scripts_[i].lua) {
-        const auto result = mmod::scripting::LuaEngine::check(scripts_[i].text.toStdString(), scripts_[i].name.toStdString());
+        const auto result = mmod::scripting::LuaEngine::check(scripts_[i].text.toStdString(), scripts_[i].runsAs().toStdString());
         const QString what = tr("Looks good: the Lua syntax is fine (it hasn't been run).");
         reportLua(result, what);
         if (report_) *report_ = result.ok ? what : status_->text();
@@ -652,7 +677,7 @@ bool ScriptsPanel::check(const QString& name, QString* report_) {
     const bool enabling = !scripts_[i].enabled;
     const auto result = assembler_->run(scripts_[i].text.toStdString(),
                                         enabling ? mmod::ScriptSection::Enable : mmod::ScriptSection::Disable,
-                                        scripts_[i].name.toStdString(), true);
+                                        scripts_[i].runsAs().toStdString(), true);
     QString what;
     if (result.ok) {
         std::size_t bytes = 0;
@@ -701,15 +726,17 @@ QString ScriptsPanel::createInjection(mmod::Address address, bool aob, QString* 
     return name;
 }
 
-void ScriptsPanel::noteAgentScript(const QString& name, const QString& text, bool enabled, bool lua) {
-    int i = indexOf(name);
+void ScriptsPanel::noteAgentScript(const QString& rawName, const QString& text, bool enabled, bool lua) {
+    const QString name = rawName.trimmed();  // what the agent's script ran as
+    int i = indexOfOwner(name, lua);
     if (i < 0) {
-        scripts_.append({name, text, enabled, lua});
+        QString unique = name;
+        for (int n = 2; indexOf(unique) >= 0; ++n) unique = QStringLiteral("%1 (%2)").arg(name).arg(n);
+        scripts_.append({unique, text, enabled, lua, unique == name ? QString() : name});
         i = static_cast<int>(scripts_.size()) - 1;
     } else {
         scripts_[i].text = text;
         scripts_[i].enabled = enabled;
-        scripts_[i].lua = lua;
     }
     fillList();
     select(scripts_[i].name);
@@ -720,7 +747,7 @@ void ScriptsPanel::syncLuaState() {
     bool changed = false;
     for (auto& s : scripts_) {
         if (!s.lua) continue;
-        const bool running = lua_->isRunning(s.name);
+        const bool running = lua_->isRunning(s.runsAs());
         if (s.enabled != running) {
             s.enabled = running;
             changed = true;

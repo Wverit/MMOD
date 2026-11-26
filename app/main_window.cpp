@@ -1127,9 +1127,8 @@ void MainWindow::followAgent(const service::Activity& activity) {
     } else if (tool == QLatin1String("disable_instruction")) {
         if (memoryPanel_->goTo(activity.input.value("address").toString())) tabs_->setCurrentWidget(memoryPanel_);
     } else if (tool == QLatin1String("run_lua")) {
-        const QString name = activity.input.value("name").toString();
-        scriptsPanel_->noteAgentScript(name, activity.input.value("code").toString(),
-                                       scriptsPanel_->luaRuntime()->isRunning(name), true);
+        // The Scripts tab lists it already (whether or not tabs follow agents).
+        scriptsPanel_->select(activity.input.value("name").toString().trimmed());
         tabs_->setCurrentWidget(scriptsPanel_);
     }
 }

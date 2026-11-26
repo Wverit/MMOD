@@ -188,6 +188,14 @@ private:
     bool live_world(Address slot, bool* played = nullptr) const;
     mutable std::mutex name_mutex_;
     mutable std::unordered_map<std::uint32_t, std::string> name_cache_;
+    // find_property() results by struct and field name. Each FField's name is re-read on use, so
+    // an entry for a struct that was unloaded (and its memory reused) is noticed and replaced.
+    struct CachedProperty {
+        Property property;
+        std::uint64_t name_id = 0;  // the FField's FName (index and number) when it was cached
+    };
+    mutable std::mutex property_mutex_;
+    mutable std::unordered_map<std::string, CachedProperty> property_cache_;
 };
 
 }  // namespace mmod::unreal

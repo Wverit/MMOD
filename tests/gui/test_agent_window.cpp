@@ -29,7 +29,9 @@
 
 #include "address_list.hpp"
 #include "hex_view.hpp"
+#include "lua_runtime.hpp"
 #include "main_window.hpp"
+#include "scripts_panel.hpp"
 #include "memory_panel.hpp"
 #include "service/server.hpp"
 
@@ -262,6 +264,30 @@ void AgentWindowTest::tabsFollowAgents() {
     QCOMPARE(agentScript()->checkState(), Qt::Checked);
     QCOMPARE(cli({"undo"}).exit, 0);
     QTRY_COMPARE(agentScript()->checkState(), Qt::Unchecked);
+
+    // Listed even when tabs don't follow agents, and a name clash never replaces the user's script.
+    follow->setChecked(false);
+    auto* panel = window_->scriptsPanel();
+    const QString mine = QStringLiteral("[ENABLE]\n[DISABLE]\n");
+    panel->addScript(QStringLiteral("Clash"), mine);
+    r = cli({"run_lua", "createTimer(50, function() end)", " clash ", "Testing a name clash"});
+    QVERIFY2(r.exit == 0, qPrintable(r.out + r.err));
+    auto agents = [&]() -> std::optional<mmod::app::ScriptsPanel::Script> {
+        for (const auto& s : panel->scripts()) {
+            if (s.lua && s.runsAs() == QLatin1String("clash")) return s;
+        }
+        return std::nullopt;
+    };
+    QVERIFY(agents().has_value());
+    QVERIFY(agents()->enabled);
+    QVERIFY(agents()->name != QLatin1String("Clash"));
+    for (const auto& s : panel->scripts()) {
+        if (s.name == QLatin1String("Clash")) QVERIFY(!s.lua && s.text == mine);
+    }
+    // Unticking it in the tab stops the agent's script.
+    QVERIFY(panel->setEnabled(agents()->name, false));
+    QVERIFY(!panel->luaRuntime()->isRunning(QStringLiteral("clash")));
+    follow->setChecked(true);
 
     // With following off, the tab stays put (scan results still arrive).
     follow->setChecked(false);

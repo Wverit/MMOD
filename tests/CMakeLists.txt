@@ -26,7 +26,8 @@ add_dependencies(mmod_core_tests mmod_test_target)
 target_link_options(mmod_core_tests PRIVATE /ENTRY:wmainCRTStartup)
 
 include(Catch)
-catch_discover_tests(mmod_core_tests)
+# A test that hangs fails after two minutes instead of stalling the whole run.
+catch_discover_tests(mmod_core_tests PROPERTIES TIMEOUT 120)
 
 # GUI test: drives a real MainWindow against MMOD-TestTarget.exe.
 qt_add_executable(mmod_gui_tests gui/test_main_window.cpp)

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QObject>
+#include <QPointer>
 #include <QString>
 #include <QStringList>
 
@@ -14,11 +15,11 @@
 #include <mmod/core/unreal.hpp>
 #include <mmod/scripting/lua_engine.hpp>
 
+#include "address_list.hpp"
+
 class QTimer;
 
 namespace mmod::app {
-
-class AddressListModel;
 
 // MMOD's Lua engine with the app around it: scripts see the address list, the Dissect tab's saved
 // structs and every address text the window understands, and their timers and hotkeys run from
@@ -62,6 +63,9 @@ public:
 signals:
     void printed(const QString& owner, const QString& text);
     void stateChanged();  // a script started or stopped
+    // A script ran successfully (not the console), from anywhere: the Scripts tab, an agent, the
+    // assistant. The Scripts tab lists it, so it can always be stopped there.
+    void scriptRan(const QString& owner, const QString& code);
 
 private:
     void changed();  // after anything that may start or stop scripts
@@ -72,7 +76,7 @@ private:
     mmod::ModuleMap modules_;
     std::shared_ptr<mmod::unreal::Reader> reader_;
     std::shared_ptr<mmod::AutoAssembler> assembler_;
-    AddressListModel* addressList_ = nullptr;
+    QPointer<AddressListModel> addressList_;
     std::function<std::optional<mmod::StructDef>(const QString&)> structs_;
     std::vector<std::string> lastRunning_;
 };

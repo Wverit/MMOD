@@ -418,9 +418,25 @@ std::vector<Property> Reader::properties(Address strukt) const {
 }
 
 std::optional<Property> Reader::find_property(Address strukt, std::string_view wanted) const {
+    // Looking a field up walks every field of the struct and its parents (thousands of reads for a
+    // big Blueprint class), so found fields are remembered.
+    const std::string key = std::to_string(strukt) + ':' + std::string(wanted);
+    {
+        std::lock_guard lock(property_mutex_);
+        if (const auto it = property_cache_.find(key); it != property_cache_.end()) {
+            if (read<std::uint64_t>(it->second.property.field + layout_.field_name) == it->second.name_id) {
+                return it->second.property;
+            }
+            property_cache_.erase(it);  // the struct is gone; look again
+        }
+    }
     for (int depth = 0; strukt && depth < 64; ++depth, strukt = super_of(strukt)) {
         for (auto& p : own_properties(strukt)) {
-            if (p.name == wanted) return p;
+            if (p.name != wanted) continue;
+            std::lock_guard lock(property_mutex_);
+            if (property_cache_.size() > 50'000) property_cache_.clear();
+            property_cache_[key] = {p, read<std::uint64_t>(p.field + layout_.field_name)};
+            return p;
         }
     }
     return std::nullopt;

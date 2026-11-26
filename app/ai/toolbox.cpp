@@ -448,8 +448,8 @@ ToolResult Toolbox::getContext() const {
     }
     if (lua_) {
         if (const QStringList active = lua_->activeScripts(); !active.isEmpty()) {
-            out << QStringLiteral("Lua scripts with timers or hotkeys running: %1 (undo or the Scripts tab stops them).")
-                       .arg(active.join(", "));
+            out << QStringLiteral("Lua scripts with timers or hotkeys running: %1 (%2).")
+                       .arg(active.join(", "), luaInWindow_ ? "undo or the Scripts tab stops them" : "undo stops them");
         }
     }
     if (addressList_) {
@@ -1121,7 +1121,8 @@ ToolResult Toolbox::apply(const Change& change) {
         const std::string owner = change.scriptName.toStdString();
         const auto places = lua_->engine().changedPlaces(owner);
         const bool active = lua_->engine().isActive(owner);
-        if (r.ok || places > 0) {
+        const bool changes = lua_->engine().hasChanges(owner);
+        if (r.ok || changes) {
             UndoEntry entry;
             entry.label = QStringLiteral("Lua script %1").arg(change.scriptName);
             entry.luaOwner = change.scriptName;
@@ -1135,9 +1136,14 @@ ToolResult Toolbox::apply(const Change& change) {
                        .arg(change.scriptName, r.line > 0 ? QStringLiteral(" at line %1").arg(r.line) : QString(),
                             QString::fromStdString(r.error));
         }
-        if (active) text += " Its timers or hotkeys keep running (it shows in MMOD's Scripts tab).";
+        if (active) {
+            text += luaInWindow_ ? " Its timers or hotkeys keep running (it shows in MMOD's Scripts tab)."
+                                 : " Its timers or hotkeys keep running in MMOD's background service until undo.";
+        }
         if (places > 0) {
             text += QStringLiteral(" It changed %1 place(s) in memory; undo stops it and puts them back.").arg(places);
+        } else if (changes) {
+            text += " Undo stops it and puts back what it changed (Auto Assembler scripts, memory it allocated, the address list).";
         } else if (r.ok) {
             text += " Undo stops it.";
         } else {
