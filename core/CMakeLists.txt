@@ -40,6 +40,7 @@ add_library(mmod_core STATIC
     src/autoassembler.cpp
     src/disasm.cpp
     src/dissect.cpp
+    src/helper.cpp
     src/pointer.cpp
     src/process.cpp
     src/scanner.cpp

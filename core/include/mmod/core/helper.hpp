@@ -1,0 +1,82 @@
+#pragma once
+
+#include <chrono>
+#include <filesystem>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+#include "mmod/core/process.hpp"
+
+namespace mmod {
+
+// ---- Anti-cheat ------------------------------------------------------------------------------
+//
+// MMOD is for single-player and offline games. Before it loads any code of its own into a game,
+// it checks for anti-cheat and refuses if one is running there: that keeps MMOD out of online
+// games, and keeps people from getting banned.
+
+struct AntiCheatFinding {
+    std::string name;      // e.g. "Easy Anti-Cheat"
+    std::string evidence;  // e.g. "EasyAntiCheat_x64.dll is loaded in the game"
+    bool running = false;  // loaded in the game (blocks the helper); false: only files in its folder
+};
+
+// What anti-cheat the game has: modules loaded in it (running), and anti-cheat files in its folder
+// (installed; many games ship one for online play but don't start it offline).
+std::vector<AntiCheatFinding> detect_anti_cheat(const Process& process, const ModuleMap& modules);
+// Only the loaded modules (no file checks).
+std::vector<AntiCheatFinding> detect_anti_cheat_modules(const ModuleMap& modules);
+// Only anti-cheat files next to the game's EXE or up to three folders above it.
+std::vector<AntiCheatFinding> detect_anti_cheat_files(const std::filesystem::path& exe);
+bool anti_cheat_running(const std::vector<AntiCheatFinding>& findings);
+// One line for people, e.g. "None found." or "Easy Anti-Cheat is running in this game (...)".
+std::string describe_anti_cheat(const std::vector<AntiCheatFinding>& findings);
+
+// ---- The in-game helper ----------------------------------------------------------------------
+//
+// MMOD-Helper.dll, loaded into the game when a feature needs code running inside it (the
+// speedhack). MMOD talks to it over a named pipe that only the same Windows user can open.
+
+inline constexpr std::wstring_view kHelperDllName = L"MMOD-Helper.dll";
+
+// Where MMOD-Helper.dll is: next to the running program.
+std::filesystem::path default_helper_path();
+
+class HelperConnection {
+public:
+    // Loads the helper into the game (or connects to it if it's already there) and checks it
+    // answers. Refuses if anti-cheat is running in the game (judged from `modules`, the game's
+    // modules as the caller sees them; pass a fresh list). Returns null with *error on failure.
+    static std::unique_ptr<HelperConnection> load(const Process& process, const ModuleMap& modules,
+                                                  const std::filesystem::path& dll, std::string* error);
+    // Connects to a helper that's already loaded (no loading). Null if there is none.
+    static std::unique_ptr<HelperConnection> connect(std::uint32_t pid, std::string* error);
+
+    ~HelperConnection();  // closes the connection (the helper stays loaded)
+    HelperConnection(const HelperConnection&) = delete;
+    HelperConnection& operator=(const HelperConnection&) = delete;
+
+    // Sends one request and waits for the reply.
+    std::optional<std::string> request(std::string_view text, std::string* error,
+                                       std::chrono::milliseconds timeout = std::chrono::seconds(3));
+    // "pong <version> <pid>" from the helper, or nullopt.
+    std::optional<std::string> ping(std::string* error = nullptr);
+    // Asks the helper to remove itself from the game and waits until it's gone.
+    bool unload(const Process& process, std::string* error);
+
+    std::uint32_t pid() const { return pid_; }
+
+private:
+    HelperConnection(std::uint32_t pid, void* pipe) : pid_(pid), pipe_(pipe) {}
+
+    std::uint32_t pid_ = 0;
+    void* pipe_ = nullptr;  // HANDLE
+};
+
+// Whether MMOD-Helper.dll is loaded in the game right now.
+bool helper_loaded(const Process& process);
+
+}  // namespace mmod

@@ -54,6 +54,8 @@ qt_add_executable(mmod WIN32
 )
 set_target_properties(mmod PROPERTIES OUTPUT_NAME MMOD)
 target_link_libraries(mmod PRIVATE mmod_app)
+# MMOD-Helper.dll is loaded into games from next to MMOD.exe.
+add_dependencies(mmod mmod_helper)
 
 # Copy the Qt DLLs next to MMOD.exe after each build so it runs straight from the build folder.
 get_target_property(_qmake Qt6::qmake IMPORTED_LOCATION)

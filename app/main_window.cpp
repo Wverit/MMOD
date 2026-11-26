@@ -3,6 +3,7 @@
 #include "access_watch_dialog.hpp"
 #include "dissect_panel.hpp"
 
+#include <mmod/core/helper.hpp>
 #include <mmod/core/unreal_path.hpp>
 #include "lua_runtime.hpp"
 #include "scripts_panel.hpp"
@@ -381,6 +382,9 @@ void MainWindow::buildDocks() {
     form->addRow(tr("Path:"), overviewPath_);
     form->addRow(tr("Modules:"), overviewModules_);
     form->addRow(tr("Memory:"), overviewMemory_);
+    overviewAntiCheat_ = valueLabel(QStringLiteral("overviewAntiCheat"));
+    overviewAntiCheat_->setWordWrap(true);
+    form->addRow(tr("Anti-cheat:"), overviewAntiCheat_);
     auto* processDock = makeDock(tr("Process"), QStringLiteral("processDock"), overview,
                                  Qt::BottomDockWidgetArea);
 
@@ -436,6 +440,30 @@ void MainWindow::buildMenus() {
     auto* tools = menuBar()->addMenu(tr("&Tools"));
     tools->addAction(tr("&Pointer Scanner…"), QKeySequence(Qt::CTRL | Qt::Key_P), this,
                      [this] { showPointerScanner(); });
+    auto* testHelperAction = tools->addAction(tr("Test the &in-game helper…"));
+    testHelperAction->setObjectName(QStringLiteral("testHelperAction"));
+    testHelperAction->setToolTip(tr("Check that MMOD can run code inside the game (needed by the speedhack)"));
+    connect(testHelperAction, &QAction::triggered, this, [this] {
+        if (!process_) {
+            QMessageBox::information(this, tr("In-game helper"), tr("Attach to a game first."));
+            return;
+        }
+        const auto answer = QMessageBox::question(
+            this, tr("In-game helper"),
+            tr("Some features (the speedhack) need a little MMOD code running inside the game.\n\n"
+               "MMOD will load its helper (MMOD-Helper.dll) into %1, check that it answers, and remove it "
+               "again. It refuses if anti-cheat is running in the game. Only do this with single-player "
+               "games.\n\nContinue?")
+                .arg(QString::fromStdWString(process_->name())));
+        if (answer != QMessageBox::Yes) return;
+        bool ok = false;
+        const QString result = testHelper(&ok);
+        if (ok) {
+            QMessageBox::information(this, tr("In-game helper"), result);
+        } else {
+            QMessageBox::warning(this, tr("In-game helper"), result);
+        }
+    });
     tools->addSeparator();
     agentAccessAction_ = tools->addAction(tr("Let &agents control MMOD (mmod-cli / MCP)"));
     agentAccessAction_->setObjectName(QStringLiteral("agentAccessAction"));
@@ -997,7 +1025,7 @@ void MainWindow::refreshModules() {
 void MainWindow::updateOverview() {
     if (!process_) {
         for (auto* label : {overviewName_, overviewPid_, overviewPath_, overviewModules_,
-                            overviewMemory_}) {
+                            overviewMemory_, overviewAntiCheat_}) {
             label->setText(QStringLiteral("—"));
         }
         return;
@@ -1019,6 +1047,20 @@ void MainWindow::updateOverview() {
                                  .arg(formatSize(committed))
                                  .arg(regions.size())
                                  .arg(formatSize(writable)));
+    const auto findings = mmod::detect_anti_cheat(*process_, mmod::ModuleMap(process_->modules()));
+    overviewAntiCheat_->setText(QString::fromStdString(mmod::describe_anti_cheat(findings)));
+    overviewAntiCheat_->setStyleSheet(mmod::anti_cheat_running(findings) ? QStringLiteral("color: #e5534b;") : QString());
+}
+
+QString MainWindow::testHelper(bool* ok) {
+    if (!process_) {
+        if (ok) *ok = false;
+        return tr("Attach to a game first.");
+    }
+    const auto result = ai::Toolbox::testHelper(*process_, mmod::ModuleMap(process_->modules()));
+    if (ok) *ok = !result.isError;
+    log(result.content);
+    return result.content;
 }
 
 void MainWindow::updateTitle() {

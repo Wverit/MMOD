@@ -37,8 +37,9 @@ struct ToolResult {
 
 // A change to the game the AI wants to make; shown to the user for approval first.
 struct Change {
-    // Patch: NOPs; Script: run an Auto Assembler script; Lua: run a Lua script.
-    enum class Kind { Write, Freeze, Patch, Script, Lua };
+    // Patch: NOPs; Script: run an Auto Assembler script; Lua: run a Lua script; Helper: load MMOD's
+    // in-game helper, check it answers, and remove it again.
+    enum class Kind { Write, Freeze, Patch, Script, Lua, Helper };
     Kind kind = Kind::Write;
     mmod::PointerPath path;
     mmod::ValueType type = mmod::ValueType::Int32;
@@ -88,6 +89,9 @@ public:
     bool writesAllowed() const { return writesAllowed_; }
 
     ToolResult run(const ToolCall& call);
+    // Loads MMOD-Helper.dll into the game, checks it answers and removes it again (refused when
+    // anti-cheat is running in the game). Shared by test_helper and the window's Tools menu.
+    static ToolResult testHelper(const mmod::Process& process, const mmod::ModuleMap& modules);
     // Checks a write/freeze request. Returns an error result, or the change to show the user.
     std::variant<ToolResult, Change> prepare(const ToolCall& call);
     ToolResult apply(const Change& change);

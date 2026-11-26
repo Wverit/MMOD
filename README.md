@@ -7,6 +7,13 @@ offline games. See [docs/PLAN.md](docs/PLAN.md) for the full plan and milestones
 an address, 8: pointer scanner, 9: data dissector, 10: assembler and Auto Assembler scripts,
 11: Lua scripting).
 
+- **In-game helper and anti-cheat check:** some features need a little MMOD code running inside
+  the game (the speedhack, next). `MMOD-Helper.dll` is loaded into the game, answers MMOD over a
+  named pipe only your Windows user can open, and removes itself when asked. Before loading it,
+  MMOD checks for anti-cheat (Easy Anti-Cheat, BattlEye, EA Anti-Cheat, XIGNCODE3, GameGuard and
+  others) and refuses if one is running in the game; the Process panel shows what it found
+  (files that are only installed are mentioned, not blocked). **Tools > Test the in-game
+  helper** loads it, checks it answers and removes it; agents get `test_helper` (needs approval).
 - **Lua scripting (Scripts tab):** Lua 5.4 scripts with MMOD's functions: memory
   (`readInteger("Game.exe+1A2B0")`, `writeFloat`, the Cheat Engine names and `memory()` views
   with `:follow()`), Unreal fields by name (`unreal.object("player").PlayerInventory.CurrentHunger
@@ -141,6 +148,7 @@ You can also open the folder in Visual Studio (**File > Open > Folder**). It rea
 |---|---|
 | `core/` | Process and memory access (no Qt). Used by the UI, Lua and the AI assistant. |
 | `scripting/` | The Lua engine (Lua 5.4, no Qt): MMOD's functions for scripts. |
+| `helper/` | `MMOD-Helper.dll`, MMOD's small helper inside games (loaded only where there's no anti-cheat). |
 | `app/` | The Qt user interface. |
 | `tools/test_target/` | `MMOD-TestTarget.exe`, a tiny console "game" with known values to practise on. |
 | `tests/` | Unit tests (Catch2). |

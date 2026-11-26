@@ -23,6 +23,7 @@
 #include <cstring>
 
 #include <mmod/core/disasm.hpp>
+#include <mmod/core/helper.hpp>
 #include <mmod/core/process.hpp>
 #include <mmod/scripting/lua_engine.hpp>
 
@@ -45,6 +46,7 @@ private slots:
     void scriptsAndAssembler();
     void luaScripts();
     void gameRestartWithScripts();
+    void inGameHelper();
     void liveGame();
     void cleanupTestCase();
 
@@ -583,6 +585,34 @@ void MemoryPanelTest::gameRestartWithScripts() {
         QVERIFY(!mainLog->toPlainText().contains(QStringLiteral("still active in the game")));
         QVERIFY2(!scriptLog->toPlainText().contains(QStringLiteral("onDisable")), qPrintable(scriptLog->toPlainText()));
     }
+    window.newProject();
+}
+
+// The Process overview shows the anti-cheat check, and Tools > Test the in-game helper loads the
+// helper into the practice program, checks it answers and removes it.
+void MemoryPanelTest::inGameHelper() {
+    mmod::app::MainWindow window;
+    window.resize(1440, 900);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    bool ok = true;
+    QCOMPARE(window.testHelper(&ok), QStringLiteral("Attach to a game first."));
+    QVERIFY(!ok);
+    window.findChild<QLineEdit*>(QStringLiteral("searchBox"))->setText(QStringLiteral("MMOD-TestTarget"));
+    auto* processes = window.findChild<QTableView*>(QStringLiteral("processView"));
+    for (int r = 0; r < processes->model()->rowCount(); ++r) {
+        if (processes->model()->index(r, 1).data().toString() == QString::number(pid_)) processes->selectRow(r);
+    }
+    window.findChild<QAction*>(QStringLiteral("attachAction"))->trigger();
+    QCOMPARE(window.findChild<QLabel*>(QStringLiteral("overviewAntiCheat"))->text(), QStringLiteral("None found."));
+    QVERIFY(window.findChild<QAction*>(QStringLiteral("testHelperAction")));
+
+    const QString result = window.testHelper(&ok);
+    QVERIFY2(ok, qPrintable(result));
+    QVERIFY2(result.contains(QStringLiteral("answered (pong 1 %1)").arg(pid_)), qPrintable(result));
+    auto process = mmod::Process::open(pid_);
+    QVERIFY(!mmod::helper_loaded(process));
+    QVERIFY(window.findChild<QPlainTextEdit*>(QStringLiteral("logView"))->toPlainText().contains(QStringLiteral("its helper loaded")));
     window.newProject();
 }
 

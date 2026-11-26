@@ -1,0 +1,324 @@
+#include "mmod/core/helper.hpp"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <cwctype>
+#include <system_error>
+#include <thread>
+
+namespace mmod {
+namespace {
+
+std::wstring lower(std::wstring_view text) {
+    std::wstring out(text);
+    for (auto& c : out) c = static_cast<wchar_t>(std::towlower(c));
+    return out;
+}
+
+std::string narrow(std::wstring_view text) {
+    if (text.empty()) return {};
+    const int n = WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0, nullptr, nullptr);
+    std::string out(static_cast<std::size_t>(n), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), n, nullptr, nullptr);
+    return out;
+}
+
+std::string windowsError(DWORD code) {
+    return std::system_category().message(static_cast<int>(code));
+}
+
+struct Signature {
+    const char* name;
+    std::vector<const wchar_t*> modules;  // parts of module names (lower case)
+    std::vector<const wchar_t*> files;    // files or folders a game ships it in
+};
+
+const std::vector<Signature>& signatures() {
+    static const std::vector<Signature> list = {
+        {"Easy Anti-Cheat", {L"easyanticheat"}, {L"EasyAntiCheat", L"EasyAntiCheat_EOS_Setup.exe", L"start_protected_game.exe"}},
+        {"BattlEye", {L"beclient", L"battleye"}, {L"BattlEye"}},
+        {"EA Anti-Cheat", {L"eaanticheat"}, {L"EAAntiCheat.Installer.exe", L"EAAntiCheat.GameServiceLauncher.exe"}},
+        {"XIGNCODE3", {L"xigncode", L"x3.xem"}, {L"XIGNCODE"}},
+        {"nProtect GameGuard", {L"npgg", L"gameguard"}, {L"GameGuard"}},
+        {"Anti-Cheat Expert", {L"ace-base", L"acebase", L"ace-ats", L"anticheatexpert"}, {L"AntiCheatExpert"}},
+        {"Denuvo Anti-Cheat", {L"denuvo-anti-cheat", L"denuvoanticheat"}, {}},
+        {"PunkBuster", {L"pbcl.dll", L"pbsv.dll", L"pbag.dll"}, {L"PnkBstrA.exe", L"PnkBstrB.exe"}},
+        {"Riot Vanguard", {L"vgk.sys", L"vanguard"}, {}},
+    };
+    return list;
+}
+
+std::wstring pipeName(std::uint32_t pid) {
+    return L"\\\\.\\pipe\\mmod-helper-" + std::to_wstring(pid);
+}
+
+struct Handle {
+    HANDLE h = nullptr;
+    ~Handle() {
+        if (h && h != INVALID_HANDLE_VALUE) CloseHandle(h);
+    }
+};
+
+}  // namespace
+
+// ---- Anti-cheat ------------------------------------------------------------------------------
+
+std::vector<AntiCheatFinding> detect_anti_cheat_modules(const ModuleMap& modules) {
+    std::vector<AntiCheatFinding> out;
+    for (const auto& sig : signatures()) {
+        for (const auto& m : modules.modules()) {
+            const std::wstring name = lower(m.name);
+            const bool match = std::any_of(sig.modules.begin(), sig.modules.end(),
+                                           [&](const wchar_t* part) { return name.find(part) != std::wstring::npos; });
+            if (match) {
+                out.push_back({sig.name, narrow(m.name) + " is loaded in the game", true});
+                break;
+            }
+        }
+    }
+    return out;
+}
+
+std::vector<AntiCheatFinding> detect_anti_cheat(const Process& process, const ModuleMap& modules) {
+    auto out = detect_anti_cheat_modules(modules);
+    for (auto& f : detect_anti_cheat_files(process.path())) {
+        const bool known = std::any_of(out.begin(), out.end(), [&](const auto& k) { return k.name == f.name; });
+        if (!known) out.push_back(std::move(f));
+    }
+    return out;
+}
+
+std::vector<AntiCheatFinding> detect_anti_cheat_files(const std::filesystem::path& exe) {
+    std::vector<AntiCheatFinding> out;
+    // Files in the game's folder or up to three folders above it (Unreal games keep the EXE in
+    // <game>\Binaries\Win64 and anti-cheat at the top).
+    std::error_code ec;
+    if (exe.empty()) return out;
+    std::filesystem::path folder = exe.parent_path();
+    for (int up = 0; up < 4 && !folder.empty(); ++up, folder = folder.parent_path()) {
+        for (const auto& sig : signatures()) {
+            const bool known = std::any_of(out.begin(), out.end(), [&](const auto& f) { return f.name == sig.name; });
+            if (known) continue;
+            for (const wchar_t* file : sig.files) {
+                if (std::filesystem::exists(folder / file, ec)) {
+                    out.push_back({sig.name, narrow((folder / file).wstring()) + " is in the game's folder", false});
+                    break;
+                }
+            }
+        }
+        if (folder == folder.root_path()) break;
+    }
+    return out;
+}
+
+bool anti_cheat_running(const std::vector<AntiCheatFinding>& findings) {
+    return std::any_of(findings.begin(), findings.end(), [](const auto& f) { return f.running; });
+}
+
+std::string describe_anti_cheat(const std::vector<AntiCheatFinding>& findings) {
+    if (findings.empty()) return "None found.";
+    std::string running;
+    std::string installed;
+    for (const auto& f : findings) {
+        std::string& list = f.running ? running : installed;
+        list += (list.empty() ? "" : ", ") + f.name;
+    }
+    std::string text;
+    if (!running.empty()) text = running + " is running in this game: MMOD won't load its in-game helper into it.";
+    if (!installed.empty()) {
+        text += (text.empty() ? "" : " ") + installed +
+                " files are in the game's folder but it isn't running (fine offline; MMOD checks again before "
+                "loading anything into the game).";
+    }
+    return text;
+}
+
+// ---- The helper ----------------------------------------------------------------------------
+
+std::filesystem::path default_helper_path() {
+    wchar_t buffer[MAX_PATH * 2];
+    const DWORD n = GetModuleFileNameW(nullptr, buffer, static_cast<DWORD>(std::size(buffer)));
+    return std::filesystem::path(std::wstring(buffer, n)).parent_path() / kHelperDllName;
+}
+
+bool helper_loaded(const Process& process) {
+    const std::wstring wanted = lower(kHelperDllName);
+    for (const auto& m : process.modules()) {
+        if (lower(m.name) == wanted) return true;
+    }
+    return false;
+}
+
+std::unique_ptr<HelperConnection> HelperConnection::connect(std::uint32_t pid, std::string* error) {
+    const std::wstring name = pipeName(pid);
+    HANDLE pipe = INVALID_HANDLE_VALUE;
+    for (int attempt = 0; attempt < 5; ++attempt) {
+        pipe = CreateFileW(name.c_str(), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, FILE_FLAG_OVERLAPPED, nullptr);
+        if (pipe != INVALID_HANDLE_VALUE) break;
+        if (GetLastError() != ERROR_PIPE_BUSY || !WaitNamedPipeW(name.c_str(), 1000)) break;
+    }
+    if (pipe == INVALID_HANDLE_VALUE) {
+        if (error) *error = "The helper isn't answering in the game (" + windowsError(GetLastError()) + ").";
+        return nullptr;
+    }
+    // Only talk to the game itself (not some other program that took the pipe's name first).
+    ULONG server = 0;
+    if (!GetNamedPipeServerProcessId(pipe, &server) || server != pid) {
+        CloseHandle(pipe);
+        if (error) *error = "The helper's pipe doesn't belong to the game; not using it.";
+        return nullptr;
+    }
+    DWORD mode = PIPE_READMODE_MESSAGE;
+    SetNamedPipeHandleState(pipe, &mode, nullptr, nullptr);
+    return std::unique_ptr<HelperConnection>(new HelperConnection(pid, pipe));
+}
+
+std::unique_ptr<HelperConnection> HelperConnection::load(const Process& process, const ModuleMap& modules,
+                                                         const std::filesystem::path& dll, std::string* error) {
+    std::string ignored;
+    std::string& problem = error ? *error : ignored;
+    const auto findings = detect_anti_cheat_modules(modules);
+    if (anti_cheat_running(findings)) {
+        problem = describe_anti_cheat(findings) + " MMOD is for single-player and offline games.";
+        return nullptr;
+    }
+    const std::uint32_t pid = process.pid();
+    if (helper_loaded(process)) {
+        if (auto existing = connect(pid, &problem); existing && existing->ping(&problem)) return existing;
+        return nullptr;
+    }
+    std::error_code ec;
+    if (!std::filesystem::exists(dll, ec)) {
+        problem = "MMOD-Helper.dll is missing (expected at " + narrow(dll.wstring()) + ").";
+        return nullptr;
+    }
+
+    Handle game{OpenProcess(PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION | PROCESS_VM_WRITE |
+                                PROCESS_VM_READ | SYNCHRONIZE,
+                            FALSE, pid)};
+    if (!game.h) {
+        problem = "Can't open the game to load the helper (" + windowsError(GetLastError()) + ").";
+        return nullptr;
+    }
+    BOOL wow64 = FALSE;
+    if (IsWow64Process(game.h, &wow64) && wow64) {
+        problem = "The game is a 32-bit program; MMOD's helper is 64-bit.";
+        return nullptr;
+    }
+    // LoadLibraryW(path) on a new thread in the game. kernel32.dll is at the same address in
+    // every process of a Windows session, so our LoadLibraryW is the game's too.
+    const std::wstring path = std::filesystem::absolute(dll, ec).wstring();
+    const std::size_t bytes = (path.size() + 1) * sizeof(wchar_t);
+    void* remote = VirtualAllocEx(game.h, nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (!remote) {
+        problem = "Can't allocate memory in the game (" + windowsError(GetLastError()) + ").";
+        return nullptr;
+    }
+    DWORD exitCode = 0;
+    bool started = false;
+    if (WriteProcessMemory(game.h, remote, path.c_str(), bytes, nullptr)) {
+        auto* loadLibrary = reinterpret_cast<LPTHREAD_START_ROUTINE>(
+            reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "LoadLibraryW")));
+        Handle thread{CreateRemoteThread(game.h, nullptr, 0, loadLibrary, remote, 0, nullptr)};
+        if (thread.h) {
+            started = true;
+            if (WaitForSingleObject(thread.h, 10'000) == WAIT_OBJECT_0) GetExitCodeThread(thread.h, &exitCode);
+        } else {
+            problem = "Can't start a thread in the game (" + windowsError(GetLastError()) + ").";
+        }
+    }
+    VirtualFreeEx(game.h, remote, 0, MEM_RELEASE);
+    if (!started) {
+        if (problem.empty()) problem = "Can't write to the game (" + windowsError(GetLastError()) + ").";
+        return nullptr;
+    }
+    if (exitCode == 0) {  // LoadLibraryW returned null (or timed out)
+        problem = "Windows couldn't load MMOD-Helper.dll into the game.";
+        return nullptr;
+    }
+    // The helper starts its pipe on its own thread; give it a moment.
+    for (int attempt = 0; attempt < 30; ++attempt) {
+        if (auto connection = connect(pid, &problem)) {
+            if (connection->ping(&problem)) return connection;
+            return nullptr;
+        }
+        std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    }
+    return nullptr;
+}
+
+HelperConnection::~HelperConnection() {
+    if (pipe_) CloseHandle(pipe_);
+}
+
+std::optional<std::string> HelperConnection::request(std::string_view text, std::string* error,
+                                                     std::chrono::milliseconds timeout) {
+    std::string ignored;
+    std::string& problem = error ? *error : ignored;
+    if (!pipe_) {
+        problem = "Not connected to the helper.";
+        return std::nullopt;
+    }
+    Handle event{CreateEventW(nullptr, TRUE, FALSE, nullptr)};
+    OVERLAPPED write{};
+    write.hEvent = event.h;
+    DWORD done = 0;
+    if (!WriteFile(pipe_, text.data(), static_cast<DWORD>(text.size()), nullptr, &write) && GetLastError() != ERROR_IO_PENDING) {
+        problem = "Couldn't send to the helper (" + windowsError(GetLastError()) + ").";
+        return std::nullopt;
+    }
+    if (WaitForSingleObject(event.h, static_cast<DWORD>(timeout.count())) != WAIT_OBJECT_0 ||
+        !GetOverlappedResult(pipe_, &write, &done, FALSE)) {
+        CancelIo(pipe_);
+        problem = "The helper didn't take the request.";
+        return std::nullopt;
+    }
+    ResetEvent(event.h);
+    std::string reply(4096, '\0');
+    OVERLAPPED read{};
+    read.hEvent = event.h;
+    if (!ReadFile(pipe_, reply.data(), static_cast<DWORD>(reply.size()), nullptr, &read) && GetLastError() != ERROR_IO_PENDING) {
+        problem = "The helper closed the connection (" + windowsError(GetLastError()) + ").";
+        return std::nullopt;
+    }
+    if (WaitForSingleObject(event.h, static_cast<DWORD>(timeout.count())) != WAIT_OBJECT_0) {
+        CancelIo(pipe_);
+        GetOverlappedResult(pipe_, &read, &done, TRUE);
+        problem = "The helper didn't answer in time.";
+        return std::nullopt;
+    }
+    if (!GetOverlappedResult(pipe_, &read, &done, FALSE)) {
+        problem = "The helper's answer couldn't be read (" + windowsError(GetLastError()) + ").";
+        return std::nullopt;
+    }
+    reply.resize(done);
+    return reply;
+}
+
+std::optional<std::string> HelperConnection::ping(std::string* error) {
+    auto reply = request("ping", error);
+    if (reply && !reply->starts_with("pong ")) {
+        if (error) *error = "Unexpected answer from the helper: " + *reply;
+        return std::nullopt;
+    }
+    return reply;
+}
+
+bool HelperConnection::unload(const Process& process, std::string* error) {
+    const auto reply = request("unload", error);
+    if (!reply || *reply != "bye") {
+        if (error && reply) *error = "Unexpected answer from the helper: " + *reply;
+        return false;
+    }
+    CloseHandle(pipe_);
+    pipe_ = nullptr;
+    for (int attempt = 0; attempt < 50; ++attempt) {
+        if (!helper_loaded(process)) return true;
+        std::this_thread::sleep_for(std::chrono::milliseconds(50));
+    }
+    if (error) *error = "The helper said goodbye but is still loaded in the game.";
+    return false;
+}
+
+}  // namespace mmod

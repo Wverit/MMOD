@@ -6,6 +6,8 @@
 #include <windows.h>
 #include <conio.h>
 
+#include <timeapi.h>
+
 #include <cstdint>
 #include <cstdio>
 
@@ -76,6 +78,45 @@ void start_blueprint_thread() {
     }, nullptr, 0, nullptr);
 }
 
+// Game time as measured by each Windows clock games use, in seconds since the program started,
+// updated 100 times a second: the speedhack's practice values. At normal speed they all keep
+// pace with real time; sped up, they run faster.
+struct Clocks {
+    volatile double performance_counter = 0;  // QueryPerformanceCounter (most games)
+    volatile double tick_count = 0;           // GetTickCount64
+    volatile double time_get_time = 0;        // timeGetTime (winmm)
+    volatile double system_time = 0;          // GetSystemTimePreciseAsFileTime (wall clock)
+};
+Clocks* g_clocks = new Clocks;
+
+double fileTimeSeconds() {
+    FILETIME ft{};
+    GetSystemTimePreciseAsFileTime(&ft);
+    return static_cast<double>((static_cast<std::uint64_t>(ft.dwHighDateTime) << 32) | ft.dwLowDateTime) / 1e7;
+}
+
+void start_clock_thread() {
+    CreateThread(nullptr, 0, [](void*) -> DWORD {
+        LARGE_INTEGER frequency{};
+        LARGE_INTEGER counter0{};
+        QueryPerformanceFrequency(&frequency);
+        QueryPerformanceCounter(&counter0);
+        const ULONGLONG tick0 = GetTickCount64();
+        const DWORD time0 = timeGetTime();
+        const double system0 = fileTimeSeconds();
+        for (;;) {
+            LARGE_INTEGER counter{};
+            QueryPerformanceCounter(&counter);
+            g_clocks->performance_counter =
+                static_cast<double>(counter.QuadPart - counter0.QuadPart) / static_cast<double>(frequency.QuadPart);
+            g_clocks->tick_count = static_cast<double>(GetTickCount64() - tick0) / 1000.0;
+            g_clocks->time_get_time = static_cast<double>(timeGetTime() - time0) / 1000.0;
+            g_clocks->system_time = fileTimeSeconds() - system0;
+            Sleep(10);
+        }
+    }, nullptr, 0, nullptr);
+}
+
 void print() {
     const Player& p = *g_player;
     std::printf("\n  MMOD test target   PID %lu\n", GetCurrentProcessId());
@@ -93,6 +134,9 @@ void print() {
                 reinterpret_cast<const void*>(&drain_hunger));
     std::printf("  thirst  (double)  %-14.2f  at 0x%p  (changed by Blueprint BP_Survival_C.UpdateThirst)\n",
                 *ue.thirst, static_cast<const void*>(ue.thirst));
+    std::printf("  clocks  (4 doubles) at 0x%p  (QPC %.1f s, GetTickCount64 %.1f s, timeGetTime %.1f s, system %.1f s)\n",
+                static_cast<const void*>(g_clocks), g_clocks->performance_counter, g_clocks->tick_count,
+                g_clocks->time_get_time, g_clocks->system_time);
     std::printf("  ------------------------------------------------------------\n");
     std::printf("  [d] take 7 damage  [h] heal 5  [s] use 2.25 stamina  [g] +100 gold\n");
     std::printf("  [x] +1 xp  [u] unreal health -10  [r] show values  [q] quit\n");
@@ -104,6 +148,7 @@ void print() {
 int main() {
     SetConsoleTitleW(L"MMOD test target");
     start_hunger_thread();
+    start_clock_thread();
     print();
     start_blueprint_thread();
     for (;;) {

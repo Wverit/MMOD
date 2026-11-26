@@ -13,6 +13,7 @@
 
 #include <mmod/core/debugger.hpp>
 #include <mmod/core/disasm.hpp>
+#include <mmod/core/helper.hpp>
 #include <mmod/core/unreal_path.hpp>
 
 #include <chrono>
@@ -110,6 +111,9 @@ QString Change::summary() const {
             return QObject::tr("Run the %1 part of the script \"%2\" (%3)")
                 .arg(enable ? QStringLiteral("[ENABLE]") : QStringLiteral("[DISABLE]"), scriptName, currentText);
         case Kind::Lua: return QObject::tr("Run the Lua script \"%1\" (%2)").arg(scriptName, currentText);
+        case Kind::Helper:
+            return QObject::tr("Load MMOD's helper (MMOD-Helper.dll) into %1, check that it answers, and remove it again")
+                .arg(target);
     }
     return {};
 }
@@ -289,6 +293,12 @@ QJsonArray Toolbox::definitions() {
                               {"name", stringProp("A short name, e.g. 'Hunger top-up' (running it again replaces it)")},
                               {"reason", stringProp("One sentence for the user explaining the change")}},
                              {"code", "name", "reason"})));
+    tools.append(tool("test_helper",
+                      "Checks that MMOD can run code inside the game, which some features need (the speedhack): "
+                      "loads MMOD's small helper DLL into the game, checks it answers, and removes it again. The "
+                      "user is asked to approve it first. Refused if anti-cheat is running in the game (get_context "
+                      "shows what anti-cheat MMOD found); MMOD is for single-player and offline games.",
+                      schema({{"reason", stringProp("One sentence for the user explaining why")}}, {"reason"})));
     tools.append(tool("disable_instruction",
                       "Disables one instruction in the game's code by replacing it with NOPs, e.g. the one that "
                       "drains hunger (found with watch_access). The user is asked to approve it first; undo restores "
@@ -303,6 +313,7 @@ QJsonArray Toolbox::definitions() {
 bool Toolbox::needsApproval(const QString& name) {
     return name == QLatin1String("write_value") || name == QLatin1String("freeze_value") || name == QLatin1String("run_script") ||
            name == QLatin1String("set_game_speed") || name == QLatin1String("run_lua") ||
+           name == QLatin1String("test_helper") ||
            name == QLatin1String("disable_instruction");
 }
 
@@ -445,6 +456,8 @@ ToolResult Toolbox::getContext() const {
         } else {
             out << "Not recognised as an Unreal Engine 5 game (or still being checked): use the memory scanner.";
         }
+        out << QStringLiteral("Anti-cheat: %1")
+                   .arg(QString::fromStdString(mmod::describe_anti_cheat(mmod::detect_anti_cheat(*process_, modules_))));
     }
     if (lua_) {
         if (const QStringList active = lua_->activeScripts(); !active.isEmpty()) {
@@ -1030,6 +1043,17 @@ std::variant<ToolResult, Change> Toolbox::prepare(const ToolCall& call) {
         change.target = change.scriptName;
         return change;
     }
+    if (call.name == "test_helper") {
+        const auto findings = mmod::detect_anti_cheat_modules(mmod::ModuleMap(process_->modules()));
+        if (mmod::anti_cheat_running(findings)) {
+            return ToolResult{QString::fromStdString(mmod::describe_anti_cheat(findings)), true};
+        }
+        Change change;
+        change.kind = Change::Kind::Helper;
+        change.target = QString::fromStdWString(process_->name());
+        change.reason = call.input.value("reason").toString().trimmed();
+        return change;
+    }
     if (call.name == "run_lua") {
         if (!lua_) return ToolResult{"Lua scripting isn't available here.", true};
         Change change;
@@ -1114,7 +1138,23 @@ std::variant<ToolResult, Change> Toolbox::prepare(const ToolCall& call) {
     return change;
 }
 
+ToolResult Toolbox::testHelper(const mmod::Process& process, const mmod::ModuleMap& modules) {
+    std::string error;
+    auto helper = mmod::HelperConnection::load(process, modules, mmod::default_helper_path(), &error);
+    if (!helper) return {QStringLiteral("The helper couldn't be loaded: %1").arg(QString::fromStdString(error)), true};
+    const auto pong = helper->ping(&error);
+    const bool removed = helper->unload(process, &error);
+    if (!pong || !removed) {
+        return {QStringLiteral("The helper loaded but %1: %2")
+                    .arg(pong ? "couldn't be removed" : "didn't answer", QString::fromStdString(error)),
+                true};
+    }
+    return {QStringLiteral("MMOD can run code in %1: its helper loaded, answered (%2) and was removed again.")
+                .arg(QString::fromStdWString(process.name()), QString::fromStdString(*pong))};
+}
+
 ToolResult Toolbox::apply(const Change& change) {
+    if (change.kind == Change::Kind::Helper) return testHelper(*process_, mmod::ModuleMap(process_->modules()));
     if (change.kind == Change::Kind::Lua) {
         if (!lua_) return {"Lua scripting isn't available here.", true};
         const auto r = lua_->run(change.script, change.scriptName);

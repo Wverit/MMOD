@@ -81,6 +81,8 @@ public:
     ScriptsPanel* scriptsPanel() const { return scriptsPanel_; }
     // The Dissect tab on whatever `text` points at (address, chain or Unreal path).
     bool showDissect(const QString& text, QString* error = nullptr);
+    // Tools > Test the in-game helper, without the question first. Returns what happened.
+    QString testHelper(bool* ok = nullptr);
 
 protected:
     void closeEvent(QCloseEvent* event) override;
@@ -165,6 +167,7 @@ private:
     QLabel* overviewPath_ = nullptr;
     QLabel* overviewModules_ = nullptr;
     QLabel* overviewMemory_ = nullptr;
+    QLabel* overviewAntiCheat_ = nullptr;
     QLabel* statusLabel_ = nullptr;
 
     QAction* attachAction_ = nullptr;

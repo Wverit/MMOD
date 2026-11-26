@@ -385,6 +385,16 @@ Runs a Lua 5.4 script in MMOD (the user is asked to approve it first). Scripts a
 | `name` | string | yes | A short name, e.g. 'Hunger top-up' (running it again replaces it) |
 | `reason` | string | yes | One sentence for the user explaining the change |
 
+### test_helper
+
+Checks that MMOD can run code inside the game, which some features need (the speedhack): loads MMOD's small helper DLL into the game, checks it answers, and removes it again. The user is asked to approve it first. Refused if anti-cheat is running in the game (get_context shows what anti-cheat MMOD found); MMOD is for single-player and offline games.
+
+`mmod-cli test_helper <reason>`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `reason` | string | yes | One sentence for the user explaining why |
+
 ### disable_instruction
 
 Disables one instruction in the game's code by replacing it with NOPs, e.g. the one that drains hunger (found with watch_access). The user is asked to approve it first; undo restores the original bytes. Changes game behaviour until the game restarts. Refused for shared code in Windows or C runtime DLLs (it would break the whole game).

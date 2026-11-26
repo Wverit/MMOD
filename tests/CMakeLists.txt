@@ -11,6 +11,7 @@ add_executable(mmod_core_tests
     test_autoassembler.cpp
     test_debugger.cpp
     test_dissect.cpp
+    test_helper.cpp
     test_lua.cpp
     test_pointer.cpp
     test_process.cpp
@@ -20,8 +21,9 @@ add_executable(mmod_core_tests
 )
 target_link_libraries(mmod_core_tests PRIVATE mmod::core mmod::scripting Catch2::Catch2WithMain)
 target_compile_definitions(mmod_core_tests PRIVATE
-    MMOD_TEST_TARGET_PATH_W=L"$<TARGET_FILE:mmod_test_target>")
-add_dependencies(mmod_core_tests mmod_test_target)
+    MMOD_TEST_TARGET_PATH_W=L"$<TARGET_FILE:mmod_test_target>"
+    MMOD_HELPER_PATH_W=L"$<TARGET_FILE:mmod_helper>")
+add_dependencies(mmod_core_tests mmod_test_target mmod_helper)
 # With _UNICODE defined (see the top-level CMakeLists), Catch2's main is wmain().
 target_link_options(mmod_core_tests PRIVATE /ENTRY:wmainCRTStartup)
 

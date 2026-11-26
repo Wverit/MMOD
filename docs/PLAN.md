@@ -103,6 +103,10 @@ names at `+0x7D07400`, objects at `+0x7DBE160`, GWorld at `+0x7F3E2A0`; survival
     memory, scanning, Unreal paths and objects, Auto Assembler, the address list, dissector
     structs, timers and hotkeys, `memory()` and `unreal.object()` helpers, a console, errors
     with their line, starter scripts. See `docs/LUA.md`.
+- **In-game helper (done, groundwork for 12 and 13):** `MMOD-Helper.dll` loaded into the game
+    (LoadLibrary on a thread in the game), a private named pipe to talk to it, clean unloading;
+    an anti-cheat check that refuses to load it where anti-cheat runs; game time by every Windows
+    clock in the practice program.
 12. **Speedhack:** speed the game up or slow it down by hooking its timing
     functions (for single-player use).
 13. **Other engines:** Unity (.NET/Mono): classes, fields and methods, with
