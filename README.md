@@ -216,3 +216,10 @@ The speed benchmark (1 GB buffer) is skipped by default; run it with
 `build\release\bin\mmod_core_tests.exe "[benchmark]"`.
 
 Some processes can only be opened when MMOD runs as administrator.
+
+## License
+
+MMOD is licensed under the [Apache License 2.0](LICENSE). Copyright 2026 Wverit (see
+[NOTICE](NOTICE)). It includes third-party software under their own licences (Qt under the LGPL
+v3, Ghidra's decompiler under Apache 2.0, zlib, Zydis, AsmJit/AsmTK and Lua): see
+[THIRD_PARTY_NOTICES.txt](THIRD_PARTY_NOTICES.txt).

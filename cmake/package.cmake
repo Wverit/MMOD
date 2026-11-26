@@ -2,7 +2,7 @@
 #   MMOD.exe, mmod-cli.exe, MMOD-Helper.dll       the program, its command line, its in-game helper
 #   ghidra/x86/                                    the decompiler's x86-64 language files
 #   Qt DLLs and plugins (windeployqt), the Visual C++ runtime DLLs (app-local)
-#   README.md, docs/CLI.md, docs/LUA.md, THIRD_PARTY_NOTICES.txt
+#   README.md, LICENSE, NOTICE, docs/CLI.md, docs/LUA.md, THIRD_PARTY_NOTICES.txt
 # Tests, the test programs, the SLEIGH compiler and debug files are left out.
 
 install(TARGETS mmod mmod_cli mmod_helper RUNTIME DESTINATION . COMPONENT mmod LIBRARY DESTINATION . COMPONENT mmod)
@@ -13,7 +13,7 @@ install(CODE "
     file(INSTALL \${_specs} \"${_lang}/x86-64.sla\" DESTINATION \"\${CMAKE_INSTALL_PREFIX}/ghidra/x86\")
 " COMPONENT mmod)
 
-install(FILES README.md THIRD_PARTY_NOTICES.txt DESTINATION . COMPONENT mmod)
+install(FILES README.md LICENSE NOTICE THIRD_PARTY_NOTICES.txt DESTINATION . COMPONENT mmod)
 # Licence texts: Qt's (kept in the repository) and the fetched libraries' own.
 install(FILES licenses/Qt-LGPL-3.0-only.txt licenses/Qt-GPL-3.0-only.txt DESTINATION licenses COMPONENT mmod)
 set(_deps ${CMAKE_BINARY_DIR}/_deps)
