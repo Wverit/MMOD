@@ -300,7 +300,9 @@ bool Runtime::checkHotkeys() {
         if (keys_[i].empty()) continue;
         if (down[i] && !keyWasDown_[i]) {
             std::string why;
-            if (!set(i, !on_[i], &why)) log(why);
+            const bool ok = set(i, !on_[i], &why);
+            if (!ok) log(why);
+            if (hotkeyUsed_) hotkeyUsed_(i, on_[i], ok);
             changed = true;
         }
         keyWasDown_[i] = down[i];

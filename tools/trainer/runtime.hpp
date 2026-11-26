@@ -51,6 +51,9 @@ public:
 
     // Messages for the log: what happened, what went wrong, what Lua scripts printed.
     void setLog(std::function<void(const std::string&)> log) { log_ = std::move(log); }
+    // A hotkey was pressed: the cheat, whether it's on now, and whether switching worked (the
+    // window beeps, since you're looking at the game, not the trainer).
+    void setHotkeyUsed(std::function<void(std::size_t index, bool on, bool ok)> used) { hotkeyUsed_ = std::move(used); }
 
     // Tests: attach to this process instead of looking for the game by name, and read the
     // keyboard from here instead of GetAsyncKeyState.
@@ -85,6 +88,7 @@ private:
     std::unique_ptr<scripting::LuaEngine> lua_;
     std::function<void(const std::string&)> log_;
     std::function<bool(int)> keyDown_;
+    std::function<void(std::size_t, bool, bool)> hotkeyUsed_;
     std::uint32_t testPid_ = 0;
     std::uint32_t refusedPid_ = 0;  // a game that has anti-cheat or couldn't be opened: not retried
     std::uint64_t lastLook_ = 0;    // GetTickCount64() when the game was last looked for

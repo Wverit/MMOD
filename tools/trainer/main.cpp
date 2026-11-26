@@ -217,6 +217,18 @@ struct Window {
         makeFonts();
         fill();
         runtime->setLog([this](const std::string& text) { addLog(text); });
+        // A sound for each hotkey press: high for on, low for off, the Windows error sound if it
+        // didn't work. Beep() waits, so it runs off the window's thread.
+        runtime->setHotkeyUsed([](std::size_t, bool on, bool ok) {
+            if (!ok) {
+                MessageBeep(MB_ICONWARNING);
+                return;
+            }
+            CloseHandle(CreateThread(nullptr, 0, [](void* high) -> DWORD {
+                Beep(high ? 880 : 440, 90);
+                return 0;
+            }, on ? reinterpret_cast<void*>(1) : nullptr, 0, nullptr));
+        });
         addLog("Tick a cheat to switch it on, or press its hotkey in the game (hotkeys pause while this window is in front). "
                "Closing the trainer switches every cheat off. Back up your saves first.");
         runtime->poll();

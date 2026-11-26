@@ -206,6 +206,8 @@ TEST_CASE("a trainer freezes values, runs code changes and Lua, and switches the
     runtime.setLog([&](const std::string& line) { log.push_back(line); });
     std::set<int> held;
     runtime.setKeysForTests([&](int key) { return held.contains(key); });
+    int hotkeyPresses = 0;
+    runtime.setHotkeyUsed([&](std::size_t, bool, bool) { ++hotkeyPresses; });
 
     // Not attached yet: cheats can't be switched on.
     CHECK(runtime.state() == Runtime::State::Waiting);
@@ -238,6 +240,7 @@ TEST_CASE("a trainer freezes values, runs code changes and Lua, and switches the
     run(runtime, 50ms);
     CHECK_FALSE(runtime.isOn(0));
     held.clear();
+    CHECK(hotkeyPresses == 2);  // the window beeps for each
 
     // An Auto Assembler cheat: [ENABLE] on, [DISABLE] off (the game's code put back).
     std::vector<std::uint8_t> original(16), now(16);
