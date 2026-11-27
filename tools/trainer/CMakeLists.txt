@@ -42,7 +42,17 @@ ${_lua_licence}
     file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/notices.txt" "${_notices}")
     file(TO_CMAKE_PATH "${CMAKE_CURRENT_SOURCE_DIR}/../../app/resources/mmod.ico" MMOD_ICON)
     file(TO_CMAKE_PATH "${CMAKE_CURRENT_BINARY_DIR}/notices.txt" MMOD_NOTICES)
+    # MMOD's helper, built into the trainer for cheats that run the game's functions (the main build
+    # passes it; a trainer built without it just can't run them).
+    set(MMOD_HELPER_RESOURCE "")
+    if(MMOD_HELPER_DLL)
+        file(TO_CMAKE_PATH "${MMOD_HELPER_DLL}" _helper)
+        set(MMOD_HELPER_RESOURCE "HELPER RCDATA \"${_helper}\"")
+    endif()
     configure_file(trainer.rc.in "${CMAKE_CURRENT_BINARY_DIR}/trainer.rc" @ONLY)
+    if(MMOD_HELPER_DLL)
+        set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/trainer.rc" PROPERTIES OBJECT_DEPENDS "${MMOD_HELPER_DLL}")
+    endif()
 
     add_executable(mmod_trainer WIN32 main.cpp "${CMAKE_CURRENT_BINARY_DIR}/trainer.rc")
     target_link_libraries(mmod_trainer PRIVATE mmod_trainer_runtime comctl32)
@@ -82,11 +92,14 @@ ExternalProject_Add(mmod_trainer_build
         -DFETCHCONTENT_SOURCE_DIR_ASMJIT=${_deps}/asmjit-src
         -DFETCHCONTENT_SOURCE_DIR_ASMTK=${_deps}/asmtk-src
         -DFETCHCONTENT_SOURCE_DIR_LUA=${_deps}/lua-src
+        -DMMOD_HELPER_DLL=${CMAKE_BINARY_DIR}/bin/MMOD-Helper.dll
     BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --target mmod_trainer
     INSTALL_COMMAND ""
     BUILD_ALWAYS ON
     BUILD_BYPRODUCTS ${CMAKE_BINARY_DIR}/bin/MMOD-Trainer.exe
     USES_TERMINAL_BUILD ON
 )
-# Built along with MMOD.exe, which copies it for File > Export Trainer.
+# Built along with MMOD.exe, which copies it for File > Export Trainer; after the helper, which it
+# carries inside.
 add_dependencies(mmod mmod_trainer_build)
+add_dependencies(mmod_trainer_build mmod_helper)

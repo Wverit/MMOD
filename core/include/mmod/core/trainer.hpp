@@ -28,11 +28,13 @@ struct HeldValue {
     bool editable = false;
 };
 
-// One of a Value cheat's settings the player picks from in the trainer (e.g. "2x", "5x"): the
-// bytes for each of the cheat's values, in order, each as long as that value's.
+// One of a cheat's settings the player picks from in the trainer (e.g. "2x", "5x"). Value cheats:
+// the bytes for each of the cheat's values, in order, each as long as that value's. Call cheats:
+// the arguments to call with (as many as the cheat's own).
 struct Choice {
     std::string label;
     std::vector<std::vector<std::uint8_t>> bytes;
+    std::vector<std::string> arguments;
 };
 
 struct Cheat {
@@ -40,6 +42,7 @@ struct Cheat {
         Value = 1,          // keeps values at addresses (frozen address list entries)
         AutoAssembler = 2,  // [ENABLE] when switched on, [DISABLE] when switched off
         Lua = 3,            // runs when switched on; stopped (onDisable() called) when switched off
+        Call = 4,           // runs one of the game's static C# methods (Unity, Mono), once each time
     };
     Kind kind = Kind::Value;
     std::string name;    // e.g. "Infinite health"
@@ -54,6 +57,11 @@ struct Cheat {
 
     // Auto Assembler and Lua: the script.
     std::string script;
+
+    // Call: the method ("Namespace.Class:Method", see mono::Client::call) and its arguments (or,
+    // with choices, the picked choice's).
+    std::string method;
+    std::vector<std::string> arguments;
 };
 
 struct Spec {

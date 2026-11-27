@@ -58,7 +58,14 @@ Runtime::Runtime(Spec spec) : spec_(std::move(spec)) {
 
 Runtime::~Runtime() {
     allOff();
+    leaveHelper();
     lua_.reset();
+}
+
+void Runtime::leaveHelper() {
+    if (!mono_) return;
+    if (process_) mono_->helper().unload(*process_, nullptr);
+    mono_.reset();
 }
 
 void Runtime::setKeysForTests(std::function<bool(int key)> keyDown) {
@@ -168,6 +175,8 @@ void Runtime::detach(bool gameClosed) {
         }
     }
     lua_->setTarget(nullptr, {}, nullptr, nullptr);  // stops every Lua script (onDisable only if the game is still there)
+    if (gameClosed) mono_.reset();  // gone with the game
+    leaveHelper();
     assembler_.reset();
     process_.reset();
     modules_ = {};
@@ -208,6 +217,7 @@ bool Runtime::set(std::size_t index, bool on, std::string* error) {
         return false;
     };
     if (index >= spec_.cheats.size()) return fail("There's no such cheat.");
+    if (spec_.cheats[index].kind == Cheat::Kind::Call) return !on || call(index, error);
     if (on_[index] == on) return true;
     const Cheat& c = spec_.cheats[index];
     if (!process_) {
@@ -295,6 +305,31 @@ bool Runtime::set(std::size_t index, bool on, std::string* error) {
     return true;
 }
 
+bool Runtime::call(std::size_t index, std::string* error) {
+    auto fail = [&](std::string why) {
+        if (error) *error = std::move(why);
+        return false;
+    };
+    const Cheat& c = spec_.cheats[index];
+    if (!process_) return fail(state_ == State::Waiting ? "Start " + utf8(spec_.process) + " first." : status_);
+    if (!mono_) {
+        if (helperPath_.empty()) return fail(c.name + ": this trainer can't run the game's functions.");
+        if (refreshModules() || !process_) return fail(status_);  // anti-cheat loaded since
+        std::string why;
+        mono_ = mono::Client::attach(*process_, modules_, helperPath_, &why);
+        if (!mono_) return fail(c.name + ": " + why);
+    }
+    const int picked = choice_[index];
+    const auto& args = picked >= 0 && static_cast<std::size_t>(picked) < c.choices.size() ? c.choices[picked].arguments
+                                                                                         : c.arguments;
+    std::string why;
+    const auto result = mono_->call(c.method, args, &why);
+    if (!result) return fail(c.name + ": " + why);
+    log(c.name + (picked >= 0 ? " (" + c.choices[picked].label + ")" : std::string()) +
+        (result->empty() ? std::string(": done.") : ": done (" + *result + ")."));
+    return true;
+}
+
 bool Runtime::setChoice(std::size_t index, std::size_t choice, std::string* error) {
     if (index >= spec_.cheats.size() || choice >= spec_.cheats[index].choices.size()) {
         if (error) *error = "There's no such choice.";
@@ -302,6 +337,11 @@ bool Runtime::setChoice(std::size_t index, std::size_t choice, std::string* erro
     }
     Cheat& c = spec_.cheats[index];
     const Choice& picked = c.choices[choice];
+    if (c.kind == Cheat::Kind::Call) {  // what the next call passes
+        choice_[index] = static_cast<int>(choice);
+        log(c.name + ": " + picked.label + ".");
+        return true;
+    }
     if (picked.bytes.size() != c.values.size()) {
         if (error) *error = "That choice doesn't match the cheat's values.";
         return false;
@@ -357,6 +397,14 @@ bool Runtime::setValue(std::size_t index, std::size_t value, const std::string& 
 std::string Runtime::valueText(std::size_t index) const {
     if (index >= spec_.cheats.size()) return {};
     std::string out;
+    if (const Cheat& c = spec_.cheats[index]; c.kind == Cheat::Kind::Call) {
+        const int picked = choice_[index];
+        const auto& args = picked >= 0 && static_cast<std::size_t>(picked) < c.choices.size() ? c.choices[picked].arguments
+                                                                                             : c.arguments;
+        for (const auto& a : args) out += (out.empty() ? "" : ", ") + a;
+        const auto colon = c.method.find(':');
+        return (colon == std::string::npos ? c.method : c.method.substr(colon + 1)) + "(" + out + ")";
+    }
     for (const HeldValue& v : spec_.cheats[index].values) {
         if (!out.empty()) out += ", ";
         const auto* b = reinterpret_cast<const std::byte*>(v.bytes.data());
@@ -518,7 +566,9 @@ bool Runtime::checkHotkeys() {
             std::string why;
             const bool ok = set(i, !on_[i], &why);
             if (!ok) log(why);
-            if (hotkeyUsed_) hotkeyUsed_(i, on_[i], ok);
+            // A game function ran (a high beep, like switching something on).
+            const bool call = spec_.cheats[i].kind == Cheat::Kind::Call;
+            if (hotkeyUsed_) hotkeyUsed_(i, call ? ok : on_[i], ok);
             changed = true;
         }
         keyWasDown_[i] = down[i];

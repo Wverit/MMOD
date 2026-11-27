@@ -1,3 +1,4 @@
 // The trainer's icon (MMOD's) and the licences of what's built into it (made by CMakeLists.txt).
 IDI_ICON1 ICON "@MMOD_ICON@"
 NOTICES RCDATA "@MMOD_NOTICES@"
+@MMOD_HELPER_RESOURCE@

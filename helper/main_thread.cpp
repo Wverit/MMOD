@@ -95,13 +95,6 @@ HWND gameWindow() {
     return s.best;
 }
 
-HMODULE self() {
-    HMODULE module = nullptr;
-    GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS | GET_MODULE_HANDLE_EX_FLAG_UNCHANGED_REFCOUNT,
-                       reinterpret_cast<LPCWSTR>(&hookProc), &module);
-    return module;
-}
-
 // A hook belongs to the thread that set it and goes when that thread ends, so it isn't set by
 // whichever pipe thread asked first: this thread of the helper's own sets it, keeps it, and takes
 // it out again (remove()).
@@ -122,7 +115,9 @@ DWORD WINAPI keep(void*) {
                 g_thread = 0;
             }
             if (!g_quit && !g_hook && g_want) {
-                g_hook = SetWindowsHookExW(WH_CALLWNDPROC, &hookProc, self(), g_want);
+                // No module: the hooked thread is in this process, and naming the DLL would make
+                // Windows hold on to it (it couldn't leave the game when asked to).
+                g_hook = SetWindowsHookExW(WH_CALLWNDPROC, &hookProc, nullptr, g_want);
                 if (g_hook) g_thread = g_want;
             }
         }

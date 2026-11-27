@@ -13,8 +13,9 @@ namespace {
 // The end of a trainer: [spec][spec size: 8 bytes][kMagic: 16 bytes].
 constexpr char kMagic[16] = {'M', 'M', 'O', 'D', '-', 'T', 'R', 'A', 'I', 'N', 'E', 'R', '-', 'v', '1', '\0'};
 // 1: one value per Value cheat. 2: a list of values, each with "restore". 3: values have a label and
-// "editable", and cheats have choices. All are read.
-constexpr std::uint32_t kFormat = 3;
+// "editable", and cheats have choices. 4: Call cheats (a method and arguments; choices with
+// arguments). All are read.
+constexpr std::uint32_t kFormat = 4;
 constexpr std::size_t kMaxSpec = std::size_t{64} << 20;
 
 std::string utf8(const std::wstring& text) {
@@ -163,8 +164,13 @@ std::vector<std::uint8_t> write_spec(const Spec& spec) {
             w.text(choice.label);
             w.u32(static_cast<std::uint32_t>(choice.bytes.size()));
             for (const auto& b : choice.bytes) w.bytes(b);
+            w.u32(static_cast<std::uint32_t>(choice.arguments.size()));
+            for (const auto& a : choice.arguments) w.text(a);
         }
         w.text(c.script);
+        w.text(c.method);
+        w.u32(static_cast<std::uint32_t>(c.arguments.size()));
+        for (const auto& a : c.arguments) w.text(a);
     }
     return std::move(w.out);
 }
@@ -186,7 +192,7 @@ std::optional<Spec> read_spec(const std::vector<std::uint8_t>& bytes, std::strin
     for (std::uint32_t i = 0; i < count && r.ok(); ++i) {
         Cheat c;
         const std::uint8_t kind = r.u8();
-        if (kind < 1 || kind > 3) return fail("The trainer has a cheat of an unknown kind.");
+        if (kind < 1 || kind > (format >= 4 ? 4 : 3)) return fail("The trainer has a cheat of an unknown kind.");
         c.kind = static_cast<Cheat::Kind>(kind);
         c.name = r.text();
         c.hotkey = r.text();
@@ -246,10 +252,32 @@ std::optional<Spec> read_spec(const std::vector<std::uint8_t>& bytes, std::strin
                         return fail("The trainer has a cheat whose choices don't match its values.");
                     }
                 }
+                if (format >= 4) {
+                    const std::uint32_t args = r.u32();
+                    if (!r.ok()) break;
+                    if (args > 64) return fail("The trainer's cheat list is damaged.");
+                    for (std::uint32_t j = 0; j < args && r.ok(); ++j) choice.arguments.push_back(r.text());
+                }
                 c.choices.push_back(std::move(choice));
             }
         }
         c.script = r.text();
+        if (format >= 4) {
+            c.method = r.text();
+            const std::uint32_t args = r.u32();
+            if (!r.ok()) break;
+            if (args > 64) return fail("The trainer's cheat list is damaged.");
+            for (std::uint32_t j = 0; j < args && r.ok(); ++j) c.arguments.push_back(r.text());
+            // A call's choices each give all of its arguments.
+            if (r.ok() && c.kind == Cheat::Kind::Call) {
+                if (c.method.empty()) return fail("The trainer has a game function cheat without a function.");
+                for (const Choice& choice : c.choices) {
+                    if (choice.arguments.size() != c.arguments.size()) {
+                        return fail("The trainer has a cheat whose choices don't match its arguments.");
+                    }
+                }
+            }
+        }
         spec.cheats.push_back(std::move(c));
     }
     if (!r.ok()) return fail("The trainer's cheat list is damaged.");

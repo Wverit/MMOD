@@ -7,6 +7,7 @@
 #include <vector>
 
 #include <mmod/core/autoassembler.hpp>
+#include <mmod/core/mono.hpp>
 #include <mmod/core/process.hpp>
 #include <mmod/core/trainer.hpp>
 #include <mmod/core/unreal.hpp>
@@ -45,6 +46,7 @@ public:
     bool poll();
 
     // Switches cheat `index` on or off. False with *error if it couldn't be (nothing changed).
+    // A Call cheat (a game function) isn't on or off: switching it on runs it once.
     bool set(std::size_t index, bool on, std::string* error);
     bool isOn(std::size_t index) const { return index < on_.size() && on_[index]; }
     // Switches every cheat off (as when the trainer closes).
@@ -57,8 +59,13 @@ public:
     bool setChoice(std::size_t index, std::size_t choice, std::string* error);
     // Value `value` of the cheat, typed by the player (values marked editable, numbers only).
     bool setValue(std::size_t index, std::size_t value, const std::string& text, std::string* error);
-    // The cheat's values as text, e.g. "2" or "99, 0, 0".
+    // The cheat's values as text, e.g. "2" or "99, 0, 0" (a Call cheat: "Class:Method(arguments)").
     std::string valueText(std::size_t index) const;
+
+    // MMOD-Helper.dll, for Call cheats: the trainer loads it into the game the first time one runs
+    // (after the anti-cheat check) and takes it out again when it leaves the game. Empty: the
+    // trainer can't run game functions.
+    void setHelperPath(std::filesystem::path dll) { helperPath_ = std::move(dll); }
 
     // Hotkeys can be changed in the trainer: spec().cheats[i].hotkey is the current one ("" for
     // none), defaultHotkey(i) the one the trainer came with. setHotkey refuses keys it can't read
@@ -91,6 +98,8 @@ private:
     void detach(bool gameClosed);
     void freeze();
     void writeValues(std::size_t index);  // cheat `index`'s values, now (it's on)
+    bool call(std::size_t index, std::string* error);  // runs Call cheat `index`
+    void leaveHelper();  // takes MMOD's helper out of the game if the trainer put it there
     // Takes in DLLs the game loaded since; re-checks for anti-cheat. True if that ended the attachment.
     bool refreshModules();
     bool checkHotkeys();
@@ -105,6 +114,8 @@ private:
     // off, for values marked "restore"; empty when not read).
     std::vector<std::vector<std::vector<std::uint8_t>>> before_;
     std::vector<int> choice_;
+    std::filesystem::path helperPath_;
+    std::unique_ptr<mono::Client> mono_;  // the game's C# runtime, through the helper (Call cheats)
     std::vector<std::vector<int>> keys_;  // each cheat's hotkey (virtual-key codes)
     std::vector<std::string> defaults_;   // the hotkeys the trainer came with
     std::vector<bool> keyWasDown_;

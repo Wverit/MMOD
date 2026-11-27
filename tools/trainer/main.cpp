@@ -105,6 +105,40 @@ void showLicences(HWND owner, HINSTANCE instance) {
     MoveWindow(edit, 0, 0, r.right, r.bottom, TRUE);
 }
 
+// MMOD's helper, built into the trainer (for cheats that run the game's functions): written to
+// %TEMP%\MMOD\Trainer\ once (named after its size and contents) and loaded from there. Empty if
+// this trainer has none.
+std::filesystem::path helperFile() {
+    HRSRC found = FindResourceW(nullptr, L"HELPER", MAKEINTRESOURCEW(10));  // RT_RCDATA
+    HGLOBAL loaded = found ? LoadResource(nullptr, found) : nullptr;
+    const auto* bytes = loaded ? static_cast<const std::uint8_t*>(LockResource(loaded)) : nullptr;
+    const DWORD size = found ? SizeofResource(nullptr, found) : 0;
+    if (!bytes || size < 2) return {};
+    std::uint64_t hash = 14695981039346656037ull;  // FNV-1a
+    for (DWORD i = 0; i < size; ++i) hash = (hash ^ bytes[i]) * 1099511628211ull;
+    wchar_t temp[MAX_PATH + 1];
+    const DWORD length = GetTempPathW(MAX_PATH + 1, temp);
+    if (length == 0 || length > MAX_PATH) return {};
+    wchar_t name[64];
+    swprintf_s(name, L"MMOD-Helper-%lu-%016llx.dll", size, static_cast<unsigned long long>(hash));
+    const auto folder = std::filesystem::path(temp) / L"MMOD" / L"Trainer";
+    const auto file = folder / name;
+    std::error_code ec;
+    if (std::filesystem::exists(file, ec) && std::filesystem::file_size(file, ec) == size) return file;
+    std::filesystem::create_directories(folder, ec);
+    const auto partial = std::filesystem::path(file.wstring() + L".partial");
+    HANDLE out = CreateFileW(partial.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (out == INVALID_HANDLE_VALUE) return {};
+    DWORD written = 0;
+    const bool ok = WriteFile(out, bytes, size, &written, nullptr) && written == size;
+    CloseHandle(out);
+    if (!ok || !MoveFileExW(partial.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        DeleteFileW(partial.c_str());
+        return std::filesystem::exists(file, ec) ? file : std::filesystem::path();
+    }
+    return file;
+}
+
 // Where the hotkeys people change are kept: %APPDATA%\MMOD\Trainers\<title> (<game>).txt, so a
 // trainer keeps them when it's moved or replaced by a newer copy of itself.
 std::filesystem::path hotkeyFile(const mmod::trainer::Spec& spec) {
@@ -277,7 +311,7 @@ struct Window {
 
     void showValue(std::size_t i) {
         const Cheat& c = runtime->spec().cheats[i];
-        std::wstring value = c.kind == Cheat::Kind::Value ? wide(runtime->valueText(i))
+        std::wstring value = c.kind == Cheat::Kind::Value || c.kind == Cheat::Kind::Call ? wide(runtime->valueText(i))
                              : c.kind == Cheat::Kind::Lua ? std::wstring(L"(Lua script)")
                                                           : std::wstring(L"(code change)");
         ListView_SetItemText(list, static_cast<int>(i), 1, value.data());
@@ -390,6 +424,7 @@ struct Window {
         makeFonts();
         runtime->setLog([this](const std::string& text) { addLog(text); });
         hotkeys = hotkeyFile(runtime->spec());
+        runtime->setHelperPath(helperFile());
         if (!hotkeys.empty()) runtime->loadHotkeys(hotkeys);
         fill();
         // A sound for each hotkey press: high for on, low for off, the Windows error sound if it

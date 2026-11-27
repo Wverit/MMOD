@@ -5,6 +5,7 @@
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <mmod/core/autoassembler.hpp>
+#include <mmod/core/helper.hpp>
 #include <mmod/core/trainer.hpp>
 
 #include <algorithm>
@@ -666,4 +667,81 @@ TEST_CASE("a trainer cheat's choices and typed values change what it keeps, and 
     CHECK_FALSE(runtime.setChoice(1, 0, &error));
     CHECK_FALSE(runtime.setChoice(0, 2, &error));
     CHECK(runtime.valueText(0) == "1234");
+}
+
+TEST_CASE("a trainer runs a Unity game's functions, once per press, with the picked choice's arguments") {
+    TestTarget target(L"--mono");  // a fake Unity game (see tools/fake_mono)
+    auto process = mmod::Process::open(target.pid());
+    const Address gold = target.address("mono player") + 0x14;
+    const std::int32_t before = process.read<std::int32_t>(gold).value_or(0);
+
+    Cheat give;
+    give.kind = Cheat::Kind::Call;
+    give.name = "Give gold";
+    give.hotkey = "F6";
+    give.method = "Game.GameManager:AddGold";
+    give.arguments = {"1"};
+    give.choices = {{"Some", {}, {"10"}}, {"Lots", {}, {"1000"}}};
+    Cheat broken = give;
+    broken.name = "Broken";
+    broken.hotkey.clear();
+    broken.method = "Game.GameManager:Fail";
+    broken.arguments.clear();
+    broken.choices.clear();
+    Spec spec;
+    spec.title = "Calls";
+    spec.process = exeName();
+    spec.cheats = {give, broken};
+    // Through the file, as a trainer gets it.
+    const auto back = mmod::trainer::read_spec(mmod::trainer::write_spec(spec));
+    REQUIRE(back);
+    REQUIRE(back->cheats[0].kind == Cheat::Kind::Call);
+    CHECK(back->cheats[0].method == give.method);
+    CHECK(back->cheats[0].choices[1].arguments == std::vector<std::string>{"1000"});
+
+    std::string error;
+    {
+        Runtime runtime(*back);
+        std::vector<std::string> log;
+        runtime.setLog([&](const std::string& line) { log.push_back(line); });
+        std::set<int> held;
+        runtime.setKeysForTests([&](int key) { return held.contains(key); });
+        runtime.setPidForTests(target.pid());
+        run(runtime, 50ms);
+        REQUIRE(runtime.state() == Runtime::State::Attached);
+        CHECK(runtime.valueText(0) == "AddGold(10)");
+
+        // Without the helper it can't.
+        CHECK_FALSE(runtime.set(0, true, &error));
+        CHECK_THAT(error, ContainsSubstring("can't run"));
+        runtime.setHelperPath(MMOD_HELPER_PATH_W);
+
+        // Ticked: runs once and isn't "on".
+        INFO(error);
+        REQUIRE(runtime.set(0, true, &error));
+        CHECK_FALSE(runtime.isOn(0));
+        CHECK(process.read<std::int32_t>(gold) == before + 10);
+        CHECK(mmod::helper_loaded(process));
+
+        // The hotkey runs it again (once per press), with the choice picked now.
+        REQUIRE(runtime.setChoice(0, 1, &error));
+        CHECK(runtime.valueText(0) == "AddGold(1000)");
+        int beeps = 0;
+        runtime.setHotkeyUsed([&](std::size_t, bool on, bool ok) { beeps += on && ok ? 1 : 0; });
+        held.insert(VK_F6);
+        run(runtime, 100ms);
+        held.clear();
+        run(runtime, 50ms);
+        CHECK(process.read<std::int32_t>(gold) == before + 1010);
+        CHECK(beeps == 1);
+
+        // The game's exception is reported; nothing is left on.
+        CHECK_FALSE(runtime.set(1, true, &error));
+        CHECK_THAT(error, ContainsSubstring("InvalidOperationException"));
+        CHECK_FALSE(runtime.isOn(1));
+        CHECK(std::any_of(log.begin(), log.end(), [](const std::string& l) { return l.find("Give gold (Lots): done") != std::string::npos; }));
+    }
+    // Closing the trainer takes MMOD's helper out of the game again.
+    CHECK_FALSE(mmod::helper_loaded(process));
+    CHECK(target.running());
 }
