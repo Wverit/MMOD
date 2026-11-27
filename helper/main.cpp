@@ -8,7 +8,8 @@
 //   ping       -> "pong <protocol version> <PID>"
 //   speed <x>  -> "ok <status>": the game's clocks run at x times normal speed from now on
 //   status     -> the speedhack's status (see speedhack.hpp)
-//   mono ...   -> Unity requests (the game's C# classes), see mono.cpp; answered by il2cpp.cpp in
+//   mono ...   -> Unity requests (the game's C# classes, and calling its static methods on its main
+//                 thread), see mono.cpp; answered by il2cpp.cpp in
 //                 IL2CPP games
 //   unload     -> "bye", then the helper takes its hooks out, closes every connection and removes
 //                 itself from the game ("error ..." if it can't safely do that right now)
@@ -28,12 +29,13 @@
 #include <vector>
 
 #include "il2cpp.hpp"
+#include "main_thread.hpp"
 #include "mono.hpp"
 #include "speedhack.hpp"
 
 namespace {
 
-constexpr int kProtocolVersion = 5;
+constexpr int kProtocolVersion = 6;
 
 HMODULE g_module = nullptr;
 
@@ -72,7 +74,12 @@ std::string answer(const std::string& request, bool* unload) {
     }
     // The game's C# runtime: Mono, or IL2CPP for games compiled ahead of time.
     if (request.rfind("mono ", 0) == 0) {
-        if (!mono::present() && il2cpp::present()) return il2cpp::answer(request.substr(5));
+        if (!mono::present() && il2cpp::present()) {
+            if (request.rfind("mono call", 0) == 0) {
+                return "error calling the game's functions works in Unity games that use Mono; this one uses IL2CPP";
+            }
+            return il2cpp::answer(request.substr(5));
+        }
         return mono::answer(request.substr(5));
     }
     std::lock_guard lock(g_speedLock);
@@ -89,6 +96,7 @@ std::string answer(const std::string& request, bool* unload) {
         if (g_leaving) return "error the helper is already leaving the game";
         std::string error;
         if (!speedhack::remove(g_module, &error)) return "error " + error;
+        main_thread::remove();
         g_leaving = true;
         *unload = true;
         return "bye";

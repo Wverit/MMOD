@@ -909,6 +909,22 @@ std::optional<Method> Client::method(const ClassInfo& klass, std::string_view na
     return std::nullopt;
 }
 
+std::optional<std::string> Client::call(std::string_view method, const std::vector<std::string>& arguments,
+                                        std::string* error) {
+    auto fail = [&](const std::string& why) -> std::optional<std::string> {
+        if (error) *error = why;
+        return std::nullopt;
+    };
+    auto plain = [](std::string_view t) { return t.find_first_of("\t\r\n") == std::string_view::npos; };
+    if (method.empty() || !plain(method)) return fail("Give the method as Namespace.Class:Method.");
+    std::string request = "call " + std::string(method);
+    for (const std::string& a : arguments) {
+        if (!plain(a)) return fail("Arguments can't contain tabs or line breaks.");
+        request += "\t" + a;
+    }
+    return ask(request, error);
+}
+
 std::optional<Address> Client::compile(Address method, std::string* error) {
     const auto reply = ask("jit " + hex(method), error);
     if (!reply) return std::nullopt;

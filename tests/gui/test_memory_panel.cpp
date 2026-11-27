@@ -636,7 +636,7 @@ void MemoryPanelTest::inGameHelper() {
 
     const QString result = window.testHelper(&ok);
     QVERIFY2(ok, qPrintable(result));
-    QVERIFY2(result.contains(QStringLiteral("answered (pong 5 %1)").arg(pid_)), qPrintable(result));
+    QVERIFY2(result.contains(QStringLiteral("answered (pong %1 %2)").arg(mmod::kHelperProtocol).arg(pid_)), qPrintable(result));
     auto process = mmod::Process::open(pid_);
     QVERIFY(!mmod::helper_loaded(process));
     QVERIFY(window.findChild<QPlainTextEdit*>(QStringLiteral("logView"))->toPlainText().contains(QStringLiteral("its helper loaded")));
@@ -887,7 +887,7 @@ void MemoryPanelTest::decompileTab() {
     QVERIFY(results->topLevelItemCount() >= 1);
     QCOMPARE(results->topLevelItem(0)->text(1), QStringLiteral("address"));
     QVERIFY2(panel->openResult(0, &error), qPrintable(error));  // the function that sets the title
-    QVERIFY(panel->code().contains(QStringLiteral("SetConsoleTitleW")));
+    QVERIFY2(panel->code().contains(QStringLiteral("SetConsoleTitleW")), qPrintable(panel->code().left(1500)));
 
     // The practice program from disk.
     QVERIFY2(panel->openFile(QStringLiteral(MMOD_TEST_TARGET_PATH), &error), qPrintable(error));

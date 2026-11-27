@@ -1,8 +1,10 @@
 # MMOD-Helper.dll: MMOD's helper inside a game (see main.cpp). Self-contained: the C runtime is
 # linked in statically, so it doesn't depend on which runtime DLLs the game ships.
-add_library(mmod_helper SHARED main.cpp il2cpp.cpp il2cpp.hpp mono.cpp mono.hpp speedhack.cpp speedhack.hpp)
-# Mono calls: /EHa, so a crash inside the game's Mono runtime is caught (see mono.cpp).
-set_source_files_properties(mono.cpp il2cpp.cpp PROPERTIES COMPILE_OPTIONS "/EHa")
+add_library(mmod_helper SHARED main.cpp il2cpp.cpp il2cpp.hpp main_thread.cpp main_thread.hpp mono.cpp mono.hpp
+    speedhack.cpp speedhack.hpp)
+# Mono calls and jobs on the game's main thread: /EHa, so a crash inside the game's code is caught
+# (see mono.cpp, main_thread.cpp).
+set_source_files_properties(mono.cpp il2cpp.cpp main_thread.cpp PROPERTIES COMPILE_OPTIONS "/EHa")
 set_target_properties(mmod_helper PROPERTIES
     OUTPUT_NAME MMOD-Helper
     MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"

@@ -16,6 +16,11 @@
 
 #include "test_target_process.hpp"
 
+#include <tlhelp32.h>
+
+#include <cstdio>
+#include <string>
+
 using Catch::Matchers::ContainsSubstring;
 using mmod::Address;
 
@@ -430,6 +435,99 @@ TEST_CASE("Unity (Mono and IL2CPP): renaming obfuscated classes, fields and meth
     CHECK(suggestions[1].target == cls + "." + instance);
     CHECK(suggestions[1].name == "Instance");
     CHECK(mmod::mono::suggest_names(client, *client.find(cls), false).size() == 1);  // without the slow part
+}
+
+namespace {
+
+// The practice program's main thread (its first): where its window is, so where calls must run.
+std::uint32_t mainThreadOf(std::uint32_t pid) {
+    HANDLE snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPTHREAD, 0);
+    THREADENTRY32 entry{sizeof entry};
+    std::uint32_t first = 0;
+    ULONGLONG earliest = ~0ull;
+    for (BOOL more = Thread32First(snapshot, &entry); more; more = Thread32Next(snapshot, &entry)) {
+        if (entry.th32OwnerProcessID != pid) continue;
+        HANDLE thread = OpenThread(THREAD_QUERY_LIMITED_INFORMATION, FALSE, entry.th32ThreadID);
+        FILETIME created{}, exited{}, kernel{}, user{};
+        if (thread && GetThreadTimes(thread, &created, &exited, &kernel, &user)) {
+            const ULONGLONG t = (static_cast<ULONGLONG>(created.dwHighDateTime) << 32) | created.dwLowDateTime;
+            if (t < earliest) {
+                earliest = t;
+                first = entry.th32ThreadID;
+            }
+        }
+        if (thread) CloseHandle(thread);
+    }
+    CloseHandle(snapshot);
+    return first;
+}
+
+}  // namespace
+
+TEST_CASE("Mono: static C# methods run on the game's main thread, with arguments") {
+    MonoGame game;
+    auto& client = *game.client;
+    std::string error;
+
+    // On the game's main thread (the one with its window), not the helper's.
+    const auto thread = client.call("Game.GameManager:ThreadId", {}, &error);
+    INFO(error);
+    REQUIRE(thread);
+    CHECK(std::stoul(*thread) == mainThreadOf(game.target.pid()));
+
+    // A number; void returns "".
+    const auto gold = game.read<std::int32_t>("mono:Game.GameManager.instance.player.gold");
+    const auto added = client.call("Game.GameManager:AddGold", {"0x10"}, &error);
+    INFO(error);
+    REQUIRE(added);
+    CHECK(added->empty());
+    CHECK(game.read<std::int32_t>("mono:Game.GameManager.instance.player.gold") == gold + 16);
+
+    // A string in, a string out.
+    const auto hello = client.call("Game.GameManager:Greet", {"Gnome"}, &error);
+    REQUIRE(hello);
+    CHECK(*hello == "Hello Gnome");
+
+    // An object by address, picking the overload by its parameters (as MMOD shows them).
+    std::string why;
+    const auto player = mmod::mono::resolve_path(client, game.process, "mono:Game.GameManager.instance.player", &why);
+    INFO(why);
+    REQUIRE(player);
+    const auto playerAt = mmod::resolve(game.process, mmod::ModuleMap(), player->path);
+    REQUIRE(playerAt);
+    const auto object = game.process.read<Address>(*playerAt);
+    REQUIRE(object);
+    char address[32];
+    std::snprintf(address, sizeof address, "object:%llX", static_cast<unsigned long long>(*object));
+    const float health = game.read<float>("mono:Game.GameManager.instance.player.health");
+    REQUIRE(client.call("Game.GameManager:Heal(Game.PlayerStats,single)", {address, "2.5"}, &error));
+    CHECK(game.read<float>("mono:Game.GameManager.instance.player.health") == health + 2.5f);
+
+    // The game's exception, the first line of it.
+    CHECK_FALSE(client.call("Game.GameManager:Fail", {}, &error));
+    CHECK_THAT(error, ContainsSubstring("InvalidOperationException: nope"));
+    CHECK_THAT(error, !ContainsSubstring("at Game"));
+
+    // Refused before anything runs: wrong arguments, objects of another type, instance methods,
+    // unknown methods.
+    CHECK_FALSE(client.call("Game.GameManager:AddGold", {"lots"}, &error));
+    CHECK_THAT(error, ContainsSubstring("isn't a"));
+    CHECK_FALSE(client.call("Game.GameManager:AddGold", {}, &error));
+    CHECK_THAT(error, ContainsSubstring("AddGold(int)"));
+    CHECK_FALSE(client.call("Game.GameManager:Heal(Game.PlayerStats,single)", {"object:10", "1"}, &error));
+    CHECK_FALSE(client.call("Game.PlayerStats:TakeDamage", {"1"}, &error));
+    CHECK_THAT(error, ContainsSubstring("static"));
+    CHECK_FALSE(client.call("Game.Nowhere:Thing", {}, &error));
+    CHECK_THAT(error, ContainsSubstring("No class"));
+    CHECK_FALSE(client.call("Game.GameManager:AddGold", {"1\t2"}, &error));
+    CHECK(game.read<std::int32_t>("mono:Game.GameManager.instance.player.gold") == gold + 16);
+}
+
+TEST_CASE("IL2CPP games say calling methods isn't supported") {
+    MonoGame game(L"--il2cpp");
+    std::string error;
+    CHECK_FALSE(game.client->call("Game.GameManager:ThreadId", {}, &error));
+    CHECK_THAT(error, ContainsSubstring("IL2CPP"));
 }
 
 TEST_CASE("the helper serves several connections and leaves cleanly with Mono attached") {

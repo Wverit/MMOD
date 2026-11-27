@@ -38,7 +38,8 @@ TEST_CASE("a program on disk: sections, imports and its function table") {
     // (Not a piece the compiler split off a function: those lead to the function's main part.)
     auto some = image->functions()[image->functions().size() / 2];
     for (const auto& f : image->functions()) {
-        if (f.start >= some.start && image->function_at(f.start)->start == f.start) {
+        const auto whole = image->function_at(f.start);
+        if (f.start >= some.start && whole->start == f.start && whole->end == f.end) {
             some = f;
             break;
         }
@@ -47,6 +48,14 @@ TEST_CASE("a program on disk: sections, imports and its function table") {
     REQUIRE(inside);
     CHECK(inside->start == some.start);
     CHECK(inside->end == some.end);
+    // Every piece of the table lies inside the function it belongs to (a function the compiler
+    // split into a prologue and a body is one function, ending where its body does).
+    for (const auto& f : image->functions()) {
+        const auto whole = image->function_at(f.start);
+        REQUIRE(whole);
+        CHECK(whole->start <= f.start);
+        CHECK(whole->end >= f.end);
+    }
     std::uint8_t mz[2] = {};
     CHECK(image->read(0, mz, 2) == 2);
     CHECK((mz[0] == 'M' && mz[1] == 'Z'));

@@ -11,6 +11,9 @@
 //   jit <method>         -> "ok <native code address>" (compiles the method if it hasn't run yet)
 //   method-at <address>  -> "ok <method>\t<class>\t<namespace>\t<method name>\t<code start>\t<code size>"
 //   object-class <object>-> "ok" + the class of the object at that address
+//   call <method>\t<argument>...
+//                        -> "ok <what it returned>" ("ok" for void): runs a static C# method on the
+//                           game's main thread (see call() below for the method and argument text)
 //
 // Numbers are hex. Classes, images and methods are only accepted if the helper handed them out
 // (or, for object-class, if Mono confirms the object's class), so a wrong number from MMOD can't
@@ -20,6 +23,9 @@
 
 #include <windows.h>
 
+#include "main_thread.hpp"
+
+#include <algorithm>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -87,6 +93,18 @@ struct Api {
     int (*jit_info_get_code_size)(void*) = nullptr;
     void* (*object_get_class)(void*) = nullptr;
     void (*free)(void*) = nullptr;
+    // Calling C# methods (call).
+    void* (*runtime_invoke)(void*, void*, void**, void**) = nullptr;
+    void* (*signature_get_params)(void*, void**) = nullptr;
+    void* (*string_new)(void*, const char*) = nullptr;
+    void* (*object_to_string)(void*, void**) = nullptr;
+    char* (*string_to_utf8)(void*) = nullptr;
+    void* (*type_get_object)(void*, void*) = nullptr;
+    std::uintptr_t (*array_length)(void*) = nullptr;
+    char* (*array_addr_with_size)(void*, int, std::uintptr_t) = nullptr;
+    void* (*object_unbox)(void*) = nullptr;
+    int (*class_is_subclass_of)(void*, void*, int) = nullptr;
+    void* (*class_get_type)(void*) = nullptr;
 };
 
 constexpr int kTableTypeDef = 0x02;
@@ -175,6 +193,17 @@ const char* load(std::string* error) {
             look(m, g_api.jit_info_get_code_size, "mono_jit_info_get_code_size");
             look(m, g_api.object_get_class, "mono_object_get_class");
             look(m, g_api.free, "mono_free");
+            look(m, g_api.runtime_invoke, "mono_runtime_invoke");
+            look(m, g_api.signature_get_params, "mono_signature_get_params");
+            look(m, g_api.string_new, "mono_string_new");
+            look(m, g_api.object_to_string, "mono_object_to_string");
+            look(m, g_api.string_to_utf8, "mono_string_to_utf8");
+            look(m, g_api.type_get_object, "mono_type_get_object");
+            look(m, g_api.array_length, "mono_array_length");
+            look(m, g_api.array_addr_with_size, "mono_array_addr_with_size");
+            look(m, g_api.object_unbox, "mono_object_unbox");
+            look(m, g_api.class_is_subclass_of, "mono_class_is_subclass_of");
+            look(m, g_api.class_get_type, "mono_class_get_type");
         }
     }
     if (!g_api.module) {
@@ -372,6 +401,328 @@ bool knownImage(std::uintptr_t image) {
     return g_images.count(image) != 0;
 }
 
+
+// ---- call: running a static C# method on the game's main thread ------------------------------
+//
+// The method: "Namespace.Class:Method" or, to pick one of several with that name, with the
+// parameter list MMOD shows ("Namespace.Class:Method(Item,single)"); nested classes as
+// "Outer+Inner". Arguments, one per parameter, by the parameter's type:
+//   numbers and bool    "5", "-1.5", "0x1F", "true"
+//   enums               their number
+//   string              the text ("null" for none)
+//   structs of numbers  their fields in order, "1,2.5,3" (e.g. a Vector3)
+//   objects             "null"; "object:<hex address>" (an object of that type); or, for Unity
+//                       objects (assets and things in the scene), the name of one of that type
+//                       ("Rope": the first one Unity lists with exactly that name)
+
+constexpr int kTypeVoid = 0x01, kTypeBool = 0x02, kTypeChar = 0x03, kTypeI1 = 0x04, kTypeU1 = 0x05, kTypeI2 = 0x06,
+              kTypeU2 = 0x07, kTypeI4 = 0x08, kTypeU4 = 0x09, kTypeI8 = 0x0A, kTypeU8 = 0x0B, kTypeR4 = 0x0C,
+              kTypeR8 = 0x0D, kTypeString = 0x0E, kTypeClass = 0x12, kTypeObject = 0x1C;
+constexpr int kMaxArguments = 16;
+
+struct Call {
+    void* method = nullptr;
+    std::vector<std::string> arguments;
+    // Found beforehand (under the lock), for finding Unity objects by name; null outside Unity.
+    void* unityObject = nullptr;  // the class UnityEngine.Object
+    void* findAll = nullptr;      // UnityEngine.Resources:FindObjectsOfTypeAll(System.Type)
+    void* getName = nullptr;      // UnityEngine.Object:get_name
+    std::string reply;            // what the main thread found
+};
+
+// typeCode() without remembering anything (the main thread can't touch the shared sets).
+int plainTypeCode(void* type, void** klassOut) {
+    int code = g_api.type_get_type(type);
+    void* klass = g_api.class_from_mono_type(type);
+    if (code == kTypeValueType && klass && g_api.class_is_enum && g_api.class_is_enum(klass) && g_api.class_enum_basetype) {
+        if (void* base = g_api.class_enum_basetype(klass)) code = g_api.type_get_type(base);
+    }
+    *klassOut = klass;
+    return code;
+}
+
+// Mono's text for an object (ToString()), or "" if it threw.
+std::string text(void* object) {
+    if (!object) return "null";
+    void* exception = nullptr;
+    void* string = g_api.object_to_string(object, &exception);
+    if (exception || !string) return "";
+    return owned(g_api.string_to_utf8(string));
+}
+
+// The first line of an exception's text: "System.NullReferenceException: Object reference ...".
+std::string exceptionText(void* exception) {
+    void* inner = nullptr;
+    void* string = exception ? g_api.object_to_string(exception, &inner) : nullptr;
+    if (inner || !string) return "an exception";
+    char* raw = g_api.string_to_utf8(string);
+    std::string t = raw ? raw : "";
+    if (raw) g_api.free(raw);
+    if (const auto end = t.find_first_of("\r\n"); end != std::string::npos) t.resize(end);  // before the stack trace
+    t = clean(t.c_str());
+    return t.empty() ? "an exception" : t;
+}
+
+void* findClass(const std::string& full) {
+    std::string ns;
+    std::string name = full;
+    const auto plus = full.find('+');
+    const std::string outer = full.substr(0, plus);
+    if (const auto dot = outer.rfind('.'); dot != std::string::npos) {
+        ns = full.substr(0, dot);
+        name = full.substr(dot + 1);
+    }
+    for (char& c : name) {
+        if (c == '+') c = '/';  // Mono's name for nested classes
+    }
+    for (void* image : images()) {
+        if (void* klass = g_api.class_from_name(image, ns.c_str(), name.c_str())) return klass;
+    }
+    return nullptr;
+}
+
+// A method by "Namespace.Class:Method[(parameters)]".
+void* findMethod(const std::string& text, std::size_t arguments, std::string* error) {
+    const auto colon = text.find(':');
+    if (colon == std::string::npos) {
+        *error = "write the method as Class:Method (with its namespace, e.g. Game.Shop:Buy)";
+        return nullptr;
+    }
+    void* klass = findClass(text.substr(0, colon));
+    if (!klass) {
+        *error = "no class " + text.substr(0, colon);
+        return nullptr;
+    }
+    std::string name = text.substr(colon + 1);
+    std::string parameters;
+    if (const auto open = name.find('('); open != std::string::npos) {
+        parameters = name.substr(open);
+        name.resize(open);
+    }
+    std::vector<void*> found;
+    std::string seen;
+    void* iter = nullptr;
+    while (void* method = g_api.class_get_methods(klass, &iter)) {
+        if (clean(g_api.method_get_name(method)) != name) continue;
+        void* signature = g_api.method_signature(method);
+        const std::string desc = "(" + (signature ? owned(g_api.signature_get_desc(signature, 0)) : std::string()) + ")";
+        seen += (seen.empty() ? "" : ", ") + name + desc;
+        if (!parameters.empty() ? desc == parameters
+                                : signature && g_api.signature_get_param_count(signature) == arguments) {
+            found.push_back(method);
+        }
+    }
+    if (found.size() == 1) return found.front();
+    if (seen.empty()) {
+        *error = "no method " + name + " in " + text.substr(0, colon);
+    } else if (found.empty()) {
+        *error = "no " + name + " takes " + (parameters.empty() ? std::to_string(arguments) + " argument(s)" : parameters) +
+                 " (there's " + seen + ")";
+    } else {
+        *error = "there are several: " + seen + "; add the parameters, e.g. " + name + "(" + "...)";
+    }
+    return nullptr;
+}
+
+bool readNumber(const std::string& t, int code, void* out) {
+    if (t.empty()) return false;
+    char* end = nullptr;
+    if (code == kTypeR4 || code == kTypeR8) {
+        const double v = std::strtod(t.c_str(), &end);
+        if (*end) return false;
+        if (code == kTypeR4) *static_cast<float*>(out) = static_cast<float>(v);
+        else *static_cast<double*>(out) = v;
+        return true;
+    }
+    if (code == kTypeBool) {
+        if (t == "true" || t == "1") *static_cast<std::uint8_t*>(out) = 1;
+        else if (t == "false" || t == "0") *static_cast<std::uint8_t*>(out) = 0;
+        else return false;
+        return true;
+    }
+    const bool negative = t[0] == '-';
+    const std::uint64_t v = negative ? static_cast<std::uint64_t>(std::strtoll(t.c_str(), &end, 0))
+                                     : std::strtoull(t.c_str(), &end, 0);
+    if (*end) return false;
+    switch (code) {
+    case kTypeI1: case kTypeU1: *static_cast<std::uint8_t*>(out) = static_cast<std::uint8_t>(v); return true;
+    case kTypeI2: case kTypeU2: case kTypeChar: *static_cast<std::uint16_t*>(out) = static_cast<std::uint16_t>(v); return true;
+    case kTypeI4: case kTypeU4: *static_cast<std::uint32_t*>(out) = static_cast<std::uint32_t>(v); return true;
+    case kTypeI8: case kTypeU8: *static_cast<std::uint64_t*>(out) = v; return true;
+    }
+    return false;
+}
+
+std::size_t numberSize(int code) {
+    switch (code) {
+    case kTypeBool: case kTypeI1: case kTypeU1: return 1;
+    case kTypeChar: case kTypeI2: case kTypeU2: return 2;
+    case kTypeI4: case kTypeU4: case kTypeR4: return 4;
+    case kTypeI8: case kTypeU8: case kTypeR8: return 8;
+    }
+    return 0;
+}
+
+// A Unity object of class `klass` named `name` (Resources.FindObjectsOfTypeAll + Object.name).
+// On the main thread. Null with *error if there's none (or this isn't a Unity game).
+void* unityObject(const Call& call, void* klass, const std::string& name, std::string* error) {
+    if (!call.unityObject || !call.findAll || !call.getName || !g_api.class_is_subclass_of(klass, call.unityObject, 0)) {
+        *error = "objects can only be found by name in Unity games (for Unity objects); use object:<address>";
+        return nullptr;
+    }
+    void* findAll = call.findAll;
+    void* getName = call.getName;
+    void* type = g_api.type_get_object(g_api.get_root_domain(), g_api.class_get_type(klass));
+    void* params[1] = {type};
+    void* exception = nullptr;
+    void* list = g_api.runtime_invoke(findAll, nullptr, params, &exception);  // on this stack: the GC sees it
+    if (exception || !list) {
+        *error = "Unity couldn't list them: " + (exception ? exceptionText(exception) : std::string("nothing came back"));
+        return nullptr;
+    }
+    const std::uintptr_t count = g_api.array_length(list);
+    std::vector<std::string> names;  // to say what there is if it isn't found
+    for (std::uintptr_t i = 0; i < count; ++i) {
+        void* object = *reinterpret_cast<void**>(g_api.array_addr_with_size(list, sizeof(void*), i));
+        if (!object) continue;
+        exception = nullptr;
+        void* objectName = g_api.runtime_invoke(getName, object, nullptr, &exception);
+        if (exception || !objectName) continue;
+        std::string n = owned(g_api.string_to_utf8(objectName));
+        if (n == name) return object;
+        if (std::find(names.begin(), names.end(), n) == names.end()) names.push_back(std::move(n));
+    }
+    std::sort(names.begin(), names.end());
+    std::string some;
+    for (std::size_t i = 0; i < names.size() && i < 60; ++i) some += (i ? ", " : "") + names[i];
+    if (names.size() > 60) some += ", ...";
+    *error = "no " + clean(g_api.class_get_name(klass)) + " named \"" + name + "\"" +
+             (names.empty() ? std::string(" (none are loaded)") : " (there's " + some + ")");
+    return nullptr;
+}
+
+// Runs on the game's main thread: converts the arguments, calls, and writes the reply.
+void callOnMainThread(void* context) {
+    auto* call = static_cast<Call*>(context);
+    // Everything Mono hands out lives on this stack while the call runs, where its garbage
+    // collector looks for it.
+    alignas(16) std::uint8_t values[kMaxArguments][64] = {};
+    void* params[kMaxArguments] = {};
+    void* signature = g_api.method_signature(call->method);
+    void* iter = nullptr;
+    std::size_t i = 0;
+    while (void* type = g_api.signature_get_params(signature, &iter)) {
+        if (i >= call->arguments.size() || i >= kMaxArguments) {
+            call->reply = "error the method needs more arguments";
+            return;
+        }
+        const std::string& arg = call->arguments[i];
+        void* klass = nullptr;
+        const int code = plainTypeCode(type, &klass);
+        const std::string typeText = typeName(type);
+        auto bad = [&](const std::string& why) {
+            call->reply = "error argument " + std::to_string(i + 1) + " (" + typeText + "): " + why;
+        };
+        if (numberSize(code)) {
+            if (!readNumber(arg, code, values[i])) return bad("\"" + arg + "\" isn't a " + typeText);
+            params[i] = values[i];
+        } else if (code == kTypeString) {
+            params[i] = arg == "null" ? nullptr : g_api.string_new(g_api.get_root_domain(), arg.c_str());
+        } else if (code == kTypeValueType && klass) {
+            // A struct of numbers: "x,y,z" into its instance fields, in order.
+            std::size_t at = 0;
+            std::size_t offset = 0;
+            void* fieldIter = nullptr;
+            bool any = false;
+            while (void* field = g_api.class_get_fields(klass, &fieldIter)) {
+                if (g_api.field_get_flags(field) & kFieldStatic) continue;
+                void* fieldClass = nullptr;
+                const int fieldCode = plainTypeCode(g_api.field_get_type(field), &fieldClass);
+                const std::size_t size = numberSize(fieldCode);
+                offset = g_api.field_get_offset(field) - 2 * sizeof(void*);  // offsets count the object header
+                if (!size || offset + size > sizeof(values[i])) return bad("only structs made of numbers can be given");
+                const auto comma = arg.find(',', at);
+                const std::string part = arg.substr(at, comma == std::string::npos ? std::string::npos : comma - at);
+                if (!readNumber(part, fieldCode, values[i] + offset)) return bad("\"" + arg + "\": give its fields as numbers, e.g. 1,2,3");
+                at = comma == std::string::npos ? arg.size() + 1 : comma + 1;
+                any = true;
+            }
+            if (!any || at <= arg.size()) return bad("\"" + arg + "\" has the wrong number of fields");
+            params[i] = values[i];
+        } else if (code == kTypeClass || code == kTypeObject) {
+            void* object = nullptr;
+            if (arg == "null") {
+                object = nullptr;
+            } else if (arg.rfind("object:", 0) == 0) {
+                std::uintptr_t address = 0;
+                MEMORY_BASIC_INFORMATION mbi{};
+                if (!parse(arg.substr(7), &address) || !VirtualQuery(reinterpret_cast<void*>(address), &mbi, sizeof(mbi)) ||
+                    mbi.State != MEM_COMMIT || (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) {
+                    return bad("there's no object at " + arg.substr(7));
+                }
+                object = reinterpret_cast<void*>(address);
+                void* actual = g_api.object_get_class(object);
+                if (!actual || !klass || !g_api.class_is_subclass_of(actual, klass, 1)) return bad("that object isn't a " + typeText);
+            } else {
+                std::string why;
+                object = klass ? unityObject(*call, klass, arg, &why) : nullptr;
+                if (!object) return bad(why.empty() ? "can't find \"" + arg + "\"" : why);
+            }
+            *reinterpret_cast<void**>(values[i]) = object;  // kept on this stack
+            params[i] = object;
+        } else {
+            return bad("MMOD can't pass a " + typeText + " yet");
+        }
+        ++i;
+    }
+    if (i != call->arguments.size()) {
+        call->reply = "error the method takes " + std::to_string(i) + " argument(s), not " + std::to_string(call->arguments.size());
+        return;
+    }
+    void* exception = nullptr;
+    void* result = g_api.runtime_invoke(call->method, nullptr, params, &exception);
+    if (exception) {
+        call->reply = "error the game's code threw " + exceptionText(exception);
+        return;
+    }
+    void* returns = g_api.signature_get_return_type(signature);
+    if (!returns || g_api.type_get_type(returns) == kTypeVoid) {
+        call->reply = "ok";
+        return;
+    }
+    call->reply = "ok " + text(result);
+}
+
+// "call <method>\t<argument>...": checked and found here (under the lock), run on the main thread.
+std::string prepare(const std::vector<std::string>& args, Call* c) {
+    if (args.empty() || args[0].empty()) return "error call needs a method";
+    const void* needed[] = {g_api.runtime_invoke, g_api.signature_get_params, g_api.string_new, g_api.object_to_string,
+                            g_api.string_to_utf8, g_api.type_get_object, g_api.array_length, g_api.array_addr_with_size,
+                            g_api.class_is_subclass_of, g_api.class_get_type, g_api.class_from_name,
+                            g_api.method_signature, g_api.signature_get_desc, g_api.signature_get_param_count,
+                            g_api.signature_get_return_type, g_api.method_get_flags, g_api.object_get_class,
+                            g_api.class_from_mono_type};
+    for (const void* f : needed) {
+        if (!f) return "error " + g_api.module_name + " can't call methods";
+    }
+    c->arguments.assign(args.begin() + 1, args.end());
+    if (c->arguments.size() > kMaxArguments) return "error too many arguments";
+    std::string error;
+    c->method = findMethod(args[0], c->arguments.size(), &error);
+    if (!c->method) return "error " + error;
+    U32 implementation = 0;
+    if (!(g_api.method_get_flags(c->method, &implementation) & kMethodStatic)) {
+        return "error only static methods can be called (" + args[0] + " needs an object)";
+    }
+    c->unityObject = findClass("UnityEngine.Object");
+    if (c->unityObject) {
+        std::string why;
+        c->findAll = findMethod("UnityEngine.Resources:FindObjectsOfTypeAll", 1, &why);
+        c->getName = findMethod("UnityEngine.Object:get_name", 0, &why);
+    }
+    return "";  // found: the caller runs it on the main thread (without holding the lock)
+}
+
 std::string answerLocked(const std::string& request) {
     std::string error;
     const char* runtime = load(&error);
@@ -478,6 +829,26 @@ bool present() {
 }
 
 std::string answer(const std::string& request) {
+    if (request.rfind("call", 0) == 0 && (request.size() == 4 || request[4] == ' ')) {
+        // Checked and found under the lock; run on the game's main thread without it (that thread
+        // may be waiting for the lock itself, e.g. for another request).
+        Call c;
+        {
+            std::lock_guard lock(g_lock);
+            try {
+                std::string error;
+                if (!load(&error)) return "error " + error;
+                const std::vector<std::string> args = request.size() > 5 ? split(request.substr(5)) : std::vector<std::string>{};
+                const std::string problem = prepare(args, &c);
+                if (!problem.empty()) return problem;
+            } catch (...) {
+                return "error Mono failed on that request";
+            }
+        }
+        std::string error;
+        if (!main_thread::run(&callOnMainThread, &c, 2500, &error)) return "error " + error;
+        return c.reply.empty() ? "error the call didn't finish" : c.reply;
+    }
     std::lock_guard lock(g_lock);
     try {
         return answerLocked(request);

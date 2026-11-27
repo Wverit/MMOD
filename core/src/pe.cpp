@@ -221,14 +221,30 @@ std::optional<PeFunction> PeImage::function_at(std::uint32_t rva) const {
     if (it == functions_.begin()) return std::nullopt;
     --it;
     if (rva >= it->end) return std::nullopt;
-    PeFunction f = *it;
+    auto find = [&](std::uint32_t start) -> const PeFunction* {
+        auto at = std::lower_bound(functions_.begin(), functions_.end(), start,
+                                   [](const PeFunction& a, std::uint32_t v) { return a.start < v; });
+        return at != functions_.end() && at->start == start ? &*at : nullptr;
+    };
     // A piece split off a function: the main part is where it starts.
-    for (int depth = 0; depth < 16; ++depth) {
-        const auto c = std::lower_bound(chained_.begin(), chained_.end(), std::make_pair(f.start, std::uint32_t{0}));
-        if (c == chained_.end() || c->first != f.start) break;
-        auto main = std::lower_bound(functions_.begin(), functions_.end(), c->second, [](const PeFunction& a, std::uint32_t v) { return a.start < v; });
-        if (main == functions_.end() || main->start != c->second) break;
-        f = *main;
+    auto root = [&](PeFunction f) {
+        for (int depth = 0; depth < 16; ++depth) {
+            const auto c = std::lower_bound(chained_.begin(), chained_.end(), std::make_pair(f.start, std::uint32_t{0}));
+            if (c == chained_.end() || c->first != f.start) break;
+            const PeFunction* main = find(c->second);
+            if (!main) break;
+            f = *main;
+        }
+        return f;
+    };
+    PeFunction f = root(*it);
+    // The pieces that follow it directly are the same function too (the compiler splits a function
+    // into several table entries, e.g. its prologue and its body): it ends where the last one does.
+    // Pieces elsewhere (moved-away cold code) don't make it longer.
+    for (int pieces = 0; pieces < 256; ++pieces) {
+        const PeFunction* next = find(f.end);
+        if (!next || next->start == f.start || root(*next).start != f.start) break;
+        f.end = next->end;
     }
     return f;
 }

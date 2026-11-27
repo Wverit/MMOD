@@ -85,7 +85,7 @@ TEST_CASE("the helper loads into a game, answers, and unloads cleanly") {
         if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
         const auto pong = helper->ping(&error);
         REQUIRE(pong);
-        CHECK(*pong == "pong 5 " + std::to_string(target.pid()));
+        CHECK(*pong == "pong " + std::to_string(mmod::kHelperProtocol) + " " + std::to_string(target.pid()));
         const auto unknown = helper->request("make coffee", &error);
         REQUIRE(unknown);
         CHECK_THAT(*unknown, ContainsSubstring("unknown command"));

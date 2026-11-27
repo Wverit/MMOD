@@ -2,7 +2,9 @@
 // exports the Mono embedding functions MMOD's helper calls, answering from a small made-up game
 // (Assembly-CSharp with Game.PlayerStats, Game.Inventory, Game.GameManager, an enum and a nested
 // class) whose objects are laid out in memory the way Mono lays them out (vtable, sync, fields).
-// MMOD-TestTarget.exe loads it when started with --mono.
+// MMOD-TestTarget.exe loads it when started with --mono. Game.GameManager also has static methods
+// MMOD can call (mono_runtime_invoke): ThreadId(), AddGold(int), Heal(PlayerStats, single),
+// Greet(string), Fail().
 
 #include <windows.h>
 
@@ -42,6 +44,10 @@ struct Method {
     Type* returns;
     Class* klass;
     void* code;
+    // Static methods MMOD may call: their parameters' types and what runs (params as Mono passes
+    // them; *exception set to throw). Null: not callable here.
+    std::vector<Type*> param_types{};
+    void* (*invoke)(void** params, void** exception) = nullptr;
 };
 
 struct VTable {
@@ -95,7 +101,7 @@ struct StringObject {
     void* vtable;
     void* sync;
     std::int32_t length;  // 0x10
-    wchar_t chars[16];    // 0x14
+    wchar_t chars[128];   // 0x14
 };
 struct InventoryObject {
     void* vtable;
@@ -153,6 +159,13 @@ __declspec(noinline) float obf_value(ObfObject* self) {
 }
 constexpr int kCodeSize = 16;
 
+// Static methods MMOD can call (see "Calls" below).
+void* callThreadId(void**, void**);
+void* callAddGold(void** params, void**);
+void* callHeal(void** params, void** exception);
+void* callGreet(void** params, void**);
+void* callFail(void**, void** exception);
+
 struct World {
     Image corlib{"mscorlib", "C:\\FakeGame\\Game_Data\\Managed\\mscorlib.dll"};
     Image game{"Assembly-CSharp", "C:\\FakeGame\\Game_Data\\Managed\\Assembly-CSharp.dll"};
@@ -165,6 +178,7 @@ struct World {
     Class difficulty{"Game", "Difficulty", &game, 0x02000005, nullptr, nullptr, 0x14, true, nullptr, {}, {}};
     Class settings{"", "Settings", &game, 0x02000006, &object, &manager, 0x18, false, nullptr, {}, {}};
     Class obf{OBF_NS, OBF_CLASS, &game, 0x02000007, &object, nullptr, 0x20, false, nullptr, {}, {}};
+    Class int32_box{"System", "Int32", &corlib, 0x02000004, &object, nullptr, 0x14, true, nullptr, {}, {}};
     Type single{0x0C, "System.Single"};
     Type int32{0x08, "System.Int32"};
     Type float64{0x0D, "System.Double"};
@@ -190,7 +204,7 @@ struct World {
         gameFile = self;
         gameFile = gameFile.substr(0, gameFile.find_last_of('\\') + 1) + "Assembly-CSharp.dll";
         game.file = gameFile.c_str();
-        for (Class* c : {&object, &string, &player, &inventory, &manager, &difficulty, &settings, &obf}) {
+        for (Class* c : {&object, &string, &player, &inventory, &manager, &difficulty, &settings, &obf, &int32_box}) {
             c->vtable = {c, c->statics};
             c->type = {c->value_type ? 0x11 : 0x12, nullptr, c};
         }
@@ -205,7 +219,7 @@ struct World {
         difficulty.flags = 0x101;  // public sealed
         settings.flags = 0x100002;  // nested public
         string.type.name = "System.String";
-        corlib.classes = {&object, &string};
+        corlib.classes = {&object, &string, &int32_box};
         game.classes = {&player, &inventory, &manager, &difficulty, &settings, &obf};
 
         player.fields = {{"health", &single, 0x10, 0x01}, {"gold", &int32, 0x14, 0x06},
@@ -220,6 +234,14 @@ struct World {
                           {"level", &int32, 0x18, 0x06},
                           {"ghost", &obf.type, 0x10, 0x16}};  // a real name for the obfuscated class: a clue
         manager.methods = {{"Update", "", nullptr, 0x81, 0, &nothing, &manager, reinterpret_cast<void*>(&manager_update)}};
+        // Static methods to call (flags 0x16: public static).
+        manager.methods.push_back({"ThreadId", "", nullptr, 0x96, 0, &int32, &manager, nullptr, {}, &callThreadId});
+        manager.methods.push_back({"AddGold", "int", "amount", 0x96, 1, &nothing, &manager, nullptr, {&int32}, &callAddGold});
+        manager.methods.push_back({"Heal", "Game.PlayerStats,single", nullptr, 0x96, 2, &nothing, &manager, nullptr,
+                                   {&player.type, &single}, &callHeal});
+        manager.methods.push_back({"Heal", "single", "amount", 0x96, 1, &nothing, &manager, nullptr, {&single}, nullptr});
+        manager.methods.push_back({"Greet", "string", "name", 0x96, 1, &text, &manager, nullptr, {&text}, &callGreet});
+        manager.methods.push_back({"Fail", "", nullptr, 0x96, 0, &nothing, &manager, nullptr, {}, &callFail});
         difficulty.fields = {{"value__", &int32, 0x10, 0x606}};
         settings.fields = {{"volume", &single, 0x10, 0x06}};
         obf.fields = {{OBF_INSTANCE, &obf.type, 0x00, 0x16}, {OBF_VALUE, &single, 0x10, 0x06},
@@ -256,6 +278,55 @@ char* copy(const char* s) {
     const std::size_t n = std::strlen(s) + 1;
     char* out = static_cast<char*>(std::malloc(n));
     std::memcpy(out, s, n);
+    return out;
+}
+
+// ---- Calls (mono_runtime_invoke) ----------------------------------------------------------------
+
+struct BoxObject {  // a boxed int32, what Mono returns for a method returning int
+    void* vtable;
+    void* sync;
+    std::int32_t value;
+};
+StringObject* newString(const std::wstring& text) {
+    auto* s = new StringObject{&world().string.vtable};
+    wcsncpy_s(s->chars, text.c_str(), _TRUNCATE);
+    s->length = static_cast<std::int32_t>(std::wcslen(s->chars));
+    return s;
+}
+BoxObject* box(std::int32_t v) {
+    return new BoxObject{&world().int32_box.vtable, nullptr, v};
+}
+
+void* callThreadId(void**, void**) {
+    return box(static_cast<std::int32_t>(GetCurrentThreadId()));
+}
+void* callAddGold(void** params, void**) {
+    world().the_player->gold += *static_cast<std::int32_t*>(params[0]);
+    return nullptr;
+}
+void* callHeal(void** params, void** exception) {
+    auto* player = static_cast<PlayerObject*>(params[0]);
+    if (!player) {
+        *exception = newString(L"System.NullReferenceException: no player");
+        return nullptr;
+    }
+    player->health += *static_cast<float*>(params[1]);
+    return nullptr;
+}
+void* callGreet(void** params, void**) {
+    auto* name = static_cast<StringObject*>(params[0]);
+    return newString(std::wstring(L"Hello ") + (name ? name->chars : L"nobody"));
+}
+void* callFail(void**, void** exception) {
+    *exception = newString(L"System.InvalidOperationException: nope\n  at Game.GameManager.Fail ()");
+    return nullptr;
+}
+
+std::string utf8(const wchar_t* text, int length) {
+    const int n = WideCharToMultiByte(CP_UTF8, 0, text, length, nullptr, 0, nullptr, nullptr);
+    std::string out(static_cast<std::size_t>(n), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, text, length, out.data(), n, nullptr, nullptr);
     return out;
 }
 
@@ -415,6 +486,51 @@ EXPORT void* mono_jit_info_get_code_start(void*) { return g_found ? g_found->cod
 EXPORT int mono_jit_info_get_code_size(void*) { return kCodeSize; }
 EXPORT void* mono_object_get_class(void* object) { return (*static_cast<VTable**>(object))->klass; }
 EXPORT void mono_free(void* p) { std::free(p); }
+
+EXPORT void* mono_runtime_invoke(void* method, void*, void** params, void** exception) {
+    auto* m = static_cast<Method*>(method);
+    if (exception) *exception = nullptr;
+    void* ignored = nullptr;
+    if (!m->invoke) {
+        (exception ? *exception : ignored) = newString(L"System.NotImplementedException: not in the fake game");
+        return nullptr;
+    }
+    return m->invoke(params, exception ? exception : &ignored);
+}
+EXPORT void* mono_signature_get_params(void* signature, void** iter) {
+    auto* m = static_cast<Method*>(signature);
+    auto& at = *reinterpret_cast<std::uintptr_t*>(iter);
+    return at < m->param_types.size() ? m->param_types[at++] : nullptr;
+}
+EXPORT void* mono_string_new(void*, const char* text) {
+    const int n = MultiByteToWideChar(CP_UTF8, 0, text, -1, nullptr, 0);
+    std::wstring wide(static_cast<std::size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, text, -1, wide.data(), n);
+    wide.resize(wide.size() ? wide.size() - 1 : 0);
+    return newString(wide);
+}
+EXPORT void* mono_object_to_string(void* object, void** exception) {
+    if (exception) *exception = nullptr;
+    void* vtable = *static_cast<void**>(object);
+    if (vtable == &world().string.vtable) return object;
+    if (vtable == &world().int32_box.vtable) return newString(std::to_wstring(static_cast<BoxObject*>(object)->value));
+    return newString(L"Game object");
+}
+EXPORT char* mono_string_to_utf8(void* string) {
+    auto* s = static_cast<StringObject*>(string);
+    return copy(utf8(s->chars, s->length).c_str());
+}
+EXPORT int mono_class_is_subclass_of(void* klass, void* parent, int) {
+    for (auto* c = static_cast<Class*>(klass); c; c = c->parent) {
+        if (c == parent) return 1;
+    }
+    return 0;
+}
+EXPORT void* mono_class_get_type(void* klass) { return &static_cast<Class*>(klass)->type; }
+EXPORT void* mono_type_get_object(void*, void* type) { return type; }
+EXPORT std::uintptr_t mono_array_length(void*) { return 0; }
+EXPORT char* mono_array_addr_with_size(void* array, int, std::uintptr_t) { return static_cast<char*>(array); }
+EXPORT void* mono_object_unbox(void* object) { return static_cast<char*>(object) + 0x10; }
 
 BOOL APIENTRY DllMain(HMODULE, DWORD, LPVOID) {
     return TRUE;

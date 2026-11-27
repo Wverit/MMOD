@@ -163,7 +163,7 @@ void CliTest::stopHungerDraining() {
     // The anti-cheat check is in the context, and the in-game helper loads, answers and goes again.
     QVERIFY(cli({"get_context"}).out.contains("Anti-cheat: None found."));
     r = cli({"test_helper", "Testing the in-game helper"});
-    QVERIFY2(r.exit == 0 && r.out.contains("answered (pong 5 "), qPrintable(r.out + r.err));
+    QVERIFY2(r.exit == 0 && r.out.contains(QStringLiteral("answered (pong %1 ").arg(mmod::kHelperProtocol)), qPrintable(r.out + r.err));
 
     // The speedhack: set, shown in the context, undone.
     r = cli({"set_game_speed", "2", "Testing the speedhack", "method=clock"});

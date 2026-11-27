@@ -151,6 +151,29 @@ void start_fake_mono(bool il2cpp) {
     }, nullptr, 0, nullptr);
 }
 
+// With a fake C# runtime: a window of its own, handled on the main thread like a real game's, so
+// MMOD can run the game's C# methods on its main thread (the helper reaches it through the window).
+// It's off-screen: nothing to see.
+void open_game_window() {
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = DefWindowProcW;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = L"MMODTestTargetGame";
+    RegisterClassW(&wc);
+    CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, wc.lpszClassName, L"Fake Unity window", WS_POPUP | WS_VISIBLE,
+                    -32000, -32000, 64, 64, nullptr, nullptr, wc.hInstance, nullptr);
+}
+
+// Waits up to `ms`, handling the window's messages meanwhile (calls sent by MMOD's helper run here).
+void wait_and_pump(DWORD ms) {
+    MsgWaitForMultipleObjects(0, nullptr, FALSE, ms, QS_ALLINPUT);
+    MSG msg;
+    while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) {
+        TranslateMessage(&msg);
+        DispatchMessageW(&msg);
+    }
+}
+
 void print() {
     const Player& p = *g_player;
     std::printf("\n  MMOD test target   PID %lu\n", GetCurrentProcessId());
@@ -186,8 +209,10 @@ void print() {
 
 int main(int argc, char** argv) {
     SetConsoleTitleW(L"MMOD test target");
+    const bool unity = argc > 1 && (std::strcmp(argv[1], "--mono") == 0 || std::strcmp(argv[1], "--il2cpp") == 0);
     if (argc > 1 && std::strcmp(argv[1], "--mono") == 0) start_fake_mono(false);
     if (argc > 1 && std::strcmp(argv[1], "--il2cpp") == 0) start_fake_mono(true);
+    if (unity) open_game_window();
     if (argc > 1 && std::strcmp(argv[1], "--ue4") == 0) use_unreal4_layout();  // before anything builds it
     if (argc > 1 && std::strcmp(argv[1], "--ue4old") == 0) use_old_unreal4_layout();
     if (argc > 1 && std::strcmp(argv[1], "--ue57") == 0) use_unreal57_items();
@@ -199,7 +224,7 @@ int main(int argc, char** argv) {
     for (;;) {
         // Poll instead of blocking, so it idles quietly when started without a console.
         if (!_kbhit()) {
-            Sleep(20);
+            wait_and_pump(20);
             continue;
         }
         Player& p = *g_player;
