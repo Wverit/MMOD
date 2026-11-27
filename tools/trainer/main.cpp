@@ -11,6 +11,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -29,13 +30,24 @@ using mmod::trainer::Runtime;
 
 constexpr UINT_PTR kTimer = 1;
 constexpr UINT kSync = WM_APP + 1;
-enum : int { kList = 100, kLog = 101, kLicences = 102, kChangeKey = 103, kNoKey = 104, kDefaultKey = 105, kCancelKey = 106 };
+enum : int {
+    kList = 100, kLog = 101, kLicences = 102, kChangeKey = 103, kNoKey = 104, kDefaultKey = 105, kCancelKey = 106,
+    kChoice = 107, kEditValue = 108, kValueOk = 109, kValueCancel = 110,
+};
 
 std::wstring wide(const std::string& text) {
     if (text.empty()) return {};
     const int n = MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0);
     std::wstring out(static_cast<std::size_t>(n), L'\0');
     MultiByteToWideChar(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), n);
+    return out;
+}
+
+std::string utf8(const std::wstring& text) {
+    if (text.empty()) return {};
+    const int n = WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), nullptr, 0, nullptr, nullptr);
+    std::string out(static_cast<std::size_t>(n), '\0');
+    WideCharToMultiByte(CP_UTF8, 0, text.data(), static_cast<int>(text.size()), out.data(), n, nullptr, nullptr);
     return out;
 }
 
@@ -119,10 +131,23 @@ struct KeyChooser {
     bool done = false;
 };
 
+// The small window where the player types a cheat's values (the ones its maker let them change).
+struct ValueEditor {
+    Window* owner = nullptr;
+    std::size_t index = 0;
+    HWND hwnd = nullptr;
+    HWND note = nullptr;
+    std::vector<std::pair<std::size_t, HWND>> edits;  // value number in the cheat, its edit box
+    bool done = false;
+};
+
 struct Window {
     std::unique_ptr<Runtime> runtime;
     std::filesystem::path hotkeys;  // where changed hotkeys are saved; empty: nowhere
     HWND change = nullptr;
+    HWND settingLabel = nullptr;  // "Setting:" with the selected cheat's choices, and Change value…
+    HWND choice = nullptr;
+    HWND editValue = nullptr;
     HWND hwnd = nullptr;
     HWND title = nullptr;
     HWND status = nullptr;
@@ -148,7 +173,9 @@ struct Window {
         big.lfHeight = big.lfHeight * 3 / 2;
         big.lfWeight = FW_SEMIBOLD;
         titleFont = CreateFontIndirectW(&big);
-        for (HWND h : {status, list, log, footer, licences, change}) SendMessageW(h, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+        for (HWND h : {status, list, log, footer, licences, change, settingLabel, choice, editValue}) {
+            SendMessageW(h, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+        }
         SendMessageW(title, WM_SETFONT, reinterpret_cast<WPARAM>(titleFont), TRUE);
         ListView_SetColumnWidth(list, 1, px(110));
         ListView_SetColumnWidth(list, 2, px(110));
@@ -168,9 +195,17 @@ struct Window {
         y += px(40);
         const int logHeight = px(90);
         const int footerHeight = px(26);
-        const int listHeight = std::max(px(60), static_cast<int>(r.bottom) - y - logHeight - footerHeight - px(28));
+        const int settingHeight = px(26);
+        const int listHeight =
+            std::max(px(60), static_cast<int>(r.bottom) - y - logHeight - footerHeight - settingHeight - px(36));
         MoveWindow(list, x, y, w, listHeight, TRUE);
-        y += listHeight + px(8);
+        y += listHeight + px(6);
+        const int labelWidth = px(60);
+        const int editWidth = px(120);
+        MoveWindow(settingLabel, x, y + px(4), labelWidth, settingHeight - px(4), TRUE);
+        MoveWindow(choice, x + labelWidth, y, std::max(px(80), w - labelWidth - editWidth - px(8)), px(200), TRUE);
+        MoveWindow(editValue, x + w - editWidth, y, editWidth, settingHeight, TRUE);
+        y += settingHeight + px(8);
         MoveWindow(log, x, y, w, logHeight, TRUE);
         y += logHeight + px(6);
         const int button = px(90);
@@ -208,21 +243,61 @@ struct Window {
             item.iItem = static_cast<int>(i);
             item.pszText = name.data();
             ListView_InsertItem(list, &item);
-            std::wstring value;
-            if (c.kind == Cheat::Kind::Value) {
-                // "100", or for several values "99, 0, 0".
-                for (const auto& v : c.values) {
-                    const auto* b = reinterpret_cast<const std::byte*>(v.bytes.data());
-                    if (!value.empty()) value += L", ";
-                    value += wide(mmod::format_value(v.type, std::span<const std::byte>(b, v.bytes.size())));
-                }
-            } else {
-                value = c.kind == Cheat::Kind::Lua ? L"(Lua script)" : L"(code change)";
-            }
-            ListView_SetItemText(list, static_cast<int>(i), 1, value.data());
+            showValue(i);  // "100", or for several values "99, 0, 0"
             showHotkey(i);
         }
     }
+
+    // The selected cheat's choices and whether its values can be typed.
+    void showSetting() {
+        const int row = selected();
+        SendMessageW(choice, CB_RESETCONTENT, 0, 0);
+        const Cheat* c = row >= 0 ? &runtime->spec().cheats[static_cast<std::size_t>(row)] : nullptr;
+        const bool choices = c && !c->choices.empty();
+        bool editable = false;
+        if (c) {
+            for (const auto& v : c->values) editable = editable || v.editable;
+        }
+        if (choices) {
+            for (const auto& option : c->choices) {
+                SendMessageW(choice, CB_ADDSTRING, 0, reinterpret_cast<LPARAM>(wide(option.label).c_str()));
+            }
+            const int picked = runtime->choice(static_cast<std::size_t>(row));
+            if (picked < 0) {
+                // A value of the player's own: shown as text above the list of choices.
+                SendMessageW(choice, CB_INSERTSTRING, 0, reinterpret_cast<LPARAM>(L"(your own value)"));
+                SendMessageW(choice, CB_SETCURSEL, 0, 0);
+            } else {
+                SendMessageW(choice, CB_SETCURSEL, picked, 0);
+            }
+        }
+        EnableWindow(choice, choices);
+        EnableWindow(editValue, editable);
+    }
+
+    void showValue(std::size_t i) {
+        const Cheat& c = runtime->spec().cheats[i];
+        std::wstring value = c.kind == Cheat::Kind::Value ? wide(runtime->valueText(i))
+                             : c.kind == Cheat::Kind::Lua ? std::wstring(L"(Lua script)")
+                                                          : std::wstring(L"(code change)");
+        ListView_SetItemText(list, static_cast<int>(i), 1, value.data());
+    }
+
+    void choicePicked() {
+        const int row = selected();
+        if (row < 0) return;
+        const auto index = static_cast<std::size_t>(row);
+        int picked = static_cast<int>(SendMessageW(choice, CB_GETCURSEL, 0, 0));
+        if (runtime->choice(index) < 0) --picked;  // "(your own value)" is first
+        if (picked < 0) return;
+        std::string why;
+        if (!runtime->setChoice(index, static_cast<std::size_t>(picked), &why)) addLog(why);
+        showValue(index);
+        showSetting();
+    }
+
+    void editValues(std::size_t index);
+    bool applyValues(ValueEditor& e);
 
     void showHotkey(std::size_t i) {
         const std::string& key = runtime->spec().cheats[i].hotkey;
@@ -305,6 +380,12 @@ struct Window {
                                    hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kLicences)), instance, nullptr);
         change = CreateWindowExW(0, WC_BUTTONW, L"Change hotkey…", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_DISABLED | BS_PUSHBUTTON,
                                  0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kChangeKey)), instance, nullptr);
+        settingLabel = CreateWindowExW(0, WC_STATICW, L"Setting:", WS_CHILD | WS_VISIBLE | SS_NOPREFIX, 0, 0, 0, 0, hwnd,
+                                       nullptr, instance, nullptr);
+        choice = CreateWindowExW(0, WC_COMBOBOXW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | WS_DISABLED | CBS_DROPDOWNLIST,
+                                 0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kChoice)), instance, nullptr);
+        editValue = CreateWindowExW(0, WC_BUTTONW, L"Change value…", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_DISABLED | BS_PUSHBUTTON,
+                                    0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kEditValue)), instance, nullptr);
         dpi = GetDpiForWindow(hwnd);
         makeFonts();
         runtime->setLog([this](const std::string& text) { addLog(text); });
@@ -326,6 +407,15 @@ struct Window {
         addLog("Tick a cheat to switch it on, or press its hotkey in the game (hotkeys pause while this window is in front). "
                "To use other keys, select a cheat and click Change hotkey. Closing the trainer switches every cheat off. "
                "Back up your saves first.");
+        bool settings = false;
+        for (const auto& c : runtime->spec().cheats) {
+            settings = settings || !c.choices.empty();
+            for (const auto& v : c.values) settings = settings || v.editable;
+        }
+        if (settings) {
+            addLog("Some cheats have settings: select one, then pick from Setting (e.g. how fast) or click Change value. "
+                   "It changes at once, also while the cheat is on.");
+        }
         addLog("Some games only redraw a value on screen (a health bar, say) when they change it themselves, so a cheat "
                "can work before you see it: take a hit or use an item and the display catches up.");
         runtime->poll();
@@ -438,6 +528,139 @@ void Window::chooseHotkey(std::size_t index) {
     if (quit) PostQuitMessage(static_cast<int>(msg.wParam));
 }
 
+LRESULT CALLBACK editorProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
+    auto* e = reinterpret_cast<ValueEditor*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    switch (message) {
+    case WM_COMMAND:
+        if (!e) break;
+        if (LOWORD(wParam) == kValueOk || LOWORD(wParam) == IDOK) {
+            if (e->owner->applyValues(*e)) e->done = true;
+        } else if (LOWORD(wParam) == kValueCancel || LOWORD(wParam) == IDCANCEL) {
+            e->done = true;
+        }
+        return 0;
+    case WM_CTLCOLORSTATIC:
+        SetBkMode(reinterpret_cast<HDC>(wParam), TRANSPARENT);
+        return reinterpret_cast<LRESULT>(GetSysColorBrush(COLOR_WINDOW));
+    case WM_CLOSE:
+        if (e) e->done = true;
+        return 0;
+    }
+    return DefWindowProcW(hwnd, message, wParam, lParam);
+}
+
+bool Window::applyValues(ValueEditor& e) {
+    // Each one checked before any is used, so a typo doesn't leave half of them changed.
+    const Cheat& c = runtime->spec().cheats[e.index];
+    std::vector<std::pair<std::size_t, std::string>> typed;
+    for (const auto& [k, edit] : e.edits) {
+        std::wstring text(static_cast<std::size_t>(GetWindowTextLengthW(edit)) + 1, L'\0');
+        text.resize(static_cast<std::size_t>(GetWindowTextW(edit, text.data(), static_cast<int>(text.size()))));
+        const std::string value = utf8(text);
+        try {
+            const auto parsed = mmod::parse_value(c.values[k].type, value);
+            if (parsed.has_wildcards() || parsed.bytes.size() != c.values[k].bytes.size()) throw std::invalid_argument("x");
+        } catch (const std::exception&) {
+            const std::string name = c.values[k].label.empty() ? "the value" : c.values[k].label;
+            SetWindowTextW(e.note, (L"Enter a number for " + wide(name) + L".").c_str());
+            SetFocus(edit);
+            return false;
+        }
+        typed.emplace_back(k, value);
+    }
+    for (const auto& [k, value] : typed) {
+        std::string why;
+        if (!runtime->setValue(e.index, k, value, &why)) {
+            SetWindowTextW(e.note, wide(why).c_str());
+            return false;
+        }
+    }
+    showValue(e.index);
+    showSetting();
+    return true;
+}
+
+void Window::editValues(std::size_t index) {
+    const HINSTANCE instance = reinterpret_cast<HINSTANCE>(GetWindowLongPtrW(hwnd, GWLP_HINSTANCE));
+    static bool registered = false;
+    if (!registered) {
+        WNDCLASSEXW wc{sizeof wc};
+        wc.lpfnWndProc = editorProc;
+        wc.hInstance = instance;
+        wc.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+        wc.hbrBackground = GetSysColorBrush(COLOR_WINDOW);
+        wc.hIcon = LoadIconW(instance, L"IDI_ICON1");
+        wc.lpszClassName = L"MMODTrainerValues";
+        RegisterClassExW(&wc);
+        registered = true;
+    }
+    const Cheat& cheat = runtime->spec().cheats[index];
+    ValueEditor e;
+    e.owner = this;
+    e.index = index;
+    std::vector<std::size_t> editable;
+    for (std::size_t k = 0; k < cheat.values.size(); ++k) {
+        if (cheat.values[k].editable) editable.push_back(k);
+    }
+    if (editable.empty()) return;
+    const int rowHeight = 32;
+    const int height96 = 40 + static_cast<int>(editable.size()) * rowHeight + 36 + 48;
+    RECT ownerRect;
+    GetWindowRect(hwnd, &ownerRect);
+    RECT size{0, 0, px(400), px(height96)};
+    AdjustWindowRectExForDpi(&size, WS_POPUP | WS_CAPTION | WS_SYSMENU, FALSE, 0, dpi);
+    const int width = size.right - size.left;
+    const int height = size.bottom - size.top;
+    e.hwnd = CreateWindowExW(0, L"MMODTrainerValues", L"Change value", WS_POPUP | WS_CAPTION | WS_SYSMENU,
+                             (ownerRect.left + ownerRect.right - width) / 2, (ownerRect.top + ownerRect.bottom - height) / 2,
+                             width, height, hwnd, nullptr, instance, nullptr);
+    if (!e.hwnd) return;
+    SetWindowLongPtrW(e.hwnd, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&e));
+    auto make = [&](const wchar_t* cls, const std::wstring& text, DWORD style, int x, int y, int w, int h, int id, DWORD ex = 0) {
+        HWND c = CreateWindowExW(ex, cls, text.c_str(), WS_CHILD | WS_VISIBLE | style, px(x), px(y), px(w), px(h), e.hwnd,
+                                 reinterpret_cast<HMENU>(static_cast<INT_PTR>(id)), instance, nullptr);
+        SendMessageW(c, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
+        return c;
+    };
+    make(WC_STATICW, L"New value for " + wide(cheat.name) + L":", SS_NOPREFIX, 12, 10, 376, 24, 0);
+    int y = 40;
+    for (const std::size_t k : editable) {
+        const auto& v = cheat.values[k];
+        const std::wstring name = v.label.empty() ? std::wstring(L"Value") : wide(v.label);
+        make(WC_STATICW, name, SS_NOPREFIX | SS_ENDELLIPSIS, 12, y + 4, 220, 22, 0);
+        const auto* b = reinterpret_cast<const std::byte*>(v.bytes.data());
+        const std::wstring now = wide(mmod::format_value(v.type, std::span<const std::byte>(b, v.bytes.size())));
+        e.edits.emplace_back(k, make(WC_EDITW, now, WS_TABSTOP | ES_AUTOHSCROLL, 240, y, 148, 26, 0, WS_EX_CLIENTEDGE));
+        y += rowHeight;
+    }
+    e.note = make(WC_STATICW, L"", SS_NOPREFIX, 12, y + 4, 376, 28, 0);
+    y += 36;
+    make(WC_BUTTONW, L"OK", WS_TABSTOP | BS_DEFPUSHBUTTON, 180, y, 100, 30, kValueOk);
+    make(WC_BUTTONW, L"Cancel", WS_TABSTOP | BS_PUSHBUTTON, 288, y, 100, 30, kValueCancel);
+
+    EnableWindow(hwnd, FALSE);
+    ShowWindow(e.hwnd, SW_SHOW);
+    SetFocus(e.edits.front().second);
+    SendMessageW(e.edits.front().second, EM_SETSEL, 0, -1);
+    MSG msg{};
+    bool quit = false;
+    while (!e.done) {
+        if (GetMessageW(&msg, nullptr, 0, 0) <= 0) {
+            quit = true;
+            break;
+        }
+        if (!IsDialogMessageW(e.hwnd, &msg)) {  // Tab between the boxes, Enter for OK, Esc to cancel
+            TranslateMessage(&msg);
+            DispatchMessageW(&msg);
+        }
+    }
+    EnableWindow(hwnd, TRUE);
+    DestroyWindow(e.hwnd);
+    SetForegroundWindow(hwnd);
+    SetFocus(list);
+    if (quit) PostQuitMessage(static_cast<int>(msg.wParam));
+}
+
 LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
     auto* w = reinterpret_cast<Window*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     switch (message) {
@@ -465,7 +688,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
     case WM_GETMINMAXINFO:
         if (w) {
             auto* info = reinterpret_cast<MINMAXINFO*>(lParam);
-            info->ptMinTrackSize = {w->px(380), w->px(320)};
+            info->ptMinTrackSize = {w->px(380), w->px(360)};
         }
         return 0;
     case WM_CTLCOLORSTATIC:
@@ -486,7 +709,9 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
     case WM_NOTIFY: {
         const auto* header = reinterpret_cast<const NMHDR*>(lParam);
         if (header->idFrom == kList && header->code == LVN_ITEMCHANGED) {
+            const auto* change = reinterpret_cast<const NMLISTVIEW*>(lParam);
             EnableWindow(w->change, w->selected() >= 0);
+            if (change->uChanged & LVIF_STATE && (change->uOldState ^ change->uNewState) & LVIS_SELECTED) w->showSetting();
         }
         if (header->idFrom == kList && header->code == LVN_KEYDOWN &&
             reinterpret_cast<const NMLVKEYDOWN*>(lParam)->wVKey == VK_F2 && w->selected() >= 0) {
@@ -516,6 +741,14 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
         }
         if (LOWORD(wParam) == kChangeKey) {
             if (const int row = w->selected(); row >= 0) w->chooseHotkey(static_cast<std::size_t>(row));
+            return 0;
+        }
+        if (LOWORD(wParam) == kChoice && HIWORD(wParam) == CBN_SELCHANGE) {
+            w->choicePicked();
+            return 0;
+        }
+        if (LOWORD(wParam) == kEditValue) {
+            if (const int row = w->selected(); row >= 0) w->editValues(static_cast<std::size_t>(row));
             return 0;
         }
         break;
@@ -568,7 +801,7 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     const UINT dpi = GetDpiForSystem();
     const std::wstring title = wide(window.runtime->spec().title);
     HWND hwnd = CreateWindowExW(0, wc.lpszClassName, title.c_str(), WS_OVERLAPPEDWINDOW, CW_USEDEFAULT, CW_USEDEFAULT,
-                                MulDiv(520, static_cast<int>(dpi), 96), MulDiv(460, static_cast<int>(dpi), 96), nullptr,
+                                MulDiv(520, static_cast<int>(dpi), 96), MulDiv(500, static_cast<int>(dpi), 96), nullptr,
                                 nullptr, instance, &window);
     if (!hwnd) return 1;
     ShowWindow(hwnd, show);

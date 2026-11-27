@@ -5,6 +5,11 @@
 - **Trainers: one cheat, several values.** Address list entries with the same name become one
   trainer cheat that switches them all together, and each value can be put back to what it was
   when the cheat is switched off (**When off: Put back**). Trainers made by older versions still work.
+- **Export Trainer:** select values and press **Combine…** (or **Separate**); **Choices…** gives a cheat
+  settings people pick from in the trainer (e.g. Speed: 1.5x, 2x, 5x), and **Player: Can change**
+  lets them type their own value.
+- **Trainers:** a **Setting** dropdown for the selected cheat's choices and **Change value…** for the
+  values people may change, both applied at once, also while the cheat is on.
 
 ## 0.5.1 (2026-11-26)
 

@@ -6,7 +6,10 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFormLayout>
+#include <QHBoxLayout>
+#include <QMap>
 #include <QHeaderView>
+#include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
 #include <QMessageBox>
@@ -26,7 +29,7 @@
 namespace mmod::app {
 namespace {
 
-enum Column { NameColumn, KindColumn, ValueColumn, HotkeyColumn, RestoreColumn };
+enum Column { NameColumn, KindColumn, ValueColumn, HotkeyColumn, RestoreColumn, EditableColumn };
 
 // Why an address list entry can't go into a trainer ("" if it can).
 QString unusable(const AddressEntry& e) {
@@ -99,12 +102,13 @@ ExportTrainerDialog::ExportTrainerDialog(const AddressListModel& entries, const 
     form->addRow(tr("Game:"), process_);
     layout->addLayout(form);
 
-    table_ = new QTableWidget(0, 5);
+    table_ = new QTableWidget(0, 6);
     table_->setObjectName(QStringLiteral("trainerCheats"));
-    table_->setHorizontalHeaderLabels({tr("Cheat"), tr("Kind"), tr("Value"), tr("Hotkey"), tr("When off")});
+    table_->setHorizontalHeaderLabels({tr("Cheat"), tr("Kind"), tr("Value"), tr("Hotkey"), tr("When off"), tr("Player")});
     table_->horizontalHeader()->setSectionResizeMode(NameColumn, QHeaderView::Stretch);
     table_->verticalHeader()->hide();
-    table_->setSelectionMode(QAbstractItemView::SingleSelection);
+    table_->setSelectionMode(QAbstractItemView::ExtendedSelection);
+    table_->setSelectionBehavior(QAbstractItemView::SelectRows);
     table_->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed |
                             QAbstractItemView::SelectedClicked);
 
@@ -130,7 +134,13 @@ ExportTrainerDialog::ExportTrainerDialog(const AddressListModel& entries, const 
         keyItem->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsEditable);
         keyItem->setToolTip(tr("e.g. F5, Ctrl+Shift+H, Numpad1, Insert, Minus. Leave empty for none."));
         auto* restoreItem = new QTableWidgetItem;
+        auto* editableItem = new QTableWidgetItem;
+        editableItem->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
         if (row.kind == Row::Kind::Value) {
+            editableItem->setText(tr("Can change"));
+            editableItem->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
+            editableItem->setCheckState(Qt::Unchecked);
+            editableItem->setToolTip(tr("Ticked: people can type their own value for it in the trainer (numbers only)."));
             restoreItem->setText(tr("Put back"));
             restoreItem->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
             restoreItem->setCheckState(Qt::Unchecked);
@@ -141,7 +151,7 @@ ExportTrainerDialog::ExportTrainerDialog(const AddressListModel& entries, const 
             restoreItem->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
         }
         if (!problem.isEmpty()) {
-            for (auto* item : {nameItem, kindItem, valueItem, keyItem, restoreItem}) {
+            for (auto* item : {nameItem, kindItem, valueItem, keyItem, restoreItem, editableItem}) {
                 item->setFlags(Qt::NoItemFlags);
                 item->setToolTip(problem);
             }
@@ -151,7 +161,10 @@ ExportTrainerDialog::ExportTrainerDialog(const AddressListModel& entries, const 
         table_->setItem(r, ValueColumn, valueItem);
         table_->setItem(r, HotkeyColumn, keyItem);
         table_->setItem(r, RestoreColumn, restoreItem);
-        rows_.append(row);
+        table_->setItem(r, EditableColumn, editableItem);
+        Row added = row;
+        added.ownName = name;
+        rows_.append(added);
     };
 
     for (int i = 0; i < entries.rowCount(); ++i) {
@@ -180,9 +193,41 @@ ExportTrainerDialog::ExportTrainerDialog(const AddressListModel& entries, const 
     table_->horizontalHeader()->setSectionResizeMode(NameColumn, QHeaderView::Stretch);
     layout->addWidget(table_, 1);
 
+    auto* tools = new QHBoxLayout;
+    combineButton_ = new QPushButton(tr("Combine…"));
+    combineButton_->setObjectName(QStringLiteral("combineButton"));
+    combineButton_->setToolTip(tr("Makes the selected values one cheat, switched on and off together (e.g. \"Fly\": no "
+                                  "gravity and extra jumps)."));
+    separateButton_ = new QPushButton(tr("Separate"));
+    separateButton_->setToolTip(tr("Makes the selected values cheats of their own again."));
+    choicesButton_ = new QPushButton(tr("Choices…"));
+    choicesButton_->setObjectName(QStringLiteral("choicesButton"));
+    choicesButton_->setToolTip(tr("Settings people pick from in the trainer, e.g. Speed: 1.5x, 2x, 5x."));
+    tools->addWidget(combineButton_);
+    tools->addWidget(separateButton_);
+    tools->addWidget(choicesButton_);
+    tools->addStretch(1);
+    layout->addLayout(tools);
+    connect(combineButton_, &QPushButton::clicked, this, [this] {
+        const QList<int> rows = selectedRows();
+        bool ok = false;
+        const QString first = rows.isEmpty() ? QString() : table_->item(rows.front(), NameColumn)->text().trimmed();
+        const QString name = QInputDialog::getText(this, tr("Combine"), tr("Name of the combined cheat:"), QLineEdit::Normal,
+                                                   first, &ok);
+        if (!ok) return;
+        QString error;
+        if (!combine(rows, name, &error)) QMessageBox::warning(this, windowTitle(), error);
+    });
+    connect(separateButton_, &QPushButton::clicked, this, [this] { separate(selectedRows()); });
+    connect(choicesButton_, &QPushButton::clicked, this, &ExportTrainerDialog::editChoices);
+    connect(table_, &QTableWidget::itemSelectionChanged, this, &ExportTrainerDialog::updateButtons);
+    connect(table_, &QTableWidget::itemChanged, this, &ExportTrainerDialog::updateButtons);
+    updateButtons();
+
     auto* hint = new QLabel(tr("Double-click a name, value or hotkey to change it. Values with the same name become "
-                               "one cheat that switches them all together (e.g. \"Fly\": no gravity and extra jumps), "
-                               "with the first one's hotkey. Hotkeys work while the trainer is "
+                               "one cheat that switches them all together (select them and press Combine), with the "
+                               "first one's hotkey. Choices are settings people pick from in the trainer, and "
+                               "\"Can change\" lets them type their own value. Hotkeys work while the trainer is "
                                "open and the game (or any other window but the trainer's own) is in front, and "
                                "people can change them in the trainer if a key is taken in their game.\n"
                                "Test each cheat in the game: some games only redraw a value on screen (a health "
@@ -211,6 +256,7 @@ std::optional<mmod::trainer::Spec> ExportTrainerDialog::spec(QString* error) con
     if (spec.process.empty()) return fail(tr("Enter the game's program name (e.g. Game.exe)."));
     std::vector<std::pair<std::vector<int>, QString>> keysUsed;  // as keys: "Ctrl+F1" is "F1+Control"
     std::vector<std::pair<QString, std::size_t>> valueCheats;  // a value cheat's name -> where it is in spec.cheats
+    QMap<std::size_t, QList<int>> rowsOf;                      // ... and its rows
     for (int r = 0; r < table_->rowCount(); ++r) {
         if (table_->item(r, NameColumn)->checkState() != Qt::Checked) continue;
         const Row& row = rows_.at(r);
@@ -253,12 +299,22 @@ std::optional<mmod::trainer::Spec> ExportTrainerDialog::spec(QString* error) con
             held.path = e.path();
             held.type = e.type;
             held.restore = table_->item(r, RestoreColumn)->checkState() == Qt::Checked;
+            held.editable = table_->item(r, EditableColumn)->checkState() == Qt::Checked;
+            held.label = (e.description.isEmpty() ? addressText(e) : e.description).toStdString();
+            if (held.editable && (e.type == mmod::ValueType::Text || e.type == mmod::ValueType::Text16 ||
+                                  e.type == mmod::ValueType::Bytes)) {
+                return fail(tr("%1: only numbers can be changed in the trainer.").arg(name));
+            }
             if (joins) {
+                for (auto it = rowsOf.begin(); it != rowsOf.end(); ++it) {
+                    if (&spec.cheats[it.key()] == joins) it.value().append(r);
+                }
                 joins->values.push_back(std::move(held));
                 continue;
             }
             cheat.kind = mmod::trainer::Cheat::Kind::Value;
             cheat.values.push_back(std::move(held));
+            rowsOf[spec.cheats.size()] = {r};
             valueCheats.emplace_back(name, spec.cheats.size());
         } else {
             cheat.kind = row.kind == Row::Kind::Lua ? mmod::trainer::Cheat::Kind::Lua : mmod::trainer::Cheat::Kind::AutoAssembler;
@@ -267,7 +323,234 @@ std::optional<mmod::trainer::Spec> ExportTrainerDialog::spec(QString* error) con
         spec.cheats.push_back(std::move(cheat));
     }
     if (spec.cheats.empty()) return fail(tr("Tick at least one cheat to put in the trainer."));
+
+    // Choices, made for a cheat's rows: refused if those changed since (renamed, ticked, combined).
+    for (auto it = choices_.cbegin(); it != choices_.cend(); ++it) {
+        const Choices& c = it.value();
+        const QString name = table_->item(it.key(), NameColumn)->text().trimmed();
+        std::optional<std::size_t> at;
+        for (auto r = rowsOf.cbegin(); r != rowsOf.cend(); ++r) {
+            if (r.value().front() == it.key()) at = r.key();
+        }
+        const bool anyTicked = std::any_of(c.rows.begin(), c.rows.end(), [&](int r) {
+            return table_->item(r, NameColumn)->checkState() == Qt::Checked;
+        });
+        if (!at) {
+            if (!anyTicked) continue;  // the cheat isn't going in
+            return fail(tr("The choices for %1 were made for other values: open Choices… for it again.").arg(name));
+        }
+        if (rowsOf.value(*at) != c.rows) {
+            return fail(tr("The choices for %1 were made for other values: open Choices… for it again.").arg(name));
+        }
+        mmod::trainer::Cheat& cheat = spec.cheats[*at];
+        for (int k = 0; k < c.labels.size(); ++k) {
+            mmod::trainer::Choice choice;
+            choice.label = c.labels[k].toStdString();
+            for (int v = 0; v < c.rows.size(); ++v) {
+                const AddressEntry& e = entries_.at(rows_.at(c.rows[v]).entry);
+                try {
+                    const auto parsed = mmod::parse_value(e.type, c.values[k][v].trimmed().toStdString());
+                    if (parsed.has_wildcards() || parsed.bytes.size() != cheat.values[v].bytes.size()) {
+                        throw std::invalid_argument("not a value of its type");
+                    }
+                    std::vector<std::uint8_t> bytes(parsed.bytes.size());
+                    std::memcpy(bytes.data(), parsed.bytes.data(), bytes.size());
+                    choice.bytes.push_back(std::move(bytes));
+                } catch (const std::exception&) {
+                    return fail(tr("%1, choice \"%2\": \"%3\" isn't a value for %4.")
+                                    .arg(name, c.labels[k], c.values[k][v], QString::fromStdString(cheat.values[v].label)));
+                }
+            }
+            cheat.choices.push_back(std::move(choice));
+        }
+        // The trainer starts with the first choice.
+        if (!cheat.choices.empty()) {
+            for (std::size_t v = 0; v < cheat.values.size(); ++v) cheat.values[v].bytes = cheat.choices.front().bytes[v];
+        }
+    }
     return spec;
+}
+
+QList<int> ExportTrainerDialog::selectedRows() const {
+    QList<int> rows;
+    for (const QModelIndex& index : table_->selectionModel()->selectedRows()) rows << index.row();
+    std::sort(rows.begin(), rows.end());
+    return rows;
+}
+
+QList<int> ExportTrainerDialog::cheatRows(int row) const {
+    if (row < 0 || row >= rows_.size() || rows_.at(row).kind != Row::Kind::Value) return {};
+    auto ticked = [&](int r) { return table_->item(r, NameColumn)->checkState() == Qt::Checked; };
+    if (!ticked(row)) return {};
+    const QString name = table_->item(row, NameColumn)->text().trimmed();
+    QList<int> out;
+    for (int r = 0; r < rows_.size(); ++r) {
+        if (rows_.at(r).kind != Row::Kind::Value || !ticked(r)) continue;
+        if (table_->item(r, NameColumn)->text().trimmed().compare(name, Qt::CaseInsensitive) == 0) out << r;
+    }
+    if (name.isEmpty() || out.isEmpty() || out.front() != row) return {};
+    return out;
+}
+
+bool ExportTrainerDialog::combine(const QList<int>& rows, const QString& name, QString* error) {
+    auto fail = [&](const QString& why) {
+        if (error) *error = why;
+        return false;
+    };
+    QList<int> values;
+    for (const int r : rows) {
+        if (r >= 0 && r < rows_.size() && rows_.at(r).kind == Row::Kind::Value &&
+            (table_->item(r, NameColumn)->flags() & Qt::ItemIsEnabled)) {
+            values << r;
+        }
+    }
+    if (values.size() < 2) return fail(tr("Select two or more values to combine (scripts can't be combined)."));
+    if (name.trimmed().isEmpty()) return fail(tr("Give the combined cheat a name."));
+    // One hotkey for all: the first one that has one.
+    QString key;
+    for (const int r : values) {
+        if (key.isEmpty()) key = table_->item(r, HotkeyColumn)->text().trimmed();
+    }
+    for (int i = 0; i < values.size(); ++i) {
+        table_->item(values[i], NameColumn)->setText(name.trimmed());
+        table_->item(values[i], NameColumn)->setCheckState(Qt::Checked);
+        table_->item(values[i], HotkeyColumn)->setText(i == 0 ? key : QString());
+    }
+    updateButtons();
+    return true;
+}
+
+void ExportTrainerDialog::separate(const QList<int>& rows) {
+    for (const int r : rows) {
+        if (r < 0 || r >= rows_.size() || rows_.at(r).kind != Row::Kind::Value) continue;
+        table_->item(r, NameColumn)->setText(rows_.at(r).ownName);
+    }
+    updateButtons();
+}
+
+bool ExportTrainerDialog::setChoices(int row, const QStringList& labels, const QList<QStringList>& values, QString* error) {
+    auto fail = [&](const QString& why) {
+        if (error) *error = why;
+        return false;
+    };
+    const QList<int> rows = cheatRows(row);
+    if (rows.isEmpty()) return fail(tr("Choices are for ticked values (select the first row of a cheat)."));
+    if (labels.isEmpty()) {
+        choices_.remove(row);
+        return true;
+    }
+    if (values.size() != labels.size()) return fail(tr("Each choice needs its values."));
+    for (int k = 0; k < labels.size(); ++k) {
+        if (labels[k].trimmed().isEmpty()) return fail(tr("Give each choice a name."));
+        if (values[k].size() != rows.size()) return fail(tr("Each choice needs a value for each of the cheat's values."));
+        for (int v = 0; v < rows.size(); ++v) {
+            const AddressEntry& e = entries_.at(rows_.at(rows[v]).entry);
+            try {
+                const auto parsed = mmod::parse_value(e.type, values[k][v].trimmed().toStdString());
+                if (parsed.has_wildcards()) throw std::invalid_argument("??");
+            } catch (const std::exception&) {
+                return fail(tr("Choice \"%1\": \"%2\" isn't a value for %3.")
+                                .arg(labels[k], values[k][v], table_->item(rows[v], KindColumn)->text()));
+            }
+        }
+    }
+    choices_[row] = Choices{rows, labels, values};
+    // The cheat starts with the first choice: shown as its values.
+    for (int v = 0; v < rows.size(); ++v) table_->item(rows[v], ValueColumn)->setText(values.front()[v].trimmed());
+    table_->item(row, KindColumn)->setText(table_->item(row, KindColumn)->text().section(QStringLiteral(" · "), 0, 0) +
+                                           tr(" · %n choice(s)", nullptr, static_cast<int>(labels.size())));
+    return true;
+}
+
+void ExportTrainerDialog::updateButtons() {
+    if (!combineButton_) return;
+    const QList<int> rows = selectedRows();
+    int values = 0;
+    for (const int r : rows) values += rows_.at(r).kind == Row::Kind::Value ? 1 : 0;
+    combineButton_->setEnabled(values >= 2);
+    separateButton_->setEnabled(values >= 1);
+    choicesButton_->setEnabled(rows.size() >= 1 && !cheatRows(rows.front()).isEmpty());
+}
+
+void ExportTrainerDialog::editChoices() {
+    const QList<int> selected = selectedRows();
+    if (selected.isEmpty()) return;
+    const int first = selected.front();
+    const QList<int> rows = cheatRows(first);
+    if (rows.isEmpty()) return;
+
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Choices for %1").arg(table_->item(first, NameColumn)->text().trimmed()));
+    dialog.resize(560, 320);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* intro = new QLabel(tr("People pick one of these in the trainer. Each row is a choice: its name, then what each "
+                                "value is set to. The first one is where the trainer starts. No rows: no choices."));
+    intro->setWordWrap(true);
+    layout->addWidget(intro);
+    auto* grid = new QTableWidget(0, 1 + static_cast<int>(rows.size()), &dialog);
+    grid->setObjectName(QStringLiteral("choicesTable"));
+    QStringList headers{tr("Choice")};
+    for (const int r : rows) {
+        const AddressEntry& e = entries_.at(rows_.at(r).entry);
+        headers << (e.description.isEmpty() ? addressText(e) : e.description);
+    }
+    grid->setHorizontalHeaderLabels(headers);
+    grid->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    auto addChoice = [&](const QString& label, const QStringList& values) {
+        const int at = grid->rowCount();
+        grid->insertRow(at);
+        grid->setItem(at, 0, new QTableWidgetItem(label));
+        for (int v = 0; v < values.size(); ++v) grid->setItem(at, v + 1, new QTableWidgetItem(values[v]));
+    };
+    const auto existing = choices_.constFind(first);
+    if (existing != choices_.cend() && existing->rows == rows) {
+        for (int k = 0; k < existing->labels.size(); ++k) addChoice(existing->labels[k], existing->values[k]);
+    } else {
+        QStringList now;
+        for (const int r : rows) now << table_->item(r, ValueColumn)->text();
+        addChoice(tr("Normal"), now);
+    }
+    layout->addWidget(grid, 1);
+    auto* rowButtons = new QHBoxLayout;
+    auto* add = new QPushButton(tr("Add choice"));
+    auto* remove = new QPushButton(tr("Remove choice"));
+    rowButtons->addWidget(add);
+    rowButtons->addWidget(remove);
+    rowButtons->addStretch(1);
+    layout->addLayout(rowButtons);
+    connect(add, &QPushButton::clicked, &dialog, [&] {
+        QStringList values;
+        const int last = grid->rowCount() - 1;
+        for (int v = 0; v < rows.size(); ++v) {
+            values << (last >= 0 && grid->item(last, v + 1) ? grid->item(last, v + 1)->text() : QString());
+        }
+        addChoice(tr("Choice %1").arg(grid->rowCount() + 1), values);
+        grid->editItem(grid->item(grid->rowCount() - 1, 0));
+    });
+    connect(remove, &QPushButton::clicked, &dialog, [&] {
+        if (grid->currentRow() >= 0) grid->removeRow(grid->currentRow());
+    });
+    auto* box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    layout->addWidget(box);
+    connect(box, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    connect(box, &QDialogButtonBox::accepted, &dialog, [&] {
+        QStringList labels;
+        QList<QStringList> values;
+        for (int k = 0; k < grid->rowCount(); ++k) {
+            labels << (grid->item(k, 0) ? grid->item(k, 0)->text().trimmed() : QString());
+            QStringList row;
+            for (int v = 0; v < rows.size(); ++v) row << (grid->item(k, v + 1) ? grid->item(k, v + 1)->text() : QString());
+            values << row;
+        }
+        QString error;
+        if (!setChoices(first, labels, values, &error)) {
+            QMessageBox::warning(&dialog, dialog.windowTitle(), error);
+            return;
+        }
+        dialog.accept();
+    });
+    dialog.exec();
+
 }
 
 bool ExportTrainerDialog::exportTo(const QString& path, QString* error) const {

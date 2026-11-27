@@ -829,6 +829,76 @@ void MainWindowTest::exportTrainer() {
         QCOMPARE(fly->cheats[1].name, std::string("Health"));
     }
 
+    // Combine and Separate; choices people pick from; values people can type.
+    {
+        mmod::app::AddressListModel m;
+        AddressEntry gravity = health;  // float, frozen
+        gravity.description = QStringLiteral("Gravity");
+        gravity.type = mmod::ValueType::Float;
+        const float g = -500.0f;
+        gravity.frozenBytes = QByteArray(reinterpret_cast<const char*>(&g), 4);
+        m.addEntry(gravity);
+        AddressEntry jumps = health;  // int32 250, frozen
+        jumps.description = QStringLiteral("Extra jumps");
+        m.addEntry(jumps);
+        AddressEntry speed = gravity;
+        speed.description = QStringLiteral("Speed");
+        m.addEntry(speed);
+        mmod::app::ExportTrainerDialog d(m, {}, QStringLiteral("Game.exe"));
+        auto* t = d.findChild<QTableWidget*>(QStringLiteral("trainerCheats"));
+        QVERIFY(t);
+        QCOMPARE(t->columnCount(), 6);
+
+        QVERIFY(!d.combine({0}, QStringLiteral("Fly"), &error));  // one value isn't a combination
+        QVERIFY(d.combine({0, 1}, QStringLiteral("Fly"), &error));
+        QCOMPARE(t->item(1, 0)->text(), QStringLiteral("Fly"));
+        QCOMPARE(t->item(0, 3)->text(), QStringLiteral("F1"));
+        QCOMPARE(t->item(1, 3)->text(), QString());  // one hotkey for the cheat
+        QCOMPARE(d.cheatRows(0), (QList<int>{0, 1}));
+        QVERIFY(d.cheatRows(1).isEmpty());  // not the first row of a cheat
+
+        // Choices: one value per row of the cheat, each a value of its type.
+        QVERIFY(!d.setChoices(0, {QStringLiteral("Hover")}, {{QStringLiteral("0")}}, &error));
+        QVERIFY(!d.setChoices(0, {QStringLiteral("Hover")}, {{QStringLiteral("0"), QStringLiteral("lots")}}, &error));
+        QVERIFY2(d.setChoices(0, {QStringLiteral("Hover"), QStringLiteral("Slow fall")},
+                              {{QStringLiteral("0"), QStringLiteral("99")}, {QStringLiteral("-60"), QStringLiteral("99")}},
+                              &error),
+                 qPrintable(error));
+        QCOMPARE(t->item(0, 2)->text(), QStringLiteral("0"));  // starts with the first choice
+        QVERIFY(d.setChoices(2, {QStringLiteral("2x"), QStringLiteral("5x")}, {{QStringLiteral("2")}, {QStringLiteral("5")}},
+                             &error));
+        t->item(2, 5)->setCheckState(Qt::Checked);  // Speed: people can type it
+
+        auto made = d.spec(&error);
+        QVERIFY2(made, qPrintable(error));
+        QCOMPARE(made->cheats.size(), std::size_t{2});
+        const auto& flyCheat = made->cheats[0];
+        QCOMPARE(flyCheat.name, std::string("Fly"));
+        QCOMPARE(flyCheat.values.size(), std::size_t{2});
+        QCOMPARE(flyCheat.values[1].label, std::string("Extra jumps"));
+        QCOMPARE(flyCheat.choices.size(), std::size_t{2});
+        QCOMPARE(flyCheat.choices[1].label, std::string("Slow fall"));
+        float slow = 0;
+        std::memcpy(&slow, flyCheat.choices[1].bytes[0].data(), 4);
+        QCOMPARE(slow, -60.0f);
+        float start = 1;
+        std::memcpy(&start, flyCheat.values[0].bytes.data(), 4);
+        QCOMPARE(start, 0.0f);
+        QVERIFY(made->cheats[1].values[0].editable);
+        QVERIFY(!flyCheat.values[0].editable);
+        QCOMPARE(made->cheats[1].choices.size(), std::size_t{2});
+
+        // Combining Speed in too: Fly's choices were made for two values, so export says so.
+        QVERIFY(d.combine({0, 1, 2}, QStringLiteral("Fly"), &error));
+        QVERIFY(!d.spec(&error));
+        QVERIFY2(error.contains(QStringLiteral("Choices")), qPrintable(error));
+        d.separate({2});
+        QCOMPARE(t->item(2, 0)->text(), QStringLiteral("Speed"));
+        QVERIFY2(d.spec(&error), qPrintable(error));
+        QVERIFY(d.setChoices(0, {}, {}, &error));  // no choices
+        QVERIFY(d.spec(&error)->cheats[0].choices.empty());
+    }
+
     // Written as a copy of MMOD-Trainer.exe with the cheats at the end.
     QVERIFY2(QFileInfo::exists(mmod::app::ExportTrainerDialog::runtimePath()), "MMOD-Trainer.exe wasn't built");
     QTemporaryDir dir;

@@ -2,6 +2,7 @@
 
 #include <QDialog>
 #include <QList>
+#include <QMap>
 
 #include <mmod/core/trainer.hpp>
 
@@ -10,6 +11,7 @@
 
 class QLabel;
 class QLineEdit;
+class QPushButton;
 class QTableWidget;
 
 namespace mmod::app {
@@ -38,14 +40,39 @@ public:
     // speedhack, ...), one line each; empty if nothing.
     QStringList unsupported() const;
 
+    // What the Combine…, Separate and Choices… buttons do (the tests call these directly).
+    // combine() gives the value rows one name, so they become one cheat (with the first row's
+    // hotkey); separate() gives them back their own names.
+    bool combine(const QList<int>& rows, const QString& name, QString* error);
+    void separate(const QList<int>& rows);
+    // Choices for the cheat that starts at value row `row` (see cheatRows()): their labels and,
+    // for each, one value per row of the cheat. Empty labels: no choices.
+    bool setChoices(int row, const QStringList& labels, const QList<QStringList>& values, QString* error);
+    // The ticked value rows that make up the cheat starting at `row`, in order (empty if `row`
+    // isn't the first of one).
+    QList<int> cheatRows(int row) const;
+
 private:
     void exportClicked();
+    void updateButtons();
+    void editChoices();
+    QList<int> selectedRows() const;
 
     struct Row {
         enum class Kind { Value, AutoAssembler, Lua } kind = Kind::Value;
         int entry = -1;  // address list row (Value)
         ScriptsPanel::Script script;
+        QString ownName;  // the name it came with (Separate gives it back)
     };
+    struct Choices {
+        QList<int> rows;  // the cheat's rows when they were made: they no longer fit if that changes
+        QStringList labels;
+        QList<QStringList> values;  // per choice, one text per row
+    };
+    QMap<int, Choices> choices_;  // by the cheat's first row
+    QPushButton* combineButton_ = nullptr;
+    QPushButton* separateButton_ = nullptr;
+    QPushButton* choicesButton_ = nullptr;
     QList<AddressEntry> entries_;  // copied: the address list may change while the dialog is open
     QList<Row> rows_;
     QLineEdit* title_ = nullptr;
