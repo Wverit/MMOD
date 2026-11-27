@@ -2,10 +2,20 @@
 
 #include <mmod/core/helper.hpp>
 
+#include "csharp_names.hpp"
+
 namespace mmod::app {
 
 MonoLink& MonoLink::instance() {
-    static MonoLink* link = new MonoLink;
+    static MonoLink* link = [] {
+        auto* made = new MonoLink;
+        // Names people gave obfuscated classes reach every connection.
+        QObject::connect(&CSharpNames::instance(), &CSharpNames::changed, made, [made] {
+            const auto names = CSharpNames::instance().all();
+            for (auto& [pid, client] : made->clients_) client->set_renames(names);
+        });
+        return made;
+    }();
     return *link;
 }
 
@@ -34,6 +44,7 @@ std::shared_ptr<mmod::mono::Client> MonoLink::connect(const mmod::Process& proce
         if (error) *error = QString::fromStdString(why);
         return nullptr;
     }
+    made->set_renames(CSharpNames::instance().all());
     clients_[process.pid()] = made;
     emit connected(process.pid());
     return made;

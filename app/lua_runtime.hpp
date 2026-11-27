@@ -70,6 +70,7 @@ public:
     std::optional<std::string> decompile(mmod::Address address, std::string* error) override;
     std::optional<std::string> csharpSource(const std::string& className, const std::string& method,
                                             std::string* error) override;
+    std::optional<std::string> renameCSharp(const std::string& target, const std::string& name, std::string* error) override;
 
 signals:
     void printed(const QString& owner, const QString& text);

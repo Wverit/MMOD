@@ -82,11 +82,13 @@ struct TypeEntry {
     std::string full_name;        // "Game.GameManager+Settings"
     // As the game has them (ns, name and full_name are readable; see "Readable names").
     std::string raw_ns, raw_name, raw_full_name;
+    std::string key;  // full_name with stand-ins only, never renamed (see Client::set_renames)
 };
 
 struct Field {
     std::string name;
     std::string raw_name;   // as the game has it (name and type_name are readable)
+    std::string key;        // the stand-in (or the real name), never renamed
     std::string type_name;  // "System.Single", "Game.PlayerStats", "System.Collections.Generic.List<int>"
     int type_code = 0;      // see type_code (enums: their number type)
     std::uint32_t offset = 0;
@@ -104,6 +106,7 @@ struct Method {
     Address handle = 0;
     std::string name;
     std::string raw_name;   // as the game has it (the rest is readable)
+    std::string key;        // the stand-in (or the real name), never renamed
     std::string signature;  // the parameters, e.g. "single,int"
     std::string return_type;
     std::vector<std::string> param_names;  // as the game's code names them (may be empty)
@@ -122,7 +125,8 @@ struct ClassInfo {
     std::string assembly;
     std::string full_name;  // "Game.GameManager+Settings"
     std::string raw_ns, raw_name, raw_full_name;  // as the game has them
-    bool obfuscated() const { return raw_full_name != full_name; }
+    std::string key;  // full_name with stand-ins only, never renamed (see Client::set_renames)
+    bool obfuscated() const { return raw_full_name != key; }
     Address outer = 0;
     Address parent = 0;
     std::uint32_t instance_size = 0;
@@ -209,6 +213,29 @@ public:
     // it has no stand-in MMOD knows (after listing every class, so it's found if it's there).
     std::string raw_class_name(std::string_view text);
 
+    // Names people gave obfuscated classes, fields and methods, keyed by stand-in, which never
+    // changes: "Class_SDM0EEAA" -> "Ghost" (a class, by its own stand-in), and
+    // "Ns_PJCZG692.Class_SDM0EEAA.float_TV0A51PW" -> "speed" (a field or method: its class's
+    // key, a dot, its own). Renamed names show everywhere stand-ins did; lookups still take the
+    // stand-in and the raw name too. Replaces the whole set.
+    void set_renames(std::map<std::string, std::string> renames);
+    const std::map<std::string, std::string>& renames() const { return renames_; }
+    struct RenameTarget {
+        std::string key;      // for set_renames
+        NameKind kind = NameKind::Class;
+        std::string current;  // the name shown now
+        std::string stand_in;
+        std::string raw;
+        Address klass = 0;    // the class (the member's class for fields and methods)
+    };
+    // What a rename of `text` would change: a class ("Ns.Class_X" or "Class_X"), a field
+    // ("Class_X.float_Y") or a method ("Class_X:Method_Y"). Only obfuscated names can be renamed.
+    std::optional<RenameTarget> rename_target(std::string_view text, std::string* error = nullptr);
+    // Whether `name` can be given to `target`: a C# identifier, not shaped like a stand-in, and not
+    // already another class's (classes) or another member's of the class (fields, methods). Empty
+    // is fine (back to the stand-in).
+    bool check_new_name(const RenameTarget& target, std::string_view name, std::string* error = nullptr);
+
 private:
     std::optional<std::string> ask(const std::string& request, std::string* error);
     std::optional<ClassInfo> parseClass(const std::string& reply, std::string* error);
@@ -216,6 +243,8 @@ private:
     std::string show(const std::string& raw, NameKind kind, std::string_view type = {});
     std::string showType(const std::string& raw);
     std::string showNamespace(const std::string& raw);
+    // A field's or method's name: the user's, else its stand-in (also remembered for readable_text).
+    std::string memberName(const std::string& classKey, const std::string& memberKey, const std::string& raw);
     // Every part of `text` that's a stand-in MMOD has seen, back as the game has it; false if one isn't known.
     bool rawParts(std::string_view text, std::string* out) const;
 
@@ -228,6 +257,7 @@ private:
     std::map<std::string, Address> found_;  // full name -> class
     std::map<std::string, std::string> rawOf_;  // stand-in -> raw name
     std::map<std::string, std::string> shown_;  // raw name -> stand-in
+    std::map<std::string, std::string> renames_;
 };
 
 // ---- Paths --------------------------------------------------------------------------------------

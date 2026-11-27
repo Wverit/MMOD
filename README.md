@@ -71,7 +71,10 @@ from disk, 15: standalone trainers).
   scrambled one: `Ns_PJCZG692.Class_SDM0EEAA`, `float_...` for a float field, `Method_...`,
   `argN`. They're the same in every session, work everywhere a name does (paths, Lua, agents,
   the decompiler, C# source), and the game's own name is in the tooltip; lookups take either.
-  The original names aren't in the game, so they can't be recovered.
+  The original names aren't in the game, so they can't be recovered, but once you've worked out
+  what something is you can name it: **Rename…** on a class, field or method in the Unity tab
+  (agents: `rename_csharp`; Lua: `mono.rename`). Names are saved with the project, show
+  everywhere the stand-in did, and the stand-in keeps working in paths and scripts.
 
 - **Speedhack (any game without anti-cheat):** the toolbar's Game speed box makes the game's
   clocks run faster or slower (0.01x to 20x). MMOD's in-game helper replaces the Windows

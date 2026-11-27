@@ -263,12 +263,132 @@ std::unique_ptr<Client> Client::attach(const Process& process, const ModuleMap& 
 }
 
 std::string Client::show(const std::string& raw, NameKind kind, std::string_view type) {
-    std::string readable = stand_in(raw, kind, type);
-    if (readable != raw) {
-        rawOf_.emplace(readable, raw);
-        shown_[raw] = readable;
+    const std::string stand = stand_in(raw, kind, type);
+    if (stand == raw) return raw;
+    std::string readable = stand;
+    if (kind == NameKind::Class) {
+        if (const auto it = renames_.find(stand); it != renames_.end()) readable = it->second;
     }
+    rawOf_.emplace(stand, raw);
+    if (readable != stand) rawOf_[readable] = raw;
+    shown_[raw] = readable;
     return readable;
+}
+
+namespace {
+
+// A namespace with each part as its stand-in (never renamed).
+std::string namespaceKey(const std::string& raw) {
+    std::string out;
+    std::size_t start = 0;
+    while (start <= raw.size() && !raw.empty()) {
+        const auto dot = raw.find('.', start);
+        if (start) out += '.';
+        out += stand_in(raw.substr(start, dot == std::string::npos ? std::string::npos : dot - start), NameKind::Namespace);
+        if (dot == std::string::npos) break;
+        start = dot + 1;
+    }
+    return out;
+}
+
+bool identifier(std::string_view name) {
+    if (name.empty() || std::isdigit(static_cast<unsigned char>(name[0]))) return false;
+    return std::all_of(name.begin(), name.end(), [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; });
+}
+
+}  // namespace
+
+void Client::set_renames(std::map<std::string, std::string> renames) {
+    if (renames == renames_) return;
+    renames_ = std::move(renames);
+    // Everything named is named again.
+    types_.clear();
+    classes_.clear();
+    found_.clear();
+}
+
+std::string Client::memberName(const std::string& classKey, const std::string& memberKey, const std::string& raw) {
+    std::string name = memberKey;
+    if (memberKey != raw) {
+        if (const auto it = renames_.find(classKey + "." + memberKey); it != renames_.end()) name = it->second;
+        shown_[raw] = name;
+    }
+    return name;
+}
+
+std::optional<Client::RenameTarget> Client::rename_target(std::string_view text, std::string* error) {
+    std::string t = is_path(text) ? path_body(text) : std::string(text);
+    while (!t.empty() && t.back() == ' ') t.pop_back();
+    while (!t.empty() && t.front() == ' ') t.erase(0, 1);
+    auto fail = [&](const std::string& why) -> std::optional<RenameTarget> {
+        if (error) *error = why;
+        return std::nullopt;
+    };
+    RenameTarget target;
+    if (const auto colon = t.rfind(':'); colon != std::string::npos) {
+        const auto klass = find(t.substr(0, colon), error);
+        if (!klass) return std::nullopt;
+        ClassInfo owner;
+        const auto m = method(*klass, t.substr(colon + 1), &owner);
+        if (!m) return fail(klass->full_name + " has no method " + t.substr(colon + 1) + ".");
+        if (m->key == m->raw_name) return fail(m->name + " isn't obfuscated: only obfuscated names can be renamed.");
+        const ClassInfo& home = owner.handle ? owner : *klass;
+        target = {home.key + "." + m->key, NameKind::Method, m->name, m->key, m->raw_name, home.handle};
+        return target;
+    }
+    if (const auto klass = find(t, nullptr)) {
+        const std::string stand = stand_in(klass->raw_name, NameKind::Class);
+        if (stand == klass->raw_name) return fail(klass->full_name + " isn't obfuscated: only obfuscated names can be renamed.");
+        target = {stand, NameKind::Class, klass->name, stand, klass->raw_name, klass->handle};
+        return target;
+    }
+    const auto dot = t.rfind('.');
+    if (dot == std::string::npos) return fail("There's no class called " + t + " in the game.");
+    const auto klass = find(t.substr(0, dot), error);
+    if (!klass) return std::nullopt;
+    ClassInfo owner;
+    const auto f = field(*klass, t.substr(dot + 1), &owner);
+    if (!f) return fail(klass->full_name + " has no field " + t.substr(dot + 1) + ".");
+    if (f->key == f->raw_name) return fail(f->name + " isn't obfuscated: only obfuscated names can be renamed.");
+    const ClassInfo& home = owner.handle ? owner : *klass;
+    target = {home.key + "." + f->key, NameKind::Field, f->name, f->key, f->raw_name, home.handle};
+    return target;
+}
+
+bool Client::check_new_name(const RenameTarget& target, std::string_view name, std::string* error) {
+    auto fail = [&](const std::string& why) {
+        if (error) *error = why;
+        return false;
+    };
+    if (name.empty()) return true;
+    if (!identifier(name)) return fail("A name has letters, digits and _ only, and doesn't start with a digit.");
+    if (looksLikeStandIn(name)) return fail(std::string(name) + " looks like one of MMOD's stand-ins; pick another name.");
+    if (target.kind == NameKind::Class) {
+        if (const auto all = assemblies(nullptr)) {
+            for (const auto& a : *all) {
+                const auto list = types(a.image, nullptr);
+                if (!list) continue;
+                for (const auto& t : *list) {
+                    if (t.raw_name == target.raw) continue;
+                    if (t.name == name || t.raw_name == name) return fail("There's already a class called " + std::string(name) + " (" + t.full_name + ").");
+                }
+            }
+        }
+        return true;
+    }
+    const auto klass = describe(target.klass, error);
+    if (!klass) return false;
+    for (const auto& f : klass->fields) {
+        if (f.key != target.stand_in && (f.name == name || f.raw_name == name)) {
+            return fail(klass->full_name + " already has a field called " + std::string(name) + ".");
+        }
+    }
+    for (const auto& m : klass->methods) {
+        if (m.key != target.stand_in && (m.name == name || m.raw_name == name)) {
+            return fail(klass->full_name + " already has a method called " + std::string(name) + ".");
+        }
+    }
+    return true;
 }
 
 std::string Client::showType(const std::string& raw) {
@@ -297,6 +417,12 @@ bool Client::rawParts(std::string_view text, std::string* out) const {
     bool known = true;
     *out = mapWords(text, [&](std::string_view word) {
         if (const auto it = rawOf_.find(std::string(word)); it != rawOf_.end()) return it->second;
+        // A class's new name: back to its stand-in, then to the game's name.
+        for (const auto& [key, name] : renames_) {
+            if (name != word || key.find('.') != std::string::npos) continue;
+            if (const auto it = rawOf_.find(key); it != rawOf_.end()) return it->second;
+            known = false;
+        }
         if (looksLikeStandIn(word)) known = false;
         return std::string(word);
     });
@@ -383,14 +509,17 @@ std::optional<std::vector<TypeEntry>> Client::types(Address image, std::string* 
         t.raw_name = cols[2];
         t.ns = showNamespace(t.raw_ns);
         t.name = show(t.raw_name, NameKind::Class);
+        t.key = stand_in(t.raw_name, NameKind::Class);  // the simple name for now
         t.enclosing = static_cast<std::uint32_t>(hexNumber(cols[3]));
         t.flags = static_cast<std::uint32_t>(hexNumber(cols[4]));
         byToken[t.token] = list.size();
         list.push_back(std::move(t));
     }
     // Full names: nested classes as Outer+Inner, in the outer class's namespace.
+    std::vector<std::string> simpleKeys;
+    for (const auto& t : list) simpleKeys.push_back(t.key);
     for (auto& t : list) {
-        std::string name = t.name, rawName = t.raw_name;
+        std::string name = t.name, rawName = t.raw_name, keyName = t.key;
         std::string ns = t.ns, rawNs = t.raw_ns;
         std::uint32_t outer = t.enclosing;
         for (int depth = 0; outer && depth < 16; ++depth) {
@@ -398,12 +527,14 @@ std::optional<std::vector<TypeEntry>> Client::types(Address image, std::string* 
             if (it == byToken.end()) break;
             name = list[it->second].name + "+" + name;
             rawName = list[it->second].raw_name + "+" + rawName;
+            keyName = simpleKeys[it->second] + "+" + keyName;
             ns = list[it->second].ns;
             rawNs = list[it->second].raw_ns;
             outer = list[it->second].enclosing;
         }
         t.full_name = ns.empty() ? name : ns + "." + name;
         t.raw_full_name = rawNs.empty() ? rawName : rawNs + "." + rawName;
+        t.key = rawNs.empty() ? keyName : namespaceKey(rawNs) + "." + keyName;
     }
     types_[image] = list;
     return list;
@@ -435,7 +566,7 @@ std::optional<ClassInfo> Client::parseClass(const std::string& reply, std::strin
             Field f;
             f.raw_name = cols[1];
             f.type_name = showType(cols[2]);
-            f.name = show(f.raw_name, NameKind::Field, f.type_name);
+            f.key = stand_in(f.raw_name, NameKind::Field, readable_type(cols[2]));  // named below
             f.type_code = static_cast<int>(hexNumber(cols[3]));
             f.offset = static_cast<std::uint32_t>(hexNumber(cols[4]));
             f.flags = static_cast<std::uint32_t>(hexNumber(cols[5]));
@@ -445,7 +576,7 @@ std::optional<ClassInfo> Client::parseClass(const std::string& reply, std::strin
             Method m;
             m.handle = hexNumber(cols[1]);
             m.raw_name = cols[2];
-            m.name = show(m.raw_name, NameKind::Method);
+            m.key = stand_in(m.raw_name, NameKind::Method);  // named below
             m.signature = showType(cols[3]);
             m.flags = static_cast<std::uint32_t>(hexNumber(cols[4]));
             m.params = static_cast<std::uint32_t>(hexNumber(cols[5]));
@@ -461,19 +592,25 @@ std::optional<ClassInfo> Client::parseClass(const std::string& reply, std::strin
         if (error) *error = "Unexpected answer from the helper about a class.";
         return std::nullopt;
     }
-    std::string name = c.name, rawName = c.raw_name;
+    std::string name = c.name, rawName = c.raw_name, keyName = stand_in(c.raw_name, NameKind::Class);
     std::string ns = c.ns, rawNs = c.raw_ns;
+    bool nested = false;
     if (c.outer && c.outer != c.handle) {
         if (const auto outer = describe(c.outer)) {
             classes_[c.handle] = c;  // (in case of a loop)
             name = outer->full_name + "+" + c.name;
             rawName = outer->raw_full_name + "+" + c.raw_name;
+            keyName = outer->key + "+" + keyName;
             ns.clear();
             rawNs.clear();
+            nested = true;
         }
     }
     c.full_name = ns.empty() ? name : ns + "." + name;
     c.raw_full_name = rawNs.empty() ? rawName : rawNs + "." + rawName;
+    c.key = nested || rawNs.empty() ? keyName : namespaceKey(rawNs) + "." + keyName;
+    for (auto& f : c.fields) f.name = memberName(c.key, f.key, f.raw_name);
+    for (auto& m : c.methods) m.name = memberName(c.key, m.key, m.raw_name);
     classes_[c.handle] = c;
     return c;
 }
@@ -627,7 +764,7 @@ std::optional<Field> Client::field(const ClassInfo& klass, std::string_view name
     ClassInfo current = klass;
     for (int depth = 0; depth < 32; ++depth) {
         for (const auto& f : current.fields) {
-            if (f.name == name || f.raw_name == name) {
+            if (f.name == name || f.raw_name == name || f.key == name) {
                 if (owner) *owner = current;
                 return f;
             }
@@ -635,7 +772,7 @@ std::optional<Field> Client::field(const ClassInfo& klass, std::string_view name
         // C# properties keep their value in "<Name>k__BackingField".
         const std::string backing = "<" + std::string(name) + ">k__BackingField";
         for (const auto& f : current.fields) {
-            if (f.name == backing || f.raw_name == backing) {
+            if (f.name == backing || f.raw_name == backing || f.key == backing) {
                 if (owner) *owner = current;
                 return f;
             }
@@ -652,7 +789,7 @@ std::optional<Method> Client::method(const ClassInfo& klass, std::string_view na
     ClassInfo current = klass;
     for (int depth = 0; depth < 32; ++depth) {
         for (const auto& m : current.methods) {
-            if (m.name == name || m.raw_name == name) {
+            if (m.name == name || m.raw_name == name || m.key == name) {
                 if (owner) *owner = current;
                 return m;
             }
@@ -744,7 +881,11 @@ std::optional<MethodAt> Client::method_at(Address code, std::string* error) {
         if (const auto c = describe(m.klass)) {
             const auto dot = cols[3].rfind('.');
             const std::string method = dot == std::string::npos ? cols[3] : cols[3].substr(dot + 1);
-            m.name = c->full_name + "." + show(method, NameKind::Method);
+            std::string shown = stand_in(method, NameKind::Method);
+            for (const auto& own : c->methods) {
+                if (own.handle == m.method) shown = own.name;  // the user's name, if they gave one
+            }
+            m.name = c->full_name + "." + shown;
             m.raw_name = c->raw_full_name + "." + method;
         }
     }

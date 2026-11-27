@@ -1,5 +1,7 @@
 #include "unity_panel.hpp"
 
+#include "csharp_names.hpp"
+
 #include <QApplication>
 #include <QClipboard>
 #include <QComboBox>
@@ -28,6 +30,8 @@ namespace mmod::app {
 namespace {
 
 enum Column { NameColumn, ValueColumn, TypeColumn, OffsetColumn };
+// On items with an obfuscated name: its stand-in (what Rename… is offered for).
+constexpr int kRenameRole = Qt::UserRole + 7;
 constexpr int kMaxElements = 100;
 constexpr int kMaxObjects = 200;
 const char* kAllAssemblies = "All assemblies";
@@ -142,6 +146,14 @@ UnityPanel::UnityPanel(QWidget* parent) : QWidget(parent) {
         if (column == ValueColumn) editValue(item);
     });
     connect(tree_, &QTreeWidget::customContextMenuRequested, this, &UnityPanel::showMenu);
+    classList_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(classList_, &QTreeWidget::customContextMenuRequested, this, [this](const QPoint& at) {
+        auto* item = classList_->itemAt(at);
+        if (!item || !client_ || item->data(0, kRenameRole).toString().isEmpty()) return;
+        QMenu menu(this);
+        menu.addAction(tr("Rename…"), this, [this, item] { askRename(item->text(0)); });
+        menu.exec(classList_->viewport()->mapToGlobal(at));
+    });
     connect(tree_, &QTreeWidget::currentItemChanged, this, &UnityPanel::updateControls);
     connect(findObjectsButton_, &QPushButton::clicked, this, &UnityPanel::findObjects);
     connect(csharpButton_, &QPushButton::clicked, this, [this] {
@@ -247,7 +259,12 @@ void UnityPanel::searchFor(const QString& text) {
         auto* item = new QTreeWidgetItem(classList_, {QString::fromStdString(t.full_name), QString::fromStdString(a.name)});
         item->setData(0, Qt::UserRole, static_cast<qulonglong>(a.image));
         item->setData(0, Qt::UserRole + 1, t.token);
-        if (t.raw_full_name != t.full_name) item->setToolTip(0, rawNameTip(t.raw_full_name));
+        if (mmod::mono::is_obfuscated(t.raw_name)) {
+            item->setToolTip(0, rawNameTip(t.raw_full_name));
+            item->setData(0, kRenameRole, QString::fromStdString(mmod::mono::stand_in(t.raw_name, mmod::mono::NameKind::Class)));
+        } else if (t.raw_full_name != t.full_name) {
+            item->setToolTip(0, rawNameTip(t.raw_full_name));
+        }
     }
 }
 
@@ -317,13 +334,20 @@ void UnityPanel::showClassInfo(const mmod::mono::ClassInfo& klass) {
     const QString base = QString::fromStdString(client_->prefix() + klass.full_name);
     for (const auto& f : fields) {
         if (f.is_static()) {
-            addField(statics, base + "." + QString::fromStdString(f.name), f, !f.is_const() && !f.is_thread_static());
+            auto* item = addField(statics, base + "." + QString::fromStdString(f.name), f, !f.is_const() && !f.is_thread_static());
+            if (item && f.key != f.raw_name) {
+                item->setData(NameColumn, kRenameRole, QString::fromStdString(klass.full_name + "." + f.key));
+                item->setToolTip(NameColumn, rawNameTip(f.raw_name));
+            }
         } else {
             auto* item = new QTreeWidgetItem(instance, {QString::fromStdString(f.name), QString(),
                                                         QString::fromStdString(f.type_name),
                                                         QStringLiteral("+0x") + hexText(f.offset)});
             item->setToolTip(ValueColumn, tr("Use Find objects to see the values"));
-            if (f.raw_name != f.name) item->setToolTip(NameColumn, rawNameTip(f.raw_name));
+            if (f.key != f.raw_name) {
+                item->setToolTip(NameColumn, rawNameTip(f.raw_name));
+                item->setData(NameColumn, kRenameRole, QString::fromStdString(klass.full_name + "." + f.key));
+            }
         }
     }
     auto* methods = new QTreeWidgetItem(tree_, {tr("Methods")});
@@ -332,7 +356,10 @@ void UnityPanel::showClassInfo(const mmod::mono::ClassInfo& klass) {
         auto* item = new QTreeWidgetItem(methods, {QString::fromStdString(m.name) + "(" + QString::fromStdString(m.signature) + ")",
                                                    m.is_static() ? tr("static") : QString(),
                                                    QString::fromStdString(m.return_type), QString()});
-        if (m.raw_name != m.name) item->setToolTip(NameColumn, rawNameTip(m.raw_name));
+        if (m.key != m.raw_name) {
+            item->setToolTip(NameColumn, rawNameTip(m.raw_name));
+            item->setData(NameColumn, kRenameRole, QString::fromStdString(klass.full_name + ":" + m.key));
+        }
         Node node;
         node.isMethod = true;
         node.method = m;
@@ -607,10 +634,17 @@ void UnityPanel::addSelectedToList() {
 
 void UnityPanel::showMenu(const QPoint& at) {
     auto* item = tree_->itemAt(at);
-    const auto it = item ? nodes_.find(item) : nodes_.end();
-    if (it == nodes_.end()) return;
-    const Node node = it->second;
+    const QString renameTarget = item ? item->data(NameColumn, kRenameRole).toString() : QString();
     QMenu menu(this);
+    if (!renameTarget.isEmpty() && client_) {
+        menu.addAction(tr("Rename…"), this, [this, renameTarget] { askRename(renameTarget); });
+    }
+    const auto it = item ? nodes_.find(item) : nodes_.end();
+    if (it == nodes_.end()) {
+        if (!menu.isEmpty()) menu.exec(tree_->viewport()->mapToGlobal(at));
+        return;
+    }
+    const Node node = it->second;
     if (node.isMethod && shown_) {
         const QString symbol = QStringLiteral("\"%1%2:%3\"").arg(QString::fromStdString(client_->prefix()),
                                                                   QString::fromStdString(shown_->full_name),
@@ -660,6 +694,42 @@ void UnityPanel::showMenu(const QPoint& at) {
         }
     }
     if (!menu.isEmpty()) menu.exec(tree_->viewport()->mapToGlobal(at));
+}
+
+bool UnityPanel::rename(const QString& target, const QString& name, QString* error) {
+    if (!client_) {
+        if (error) *error = tr("Connect to the game's C# code first.");
+        return false;
+    }
+    const auto done = CSharpNames::instance().rename(*client_, target, name, error);
+    if (!done) return false;
+    emit logMessage(*done);
+    // Everything shown is named again.
+    const auto showing = shown_;
+    searchFor(searchEdit_->text());
+    if (showing) {
+        if (const auto klass = client_->describe(showing->handle)) showClassInfo(*klass);
+    }
+    return true;
+}
+
+void UnityPanel::askRename(const QString& target) {
+    if (!client_) return;
+    std::string why;
+    const auto t = client_->rename_target(target.toStdString(), &why);
+    if (!t) {
+        QMessageBox::warning(this, tr("Rename"), QString::fromStdString(why));
+        return;
+    }
+    bool ok = false;
+    const QString name = QInputDialog::getText(
+        this, tr("Rename"),
+        tr("A name for %1 (saved with the project; leave it empty to go back to %2):")
+            .arg(QString::fromStdString(t->current), QString::fromStdString(t->stand_in)),
+        QLineEdit::Normal, t->current == t->stand_in ? QString() : QString::fromStdString(t->current), &ok);
+    if (!ok) return;
+    QString error;
+    if (!rename(target, name, &error)) QMessageBox::warning(this, tr("Rename"), error);
 }
 
 void UnityPanel::updateControls() {

@@ -29,6 +29,7 @@
 #include "../csharp_source.hpp"
 #include "../decompile_panel.hpp"
 #include "../function_notes.hpp"
+#include "../csharp_names.hpp"
 #include "../mono_link.hpp"
 #include "../format.hpp"
 
@@ -404,6 +405,17 @@ QJsonArray Toolbox::definitions() {
                       "(Mono compiles it first if it hasn't run yet), for disassemble, watch_access results or "
                       "Auto Assembler scripts (which can also write \"mono:Namespace.Class:Method\" as an address).",
                       schema({{"method", stringProp("Namespace.Class:Method, e.g. PlayerHealth:TakeDamage")}}, {"method"})));
+    tools.append(tool("rename_csharp",
+                      "Unity games (Mono or IL2CPP), after mono_connect. Gives an obfuscated class, field or method "
+                      "(shown as a stand-in such as Class_SDM0EEAA, float_TV0A51PW or Method_NDK6YMDP) a name of your "
+                      "own once you've worked out what it is, e.g. the class that holds the ghost's state -> Ghost. "
+                      "Saved with the project (not a change to the game); the new name then shows everywhere and "
+                      "works in paths, Lua and the other tools, and the stand-in keeps working too. Only obfuscated "
+                      "names can be renamed. An empty name goes back to the stand-in.",
+                      schema({{"target", stringProp("A class (Class_SDM0EEAA), a field (Class_SDM0EEAA.float_TV0A51PW) or a "
+                                                    "method (Class_SDM0EEAA:Method_NDK6YMDP), by any of its names")},
+                              {"name", stringProp("e.g. Ghost, huntSpeed, StartHunt: letters, digits and _")}},
+                             {"target", "name"})));
     tools.append(tool("disable_instruction",
                       "Disables one instruction in the game's code by replacing it with NOPs, e.g. the one that "
                       "drains hunger (found with watch_access). The user is asked to approve it first; undo restores "
@@ -465,6 +477,7 @@ ToolResult Toolbox::run(const ToolCall& call) {
         if (n == "mono_describe") return monoDescribe(call.input);
         if (n == "mono_find_objects") return monoFindObjects(call.input);
         if (n == "mono_method") return monoMethod(call.input);
+        if (n == "rename_csharp") return renameCSharp(call.input);
         if (n == "csharp_source") return csharpSourceTool(call.input);
         if (n == "read_value") return readValue(call.input);
         if (n == "scan_first") return scan(call.input, true);
@@ -1748,7 +1761,8 @@ ToolResult Toolbox::monoDescribe(const QJsonObject& input) const {
         if (scrambled) {
             lines << "Obfuscated names (the game's own are gibberish) are shown as stand-ins such as Class_PJCZG692 or "
                      "float_SDM0EEAA: the same in every session, and usable in paths, Lua and other tools. They say "
-                     "nothing about what a thing does; work that out from values, types and code.";
+                     "nothing about what a thing does; work that out from values, types and code, then give it a "
+                     "name with rename_csharp.";
         }
         QStringList statics;
         QStringList fields;
@@ -1862,6 +1876,15 @@ ToolResult Toolbox::monoMethod(const QJsonObject& input) const {
     const QString name = mmod::mono::is_path(text.toStdString()) ? QString::fromStdString(mmod::mono::path_body(text.toStdString())) : text;
     return {QStringLiteral("%1 is compiled at %2. In Auto Assembler scripts it can be written as \"%3%1\".")
                 .arg(name, formatAddress(*at), QString::fromStdString(client->prefix()))};
+}
+
+ToolResult Toolbox::renameCSharp(const QJsonObject& input) const {
+    QString error;
+    const auto client = mono(&error);
+    if (!client) return {error, true};
+    const auto done = CSharpNames::instance().rename(*client, input.value("target").toString(), input.value("name").toString(), &error);
+    if (!done) return {error, true};
+    return {*done};
 }
 
 QString Toolbox::undoLast() {

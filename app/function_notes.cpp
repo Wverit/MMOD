@@ -17,7 +17,8 @@ QString FunctionNotes::keyFor(const mmod::Process& process, const mmod::ModuleMa
     }
     if (auto client = MonoLink::instance().client(process.pid())) {
         if (const auto m = client->method_at(address); m && m->code == address) {
-            return QStringLiteral("csharp:") + QString::fromStdString(m->name);
+            // The game's own name: it stays the same when an obfuscated method is renamed.
+            return QStringLiteral("csharp:") + QString::fromStdString(m->raw_name);
         }
     }
     return QStringLiteral("0x") + QString::number(address, 16).toUpper();

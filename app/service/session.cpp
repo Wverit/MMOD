@@ -4,6 +4,7 @@
 #include "../game_clock.hpp"
 #include "../decompile_panel.hpp"
 #include "../function_notes.hpp"
+#include "../csharp_names.hpp"
 #include "../mono_link.hpp"
 
 #include <windows.h>
@@ -339,6 +340,7 @@ ai::ToolResult Session::openProject(const QJsonObject& input) {
     QString processName;
     if (!readProjectFile(path, model_, &processName, &error, &projectExtras_)) return {error, true};
     FunctionNotes::instance().fromJson(projectExtras_.value(QStringLiteral("functions")).toArray());
+    CSharpNames::instance().fromJson(projectExtras_.value(QStringLiteral("names")).toObject());
     model_->refresh();
     return {QStringLiteral("Opened %1: %2 entries%3.")
                 .arg(QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath()))
@@ -355,6 +357,11 @@ ai::ToolResult Session::saveProject(const QJsonObject& input) {
         projectExtras_[QStringLiteral("functions")] = FunctionNotes::instance().toJson();
     } else {
         projectExtras_.remove(QStringLiteral("functions"));
+    }
+    if (CSharpNames::instance().count() > 0) {
+        projectExtras_[QStringLiteral("names")] = CSharpNames::instance().toJson();
+    } else {
+        projectExtras_.remove(QStringLiteral("names"));
     }
     if (!writeProjectFile(path, *model_, lastProcessName_, &error, projectExtras_)) return {error, true};
     return {QStringLiteral("Saved %1 entries to %2.").arg(model_->rowCount()).arg(QDir::toNativeSeparators(QFileInfo(path).absoluteFilePath()))};

@@ -6,6 +6,7 @@
 #include <mmod/core/unreal_path.hpp>
 
 #include "address_list.hpp"
+#include "csharp_names.hpp"
 #include "csharp_source.hpp"
 #include "decompile_panel.hpp"
 #include "mono_link.hpp"
@@ -318,6 +319,18 @@ std::optional<std::string> LuaRuntime::csharpSource(const std::string& className
         return std::nullopt;
     }
     return code->toStdString();
+}
+
+std::optional<std::string> LuaRuntime::renameCSharp(const std::string& target, const std::string& name, std::string* error) {
+    auto* client = monoClient(error);
+    if (!client) return std::nullopt;
+    QString why;
+    const auto done = CSharpNames::instance().rename(*client, QString::fromStdString(target), QString::fromStdString(name), &why);
+    if (!done) {
+        if (error) *error = why.toStdString();
+        return std::nullopt;
+    }
+    return done->toStdString();
 }
 
 }  // namespace mmod::app

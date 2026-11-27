@@ -332,6 +332,61 @@ TEST_CASE("Unity (Mono and IL2CPP): obfuscated classes, fields and methods by th
     CHECK(game.read<float>(game.client->prefix() + cls + "." + instance + "." + value) == 77.0f);
 }
 
+TEST_CASE("Unity (Mono and IL2CPP): renaming obfuscated classes, fields and methods") {
+    const std::wstring runtime = GENERATE(std::wstring(L"--mono"), std::wstring(L"--il2cpp"));
+    MonoGame game(runtime);
+    auto& client = *game.client;
+    using mmod::mono::name_code;
+    const std::string classStand = "Class_" + name_code("\xE0\xB4\xA2\xE0\xB4\xA3");
+    const std::string cls = "Ns_PJCZG692." + classStand;
+    const std::string value = "float_" + name_code("\xE0\xB4\xA4");
+    const std::string instance = "obj_" + name_code("\xE0\xB4\xA5");
+    const std::string method = "Method_" + name_code("\xE0\xB4\xA6");
+    std::string error;
+
+    // What a rename would change, and what's refused.
+    const auto classTarget = client.rename_target(cls, &error);
+    INFO(error);
+    REQUIRE(classTarget);
+    CHECK(classTarget->key == classStand);
+    const auto fieldTarget = client.rename_target(cls + "." + value, &error);
+    REQUIRE(fieldTarget);
+    CHECK(fieldTarget->key == cls + "." + value);
+    const auto methodTarget = client.rename_target(cls + ":" + method, &error);
+    REQUIRE(methodTarget);
+    CHECK(methodTarget->key == cls + "." + method);
+    CHECK_FALSE(client.rename_target("Game.PlayerStats", &error));  // a real name
+    CHECK_THAT(error, ContainsSubstring("isn't obfuscated"));
+    CHECK_FALSE(client.check_new_name(*classTarget, "PlayerStats", &error));  // taken
+    CHECK_FALSE(client.check_new_name(*fieldTarget, "self", &error));         // another field's
+    CHECK_FALSE(client.check_new_name(*fieldTarget, "2fast", &error));
+    CHECK_FALSE(client.check_new_name(*fieldTarget, "Class_ABCDEFGH", &error));
+    CHECK(client.check_new_name(*fieldTarget, "speed", &error));
+
+    client.set_renames({{classStand, "Ghost"}, {cls + "." + value, "speed"}, {cls + "." + instance, "Instance"},
+                        {cls + "." + method, "Double"}});
+    // Shown with the new names everywhere, the raw names and stand-ins still kept.
+    const auto klass = client.find("Ns_PJCZG692.Ghost", &error);
+    REQUIRE(klass);
+    CHECK(klass->full_name == "Ns_PJCZG692.Ghost");
+    CHECK(klass->key == cls);
+    CHECK(client.field(*klass, "self")->type_name == "Ns_PJCZG692.Ghost");
+    CHECK(client.search("Ghost").size() == 1);
+    // Paths by the new names, the stand-ins, or a mix.
+    CHECK(game.read<float>(game.client->prefix() + "Ns_PJCZG692.Ghost.Instance.speed") == 77.0f);
+    CHECK(game.read<float>(game.client->prefix() + cls + "." + instance + "." + value) == 77.0f);
+    CHECK(game.read<float>(game.client->prefix() + "Ghost.Instance.self." + value) == 77.0f);
+    const auto at = client.method_named("Ghost:Double", &error);
+    REQUIRE(at);
+    CHECK(at->name == "Ns_PJCZG692.Ghost.Double");
+    CHECK(client.method_at(at->code)->name == "Ns_PJCZG692.Ghost.Double");
+    CHECK(client.readable_text("\xE0\xB4\xA2\xE0\xB4\xA3.\xE0\xB4\xA5") == "Ghost.Instance");
+
+    // Back to the stand-ins.
+    client.set_renames({});
+    CHECK(client.find(cls, &error)->full_name == cls);
+}
+
 TEST_CASE("the helper serves several connections and leaves cleanly with Mono attached") {
     MonoGame game;
     std::string error;

@@ -13,6 +13,7 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <mmod/core/mono.hpp>
 #include <mmod/core/pointer.hpp>
 #include <mmod/core/process.hpp>
 
@@ -501,6 +502,30 @@ void CliTest::unityIl2cppGame() {
              qPrintable(r.out + r.err));
     r = cli({"disassemble", "il2cpp:Game.PlayerStats:TakeDamage", "count=2"});
     QVERIFY2(r.exit == 0 && r.out.contains("(C# Game.PlayerStats.TakeDamage+0x0)"), qPrintable(r.out + r.err));
+
+    // An obfuscated class: stand-ins, renamed, saved with the project, back again.
+    r = cli({"mono_describe", "Class_SDM0EEAA"});
+    QVERIFY2(r.exit == 0 && r.out.contains("class Ns_PJCZG692.Class_SDM0EEAA") && r.out.contains("rename_csharp"),
+             qPrintable(r.out + r.err));
+    QVERIFY(cli({"rename_csharp", "Class_SDM0EEAA", "Ghost"}).out.contains("Renamed the class"));
+    const QString value = QStringLiteral("float_") + QString::fromStdString(mmod::mono::name_code("\xE0\xB4\xA4"));
+    r = cli({"rename_csharp", "Ghost." + value, "speed"});
+    QVERIFY2(r.exit == 0, qPrintable(r.out + r.err));
+    r = cli({"rename_csharp", "Game.PlayerStats", "Hero"});
+    QVERIFY2(r.exit != 0 && (r.out + r.err).contains("isn't obfuscated"), qPrintable(r.out + r.err));
+    r = cli({"mono_describe", "Ghost"});
+    QVERIFY2(r.exit == 0 && r.out.contains("class Ns_PJCZG692.Ghost") && r.out.contains("speed: System.Single"),
+             qPrintable(r.out + r.err));
+    QTemporaryDir names;
+    const QString namesFile = names.filePath("names.mmod");
+    QVERIFY(cli({"save_project", namesFile}).exit == 0);
+    QFile namesSaved(namesFile);
+    QVERIFY(namesSaved.open(QIODevice::ReadOnly));
+    const QJsonObject renamed = QJsonDocument::fromJson(namesSaved.readAll()).object().value("names").toObject();
+    QCOMPARE(renamed.value("Class_SDM0EEAA").toString(), QStringLiteral("Ghost"));
+    QCOMPARE(renamed.value("Ns_PJCZG692.Class_SDM0EEAA." + value).toString(), QStringLiteral("speed"));
+    QVERIFY(cli({"rename_csharp", "Ghost", ""}).out.contains("again"));
+    QVERIFY(cli({"mono_describe", "Class_SDM0EEAA"}).out.contains("speed: System.Single"));  // the field keeps its name
     auto process = mmod::Process::open(pid);
     QVERIFY(cli({"detach"}).exit == 0);
     QTRY_VERIFY_WITH_TIMEOUT(!mmod::helper_loaded(process), 5000);

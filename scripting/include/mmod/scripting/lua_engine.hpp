@@ -64,6 +64,9 @@ public:
     // A Mono game's C# source of a class (or one method), or nullopt with *error.
     virtual std::optional<std::string> csharpSource(const std::string& className, const std::string& method,
                                                     std::string* error);
+    // Unity games: names an obfuscated class, field or method (saved with the project). Returns
+    // what happened, or nullopt and *error.
+    virtual std::optional<std::string> renameCSharp(const std::string& target, const std::string& name, std::string* error);
 };
 
 // The outcome of running (or checking) a piece of Lua.

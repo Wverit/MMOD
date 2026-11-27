@@ -30,6 +30,7 @@
 #include "analysis.hpp"
 #include "format.hpp"
 #include "function_notes.hpp"
+#include "csharp_names.hpp"
 #include "mono_link.hpp"
 #include "target_text.hpp"
 #include "theme.hpp"
@@ -536,6 +537,7 @@ DecompilePanel::DecompilePanel(QWidget* parent) : QWidget(parent) {
     connect(close, &QPushButton::clicked, this, &DecompilePanel::closeFile);
     connect(copy, &QPushButton::clicked, this, [this] { QApplication::clipboard()->setText(view_->toPlainText()); });
     connect(filterEdit_, &QLineEdit::textChanged, this, &DecompilePanel::fillFunctions);
+    connect(&CSharpNames::instance(), &CSharpNames::changed, this, [this] { forgetGameDecompilers(); });
     connect(&FunctionNotes::instance(), &FunctionNotes::changed, this, [this] {
         forgetGameDecompilers();
         if (file_) {

@@ -510,6 +510,17 @@ Unity games (Mono or IL2CPP), after mono_connect. The address of a C# method's c
 |---|---|---|---|
 | `method` | string | yes | Namespace.Class:Method, e.g. PlayerHealth:TakeDamage |
 
+### rename_csharp
+
+Unity games (Mono or IL2CPP), after mono_connect. Gives an obfuscated class, field or method (shown as a stand-in such as Class_SDM0EEAA, float_TV0A51PW or Method_NDK6YMDP) a name of your own once you've worked out what it is, e.g. the class that holds the ghost's state -> Ghost. Saved with the project (not a change to the game); the new name then shows everywhere and works in paths, Lua and the other tools, and the stand-in keeps working too. Only obfuscated names can be renamed. An empty name goes back to the stand-in.
+
+`mmod-cli rename_csharp <target> <name>`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | yes | e.g. Ghost, huntSpeed, StartHunt: letters, digits and _ |
+| `target` | string | yes | A class (Class_SDM0EEAA), a field (Class_SDM0EEAA.float_TV0A51PW) or a method (Class_SDM0EEAA:Method_NDK6YMDP), by any of its names |
+
 ### disable_instruction
 
 Disables one instruction in the game's code by replacing it with NOPs, e.g. the one that drains hunger (found with watch_access). The user is asked to approve it first; undo restores the original bytes. Changes game behaviour until the game restarts. Refused for shared code in Windows or C runtime DLLs (it would break the whole game).

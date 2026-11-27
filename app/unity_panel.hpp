@@ -44,6 +44,9 @@ public:
     int findObjects();
     // Writes a value to the field shown by `item` (numbers and bools: true/false/1/0).
     bool setValue(QTreeWidgetItem* item, const QString& text, QString* error = nullptr);
+    // Gives an obfuscated class ("Class_X"), field ("Class_X.float_Y") or method ("Class_X:Method_Y")
+    // a name (see CSharpNames); empty goes back to the stand-in. What's shown is named again.
+    bool rename(const QString& target, const QString& name, QString* error = nullptr);
 
 signals:
     void addPath(const mmod::PointerPath& path, mmod::ValueType type, int length, const QString& description,
@@ -78,6 +81,7 @@ private:
     bool expandable(const mmod::mono::Field& field) const;
     void addSelectedToList();
     void showMenu(const QPoint& at);
+    void askRename(const QString& target);
     void editValue(QTreeWidgetItem* item);
     void updateControls();
 

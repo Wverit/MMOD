@@ -693,6 +693,15 @@ void MemoryPanelTest::unityPanel() {
     QCOMPARE(classes->topLevelItemCount(), 1);
     QCOMPARE(classes->topLevelItem(0)->text(0), QStringLiteral("Ns_PJCZG692.Class_SDM0EEAA"));
     QVERIFY(classes->topLevelItem(0)->toolTip(0).contains(QStringLiteral("obfuscated")));
+    // Renamed: listed by the new name, which a new project forgets.
+    QVERIFY2(panel->rename(QStringLiteral("Class_SDM0EEAA"), QStringLiteral("Ghost"), &error), qPrintable(error));
+    panel->searchFor(QStringLiteral("Ghost"));
+    QCOMPARE(classes->topLevelItemCount(), 1);
+    QCOMPARE(classes->topLevelItem(0)->text(0), QStringLiteral("Ns_PJCZG692.Ghost"));
+    QVERIFY(!panel->rename(QStringLiteral("Ghost"), QStringLiteral("PlayerStats"), &error));  // taken
+    window.newProject();
+    panel->searchFor(QStringLiteral("Class_SDM0EEAA"));
+    QCOMPARE(classes->topLevelItemCount(), 1);
     panel->searchFor(QStringLiteral("player"));
     QCOMPARE(classes->topLevelItemCount(), 1);
     QCOMPARE(classes->topLevelItem(0)->text(0), QStringLiteral("Game.PlayerStats"));

@@ -23,6 +23,8 @@ qt_add_library(mmod_app STATIC
     export_trainer.hpp
     function_notes.cpp
     function_notes.hpp
+    csharp_names.cpp
+    csharp_names.hpp
     getting_started.cpp
     getting_started.hpp
     game_clock.cpp

@@ -119,7 +119,7 @@ scanner (moved up from milestone 8). Milestone 4 was verified on a UE 5.4 game o
     (`MMOD-Trainer.exe`, plain Win32 with the C runtime built in, plus the chosen cheats appended):
     values kept at a value, Auto Assembler and Lua scripts, a hotkey each. It waits for the game,
     refuses anti-cheat games, and switches everything off when it closes or the game exits.
-16. **Readable names for obfuscated games (a done; b-d planned).** Obfuscators replace names with gibberish
+16. **Readable names for obfuscated games (a and b done; c and d planned).** Obfuscators replace names with gibberish
     (e.g. random non-ASCII letters); the originals aren't in the game and can't be recovered, so
     MMOD gives stand-ins people can rename. Raw names stay the identity everywhere (the helper,
     C# source, saved keys); readable names are a view, and every lookup accepts the raw name, the
