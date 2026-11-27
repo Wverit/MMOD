@@ -50,6 +50,16 @@ public:
     // Switches every cheat off (as when the trainer closes).
     void allOff();
 
+    // A Value cheat's settings, changed in the trainer: what's kept from then on (at once if the
+    // cheat is on; "Put back" still restores what the game had before the cheat went on).
+    // choice() is the picked one of spec().cheats[i].choices, or -1 after a value was typed.
+    int choice(std::size_t index) const { return index < choice_.size() ? choice_[index] : -1; }
+    bool setChoice(std::size_t index, std::size_t choice, std::string* error);
+    // Value `value` of the cheat, typed by the player (values marked editable, numbers only).
+    bool setValue(std::size_t index, std::size_t value, const std::string& text, std::string* error);
+    // The cheat's values as text, e.g. "2" or "99, 0, 0".
+    std::string valueText(std::size_t index) const;
+
     // Hotkeys can be changed in the trainer: spec().cheats[i].hotkey is the current one ("" for
     // none), defaultHotkey(i) the one the trainer came with. setHotkey refuses keys it can't read
     // and a hotkey another cheat already has; false with *error then.
@@ -80,6 +90,7 @@ private:
     void attach(std::uint32_t pid);
     void detach(bool gameClosed);
     void freeze();
+    void writeValues(std::size_t index);  // cheat `index`'s values, now (it's on)
     // Takes in DLLs the game loaded since; re-checks for anti-cheat. True if that ended the attachment.
     bool refreshModules();
     bool checkHotkeys();
@@ -93,6 +104,7 @@ private:
     // For each cheat's values: what was there before it was switched on (put back when switched
     // off, for values marked "restore"; empty when not read).
     std::vector<std::vector<std::vector<std::uint8_t>>> before_;
+    std::vector<int> choice_;
     std::vector<std::vector<int>> keys_;  // each cheat's hotkey (virtual-key codes)
     std::vector<std::string> defaults_;   // the hotkeys the trainer came with
     std::vector<bool> keyWasDown_;

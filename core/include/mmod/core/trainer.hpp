@@ -22,6 +22,17 @@ struct HeldValue {
     // Put back what was there before when the cheat is switched off (e.g. gravity for "Fly");
     // otherwise the value is just no longer kept (e.g. health stays where it is).
     bool restore = false;
+    // Its name in the trainer (the address list description, e.g. "Fly: extra jumps").
+    std::string label;
+    // The player may type another value for it in the trainer (numbers only).
+    bool editable = false;
+};
+
+// One of a Value cheat's settings the player picks from in the trainer (e.g. "2x", "5x"): the
+// bytes for each of the cheat's values, in order, each as long as that value's.
+struct Choice {
+    std::string label;
+    std::vector<std::vector<std::uint8_t>> bytes;
 };
 
 struct Cheat {
@@ -37,6 +48,9 @@ struct Cheat {
     // Value: the values it keeps, all switched on and off together (one for "Infinite health",
     // several for "Fly": no gravity and extra jumps).
     std::vector<HeldValue> values;
+    // Value: settings to pick from (empty: just the values' own bytes). The values' bytes are
+    // the first choice's.
+    std::vector<Choice> choices;
 
     // Auto Assembler and Lua: the script.
     std::string script;

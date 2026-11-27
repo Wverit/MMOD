@@ -38,7 +38,8 @@ Spec sampleSpec() {
     value.name = "Health";
     value.hotkey = "F1";
     value.values = {{{L"Gäme.exe", 0x1A2B0, {0x30, -8}}, mmod::ValueType::Float, {0, 0, 0xC8, 0x42}, false},
-                    {{L"Gäme.exe", 0x40, {}}, mmod::ValueType::Int8, {1}, true}};
+                    {{L"Gäme.exe", 0x40, {}}, mmod::ValueType::Int8, {1}, true, "Flag", true}};
+    value.choices = {{"Full", {{0, 0, 0xC8, 0x42}, {1}}}, {"Half", {{0, 0, 0x48, 0x42}, {0}}}};
     Cheat script;
     script.kind = Cheat::Kind::Lua;
     script.name = "Gold";
@@ -98,24 +99,45 @@ TEST_CASE("a trainer's cheat list survives the trip into the EXE and back") {
     CHECK_FALSE(back->cheats[0].values[0].restore);
     CHECK(back->cheats[0].values[1].type == mmod::ValueType::Int8);
     CHECK(back->cheats[0].values[1].restore);
+    CHECK(back->cheats[0].values[1].label == "Flag");
+    CHECK(back->cheats[0].values[1].editable);
+    CHECK_FALSE(back->cheats[0].values[0].editable);
+    REQUIRE(back->cheats[0].choices.size() == 2);
+    CHECK(back->cheats[0].choices[1].label == "Half");
+    CHECK(back->cheats[0].choices[1].bytes == spec.cheats[0].choices[1].bytes);
     CHECK(back->cheats[1].values.empty());
+    CHECK(back->cheats[1].choices.empty());
+
+    // Choices that don't match the values (one per value, each as long as it) are refused.
+    {
+        Spec bad = spec;
+        bad.cheats[0].choices[1].bytes.pop_back();
+        std::string error;
+        CHECK_FALSE(mmod::trainer::read_spec(mmod::trainer::write_spec(bad), &error));
+        CHECK_THAT(error, ContainsSubstring("choices"));
+        bad = spec;
+        bad.cheats[0].choices[0].bytes[0].push_back(0);
+        CHECK_FALSE(mmod::trainer::read_spec(mmod::trainer::write_spec(bad), &error));
+    }
     CHECK(back->cheats[0].hotkey == "F1");
     CHECK(back->cheats[1].kind == Cheat::Kind::Lua);
     CHECK(back->cheats[1].script == "print('hi')");
 
-    // Trainers made before cheats could hold several values (format 1) still load.
-    {
+    // Trainers made by earlier versions (format 1: one value per cheat; 2: several values with
+    // "restore") still load.
+    for (const std::uint32_t format : {1u, 2u}) {
         std::vector<std::uint8_t> v1;
         auto u32 = [&](std::uint32_t x) { v1.insert(v1.end(), reinterpret_cast<std::uint8_t*>(&x), reinterpret_cast<std::uint8_t*>(&x) + 4); };
         auto u64 = [&](std::uint64_t x) { v1.insert(v1.end(), reinterpret_cast<std::uint8_t*>(&x), reinterpret_cast<std::uint8_t*>(&x) + 8); };
         auto text = [&](const std::string& t) { u32(static_cast<std::uint32_t>(t.size())); v1.insert(v1.end(), t.begin(), t.end()); };
-        u32(1);
+        u32(format);
         text("Old");
         text("Game.exe");
         u32(2);
         v1.push_back(1);  // a value
         text("Health");
         text("F1");
+        if (format == 2) u32(1);  // how many values
         text("Game.exe");
         u64(0x1A2B0);
         u32(1);
@@ -123,15 +145,20 @@ TEST_CASE("a trainer's cheat list survives the trip into the EXE and back") {
         text("int32");
         u32(4);
         v1.insert(v1.end(), {100, 0, 0, 0});
+        if (format == 2) v1.push_back(0);  // restore
         text("");
-        v1.push_back(3);  // Lua, with the empty value every cheat had
+        v1.push_back(3);  // Lua (format 1: with the empty value every cheat had)
         text("Gold");
         text("");
-        text("");
-        u64(0);
-        u32(0);
-        text("int32");
-        u32(0);
+        if (format == 1) {
+            text("");
+            u64(0);
+            u32(0);
+            text("int32");
+            u32(0);
+        } else {
+            u32(0);
+        }
         text("print(1)");
         std::string error;
         const auto old = mmod::trainer::read_spec(v1, &error);
@@ -144,6 +171,8 @@ TEST_CASE("a trainer's cheat list survives the trip into the EXE and back") {
         CHECK_FALSE(old->cheats[0].values[0].restore);
         CHECK(old->cheats[1].values.empty());
         CHECK(old->cheats[1].script == "print(1)");
+        CHECK(old->cheats[0].choices.empty());
+        CHECK_FALSE(old->cheats[0].values[0].editable);
     }
 
     // Damaged lists are refused with a reason, whatever is cut off.
@@ -563,4 +592,78 @@ TEST_CASE("a trainer cheat keeps several values together and can put them back w
     CHECK(process.read<std::int32_t>(health).value_or(0) == healthBefore);  // put back
     CHECK(process.read<float>(health + 4).value_or(0) == full);             // just no longer kept
     process.write(health + 4, staminaBefore);
+}
+
+TEST_CASE("a trainer cheat's choices and typed values change what it keeps, and still put back the game's own") {
+    TestTarget target;
+    const Address health = target.address("health");
+    REQUIRE(health != 0);
+    auto process = mmod::Process::open(target.pid());
+    const mmod::ModuleMap modules(process.modules());
+    const mmod::ModuleInfo& exe = modules.modules().front();
+    std::vector<std::uint8_t> image(exe.size);
+    image.resize(process.read(exe.base, image.data(), image.size()));
+    Address slot = 0;
+    for (std::size_t i = 0; i + 8 <= image.size() && !slot; i += 8) {
+        Address v = 0;
+        std::memcpy(&v, image.data() + i, 8);
+        if (v == health) slot = exe.base + i;
+    }
+    REQUIRE(slot != 0);
+    const std::int32_t healthBefore = process.read<std::int32_t>(health).value_or(0);
+    auto bytesOf = [](std::int32_t v) {
+        return std::vector<std::uint8_t>(reinterpret_cast<const std::uint8_t*>(&v), reinterpret_cast<const std::uint8_t*>(&v) + 4);
+    };
+
+    Cheat c;
+    c.kind = Cheat::Kind::Value;
+    c.name = "Health";
+    c.values = {{{exe.name, slot - exe.base, {0}}, mmod::ValueType::Int32, bytesOf(500), true, "Health", true}};
+    c.choices = {{"500", {bytesOf(500)}}, {"9000", {bytesOf(9000)}}};
+    Cheat fixed = c;  // not editable, no choices
+    fixed.name = "Fixed";
+    fixed.values[0].editable = false;
+    fixed.choices.clear();
+    Spec spec;
+    spec.title = "Choices";
+    spec.process = exeName();
+    spec.cheats = {c, fixed};
+
+    Runtime runtime(spec);
+    runtime.setKeysForTests([](int) { return false; });
+    runtime.setPidForTests(target.pid());
+    run(runtime, 50ms);
+    REQUIRE(runtime.state() == Runtime::State::Attached);
+    std::string error;
+    CHECK(runtime.choice(0) == 0);
+    CHECK(runtime.choice(1) == -1);
+    CHECK(runtime.valueText(0) == "500");
+
+    // Picked while off: kept from when it goes on.
+    REQUIRE(runtime.setChoice(0, 1, &error));
+    CHECK(runtime.valueText(0) == "9000");
+    CHECK(process.read<std::int32_t>(health).value_or(0) == healthBefore);
+    REQUIRE(runtime.set(0, true, &error));
+    run(runtime, 100ms);
+    CHECK(process.read<std::int32_t>(health).value_or(0) == 9000);
+
+    // Changed while on: at once, and "Put back" still restores the game's value, not the last choice.
+    REQUIRE(runtime.setChoice(0, 0, &error));
+    CHECK(process.read<std::int32_t>(health).value_or(0) == 500);
+    REQUIRE(runtime.setValue(0, 0, "1234", &error));
+    CHECK(runtime.choice(0) == -1);
+    CHECK(process.read<std::int32_t>(health).value_or(0) == 1234);
+    run(runtime, 100ms);
+    CHECK(process.read<std::int32_t>(health).value_or(0) == 1234);
+    REQUIRE(runtime.set(0, false, &error));
+    CHECK(process.read<std::int32_t>(health).value_or(0) == healthBefore);
+
+    // Refused: not a number, a value that isn't editable, a choice that isn't there.
+    CHECK_FALSE(runtime.setValue(0, 0, "lots", &error));
+    CHECK_FALSE(runtime.setValue(0, 0, "??", &error));
+    CHECK_FALSE(runtime.setValue(1, 0, "5", &error));
+    CHECK_THAT(error, ContainsSubstring("can't be changed"));
+    CHECK_FALSE(runtime.setChoice(1, 0, &error));
+    CHECK_FALSE(runtime.setChoice(0, 2, &error));
+    CHECK(runtime.valueText(0) == "1234");
 }

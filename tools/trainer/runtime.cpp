@@ -4,12 +4,15 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cstring>
 #include <cwctype>
 #include <exception>
 #include <fstream>
+#include <span>
 
 #include <mmod/core/helper.hpp>
 #include <mmod/core/pointer.hpp>
+#include <mmod/core/value.hpp>
 
 namespace mmod::trainer {
 namespace {
@@ -42,6 +45,7 @@ bool sameName(const std::wstring& a, const std::wstring& b) {
 Runtime::Runtime(Spec spec) : spec_(std::move(spec)) {
     on_.assign(spec_.cheats.size(), false);
     before_.resize(spec_.cheats.size());
+    for (const Cheat& c : spec_.cheats) choice_.push_back(c.choices.empty() ? -1 : 0);
     keyWasDown_.assign(spec_.cheats.size(), true);  // keys already held at start don't count
     for (const Cheat& c : spec_.cheats) {
         keys_.push_back(c.hotkey.empty() ? std::vector<int>{} : scripting::parse_hotkey(c.hotkey));
@@ -289,6 +293,84 @@ bool Runtime::set(std::size_t index, bool on, std::string* error) {
     on_[index] = on;
     log(c.name + (on ? " on." : " off."));
     return true;
+}
+
+bool Runtime::setChoice(std::size_t index, std::size_t choice, std::string* error) {
+    if (index >= spec_.cheats.size() || choice >= spec_.cheats[index].choices.size()) {
+        if (error) *error = "There's no such choice.";
+        return false;
+    }
+    Cheat& c = spec_.cheats[index];
+    const Choice& picked = c.choices[choice];
+    if (picked.bytes.size() != c.values.size()) {
+        if (error) *error = "That choice doesn't match the cheat's values.";
+        return false;
+    }
+    for (std::size_t k = 0; k < c.values.size(); ++k) {
+        if (picked.bytes[k].size() != c.values[k].bytes.size()) {
+            if (error) *error = "That choice doesn't match the cheat's values.";
+            return false;
+        }
+    }
+    for (std::size_t k = 0; k < c.values.size(); ++k) c.values[k].bytes = picked.bytes[k];
+    choice_[index] = static_cast<int>(choice);
+    if (on_[index]) writeValues(index);
+    log(c.name + ": " + picked.label + ".");
+    return true;
+}
+
+bool Runtime::setValue(std::size_t index, std::size_t value, const std::string& text, std::string* error) {
+    auto fail = [&](const std::string& why) {
+        if (error) *error = why;
+        return false;
+    };
+    if (index >= spec_.cheats.size() || value >= spec_.cheats[index].values.size()) return fail("There's no such value.");
+    Cheat& c = spec_.cheats[index];
+    HeldValue& v = c.values[value];
+    if (!v.editable) return fail("This value can't be changed in the trainer.");
+    switch (v.type) {
+    case ValueType::Int8:
+    case ValueType::Int16:
+    case ValueType::Int32:
+    case ValueType::Int64:
+    case ValueType::Float:
+    case ValueType::Double: break;
+    default: return fail("Only numbers can be changed in the trainer.");
+    }
+    std::vector<std::uint8_t> bytes;
+    try {
+        const auto parsed = parse_value(v.type, text);
+        if (parsed.has_wildcards()) return fail("Enter a number.");
+        bytes.resize(parsed.bytes.size());
+        std::memcpy(bytes.data(), parsed.bytes.data(), bytes.size());
+    } catch (const std::exception& ex) {
+        return fail(ex.what());
+    }
+    if (bytes.size() != v.bytes.size()) return fail("Enter a number.");
+    v.bytes = std::move(bytes);
+    choice_[index] = -1;  // a value of the player's own now
+    if (on_[index]) writeValues(index);
+    log(c.name + ": " + (v.label.empty() ? std::string("value") : v.label) + " set to " + text + ".");
+    return true;
+}
+
+std::string Runtime::valueText(std::size_t index) const {
+    if (index >= spec_.cheats.size()) return {};
+    std::string out;
+    for (const HeldValue& v : spec_.cheats[index].values) {
+        if (!out.empty()) out += ", ";
+        const auto* b = reinterpret_cast<const std::byte*>(v.bytes.data());
+        out += format_value(v.type, std::span<const std::byte>(b, v.bytes.size()));
+    }
+    return out;
+}
+
+void Runtime::writeValues(std::size_t index) {
+    if (!process_) return;
+    for (const HeldValue& v : spec_.cheats[index].values) {
+        if (v.bytes.empty()) continue;
+        if (const auto at = mmod::resolve(*process_, modules_, v.path)) process_->write(*at, v.bytes.data(), v.bytes.size());
+    }
 }
 
 void Runtime::allOff() {

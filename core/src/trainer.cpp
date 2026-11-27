@@ -12,8 +12,9 @@ namespace {
 
 // The end of a trainer: [spec][spec size: 8 bytes][kMagic: 16 bytes].
 constexpr char kMagic[16] = {'M', 'M', 'O', 'D', '-', 'T', 'R', 'A', 'I', 'N', 'E', 'R', '-', 'v', '1', '\0'};
-// 1: one value per Value cheat. 2: a list of values, each with "restore". Both are read.
-constexpr std::uint32_t kFormat = 2;
+// 1: one value per Value cheat. 2: a list of values, each with "restore". 3: values have a label and
+// "editable", and cheats have choices. All are read.
+constexpr std::uint32_t kFormat = 3;
 constexpr std::size_t kMaxSpec = std::size_t{64} << 20;
 
 std::string utf8(const std::wstring& text) {
@@ -154,6 +155,14 @@ std::vector<std::uint8_t> write_spec(const Spec& spec) {
             w.text(std::string(to_string(v.type)));
             w.bytes(v.bytes);
             w.u8(v.restore ? 1 : 0);
+            w.text(v.label);
+            w.u8(v.editable ? 1 : 0);
+        }
+        w.u32(static_cast<std::uint32_t>(c.choices.size()));
+        for (const Choice& choice : c.choices) {
+            w.text(choice.label);
+            w.u32(static_cast<std::uint32_t>(choice.bytes.size()));
+            for (const auto& b : choice.bytes) w.bytes(b);
         }
         w.text(c.script);
     }
@@ -212,7 +221,32 @@ std::optional<Spec> read_spec(const std::vector<std::uint8_t>& bytes, std::strin
                     return fail("The trainer has a value of an unknown type.");
                 }
                 v.restore = r.u8() != 0;
+                if (format >= 3) {
+                    v.label = r.text();
+                    v.editable = r.u8() != 0;
+                }
                 c.values.push_back(std::move(v));
+            }
+        }
+        if (format >= 3) {
+            const std::uint32_t choices = r.u32();
+            if (!r.ok()) break;
+            if (choices > 1'000) return fail("The trainer's cheat list is damaged.");
+            for (std::uint32_t k = 0; k < choices && r.ok(); ++k) {
+                Choice choice;
+                choice.label = r.text();
+                const std::uint32_t n = r.u32();
+                if (!r.ok()) break;
+                // One setting per value, each as long as that value: anything else would be
+                // written over the wrong bytes.
+                if (n != c.values.size()) return fail("The trainer has a cheat whose choices don't match its values.");
+                for (std::uint32_t j = 0; j < n && r.ok(); ++j) {
+                    choice.bytes.push_back(r.bytes());
+                    if (r.ok() && choice.bytes.back().size() != c.values[j].bytes.size()) {
+                        return fail("The trainer has a cheat whose choices don't match its values.");
+                    }
+                }
+                c.choices.push_back(std::move(choice));
             }
         }
         c.script = r.text();
