@@ -103,7 +103,9 @@ scanner (moved up from milestone 8). Milestone 4 was verified on a UE 5.4 game o
 12. **Speedhack (done):** the game's clocks (QueryPerformanceCounter, GetTickCount,
     GetTickCount64, timeGetTime) run faster or slower through the in-game helper; smooth
     speed changes, wall clock untouched; toolbar, agents (`set_game_speed method=clock`), Lua.
-13. **Other engines:** Unity (.NET/Mono) **(done)**: the Unity tab (assemblies, classes,
+13. **Other engines:** Unreal Engine 4.25-4.27 **(done)**: the same reader with the older
+    FField layout (worked out at attach), checked read-only on a 4.27 game; 4.23-4.24 (UProperty
+    instead of FProperty) aren't supported. Godot 4 **(in progress)**. Unity (.NET/Mono) **(done)**: the Unity tab (assemblies, classes,
     fields with live values, methods, objects in memory), Mono paths (`mono:Class.static.field`)
     everywhere addresses are taken, `"mono:Class:Method"` in Auto Assembler, the `mono` Lua
     table and the `mono_` agent tools; read through the game's own Mono runtime via the in-game

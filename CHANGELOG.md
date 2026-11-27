@@ -7,6 +7,9 @@ only, as before.
 
 ### New
 
+- **Unreal Engine 4 games** (4.25 to 4.27; checked on 4.27): the Unreal tab, Unreal paths, agents
+  and Lua work as for Unreal 5. MMOD names the engine version it found ("Unreal Engine 4.27").
+
 - **Standalone trainers** (File > Export Trainer): a single-file trainer for people without MMOD.
   Address-list values kept at a value, Auto Assembler and Lua scripts, a hotkey each (any keys,
   punctuation included). The trainer waits for the game, refuses anti-cheat (also anti-cheat that
@@ -22,8 +25,8 @@ only, as before.
 - **Obfuscated Unity games**: scrambled names get stand-ins that stay the same every session
   (`Class_SDM0EEAA`, `float_TV0A51PW`), work everywhere a name does, and can be renamed (saved with
   the project). Suggest names guesses some from clues. Detects names in other alphabets and, in
-  games mostly named like that, generated ASCII; the first can be switched off for games with real
-  non-English names.
+  games mostly named like that, generated ASCII (that part is only tested on made-up names so far);
+  the first can be switched off for games with real non-English names.
 - **Find objects** shows which game object each Unity component is on.
 
 ### Fixed

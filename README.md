@@ -174,7 +174,8 @@ from disk, 15: standalone trainers).
   tabs turns the tab switching off). See [docs/CLI.md](docs/CLI.md), which is generated from
   the tool definitions and checked by a test, so it stays current.
 
-- **Unreal browser:** attaches to Unreal Engine 5 games (verified on a UE 5.4 game) and lists
+- **Unreal browser:** attaches to Unreal Engine 5 and Unreal Engine 4.25-4.27 games (verified on
+  a UE 5.4 and a UE 4.27 game; the version the game was built with is shown) and lists
   objects, classes and fields by name with live values. Start from the Player, the World, or
   a search; fields added to the address list keep the pointer chain from GWorld. Double-click a
   value to change it. Arrays, maps and sets expand into their entries; map keys that are enums
