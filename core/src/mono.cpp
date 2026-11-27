@@ -1050,13 +1050,14 @@ std::vector<NameSuggestion> suggest_names(Client& client, const ClassInfo& klass
         }
     }
 
-    // Its own fields.
+    // Its fields, inherited ones too (a field is renamed in the class that declares it).
+    const std::vector<Field> fields = client.all_fields(klass);
     std::map<std::string, int> typeCount;
-    for (const auto& f : klass.fields) ++typeCount[f.type_name];
+    for (const auto& f : fields) ++typeCount[f.type_name];
     static const std::set<std::string> plain = {"Single", "Double", "Int32", "UInt32", "Int64", "UInt64", "Int16", "UInt16", "Byte",
                                                 "SByte", "Boolean", "String", "Char", "Object", "IntPtr", "Vector2", "Vector3",
                                                 "Vector4", "Quaternion", "Color", "Decimal"};
-    for (const auto& f : klass.fields) {
+    for (const auto& f : fields) {
         if (f.key == f.raw_name || f.name != f.key) continue;  // a real name, or already named
         const std::string target = klass.full_name + "." + f.key;
         if (f.is_static() && f.type_name == klass.full_name) {
