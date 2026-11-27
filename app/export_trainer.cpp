@@ -50,11 +50,11 @@ QString unusable(const AddressEntry& e) {
 }  // namespace
 
 QStringList ExportTrainerDialog::unsupported() const {
-    // What only MMOD's window offers (see LuaHost: the trainer has none of it, and no in-game helper).
+    // What only MMOD's window offers (see LuaHost; trainers do reach Unity games' C# code, through
+    // the helper they carry).
     static const std::vector<std::pair<QString, QString>> features = {
-        {QStringLiteral("mono:"), QObject::tr("Unity C# paths (mono:/il2cpp:)")},
-        {QStringLiteral("il2cpp:"), QObject::tr("Unity C# paths (mono:/il2cpp:)")},
-        {QStringLiteral("mono."), QObject::tr("the mono table (Unity C# code)")},
+        {QStringLiteral("mono.source("), QObject::tr("C# source (mono.source)")},
+        {QStringLiteral("mono.rename("), QObject::tr("renaming C# names (mono.rename)")},
         {QStringLiteral("addressList"), QObject::tr("MMOD's address list")},
         {QStringLiteral("setSpeed"), QObject::tr("the speedhack (setSpeed)")},
         {QStringLiteral("readStruct"), QObject::tr("structs saved in the Dissect tab (readStruct)")},

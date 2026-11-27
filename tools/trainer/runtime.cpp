@@ -312,13 +312,7 @@ bool Runtime::call(std::size_t index, std::string* error) {
     };
     const Cheat& c = spec_.cheats[index];
     if (!process_) return fail(state_ == State::Waiting ? "Start " + utf8(spec_.process) + " first." : status_);
-    if (!mono_) {
-        if (helperPath_.empty()) return fail(c.name + ": this trainer can't run the game's functions.");
-        if (refreshModules() || !process_) return fail(status_);  // anti-cheat loaded since
-        std::string why;
-        mono_ = mono::Client::attach(*process_, modules_, helperPath_, &why);
-        if (!mono_) return fail(c.name + ": " + why);
-    }
+    if (std::string why; !connectMono(&why)) return fail(c.name + ": " + why);
     const int picked = choice_[index];
     const auto& args = picked >= 0 && static_cast<std::size_t>(picked) < c.choices.size() ? c.choices[picked].arguments
                                                                                          : c.arguments;
@@ -328,6 +322,41 @@ bool Runtime::call(std::size_t index, std::string* error) {
     log(c.name + (picked >= 0 ? " (" + c.choices[picked].label + ")" : std::string()) +
         (result->empty() ? std::string(": done.") : ": done (" + *result + ")."));
     return true;
+}
+
+mono::Client* Runtime::connectMono(std::string* error) {
+    if (mono_) return mono_.get();
+    if (!process_) {
+        if (error) *error = "the game isn't running";
+        return nullptr;
+    }
+    if (helperPath_.empty()) {
+        if (error) *error = "this trainer can't reach the game's C# code (its helper is missing)";
+        return nullptr;
+    }
+    if (refreshModules() || !process_) {  // anti-cheat loaded since
+        if (error) *error = status_;
+        return nullptr;
+    }
+    mono_ = mono::Client::attach(*process_, modules_, helperPath_, error);
+    return mono_.get();
+}
+
+mono::Client* Runtime::monoClient(std::string* error) {
+    return connectMono(error);
+}
+
+std::optional<Address> Runtime::resolve(const std::string& text, std::string* error) {
+    if (mono::is_path(text)) {
+        mono::Client* client = connectMono(error);
+        if (!client || !process_) return std::nullopt;
+        const auto target = mono::resolve_path(*client, *process_, text, error);
+        if (!target) return std::nullopt;
+        const auto at = mmod::resolve(*process_, modules_, target->path);
+        if (!at && error) *error = text + " can't be followed right now.";
+        return at;
+    }
+    return LuaHost::resolve(text, error);
 }
 
 bool Runtime::setChoice(std::size_t index, std::size_t choice, std::string* error) {

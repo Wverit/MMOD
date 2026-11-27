@@ -17,6 +17,8 @@
   carry MMOD's helper for this.
 - **Export Trainer remembers:** what you set up there (ticks, names, values, hotkeys, Combine, Choices,
   Put back, Can change, game functions) is kept in the project, so the next export starts from it.
+- **Lua in trainers reaches Unity games' C# code:** `mono.read`, `mono.write`, `mono.call` and `mono:`
+  paths work in exported trainers (through the helper they carry).
 - The decompiler names imported functions in functions the compiler split into several pieces.
 
 ## 0.5.1 (2026-11-26)

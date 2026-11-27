@@ -92,6 +92,10 @@ public:
 
     // LuaHost
     void print(const std::string& owner, const std::string& text) override;
+    // Unity games: Lua's mono.* and "mono:" paths, through MMOD's helper (loaded when first needed,
+    // as for game functions).
+    mono::Client* monoClient(std::string* error) override;
+    std::optional<Address> resolve(const std::string& text, std::string* error) override;
 
 private:
     void attach(std::uint32_t pid);
@@ -99,6 +103,7 @@ private:
     void freeze();
     void writeValues(std::size_t index);  // cheat `index`'s values, now (it's on)
     bool call(std::size_t index, std::string* error);  // runs Call cheat `index`
+    mono::Client* connectMono(std::string* error);     // the game's C# runtime, loading the helper if needed
     void leaveHelper();  // takes MMOD's helper out of the game if the trainer put it there
     // Takes in DLLs the game loaded since; re-checks for anti-cheat. True if that ended the attachment.
     bool refreshModules();

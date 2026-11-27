@@ -32,8 +32,9 @@ from disk, 15: standalone trainers).
   longer one wins (Ctrl+F1 doesn't also press F1). If a key is taken in someone's game, they can
   pick another in the trainer (**Change hotkey…**, or F2); it's kept in
   `%APPDATA%\MMOD\Trainers`, and **Default** goes back to the trainer's own.
-  The trainer's **Licences** button shows the licences of what's built into it. Export warns when a
-  script uses things only MMOD's window has (C# paths, the address list, the speedhack). Entries need an address that survives a restart (a
+  The trainer's **Licences** button shows the licences of what's built into it. Lua scripts in a trainer
+  reach a Unity game's C# code too (`mono.read`/`write`/`call`, `mono:` paths); export warns when a
+  script uses things only MMOD's window has (the address list, the speedhack, C# source). Entries need an address that survives a restart (a
   `Game.exe+offset` address or a pointer chain); plain addresses and C# (Mono) paths can't go in.
   A trainer only loads MMOD's helper (carried inside it) into the game for game functions, the
   first time one runs, and takes it out again when it leaves. A game update can stop a trainer from

@@ -713,7 +713,7 @@ TEST_CASE("a trainer runs a Unity game's functions, once per press, with the pic
 
         // Without the helper it can't.
         CHECK_FALSE(runtime.set(0, true, &error));
-        CHECK_THAT(error, ContainsSubstring("can't run"));
+        CHECK_THAT(error, ContainsSubstring("helper is missing"));
         runtime.setHelperPath(MMOD_HELPER_PATH_W);
 
         // Ticked: runs once and isn't "on".
@@ -744,4 +744,45 @@ TEST_CASE("a trainer runs a Unity game's functions, once per press, with the pic
     // Closing the trainer takes MMOD's helper out of the game again.
     CHECK_FALSE(mmod::helper_loaded(process));
     CHECK(target.running());
+}
+
+TEST_CASE("a trainer's Lua scripts reach a Unity game's C# code (mono.*, mono: paths)") {
+    TestTarget target(L"--mono");
+    auto process = mmod::Process::open(target.pid());
+    const Address gold = target.address("mono player") + 0x14;
+    const std::int32_t before = process.read<std::int32_t>(gold).value_or(0);
+
+    Cheat lua;
+    lua.kind = Cheat::Kind::Lua;
+    lua.name = "Rich";
+    lua.script = R"(
+        print('health', mono.read('Game.GameManager.instance.player.health'))
+        writeInteger('mono:Game.GameManager.instance.player.gold', 5000)
+        mono.call('Game.GameManager:AddGold', 7)
+        print('gold', readInteger('mono:Game.GameManager.instance.player.gold'))
+    )";
+    Spec spec;
+    spec.title = "Lua and C#";
+    spec.process = exeName();
+    spec.cheats = {lua};
+    std::string error;
+    {
+        Runtime runtime(spec);
+        std::vector<std::string> log;
+        runtime.setLog([&](const std::string& line) { log.push_back(line); });
+        runtime.setKeysForTests([](int) { return false; });
+        runtime.setHelperPath(MMOD_HELPER_PATH_W);
+        runtime.setPidForTests(target.pid());
+        run(runtime, 50ms);
+        REQUIRE(runtime.state() == Runtime::State::Attached);
+        INFO(error);
+        REQUIRE(runtime.set(0, true, &error));
+        CHECK(process.read<std::int32_t>(gold) == 5007);
+        CHECK(std::any_of(log.begin(), log.end(), [](const std::string& l) { return l.find("health\t100.0") != std::string::npos; }));
+        CHECK(std::any_of(log.begin(), log.end(), [](const std::string& l) { return l.find("gold\t5007") != std::string::npos; }));
+        REQUIRE(runtime.set(0, false, &error));
+    }
+    CHECK(process.read<std::int32_t>(gold) == 5007);  // a script's writes stay (only Undo in MMOD puts them back)
+    CHECK_FALSE(mmod::helper_loaded(process));
+    process.write(gold, before);
 }
