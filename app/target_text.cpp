@@ -2,6 +2,9 @@
 
 #include <QCoreApplication>
 
+#include <memory>
+
+#include <mmod/core/godot.hpp>
 #include <mmod/core/unreal_path.hpp>
 
 #include "address_list.hpp"
@@ -16,6 +19,35 @@ QString tr(const char* text) {
 }
 
 }  // namespace
+
+const mmod::godot::Reader* godotReader(const mmod::Process& process, QString* error) {
+    // One per game (by its Process object and PID); made again if the game no longer looks right.
+    struct Cached {
+        const mmod::Process* process = nullptr;
+        std::uint32_t pid = 0;
+        std::unique_ptr<mmod::godot::Reader> reader;
+    };
+    static Cached cached;
+    if (cached.reader && cached.process == &process && cached.pid == process.pid() &&
+        cached.reader->class_name(cached.reader->tree()) == "SceneTree") {
+        return cached.reader.get();
+    }
+    cached = {};
+    std::string why;
+    const mmod::ModuleMap modules(process.modules());
+    if (!mmod::godot::is_godot(process, modules)) {
+        if (error) *error = tr("This isn't a Godot game, so godot: paths don't work here.");
+        return nullptr;
+    }
+    cached.reader = mmod::godot::Reader::attach(process, modules, &why);
+    if (!cached.reader) {
+        if (error) *error = QString::fromStdString(why);
+        return nullptr;
+    }
+    cached.process = &process;
+    cached.pid = process.pid();
+    return cached.reader.get();
+}
 
 bool isUnrealPathText(const QString& text) {
     const QString t = text.trimmed().toLower();
@@ -52,6 +84,19 @@ std::optional<mmod::Address> resolveTargetText(const QString& text, const mmod::
         }
         const auto at = mmod::resolve(*process, modules, found->path);
         if (!at) problem = tr("%1 can't be followed right now (an object on the way is missing).").arg(text.trimmed());
+        return at;
+    }
+    if (mmod::godot::is_path(text.trimmed().toStdString())) {
+        const auto* godot = godotReader(*process, &problem);
+        if (!godot) return std::nullopt;
+        std::string why;
+        const auto found = mmod::godot::resolve_path(*godot, text.trimmed().toStdString(), &why);
+        if (!found) {
+            problem = QString::fromStdString(why);
+            return std::nullopt;
+        }
+        const auto at = mmod::resolve(*process, modules, found->path);
+        if (!at) problem = tr("%1 can't be followed right now.").arg(text.trimmed());
         return at;
     }
     if (isUnrealPathText(text)) {

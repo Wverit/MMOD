@@ -14,6 +14,7 @@ add_executable(mmod_core_tests
     test_dissect.cpp
     test_helper.cpp
     test_lua.cpp
+    test_godot.cpp
     test_mono.cpp
     test_pe.cpp
     test_pointer.cpp

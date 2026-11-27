@@ -153,6 +153,22 @@ bool LuaRuntime::addAddress(const std::string& target, const std::string& type, 
         valueType = vt->first;
         length = vt->second;
         if (!mmod::mono::is_object_path(text.toStdString())) source = text;
+    } else if (mmod::godot::is_path(text.toStdString())) {
+        QString why;
+        const auto* godot = process_ ? godotReader(*process_, &why) : nullptr;
+        if (!godot) {
+            *error = process_ ? why.toStdString() : "Not attached to a game.";
+            return false;
+        }
+        const auto found = mmod::godot::resolve_path(*godot, text.toStdString(), error);
+        if (!found) return false;
+        if (!found->value_type) {
+            *error = text.toStdString() + " isn't a number or a boolean.";
+            return false;
+        }
+        path = found->path;
+        valueType = found->value_type->first;
+        length = found->value_type->second;
     } else if (isUnrealPathText(text)) {
         if (!reader_ || !process_) {
             *error = "Unreal paths only work in Unreal Engine games.";

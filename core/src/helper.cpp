@@ -420,7 +420,8 @@ bool HelperConnection::unload(const Process& process, std::string* error) {
     }
     CloseHandle(pipe_);
     pipe_ = nullptr;
-    for (int attempt = 0; attempt < 50; ++attempt) {
+    // It leaves on a thread of its own, which a busy game (or computer) can take a while to run.
+    for (int attempt = 0; attempt < 200; ++attempt) {
         if (!helper_loaded(process)) return true;
         std::this_thread::sleep_for(std::chrono::milliseconds(50));
     }

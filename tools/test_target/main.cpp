@@ -14,6 +14,7 @@
 #include <cstring>
 #include <string>
 
+#include "fake_godot.hpp"
 #include "fake_unreal.hpp"
 
 namespace {
@@ -188,6 +189,7 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--mono") == 0) start_fake_mono(false);
     if (argc > 1 && std::strcmp(argv[1], "--il2cpp") == 0) start_fake_mono(true);
     if (argc > 1 && std::strcmp(argv[1], "--ue4") == 0) use_unreal4_layout();  // before anything builds it
+    if (argc > 1 && std::strcmp(argv[1], "--godot") == 0) build_fake_godot();
     start_hunger_thread();
     start_clock_thread();
     print();

@@ -464,7 +464,9 @@ TEST_CASE("the helper serves several connections and leaves cleanly with Mono at
     REQUIRE(second);
     game.client = std::move(fresh);
     // Unloading through one closes the others.
-    REQUIRE(game.client->helper().unload(game.process, &error));
+    const bool unloaded = game.client->helper().unload(game.process, &error);
+    INFO("unload: " << error);
+    REQUIRE(unloaded);
     CHECK_FALSE(mmod::helper_loaded(game.process));
     CHECK_FALSE(second->ping(&error));
     game.client.reset();

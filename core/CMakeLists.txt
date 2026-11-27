@@ -48,6 +48,7 @@ add_library(mmod_core STATIC
     src/process.cpp
     src/scanner.cpp
     src/trainer.cpp
+    src/godot.cpp
     src/unreal.cpp
     src/unreal_path.cpp
     src/value.cpp

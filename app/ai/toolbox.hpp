@@ -14,6 +14,7 @@
 #include <mmod/core/pointer.hpp>
 #include <mmod/core/autoassembler.hpp>
 #include <mmod/core/dissect.hpp>
+#include <mmod/core/godot.hpp>
 #include <mmod/core/mono.hpp>
 #include <mmod/core/scanner.hpp>
 #include <mmod/core/unreal.hpp>
@@ -172,6 +173,12 @@ private:
     mmod::Process* process_ = nullptr;
     mmod::ModuleMap modules_;
     std::shared_ptr<mmod::unreal::Reader> reader_;
+    // Godot games: found on first use (null and *error otherwise).
+    const mmod::godot::Reader* godot(QString* error) const;
+    mutable std::unique_ptr<mmod::godot::Reader> godot_;
+    mutable int godotChecked_ = 0;  // 0: not looked, 1: a Godot game, 2: not one
+    ToolResult godotTree(const QJsonObject& input) const;
+    ToolResult godotDescribe(const QJsonObject& input) const;
     AddressListModel* addressList_ = nullptr;
     std::shared_ptr<mmod::Scanner> scanner_;
     std::shared_ptr<mmod::AutoAssembler> assembler_;

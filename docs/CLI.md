@@ -510,6 +510,28 @@ Unity games (Mono or IL2CPP), after mono_connect. The address of a C# method's c
 |---|---|---|---|
 | `method` | string | yes | Namespace.Class:Method, e.g. PlayerHealth:TakeDamage |
 
+### godot_tree
+
+Godot 4 games (get_context says so): the scene tree, as node names with their class, from a node down (the root's children by default). Nodes with a script show how many variables it has. Use it to find the player or the game's state, then godot_describe a node.
+
+`mmod-cli godot_tree [depth=…] [filter=…] [path=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `depth` | integer | no | How many levels below it; default 2, at most 8 |
+| `filter` | string | no | Only nodes whose name contains this (searches the whole tree below) |
+| `path` | string | no | A node to start from, e.g. main or main/Player (default: the root) |
+
+### godot_describe
+
+Godot 4 games: a node's class, parent, children and its GDScript's variables with live values, each with its godot: path for read_value, write_value, freeze_value and add_to_address_list (bool, int and float variables).
+
+`mmod-cli godot_describe <path>`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | The node, e.g. main/Player or godot:main/Player |
+
 ### rename_csharp
 
 Unity games (Mono or IL2CPP), after mono_connect. Gives an obfuscated class, field or method (shown as a stand-in such as Class_SDM0EEAA, float_TV0A51PW or Method_NDK6YMDP) a name of your own once you've worked out what it is, e.g. the class that holds the ghost's state -> Ghost. Saved with the project (not a change to the game); the new name then shows everywhere and works in paths, Lua and the other tools, and the stand-in keeps working too. Only obfuscated names can be renamed. An empty name goes back to the stand-in.

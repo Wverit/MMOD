@@ -405,6 +405,19 @@ QJsonArray Toolbox::definitions() {
                       "(Mono compiles it first if it hasn't run yet), for disassemble, watch_access results or "
                       "Auto Assembler scripts (which can also write \"mono:Namespace.Class:Method\" as an address).",
                       schema({{"method", stringProp("Namespace.Class:Method, e.g. PlayerHealth:TakeDamage")}}, {"method"})));
+    tools.append(tool("godot_tree",
+                      "Godot 4 games (get_context says so): the scene tree, as node names with their class, from a node "
+                      "down (the root's children by default). Nodes with a script show how many variables it has. Use "
+                      "it to find the player or the game's state, then godot_describe a node.",
+                      schema({{"path", stringProp("A node to start from, e.g. main or main/Player (default: the root)")},
+                              {"depth", intProp("How many levels below it; default 2, at most 8")},
+                              {"filter", stringProp("Only nodes whose name contains this (searches the whole tree below)")}},
+                             {})));
+    tools.append(tool("godot_describe",
+                      "Godot 4 games: a node's class, parent, children and its GDScript's variables with live values, each "
+                      "with its godot: path for read_value, write_value, freeze_value and add_to_address_list (bool, int "
+                      "and float variables).",
+                      schema({{"path", stringProp("The node, e.g. main/Player or godot:main/Player")}}, {"path"})));
     tools.append(tool("rename_csharp",
                       "Unity games (Mono or IL2CPP), after mono_connect. Gives an obfuscated class, field or method "
                       "(shown as a stand-in such as Class_SDM0EEAA, float_TV0A51PW or Method_NDK6YMDP) a name of your "
@@ -452,6 +465,8 @@ bool Toolbox::runsInBackground(const QString& name) {
 void Toolbox::setProcess(mmod::Process* process, const mmod::ModuleMap& modules) {
     process_ = process;
     modules_ = modules;
+    godot_.reset();
+    godotChecked_ = 0;
     scanner_ = process ? std::make_shared<mmod::Scanner>(*process) : nullptr;
     assembler_ = process ? std::make_shared<mmod::AutoAssembler>(*process) : nullptr;
     if (assembler_) {
@@ -487,6 +502,8 @@ ToolResult Toolbox::run(const ToolCall& call) {
         if (n == "mono_find_objects") return monoFindObjects(call.input);
         if (n == "mono_method") return monoMethod(call.input);
         if (n == "rename_csharp") return renameCSharp(call.input);
+        if (n == "godot_tree") return godotTree(call.input);
+        if (n == "godot_describe") return godotDescribe(call.input);
         if (n == "suggest_csharp_names") return suggestCSharpNames(call.input);
         if (n == "csharp_source") return csharpSourceTool(call.input);
         if (n == "read_value") return readValue(call.input);
@@ -519,6 +536,29 @@ std::optional<Toolbox::Target> Toolbox::resolveTarget(const QJsonObject& input, 
         return std::nullopt;
     }
     Target t;
+    if (mmod::godot::is_path(text.toStdString())) {
+        const auto* godot = this->godot(error);
+        if (!godot) return std::nullopt;
+        std::string problem;
+        const auto found = mmod::godot::resolve_path(*godot, text.toStdString(), &problem);
+        if (!found) {
+            *error = QString::fromStdString(problem);
+            return std::nullopt;
+        }
+        if (!found->value_type) {
+            *error = found->variable
+                         ? QStringLiteral("%1 holds a %2 right now; only bool, int and float variables can be read or "
+                                          "changed this way (godot_describe shows the value).")
+                               .arg(text, QString::fromStdString(mmod::godot::variant_type_name(found->variable->type)))
+                         : text + " is a node, not a value. Name one of its script's variables after a dot (godot_describe lists them).";
+            return std::nullopt;
+        }
+        t.path = found->path;
+        t.type = found->value_type->first;
+        t.length = found->value_type->second;
+        t.label = QString::fromStdString(found->description);
+        return t;
+    }
     if (mmod::mono::is_path(text.toStdString())) {
         const auto client = mono(error);
         if (!client) return std::nullopt;
@@ -632,8 +672,15 @@ ToolResult Toolbox::getContext() const {
                         : QStringLiteral("Unity game (%1): call mono_connect (the user approves it) to read its C# "
                                          "classes; then mono_find_classes, mono_describe and %2 paths work.")
                               .arg(kind, prefix));
+        } else if (QString why; !reader_ && godot(&why)) {
+            out << QStringLiteral("%1 game: %2 objects; the scene tree and GDScript variables can be read "
+                                  "(godot_tree, godot_describe, godot: paths such as godot:main/Player.health).")
+                       .arg(QString::fromStdString(godot_->engine_name()))
+                       .arg(godot_->object_count());
+        } else if (!reader_ && godotChecked_ == 1) {
+            out << "A Godot game, but MMOD can't read its scene tree yet: " + why;
         } else if (!reader_) {
-            out << "Not recognised as an Unreal Engine (4.25 or newer) or Unity game (or still being checked): use the memory scanner.";
+            out << "Not recognised as an Unreal Engine (4.25 or newer), Unity or Godot game (or still being checked): use the memory scanner.";
         }
         if (clock_) {
             out << (clock_->active()
@@ -1893,6 +1940,105 @@ ToolResult Toolbox::monoMethod(const QJsonObject& input) const {
     const QString name = mmod::mono::is_path(text.toStdString()) ? QString::fromStdString(mmod::mono::path_body(text.toStdString())) : text;
     return {QStringLiteral("%1 is compiled at %2. In Auto Assembler scripts it can be written as \"%3%1\".")
                 .arg(name, formatAddress(*at), QString::fromStdString(client->prefix()))};
+}
+
+const mmod::godot::Reader* Toolbox::godot(QString* error) const {
+    if (godot_) return godot_.get();
+    if (!process_) {
+        if (error) *error = "Not attached to a game.";
+        return nullptr;
+    }
+    if (godotChecked_ == 0) godotChecked_ = mmod::godot::is_godot(*process_, modules_) ? 1 : 2;
+    if (godotChecked_ == 2) {
+        if (error) *error = "This isn't a Godot game, so godot: paths and the godot_ tools don't work here.";
+        return nullptr;
+    }
+    std::string why;
+    godot_ = mmod::godot::Reader::attach(*process_, mmod::ModuleMap(process_->modules()), &why);  // tried again next time if it fails (loading)
+    if (!godot_ && error) *error = QString::fromStdString(why);
+    return godot_.get();
+}
+
+ToolResult Toolbox::godotTree(const QJsonObject& input) const {
+    QString error;
+    const auto* g = godot(&error);
+    if (!g) return {error, true};
+    QString start = input.value("path").toString().trimmed();
+    if (mmod::godot::is_path(start.toStdString())) start = start.mid(6);
+    const mmod::Address from = start.isEmpty() ? g->root() : g->find_node(start.toStdString());
+    if (!from) return {"There's no node " + start + " in the scene tree.", true};
+    const int depth = std::clamp(input.value("depth").toInt(2), 1, 8);
+    const QString filter = input.value("filter").toString().trimmed();
+    QStringList lines;
+    auto line = [&](mmod::Address node, int level) {
+        const auto vars = g->variables(node);
+        lines << QStringLiteral("%1%2 (%3)%4")
+                     .arg(QString(level * 2, ' '), QString::fromStdString(g->node_name(node)),
+                          QString::fromStdString(g->class_name(node)),
+                          vars.empty() ? QString() : QStringLiteral(", script with %1 variable(s)").arg(vars.size()));
+    };
+    constexpr int kMax = 400;
+    if (!filter.isEmpty()) {
+        const auto found = g->find_nodes(filter.toStdString(), kMax);
+        for (const auto node : found) {
+            const QString path = QString::fromStdString(g->node_path(node));
+            if (!start.isEmpty() && !path.startsWith(QString::fromStdString(g->node_path(from)))) continue;
+            const auto vars = g->variables(node);
+            lines << QStringLiteral("godot:%1 (%2)%3")
+                         .arg(path, QString::fromStdString(g->class_name(node)),
+                              vars.empty() ? QString() : QStringLiteral(", script with %1 variable(s)").arg(vars.size()));
+        }
+        if (lines.isEmpty()) return {"No nodes called anything like " + filter + "."};
+        return {QStringLiteral("%1 node(s) matching '%2':\n").arg(lines.size()).arg(filter) + lines.join('\n')};
+    }
+    std::function<void(mmod::Address, int)> walk = [&](mmod::Address node, int level) {
+        if (lines.size() >= kMax) return;
+        line(node, level);
+        if (level >= depth) {
+            if (const auto n = g->children(node).size(); n > 0) lines.last() += QStringLiteral(" [%1 children]").arg(n);
+            return;
+        }
+        for (const auto child : g->children(node)) walk(child, level + 1);
+    };
+    walk(from, 0);
+    if (lines.size() >= kMax) lines << "(more not shown: give a path or a filter)";
+    return {QStringLiteral("%1 scene tree from %2 (godot_describe a node for its variables):\n")
+                .arg(QString::fromStdString(g->engine_name()), start.isEmpty() ? QStringLiteral("the root") : start) +
+            lines.join('\n')};
+}
+
+ToolResult Toolbox::godotDescribe(const QJsonObject& input) const {
+    QString error;
+    const auto* g = godot(&error);
+    if (!g) return {error, true};
+    QString path = input.value("path").toString().trimmed();
+    if (mmod::godot::is_path(path.toStdString())) path = path.mid(6);
+    const mmod::Address node = g->find_node(path.toStdString());
+    if (!node) return {"There's no node " + path + " in the scene tree (godot_tree shows it).", true};
+    const QString full = QString::fromStdString(g->node_path(node));
+    QStringList lines{QStringLiteral("%1 (%2)").arg(full.isEmpty() ? QStringLiteral("root") : full,
+                                                    QString::fromStdString(g->class_name(node)))};
+    if (const auto parent = g->parent(node)) {
+        lines << QStringLiteral("Parent: %1").arg(QString::fromStdString(g->node_path(parent)).isEmpty() ? QStringLiteral("root")
+                                                                                                         : QString::fromStdString(g->node_path(parent)));
+    }
+    QStringList kids;
+    for (const auto child : g->children(node)) kids << QString::fromStdString(g->node_name(child));
+    if (!kids.isEmpty()) lines << QStringLiteral("Children (%1): %2").arg(kids.size()).arg(kids.mid(0, 40).join(", ") + (kids.size() > 40 ? ", ..." : ""));
+    const auto vars = g->variables(node);
+    if (vars.empty()) {
+        lines << "No GDScript variables (no script, or not a GDScript).";
+    } else {
+        lines << QStringLiteral("Script variables (%1):").arg(vars.size());
+        for (const auto& v : vars) {
+            const bool number = v.type == mmod::godot::Bool || v.type == mmod::godot::Int || v.type == mmod::godot::Float;
+            lines << QStringLiteral("  %1: %2 = %3%4")
+                         .arg(QString::fromStdString(v.name), QString::fromStdString(mmod::godot::variant_type_name(v.type)),
+                              QString::fromStdString(g->format_variant(v.variant)),
+                              number ? QStringLiteral("   (godot:%1.%2)").arg(full, QString::fromStdString(v.name)) : QString());
+        }
+    }
+    return {lines.join('\n')};
 }
 
 ToolResult Toolbox::renameCSharp(const QJsonObject& input) const {

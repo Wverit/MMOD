@@ -9,6 +9,11 @@ only, as before.
 
 - **Unreal Engine 4 games** (4.25 to 4.27; checked on 4.27): the Unreal tab, Unreal paths, agents
   and Lua work as for Unreal 5. MMOD names the engine version it found ("Unreal Engine 4.27").
+- **Godot 4 games** (checked on a Godot 4.1 game; GDScript): the scene tree with node names and
+  classes, and the live values of every node's script variables. `godot:` paths
+  (`godot:main/Player.health`) work in read_value, write_value, freeze_value, the address list
+  (saved as a pointer chain from the scene tree), the Memory and Dissect tabs and Lua; agents get
+  `godot_tree` and `godot_describe`. No Godot tab in the window yet.
 
 - **Standalone trainers** (File > Export Trainer): a single-file trainer for people without MMOD.
   Address-list values kept at a value, Auto Assembler and Lua scripts, a hotkey each (any keys,
@@ -32,4 +37,5 @@ only, as before.
 ### Fixed
 
 - Closing MMOD's window takes its helper out of the game (it used to stay until the game closed).
+- The helper is given longer to leave a busy game before MMOD reports that it's still there.
 - Many smaller fixes from code reviews (see the git history).

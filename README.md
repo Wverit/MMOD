@@ -45,6 +45,12 @@ from disk, 15: standalone trainers).
   The decompiler is Ghidra's C++ decompiler (Apache 2.0, from radareorg/ghidra-native), with the
   x86-64 language compiled at build time.
 
+- **Godot 4 games (GDScript):** MMOD reads the scene tree (node names and classes) and the live
+  values of every node's script variables from the game's memory. Write them as `godot:` paths,
+  e.g. `godot:main/Player.health` (bool, int and float variables), in read_value/write_value,
+  the address list (kept as a pointer chain from the scene tree), the Memory and Dissect tabs and
+  Lua; agents get `godot_tree` and `godot_describe`. Checked read-only on a Godot 4.1 game. No
+  Godot tab yet; C# Godot games and Godot 3 aren't read.
 - **Unity games (Mono and IL2CPP), the Unity tab:** MMOD reads a Unity game's C# code by asking
   the game's own C# runtime through its in-game helper: Mono, or for IL2CPP games the il2cpp_*
   functions in GameAssembly.dll (so it works across versions of both). **Connect**

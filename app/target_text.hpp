@@ -5,6 +5,7 @@
 #include <optional>
 
 #include <mmod/core/process.hpp>
+#include <mmod/core/godot.hpp>
 #include <mmod/core/unreal.hpp>
 
 namespace mmod::app {
@@ -19,6 +20,9 @@ bool isUnrealPathText(const QString& text);
 std::optional<mmod::Address> resolveTargetText(const QString& text, const mmod::Process* process,
                                                const mmod::ModuleMap& modules, const mmod::unreal::Reader* reader,
                                                QString* error);
+
+// The Godot reader for this game (made on first use and kept), or null and *error.
+const mmod::godot::Reader* godotReader(const mmod::Process& process, QString* error = nullptr);
 
 // "Module.exe+0x1A2B0" when inside a module, otherwise the absolute address.
 QString addressWhere(mmod::Address address, const mmod::ModuleMap& modules);

@@ -7,6 +7,8 @@
 #include "../csharp_names.hpp"
 #include "../mono_link.hpp"
 
+#include <mmod/core/godot.hpp>
+
 #include <windows.h>
 #include <psapi.h>
 
@@ -285,8 +287,13 @@ ai::ToolResult Session::attach(const QJsonObject& input) {
         aliveTicks_ = 0;
         aliveTimer_->start();
         result.content = QStringLiteral("Attached to %1 (PID %2).").arg(lastProcessName_).arg(pid);
+        std::string godotVersion;
         if (mmod::mono::supported(modules_)) {
             result.content += QStringLiteral(" A Unity game: mono_connect reads its C# classes.");
+        } else if (!reader_ && mmod::godot::is_godot(*ownProcess_, modules_, &godotVersion)) {
+            result.content += QStringLiteral(" A Godot %1 game: godot_tree shows its scene tree, godot_describe a node's "
+                                             "script variables (godot: paths).")
+                                  .arg(QString::fromStdString(godotVersion));
         } else if (!reader_) {
             result.content += QStringLiteral(" Not an Unreal Engine or Unity game MMOD knows (%1); use the memory scanner.")
                                   .arg(QString::fromStdString(unrealError));

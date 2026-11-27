@@ -75,7 +75,12 @@ TEST_CASE("the helper loads into a game, answers, and unloads cleanly") {
         REQUIRE(helper);
         CHECK(mmod::helper_loaded(process));
         // The game loaded a copy: MMOD's own DLL stays free to be rebuilt or updated.
-        HANDLE file = CreateFileW(dll.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+        // (Other tests running at the same time may be copying it this moment: try a few times.)
+        HANDLE file = INVALID_HANDLE_VALUE;
+        for (int attempt = 0; attempt < 20 && file == INVALID_HANDLE_VALUE; ++attempt) {
+            file = CreateFileW(dll.c_str(), GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
+            if (file == INVALID_HANDLE_VALUE) std::this_thread::sleep_for(std::chrono::milliseconds(100));
+        }
         CHECK(file != INVALID_HANDLE_VALUE);
         if (file != INVALID_HANDLE_VALUE) CloseHandle(file);
         const auto pong = helper->ping(&error);

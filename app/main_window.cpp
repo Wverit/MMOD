@@ -75,6 +75,7 @@
 #include "getting_started.hpp"
 #include "export_trainer.hpp"
 #include "function_notes.hpp"
+#include <mmod/core/godot.hpp>
 #include "csharp_names.hpp"
 #include "mono_link.hpp"
 #include "unity_panel.hpp"
@@ -796,8 +797,10 @@ ai::ToolResult MainWindow::hostAttach(std::uint32_t pid) {
     QString text = tr("Attached to %1 (PID %2) in MMOD's window.").arg(QString::fromStdWString(process_->name())).arg(pid);
     if (unityPanel_->isUnityGame()) {
         text += tr(" A Unity game: mono_connect reads its C# classes.");
+    } else if (std::string version; !unrealPanel_->isReady() && mmod::godot::is_godot(*process_, mmod::ModuleMap(process_->modules()), &version)) {
+        text += tr(" A Godot %1 game: godot_tree shows its scene tree, godot_describe a node's script variables (godot: paths).").arg(QString::fromStdString(version));
     } else if (!unrealPanel_->isReady()) {
-        text += tr(" Not an Unreal Engine or Unity game MMOD knows; use the memory scanner.");
+        text += tr(" Not an Unreal Engine, Unity or Godot game MMOD knows; use the memory scanner.");
     }
     return {text};
 }
