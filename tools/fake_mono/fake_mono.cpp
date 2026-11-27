@@ -47,7 +47,7 @@ struct Method {
     // Static methods MMOD may call: their parameters' types and what runs (params as Mono passes
     // them; *exception set to throw). Null: not callable here.
     std::vector<Type*> param_types{};
-    void* (*invoke)(void** params, void** exception) = nullptr;
+    void* (*invoke)(void* self, void** params, void** exception) = nullptr;
 };
 
 struct VTable {
@@ -160,11 +160,12 @@ __declspec(noinline) float obf_value(ObfObject* self) {
 constexpr int kCodeSize = 16;
 
 // Static methods MMOD can call (see "Calls" below).
-void* callThreadId(void**, void**);
-void* callAddGold(void** params, void**);
-void* callHeal(void** params, void** exception);
-void* callGreet(void** params, void**);
-void* callFail(void**, void** exception);
+void* callThreadId(void*, void**, void**);
+void* callAddGold(void*, void** params, void**);
+void* callHeal(void*, void** params, void** exception);
+void* callGreet(void*, void** params, void**);
+void* callFail(void*, void**, void** exception);
+void* callTakeDamage(void* self, void** params, void**);
 
 struct World {
     Image corlib{"mscorlib", "C:\\FakeGame\\Game_Data\\Managed\\mscorlib.dll"};
@@ -226,7 +227,8 @@ struct World {
                          {"speed", &float64, 0x18, 0x01}, {"name", &text, 0x20, 0x06},
                          {"inventory", &inventory.type, 0x28, 0x06}, {"alive", &boolean, 0x30, 0x06},
                          {"count", &int32, 0x00, 0x16}};
-        player.methods = {{"TakeDamage", "single", "amount", 0x86, 1, &nothing, &player, reinterpret_cast<void*>(&take_damage)},
+        player.methods = {{"TakeDamage", "single", "amount", 0x86, 1, &nothing, &player, reinterpret_cast<void*>(&take_damage),
+                           {&single}, &callTakeDamage},
                           {"get_Health", "", nullptr, 0x886, 0, &single, &player, reinterpret_cast<void*>(&get_health)}};
         inventory.fields = {{"coins", &int32, 0x10, 0x06}, {"items", &int32, 0x14, 0x06}};
         manager.fields = {{"instance", &manager.type, 0x00, 0x16}, {"difficulty", &difficulty.type, 0x08, 0x16},
@@ -298,14 +300,14 @@ BoxObject* box(std::int32_t v) {
     return new BoxObject{&world().int32_box.vtable, nullptr, v};
 }
 
-void* callThreadId(void**, void**) {
+void* callThreadId(void*, void**, void**) {
     return box(static_cast<std::int32_t>(GetCurrentThreadId()));
 }
-void* callAddGold(void** params, void**) {
+void* callAddGold(void*, void** params, void**) {
     world().the_player->gold += *static_cast<std::int32_t*>(params[0]);
     return nullptr;
 }
-void* callHeal(void** params, void** exception) {
+void* callHeal(void*, void** params, void** exception) {
     auto* player = static_cast<PlayerObject*>(params[0]);
     if (!player) {
         *exception = newString(L"System.NullReferenceException: no player");
@@ -314,12 +316,17 @@ void* callHeal(void** params, void** exception) {
     player->health += *static_cast<float*>(params[1]);
     return nullptr;
 }
-void* callGreet(void** params, void**) {
+void* callGreet(void*, void** params, void**) {
     auto* name = static_cast<StringObject*>(params[0]);
     return newString(std::wstring(L"Hello ") + (name ? name->chars : L"nobody"));
 }
-void* callFail(void**, void** exception) {
+void* callFail(void*, void**, void** exception) {
     *exception = newString(L"System.InvalidOperationException: nope\n  at Game.GameManager.Fail ()");
+    return nullptr;
+}
+
+void* callTakeDamage(void* self, void** params, void**) {
+    take_damage(static_cast<PlayerObject*>(self), *static_cast<float*>(params[0]));
     return nullptr;
 }
 
@@ -487,7 +494,7 @@ EXPORT int mono_jit_info_get_code_size(void*) { return kCodeSize; }
 EXPORT void* mono_object_get_class(void* object) { return (*static_cast<VTable**>(object))->klass; }
 EXPORT void mono_free(void* p) { std::free(p); }
 
-EXPORT void* mono_runtime_invoke(void* method, void*, void** params, void** exception) {
+EXPORT void* mono_runtime_invoke(void* method, void* self, void** params, void** exception) {
     auto* m = static_cast<Method*>(method);
     if (exception) *exception = nullptr;
     void* ignored = nullptr;
@@ -495,8 +502,9 @@ EXPORT void* mono_runtime_invoke(void* method, void*, void** params, void** exce
         (exception ? *exception : ignored) = newString(L"System.NotImplementedException: not in the fake game");
         return nullptr;
     }
-    return m->invoke(params, exception ? exception : &ignored);
+    return m->invoke(self, params, exception ? exception : &ignored);
 }
+EXPORT void* mono_object_get_virtual_method(void*, void* method) { return method; }
 EXPORT void* mono_signature_get_params(void* signature, void** iter) {
     auto* m = static_cast<Method*>(signature);
     auto& at = *reinterpret_cast<std::uintptr_t*>(iter);

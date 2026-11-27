@@ -150,6 +150,7 @@ void* callHeal(void*, void** params, void** exception);
 void* callGreet(void*, void** params, void**);
 void* callFail(void*, void**, void** exception);
 void* callToString(void* self, void**, void**);
+void* callTakeDamage(void* self, void** params, void**);
 
 struct World {
     Image corlib{"mscorlib.dll", "mscorlib.dll"};
@@ -199,7 +200,8 @@ struct World {
                          {"speed", &float64, 0x18, 0x01}, {"name", &string.type, 0x20, 0x06},
                          {"inventory", &inventory.type, 0x28, 0x06}, {"alive", &boolean, 0x30, 0x06},
                          {"count", &int32, 0x00, 0x16}};
-        player.methods = {{reinterpret_cast<void*>(&take_damage), "TakeDamage", &player, &nothing, {&single}, 0x86, {"amount"}},
+        player.methods = {{reinterpret_cast<void*>(&take_damage), "TakeDamage", &player, &nothing, {&single}, 0x86, {"amount"},
+                           &callTakeDamage},
                           {reinterpret_cast<void*>(&get_health), "get_Health", &player, &single, {}, 0x886}};
         inventory.fields = {{"coins", &int32, 0x10, 0x06}, {"items", &int32, 0x14, 0x06}};
         // The same machine code as PlayerStats.get_Health (a float at +0x10): IL2CPP games' linker
@@ -287,6 +289,10 @@ void* callGreet(void*, void** params, void**) {
 }
 void* callFail(void*, void**, void** exception) {
     *exception = newString(L"System.InvalidOperationException: nope\n  at Game.GameManager.Fail ()");
+    return nullptr;
+}
+void* callTakeDamage(void* self, void** params, void**) {
+    take_damage(static_cast<PlayerObject*>(self), *static_cast<float*>(params[0]));
     return nullptr;
 }
 void* callToString(void* self, void**, void**) {

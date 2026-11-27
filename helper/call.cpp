@@ -158,11 +158,20 @@ bool parse_method(const std::string& text, MethodText* out, std::string* error) 
     return true;
 }
 
-std::string run(Runtime& r, void* method, void* self, const std::vector<std::string>& arguments) {
+std::string run(Runtime& r, void* method, void* klass, const std::string& selfText,
+                const std::vector<std::string>& arguments) {
     // Everything the runtime hands out lives on this stack while the call runs, where its garbage
     // collector looks for it.
     alignas(16) std::uint8_t values[kMaxArguments][64] = {};
     void* params[kMaxArguments] = {};
+    void* self = nullptr;
+    if (!selfText.empty()) {
+        std::string why;
+        self = selfText.rfind("object:", 0) == 0 ? objectAt(r, selfText, klass, &why)
+                                                 : (klass ? unityObject(r, klass, selfText, &why) : nullptr);
+        if (!self) return "error the object to call it on: " + (why.empty() ? "can't find \"" + selfText + "\"" : why);
+        method = r.virtualMethod(self, method);  // its own override
+    }
     const std::vector<Param> list = r.params(method);
     if (list.size() > kMaxArguments) return "error the method takes too many arguments";
     if (list.size() != arguments.size()) {

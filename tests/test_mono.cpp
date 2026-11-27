@@ -520,11 +520,28 @@ TEST_CASE("Unity (Mono and IL2CPP): static C# methods run on the game's main thr
     CHECK_THAT(error, ContainsSubstring("AddGold("));
     CHECK_FALSE(client.call(heal, {"object:10", "1"}, &error));
     CHECK_FALSE(client.call("Game.PlayerStats:TakeDamage", {"1"}, &error));
-    CHECK_THAT(error, ContainsSubstring("static"));
+    CHECK_THAT(error, ContainsSubstring("belongs to an object"));
     CHECK_FALSE(client.call("Game.Nowhere:Thing", {}, &error));
     CHECK_THAT(error, ContainsSubstring("No class"));
     CHECK_FALSE(client.call("Game.GameManager:AddGold", {"1\t2"}, &error));
     CHECK(game.read<std::int32_t>("mono:Game.GameManager.instance.player.gold") == gold + 16);
+
+    // Methods of an object: on the object a mono: path holds now, or on one at an address.
+    const float before = game.read<float>("mono:Game.GameManager.instance.player.health");
+    REQUIRE(client.call_on(game.process, "mono:Game.GameManager.instance.player", "Game.PlayerStats:TakeDamage", {"10"},
+                           &error));
+    CHECK(game.read<float>("mono:Game.GameManager.instance.player.health") == before - 10);
+    REQUIRE(client.call_on(game.process, address, "Game.PlayerStats:TakeDamage", {"-10"}, &error));
+    CHECK(game.read<float>("mono:Game.GameManager.instance.player.health") == before);
+    // Refused: a static method on an object, a path that isn't an object, an object of another class.
+    CHECK_FALSE(client.call_on(game.process, address, "Game.GameManager:AddGold", {"1"}, &error));
+    CHECK_THAT(error, ContainsSubstring("is static"));
+    CHECK_FALSE(client.call_on(game.process, "mono:Game.GameManager.instance.level", "Game.PlayerStats:TakeDamage", {"1"},
+                               &error));
+    CHECK_THAT(error, ContainsSubstring("isn't an object"));
+    CHECK_FALSE(client.call_on(game.process, "mono:Game.GameManager.instance", "Game.PlayerStats:TakeDamage", {"1"}, &error));
+    CHECK_THAT(error, ContainsSubstring("isn't a"));
+    CHECK(game.read<float>("mono:Game.GameManager.instance.player.health") == before);
 }
 
 TEST_CASE("the helper serves several connections and leaves cleanly with Mono attached") {

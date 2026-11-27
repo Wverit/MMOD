@@ -64,6 +64,7 @@ public:
         QString method;               // Namespace.Class:Method
         QStringList labels;           // one per set of arguments (unused with just one)
         QList<QStringList> arguments; // the sets of arguments, each as long as the others
+        QString on;                   // the object, for methods that aren't static (a mono: path)
     };
     int setGameFunction(const GameFunction& function, int row = -1);
     // The game, for "Try it" in the game function editor (0: not attached).

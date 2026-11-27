@@ -557,6 +557,10 @@ public:
         // An array: {class, monitor, bounds, length, items...}.
         return *reinterpret_cast<void**>(static_cast<char*>(array) + 4 * sizeof(void*) + index * sizeof(void*));
     }
+    void* virtualMethod(void* object, void* method) override {
+        void* own = g_api.object_get_virtual_method ? g_api.object_get_virtual_method(object, method) : nullptr;
+        return own ? own : method;
+    }
 
     // typeCode() without remembering anything.
     static int plainTypeCode(void* type, void** klassOut) {
@@ -574,7 +578,8 @@ public:
 
 struct Call {
     void* method = nullptr;
-    void* self = nullptr;
+    void* klass = nullptr;  // the method's class
+    std::string self;       // the object to call it on ("" for static methods)
     std::vector<std::string> arguments;
     Il2CppCalls runtime;
     std::string reply;
@@ -623,11 +628,17 @@ void* methodNamed(const std::string& text, std::size_t arguments, std::string* e
 
 void callOnMainThread(void* context) {
     auto* c = static_cast<Call*>(context);
-    c->reply = call::run(c->runtime, c->method, c->self, c->arguments);
+    c->reply = call::run(c->runtime, c->method, c->klass, c->self, c->arguments);
 }
 
-// "call <method>\t<argument>...": checked and found here (under the lock), run on the main thread.
-std::string prepare(const std::vector<std::string>& args, Call* c) {
+// "call <method>\t<argument>..." (or "call-on <object>\t<method>\t<argument>..."): checked and
+// found here (under the lock), run on the main thread.
+std::string prepare(std::vector<std::string> args, Call* c, bool on) {
+    if (on) {
+        if (args.empty() || args[0].empty()) return "error call-on needs the object to call the method on";
+        c->self = args[0];
+        args.erase(args.begin());
+    }
     if (args.empty() || args[0].empty()) return "error call needs a method";
     const void* needed[] = {g_api.runtime_invoke, g_api.string_new, g_api.class_is_subclass_of, g_api.class_get_type,
                             g_api.type_get_object, g_api.array_length, g_api.class_from_name, g_api.class_from_type,
@@ -642,8 +653,12 @@ std::string prepare(const std::vector<std::string>& args, Call* c) {
     c->method = methodNamed(args[0], c->arguments.size(), &error);
     if (!c->method) return "error " + error;
     U32 implementation = 0;
-    if (!(g_api.method_get_flags(c->method, &implementation) & kMethodStatic)) {
-        return "error only static methods can be called (" + args[0] + " needs an object)";
+    const bool isStatic = (g_api.method_get_flags(c->method, &implementation) & kMethodStatic) != 0;
+    if (!on && !isStatic) return "error " + args[0] + " belongs to an object: say which one to call it on";
+    if (on && isStatic) return "error " + args[0] + " is static: it isn't called on an object";
+    c->klass = g_api.method_get_class ? g_api.method_get_class(c->method) : nullptr;
+    if (on && c->klass && g_api.class_is_valuetype && g_api.class_is_valuetype(c->klass)) {
+        return "error methods of structs can't be called on one yet";
     }
     if (!methodCode(c->method)) return "error the game has no compiled code for that method (it was left out of the build)";
     if (classNamed("System", "Object")) {
@@ -768,7 +783,8 @@ void stop() {
 }
 
 std::string answer(const std::string& request) {
-    if (request.rfind("call", 0) == 0 && (request.size() == 4 || request[4] == ' ')) {
+    const bool on = request.rfind("call-on", 0) == 0 && (request.size() == 7 || request[7] == ' ');
+    if (on || (request.rfind("call", 0) == 0 && (request.size() == 4 || request[4] == ' '))) {
         // Checked and found under the lock; run on the game's main thread without it.
         Call c;
         {
@@ -776,8 +792,9 @@ std::string answer(const std::string& request) {
             try {
                 std::string error;
                 if (!load(&error)) return "error " + error;
-                const std::vector<std::string> args = request.size() > 5 ? split(request.substr(5)) : std::vector<std::string>{};
-                const std::string problem = prepare(args, &c);
+                const std::size_t skip = on ? 8 : 5;
+                const std::vector<std::string> args = request.size() > skip ? split(request.substr(skip)) : std::vector<std::string>{};
+                const std::string problem = prepare(args, &c, on);
                 if (!problem.empty()) return problem;
             } catch (...) {
                 return "error IL2CPP failed on that request";

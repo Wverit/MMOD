@@ -10,7 +10,8 @@
   lets them type their own value.
 - **Trainers:** a **Setting** dropdown for the selected cheat's choices and **Change value…** for the
   values people may change, both applied at once, also while the cheat is on.
-- **Run a Unity game's own functions** (Mono and IL2CPP): a static C# method, on the game's main thread,
+- **Run a Unity game's own functions** (Mono and IL2CPP): a C# method, static or on an object (a `mono:`
+  path to it, its address, or a Unity object's name; virtual methods run its override), on the game's main thread,
   with arguments (numbers, text, a Vector3, or a Unity object by name). In Lua (`mono.call`), for
   agents (`mono_call`, asked for approval like other changes) and in trainers (**Game function…** in
   Export Trainer, with choices for the Setting dropdown, e.g. Give item: Bandages / Rope). Trainers

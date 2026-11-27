@@ -330,6 +330,7 @@ std::optional<mmod::trainer::Spec> ExportTrainerDialog::spec(QString* error) con
             cheat.kind = mmod::trainer::Cheat::Kind::Call;
             const GameFunction& f = row.function;
             cheat.method = f.method.toStdString();
+            cheat.on = f.on.toStdString();
             if (f.arguments.isEmpty()) return fail(tr("%1: the game function has no arguments set.").arg(name));
             for (const QString& a : f.arguments.front()) cheat.arguments.push_back(a.toStdString());
             if (f.arguments.size() > 1) {
@@ -444,11 +445,17 @@ void ExportTrainerDialog::editGameFunction() {
     auto* method = new QLineEdit(f.method);
     method->setObjectName(QStringLiteral("functionMethod"));
     method->setPlaceholderText(tr("Namespace.Class:Method, e.g. Game.Shop:Buy(Item,int)"));
+    auto* on = new QLineEdit(f.on);
+    on->setObjectName(QStringLiteral("functionOn"));
+    on->setPlaceholderText(tr("Only for functions that aren't static, e.g. mono:Game.GameManager.instance.player"));
+    on->setToolTip(tr("The object to call it on: a mono: path to a field that holds it (found again each time, so "
+                      "it works after the game restarts), or a Unity object's name."));
     auto* count = new QSpinBox;
     count->setRange(0, 8);
     count->setValue(f.arguments.isEmpty() ? 1 : static_cast<int>(f.arguments.front().size()));
     form->addRow(tr("Name:"), name);
     form->addRow(tr("Function:"), method);
+    form->addRow(tr("On object:"), on);
     form->addRow(tr("Arguments:"), count);
     layout->addLayout(form);
     auto* grid = new QTableWidget(0, 1, &dialog);
@@ -510,7 +517,14 @@ void ExportTrainerDialog::editGameFunction() {
         std::vector<std::string> args;
         for (const QString& a : argsOf(r)) args.push_back(a.toStdString());
         std::string error;
-        const auto result = client->call(method->text().trimmed().toStdString(), args, &error);
+        const QString onText = on->text().trimmed();
+        std::optional<std::string> result;
+        if (onText.isEmpty()) {
+            result = client->call(method->text().trimmed().toStdString(), args, &error);
+        } else {
+            auto process = mmod::Process::open(pid_);
+            result = client->call_on(process, onText.toStdString(), method->text().trimmed().toStdString(), args, &error);
+        }
         status->setText(result ? (result->empty() ? tr("It ran.") : tr("It ran and returned %1.").arg(QString::fromStdString(*result)))
                                : QString::fromStdString(error));
     });
@@ -521,6 +535,7 @@ void ExportTrainerDialog::editGameFunction() {
         GameFunction made;
         made.name = name->text().trimmed();
         made.method = method->text().trimmed();
+        made.on = on->text().trimmed();
         if (made.name.isEmpty() || !made.method.contains(QLatin1Char(':'))) {
             status->setText(tr("Give it a name, and the function as Namespace.Class:Method."));
             return;
@@ -587,6 +602,7 @@ QJsonObject ExportTrainerDialog::settings() const {
             QJsonArray args;
             for (const QStringList& set : row.function.arguments) args.append(texts(set));
             o[QStringLiteral("function")] = row.function.method;
+            if (!row.function.on.isEmpty()) o[QStringLiteral("on")] = row.function.on;
             o[QStringLiteral("labels")] = texts(row.function.labels);
             o[QStringLiteral("arguments")] = args;
         } else {
@@ -641,6 +657,7 @@ void ExportTrainerDialog::applySettings(const QJsonObject& settings) {
             GameFunction f;
             f.name = o.value(QStringLiteral("name")).toString();
             f.method = o.value(QStringLiteral("function")).toString();
+            f.on = o.value(QStringLiteral("on")).toString();
             f.labels = texts(o.value(QStringLiteral("labels")).toArray());
             for (const auto& set : o.value(QStringLiteral("arguments")).toArray()) f.arguments << texts(set.toArray());
             if (f.method.isEmpty() || f.arguments.isEmpty()) continue;

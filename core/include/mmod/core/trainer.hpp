@@ -64,6 +64,9 @@ struct Cheat {
     // with choices, the picked choice's).
     std::string method;
     std::vector<std::string> arguments;
+    // Call: the object to call it on, for methods that aren't static (see mono::Client::call_on:
+    // a mono: path is the useful kind here, as it's read each time); "" for static methods.
+    std::string on;
 };
 
 struct Spec {

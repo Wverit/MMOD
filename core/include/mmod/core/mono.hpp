@@ -223,6 +223,12 @@ public:
     // nullopt with *error (including the game's exception if it threw).
     std::optional<std::string> call(std::string_view method, const std::vector<std::string>& arguments,
                                     std::string* error = nullptr);
+    // The same for a method of an object (not static; virtual methods run the object's own
+    // override). `on` is "object:<hex address>", a mono: path to a field that holds the object
+    // (read now, so it's the object that's there at the time: "mono:Game.GameManager.instance.player"),
+    // or a Unity object's name.
+    std::optional<std::string> call_on(const Process& process, std::string_view on, std::string_view method,
+                                       const std::vector<std::string>& arguments, std::string* error = nullptr);
     // "Namespace.Class:Method" or "Namespace.Class.Method" -> its compiled code.
     std::optional<Address> method_address(std::string_view text, std::string* error = nullptr);
     // The same method as a MethodAt (its handle, class, name and code), without asking which method

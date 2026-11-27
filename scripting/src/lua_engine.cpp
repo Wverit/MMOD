@@ -1299,6 +1299,39 @@ int l_monoCall(lua_State* L) {
     return 1;
 }
 
+// mono.callOn(object, "Namespace.Class:Method", args...): the same for a method of an object
+// ("object:<hex>", a mono: path to a field holding it, or a Unity object's name).
+int l_monoCallOn(lua_State* L) {
+    LuaEngine& e = engine(L);
+    mono::Client& client = needMono(L);
+    const std::string on = luaL_checkstring(L, 1);
+    const std::string method = luaL_checkstring(L, 2);
+    std::vector<std::string> args;
+    for (int i = 3; i <= lua_gettop(L); ++i) {
+        if (lua_isnil(L, i)) {
+            args.emplace_back("null");
+        } else if (lua_isboolean(L, i)) {
+            args.emplace_back(lua_toboolean(L, i) ? "true" : "false");
+        } else {
+            std::size_t n = 0;
+            const char* s = luaL_tolstring(L, i, &n);
+            args.emplace_back(s, n);
+            lua_pop(L, 1);
+        }
+    }
+    std::string error;
+    const auto began = std::chrono::steady_clock::now();
+    const auto result = client.call_on(*e.process(), on, method, args, &error);
+    e.extendDeadline(std::chrono::steady_clock::now() - began);
+    if (!result) {
+        lua_pushnil(L);
+        lua_pushlstring(L, error.data(), error.size());
+        return 2;
+    }
+    lua_pushlstring(L, result->data(), result->size());
+    return 1;
+}
+
 // mono.rename(target, name) -> true, or nil and why.
 int l_monoRename(lua_State* L) {
     LuaEngine& e = engine(L);
@@ -2094,7 +2127,7 @@ LuaEngine::LuaEngine(LuaHost& host) : host_(host) {
         {"classes", safe<l_monoClasses>},     {"address", safe<l_monoAddress>},   {"read", safe<l_monoRead>},
         {"write", safe<l_monoWrite>},         {"instances", safe<l_monoInstances>}, {"method", safe<l_monoMethod>},
         {"methodAt", safe<l_monoMethodAt>},   {"source", safe<l_monoSource>},   {"rename", safe<l_monoRename>},
-        {"call", safe<l_monoCall>},
+        {"call", safe<l_monoCall>},          {"callOn", safe<l_monoCallOn>},
         {nullptr, nullptr}};
     luaL_newlib(L_, monoFunctions);
     lua_setglobal(L_, "mono");

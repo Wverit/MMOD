@@ -925,6 +925,40 @@ std::optional<std::string> Client::call(std::string_view method, const std::vect
     return ask(request, error);
 }
 
+std::optional<std::string> Client::call_on(const Process& process, std::string_view on, std::string_view method,
+                                           const std::vector<std::string>& arguments, std::string* error) {
+    auto fail = [&](const std::string& why) -> std::optional<std::string> {
+        if (error) *error = why;
+        return std::nullopt;
+    };
+    std::string self(on);
+    while (!self.empty() && std::isspace(static_cast<unsigned char>(self.back()))) self.pop_back();
+    if (self.empty()) return fail("Say which object to call it on.");
+    if (self.find_first_of("\t\r\n") != std::string::npos) return fail("The object can't contain tabs or line breaks.");
+    if (is_path(self)) {
+        // The field that holds the object: its value now.
+        std::string why;
+        const auto target = resolve_path(*this, process, self, &why);
+        if (!target) return fail(why);
+        if (!holds_reference(target->field)) return fail(self + " isn't an object (it's a " + target->field.type_name + ").");
+        const auto at = resolve(process, ModuleMap(process.modules()), target->path);
+        const auto object = at ? process.read<Address>(*at) : std::nullopt;
+        if (!object) return fail(self + " can't be followed right now.");
+        if (*object == 0) return fail(self + " is null right now.");
+        char text[32];
+        std::snprintf(text, sizeof text, "object:%llX", static_cast<unsigned long long>(*object));
+        self = text;
+    }
+    auto plain = [](std::string_view t) { return t.find_first_of("\t\r\n") == std::string_view::npos; };
+    if (method.empty() || !plain(method)) return fail("Give the method as Namespace.Class:Method.");
+    std::string request = "call-on " + self + "\t" + std::string(method);
+    for (const std::string& a : arguments) {
+        if (!plain(a)) return fail("Arguments can't contain tabs or line breaks.");
+        request += "\t" + a;
+    }
+    return ask(request, error);
+}
+
 std::optional<Address> Client::compile(Address method, std::string* error) {
     const auto reply = ask("jit " + hex(method), error);
     if (!reply) return std::nullopt;

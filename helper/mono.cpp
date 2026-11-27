@@ -13,7 +13,10 @@
 //   object-class <object>-> "ok" + the class of the object at that address
 //   call <method>\t<argument>...
 //                        -> "ok <what it returned>" ("ok" for void): runs a static C# method on the
-//                           game's main thread (see call() below for the method and argument text)
+//                           game's main thread (see call.hpp for the method and argument text)
+//   call-on <object>\t<method>\t<argument>...
+//                        -> the same for a method of an object: "object:<hex address>" or a Unity
+//                           object's name
 //
 // Numbers are hex. Classes, images and methods are only accepted if the helper handed them out
 // (or, for object-class, if Mono confirms the object's class), so a wrong number from MMOD can't
@@ -107,6 +110,7 @@ struct Api {
     void* (*object_unbox)(void*) = nullptr;
     int (*class_is_subclass_of)(void*, void*, int) = nullptr;
     void* (*class_get_type)(void*) = nullptr;
+    void* (*object_get_virtual_method)(void*, void*) = nullptr;
 };
 
 constexpr int kTableTypeDef = 0x02;
@@ -207,6 +211,7 @@ const char* load(std::string* error) {
             look(m, g_api.object_unbox, "mono_object_unbox");
             look(m, g_api.class_is_subclass_of, "mono_class_is_subclass_of");
             look(m, g_api.class_get_type, "mono_class_get_type");
+            look(m, g_api.object_get_virtual_method, "mono_object_get_virtual_method");
         }
     }
     if (!g_api.module) {
@@ -463,6 +468,10 @@ public:
     void* arrayItem(void* array, std::size_t index) override {
         return *reinterpret_cast<void**>(g_api.array_addr_with_size(array, sizeof(void*), index));
     }
+    void* virtualMethod(void* object, void* method) override {
+        void* own = g_api.object_get_virtual_method ? g_api.object_get_virtual_method(object, method) : nullptr;
+        return own ? own : method;
+    }
 
     // typeCode() without remembering anything.
     static int plainTypeCode(void* type, void** klassOut) {
@@ -478,7 +487,8 @@ public:
 
 struct Call {
     void* method = nullptr;
-    void* self = nullptr;
+    void* klass = nullptr;  // the method's class
+    std::string self;       // the object to call it on ("" for static methods)
     std::vector<std::string> arguments;
     MonoCalls runtime;
     std::string reply;  // what the main thread found
@@ -528,11 +538,17 @@ void* findMethod(const std::string& text, std::size_t arguments, std::string* er
 
 void callOnMainThread(void* context) {
     auto* c = static_cast<Call*>(context);
-    c->reply = call::run(c->runtime, c->method, c->self, c->arguments);
+    c->reply = call::run(c->runtime, c->method, c->klass, c->self, c->arguments);
 }
 
-// "call <method>\t<argument>...": checked and found here (under the lock), run on the main thread.
-std::string prepare(const std::vector<std::string>& args, Call* c) {
+// "call <method>\t<argument>..." (or with `on`, "call-on <object>\t<method>\t<argument>..."):
+// checked and found here (under the lock), run on the main thread.
+std::string prepare(std::vector<std::string> args, Call* c, bool on) {
+    if (on) {
+        if (args.empty() || args[0].empty()) return "error call-on needs the object to call the method on";
+        c->self = args[0];
+        args.erase(args.begin());
+    }
     if (args.empty() || args[0].empty()) return "error call needs a method";
     const void* needed[] = {g_api.runtime_invoke, g_api.signature_get_params, g_api.string_new, g_api.object_to_string,
                             g_api.string_to_utf8, g_api.type_get_object, g_api.array_length, g_api.array_addr_with_size,
@@ -549,8 +565,12 @@ std::string prepare(const std::vector<std::string>& args, Call* c) {
     c->method = findMethod(args[0], c->arguments.size(), &error);
     if (!c->method) return "error " + error;
     U32 implementation = 0;
-    if (!(g_api.method_get_flags(c->method, &implementation) & kMethodStatic)) {
-        return "error only static methods can be called (" + args[0] + " needs an object)";
+    const bool isStatic = (g_api.method_get_flags(c->method, &implementation) & kMethodStatic) != 0;
+    if (!on && !isStatic) return "error " + args[0] + " belongs to an object: say which one to call it on";
+    if (on && isStatic) return "error " + args[0] + " is static: it isn't called on an object";
+    c->klass = g_api.method_get_class(c->method);
+    if (on && c->klass && g_api.class_is_valuetype && g_api.class_is_valuetype(c->klass)) {
+        return "error methods of structs can't be called on one yet";
     }
     c->runtime.unityObject = findClass("UnityEngine", "Object");
     if (c->runtime.unityObject) {
@@ -667,7 +687,8 @@ bool present() {
 }
 
 std::string answer(const std::string& request) {
-    if (request.rfind("call", 0) == 0 && (request.size() == 4 || request[4] == ' ')) {
+    const bool on = request.rfind("call-on", 0) == 0 && (request.size() == 7 || request[7] == ' ');
+    if (on || (request.rfind("call", 0) == 0 && (request.size() == 4 || request[4] == ' '))) {
         // Checked and found under the lock; run on the game's main thread without it (that thread
         // may be waiting for the lock itself, e.g. for another request).
         Call c;
@@ -676,8 +697,9 @@ std::string answer(const std::string& request) {
             try {
                 std::string error;
                 if (!load(&error)) return "error " + error;
-                const std::vector<std::string> args = request.size() > 5 ? split(request.substr(5)) : std::vector<std::string>{};
-                const std::string problem = prepare(args, &c);
+                const std::size_t skip = on ? 8 : 5;
+                const std::vector<std::string> args = request.size() > skip ? split(request.substr(skip)) : std::vector<std::string>{};
+                const std::string problem = prepare(args, &c, on);
                 if (!problem.empty()) return problem;
             } catch (...) {
                 return "error Mono failed on that request";

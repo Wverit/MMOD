@@ -14,8 +14,8 @@ namespace {
 constexpr char kMagic[16] = {'M', 'M', 'O', 'D', '-', 'T', 'R', 'A', 'I', 'N', 'E', 'R', '-', 'v', '1', '\0'};
 // 1: one value per Value cheat. 2: a list of values, each with "restore". 3: values have a label and
 // "editable", and cheats have choices. 4: Call cheats (a method and arguments; choices with
-// arguments). 5: values have backup chains. All are read.
-constexpr std::uint32_t kFormat = 5;
+// arguments). 5: values have backup chains. 6: Call cheats have the object to call on. All are read.
+constexpr std::uint32_t kFormat = 6;
 constexpr std::size_t kMaxSpec = std::size_t{64} << 20;
 
 std::string utf8(const std::wstring& text) {
@@ -178,6 +178,7 @@ std::vector<std::uint8_t> write_spec(const Spec& spec) {
         w.text(c.method);
         w.u32(static_cast<std::uint32_t>(c.arguments.size()));
         for (const auto& a : c.arguments) w.text(a);
+        w.text(c.on);
     }
     return std::move(w.out);
 }
@@ -289,6 +290,7 @@ std::optional<Spec> read_spec(const std::vector<std::uint8_t>& bytes, std::strin
             if (!r.ok()) break;
             if (args > 64) return fail("The trainer's cheat list is damaged.");
             for (std::uint32_t j = 0; j < args && r.ok(); ++j) c.arguments.push_back(r.text());
+            if (format >= 6) c.on = r.text();
             // A call's choices each give all of its arguments.
             if (r.ok() && c.kind == Cheat::Kind::Call) {
                 if (c.method.empty()) return fail("The trainer has a game function cheat without a function.");

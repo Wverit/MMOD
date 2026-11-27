@@ -135,7 +135,9 @@ QString Change::summary() const {
             return QObject::tr("Connect to %1's C# code (loads MMOD's helper into the game; it leaves when MMOD detaches)")
                 .arg(target);
         case Kind::Call:
-            return QObject::tr("Run the game's C# method %1(%2) on its main thread (undo can't take this back)")
+            return (on.isEmpty() ? QObject::tr("Run the game's C# method %1(%2) on its main thread (undo can't take this back)")
+                                 : QObject::tr("Run the game's C# method %1(%2) on %3, on the game's main thread (undo "
+                                               "can't take this back)").arg(QString(), QString(), on))
                 .arg(target, arguments.join(QStringLiteral(", ")));
     }
     return {};
@@ -444,12 +446,16 @@ QJsonArray Toolbox::definitions() {
                       "it. Arguments, one per parameter: numbers, true/false, enums as numbers, text for strings (null "
                       "for none), 1,2,3 for structs of numbers (a Vector3), and for objects null, object:<hex address> "
                       "(from mono_find_objects), or for Unity objects (assets such as item prefabs, or things in the "
-                      "scene) the name of one; if no object has that name, the error lists the names there are. Static "
-                      "methods only. Write the parameters as mono_describe shows them (IL2CPP games: System.Int32 and so on).",
+                      "scene) the name of one; if no object has that name, the error lists the names there are. A "
+                      "method that isn't static needs `on`, the object to call it on (virtual methods run that object's "
+                      "own override). Write the parameters as mono_describe shows them (IL2CPP games: System.Int32 and so on).",
                       schema({{"method", stringProp("Namespace.Class:Method, with the parameters as mono_describe shows "
                                                     "them if there are several with that name, e.g. Game.Shop:Buy(Item,int)")},
                               {"arguments", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "string"}}},
                                                         {"description", "One text per parameter, in order"}}},
+                              {"on", stringProp("For methods that aren't static: the object, as object:<hex address>, a "
+                                                "mono: path to a field holding it (e.g. "
+                                                "mono:Game.GameManager.instance.player), or a Unity object's name")},
                               {"reason", stringProp("One sentence for the user explaining the call")}},
                              {"method", "reason"})));
     tools.append(tool("godot_tree",
@@ -1556,6 +1562,7 @@ std::variant<ToolResult, Change> Toolbox::prepare(const ToolCall& call) {
         for (const auto& a : args.toArray()) {
             change.arguments << (a.isString() ? a.toString() : a.toVariant().toString());
         }
+        change.on = call.input.value("on").toString().trimmed();
         change.reason = call.input.value("reason").toString().trimmed();
         return change;
     }
@@ -1721,7 +1728,9 @@ ToolResult Toolbox::apply(const Change& change) {
         std::vector<std::string> args;
         for (const QString& a : change.arguments) args.push_back(a.toStdString());
         std::string error;
-        const auto result = client->call(change.target.toStdString(), args, &error);
+        const auto result = change.on.isEmpty()
+                                ? client->call(change.target.toStdString(), args, &error)
+                                : client->call_on(*process_, change.on.toStdString(), change.target.toStdString(), args, &error);
         if (!result) return {"The call didn't work: " + QString::fromStdString(error), true};
         return {result->empty()
                     ? QStringLiteral("Approved and done: %1 ran on the game's main thread (undo can't take it back).")

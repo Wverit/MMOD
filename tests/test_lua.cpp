@@ -557,14 +557,18 @@ TEST_CASE("Lua reads and changes a Unity game's fields (Mono and IL2CPP)") {
         print(mono.call('Game.GameManager:AddGold', 5))
         print(mono.read('Game.GameManager.instance.player.gold'))
         print(mono.call('Game.GameManager:Fail'))
+        local hp = mono.read('Game.GameManager.instance.player.health')
+        mono.callOn('mono:Game.GameManager.instance.player', 'Game.PlayerStats:TakeDamage', 1.5)
+        print(hp - mono.read('Game.GameManager.instance.player.health'))
     )", "Calls");
     INFO(r.error);
     REQUIRE(r.ok);
-    REQUIRE(host.printed.size() == 12);
+    REQUIRE(host.printed.size() == 13);
     CHECK(host.printed[8] == "Hello Gnome");
     CHECK(host.printed[9].empty());
     CHECK(host.printed[10] == "255");
     CHECK_THAT(host.printed[11], ContainsSubstring("nil") && ContainsSubstring("InvalidOperationException"));
+    CHECK(host.printed[12] == "1.5");
     client->helper().unload(process, nullptr);
 }
 

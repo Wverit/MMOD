@@ -323,7 +323,8 @@ bool Runtime::call(std::size_t index, std::string* error) {
     const auto& args = picked >= 0 && static_cast<std::size_t>(picked) < c.choices.size() ? c.choices[picked].arguments
                                                                                          : c.arguments;
     std::string why;
-    const auto result = mono_->call(c.method, args, &why);
+    const auto result = c.on.empty() ? mono_->call(c.method, args, &why)
+                                     : mono_->call_on(*process_, c.on, c.method, args, &why);
     if (!result) return fail(c.name + ": " + why);
     log(c.name + (picked >= 0 ? " (" + c.choices[picked].label + ")" : std::string()) +
         (result->empty() ? std::string(": done.") : ": done (" + *result + ")."));

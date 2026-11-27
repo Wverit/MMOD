@@ -689,6 +689,13 @@ TEST_CASE("a trainer runs a Unity game's functions, once per press, with the pic
     give.method = "Game.GameManager:AddGold";
     give.arguments = {"1"};
     give.choices = {{"Some", {}, {"10"}}, {"Lots", {}, {"1000"}}};
+    Cheat hurt = give;  // a method of an object: the player the game manager holds
+    hurt.name = "Hurt";
+    hurt.hotkey.clear();
+    hurt.method = "Game.PlayerStats:TakeDamage";
+    hurt.on = "mono:Game.GameManager.instance.player";
+    hurt.arguments = {"5"};
+    hurt.choices.clear();
     Cheat broken = give;
     broken.name = "Broken";
     broken.hotkey.clear();
@@ -698,13 +705,14 @@ TEST_CASE("a trainer runs a Unity game's functions, once per press, with the pic
     Spec spec;
     spec.title = "Calls";
     spec.process = exeName();
-    spec.cheats = {give, broken};
+    spec.cheats = {give, broken, hurt};
     // Through the file, as a trainer gets it.
     const auto back = mmod::trainer::read_spec(mmod::trainer::write_spec(spec));
     REQUIRE(back);
     REQUIRE(back->cheats[0].kind == Cheat::Kind::Call);
     CHECK(back->cheats[0].method == give.method);
     CHECK(back->cheats[0].choices[1].arguments == std::vector<std::string>{"1000"});
+    CHECK(back->cheats[2].on == hurt.on);
 
     std::string error;
     {
@@ -741,6 +749,13 @@ TEST_CASE("a trainer runs a Unity game's functions, once per press, with the pic
         run(runtime, 50ms);
         CHECK(process.read<std::int32_t>(gold) == before + 1010);
         CHECK(beeps == 1);
+
+        // On an object.
+        const Address health = target.address("mono player") + 0x10;
+        const float hp = process.read<float>(health).value_or(0);
+        REQUIRE(runtime.set(2, true, &error));
+        CHECK(process.read<float>(health) == hp - 5);
+        process.write(health, hp);
 
         // The game's exception is reported; nothing is left on.
         CHECK_FALSE(runtime.set(1, true, &error));

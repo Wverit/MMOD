@@ -51,6 +51,8 @@ public:
     virtual void* typeObject(void* klass) = 0;
     virtual std::size_t arrayLength(void* array) = 0;
     virtual void* arrayItem(void* array, std::size_t index) = 0;
+    // The method `object` actually runs for `method` (its override, for virtual methods).
+    virtual void* virtualMethod(void* object, void* method) = 0;
 
     // Found beforehand (under the runtime's lock), for Unity objects by name; null outside Unity.
     void* unityObject = nullptr;  // the class UnityEngine.Object
@@ -58,9 +60,11 @@ public:
     void* getName = nullptr;      // UnityEngine.Object:get_name
 };
 
-// Converts the arguments, calls `method` (on `self`, or static if null) and returns the reply:
-// "ok" (void), "ok <what it returned>", or "error <why>".
-std::string run(Runtime& runtime, void* method, void* self, const std::vector<std::string>& arguments);
+// Converts the arguments, calls `method` and returns the reply: "ok" (void), "ok <what it
+// returned>", or "error <why>". `self` is "" for a static method; for others, the object of class
+// `klass` to call it on: "object:<hex address>", or a Unity object's name.
+std::string run(Runtime& runtime, void* method, void* klass, const std::string& self,
+                const std::vector<std::string>& arguments);
 
 // An object written as "object:<hex address>" that really is an object of `klass` (or a subclass),
 // or null with *error.

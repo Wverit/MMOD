@@ -18,7 +18,7 @@ from disk, 15: standalone trainers).
   name are combined), **When off: Put back** restores what a value was before the cheat went on,
   **Choices…** gives a cheat settings people pick from in the trainer's **Setting** dropdown (e.g.
   Speed: 1.5x, 2x, 5x), and **Player: Can change** lets them type their own value (**Change value…**).
-  **Game function…** adds a cheat that runs one of a Unity game's own static C# functions
+  **Game function…** adds a cheat that runs one of a Unity game's own C# functions
   each time it's switched on, such as a debug command that gives an item, with its arguments or
   several sets of them to pick from (Give item: Bandages / Rope / ...); **Try it** runs it once in
   the game. What you set up in the dialog is kept in the project for the next export. Each cheat
@@ -75,10 +75,11 @@ from disk, 15: standalone trainers).
   (`mono:Game.GameManager.instance.player.health`), so the entry is found again after the game
   restarts. Paths follow object fields, enter structs, and take `[i]` for arrays and Lists; a
   path can also start at an object found in memory (`mono:object:1F2A3B4C5D0.health`). Mono
-  paths work wherever MMOD takes an address. MMOD can also **run a static C#
-  method** of the game on its main thread (`mono.call` in Lua, the `mono_call` tool, game function
-  cheats in trainers): arguments are numbers, text, true/false, `1,2,3` for a Vector3, or a Unity
-  object by name (an item prefab, say). Auto Assembler scripts can write a method as
+  paths work wherever MMOD takes an address. MMOD can also **run a C# method** of the game on
+  its main thread, static or on an object (`mono.call`/`mono.callOn` in Lua, the `mono_call` tool,
+  game function cheats in trainers): arguments are numbers, text, true/false, `1,2,3` for a Vector3,
+  or a Unity object by name (an item prefab, say); the object can be a `mono:` path to a field
+  holding it (`mono:Game.GameManager.instance.player`), found again each time. Auto Assembler scripts can write a method as
   `"mono:PlayerHealth:FixedUpdate"`, and the disassembly names C# methods. In Mono games, **C#
   source** (and "Show its C# source" on a method) shows the class's real C# code, decompiled from
   the game's assembly on disk by ILSpy's decompiler (`MMOD-CSharp.exe`, needs the .NET runtime 8 or

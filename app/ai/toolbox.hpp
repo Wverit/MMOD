@@ -60,6 +60,7 @@ struct Change {
     QString scriptName;
     bool enable = true;
     QStringList arguments;  // Call
+    QString on;             // Call: the object to call it on ("" for static methods)
     QString summary() const;
 };
 
