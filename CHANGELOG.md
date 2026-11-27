@@ -1,6 +1,9 @@
 # Changes
 
-## Next
+## 0.6.0 (2026-11-27)
+
+Trainers grow up: cheats with several values, settings to pick from, and cheats that run the
+game's own functions.
 
 - **Trainers: one cheat, several values.** Address list entries with the same name become one
   trainer cheat that switches them all together, and each value can be put back to what it was
@@ -26,6 +29,11 @@
 - **Pointer scans for agents:** `pointer_scan` and `pointer_rescan` (with `.mmodptr` files), and
   `add_to_address_list` takes backup chains.
 - The decompiler names imported functions in functions the compiler split into several pieces.
+
+Checked on one real Unity (Mono) game: combined cheats, Put back, the Setting dropdown, pointer
+chains across restarts, and a static game function with a Unity object by name (an earlier build of
+the call code). Calls in IL2CPP games, calls on objects, `mono.*` in trainer Lua and backup chains
+are tested on MMOD's practice program only so far.
 
 ## 0.5.1 (2026-11-26)
 
