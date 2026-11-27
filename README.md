@@ -21,7 +21,8 @@ from disk, 15: standalone trainers).
   **Game function…** adds a cheat that runs one of a Unity (Mono) game's own static C# functions
   each time it's switched on, such as a debug command that gives an item, with its arguments or
   several sets of them to pick from (Give item: Bandages / Rope / ...); **Try it** runs it once in
-  the game. Each cheat gets a hotkey (F1, F2, ... to
+  the game. What you set up in the dialog is kept in the project for the next export. Each cheat
+  gets a hotkey (F1, F2, ... to
   start with; any key names such as `Ctrl+Shift+H` or `Numpad1`). The trainer is a single EXE (a
   copy of `MMOD-Trainer.exe` with the cheats added, about 7 MB, no other files needed): it waits
   for the game, attaches by itself, refuses games that run anti-cheat (also anti-cheat that loads

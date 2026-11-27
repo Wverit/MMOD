@@ -1,6 +1,7 @@
 // GUI test: drives a real MMOD main window the way a person would, against MMOD-TestTarget.exe.
 // Set MMOD_SCREENSHOT_DIR to save screenshots of each step.
 
+#include <QJsonObject>
 #include <QAbstractItemModel>
 #include <QAction>
 #include <QCheckBox>
@@ -843,6 +844,7 @@ void MainWindowTest::exportTrainer() {
         m.addEntry(jumps);
         AddressEntry speed = gravity;
         speed.description = QStringLiteral("Speed");
+        speed.offsets = {0x30, 0x7C};
         m.addEntry(speed);
         mmod::app::ExportTrainerDialog d(m, {}, QStringLiteral("Game.exe"));
         auto* t = d.findChild<QTableWidget*>(QStringLiteral("trainerCheats"));
@@ -923,6 +925,52 @@ void MainWindowTest::exportTrainer() {
                                    greet),
                  greet);
         QCOMPARE(t->item(greet, 2)->text(), QStringLiteral("Greet(Elf)"));
+
+        // Everything set up here comes back in a new dialog (kept in the project): names (so
+        // combined cheats), values, ticks, hotkeys, Put back, Can change, choices, game functions.
+        QVERIFY(d.combine({0, 1}, QStringLiteral("Fly"), &error));
+        QVERIFY(d.setChoices(0, {QStringLiteral("Hover"), QStringLiteral("Slow fall")},
+                             {{QStringLiteral("0"), QStringLiteral("99")}, {QStringLiteral("-60"), QStringLiteral("99")}}, &error));
+        t->item(0, 4)->setCheckState(Qt::Checked);  // Put back
+        t->item(0, 3)->setText(QStringLiteral("Ctrl+Shift+4"));
+        const auto wanted = d.spec(&error);
+        QVERIFY2(wanted, qPrintable(error));
+        const QJsonObject saved = d.settings();
+        mmod::app::ExportTrainerDialog again(m, {}, QStringLiteral("Game.exe"));
+        again.applySettings(saved);
+        const auto got = again.spec(&error);
+        QVERIFY2(got, qPrintable(error));
+        QCOMPARE(got->cheats.size(), wanted->cheats.size());
+        for (std::size_t i = 0; i < got->cheats.size(); ++i) {
+            const auto& a = got->cheats[i];
+            const auto& b = wanted->cheats[i];
+            QCOMPARE(a.name, b.name);
+            QCOMPARE(a.hotkey, b.hotkey);
+            QCOMPARE(a.values.size(), b.values.size());
+            for (std::size_t v = 0; v < a.values.size(); ++v) {
+                QVERIFY(a.values[v].bytes == b.values[v].bytes);
+                QCOMPARE(a.values[v].restore, b.values[v].restore);
+                QCOMPARE(a.values[v].editable, b.values[v].editable);
+            }
+            QCOMPARE(a.choices.size(), b.choices.size());
+            for (std::size_t k = 0; k < a.choices.size(); ++k) {
+                QCOMPARE(a.choices[k].label, b.choices[k].label);
+                QVERIFY(a.choices[k].bytes == b.choices[k].bytes);
+                QVERIFY(a.choices[k].arguments == b.choices[k].arguments);
+            }
+            QCOMPARE(a.method, b.method);
+        }
+        QCOMPARE(again.settings(), saved);
+
+        // An address list entry that's gone takes its settings (and its cheat's choices) with it.
+        mmod::app::AddressListModel fewer;
+        fewer.addEntry(m.entry(2));  // Speed only
+        mmod::app::ExportTrainerDialog third(fewer, {}, QStringLiteral("Game.exe"));
+        third.applySettings(saved);
+        const auto rest = third.spec(&error);
+        QVERIFY2(rest, qPrintable(error));
+        QCOMPARE(rest->cheats.front().name, std::string("Speed"));
+        QCOMPARE(rest->cheats.front().choices.size(), std::size_t{2});  // Speed's own choices still fit
     }
 
     // Written as a copy of MMOD-Trainer.exe with the cheats at the end.

@@ -954,7 +954,17 @@ void MainWindow::exportTrainerAction() {
     }
     ExportTrainerDialog dialog(*addressPanel_->model(), scriptsPanel_->scripts(), processName, this);
     dialog.setGame(process_ ? process_->pid() : 0);
+    const QJsonObject before = projectExtras_.value(QStringLiteral("trainer")).toObject();
+    dialog.applySettings(before);
+    const QJsonObject start = dialog.settings();
     dialog.exec();
+    // Kept with the project (exported or not), so the next export starts from here.
+    const QJsonObject after = dialog.settings();
+    if (after != start) {
+        projectExtras_[QStringLiteral("trainer")] = after;
+        addressPanel_->model()->setModified(true);
+        updateTitle();
+    }
 }
 
 void MainWindow::newProjectAction() {

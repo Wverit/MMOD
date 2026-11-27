@@ -7,6 +7,8 @@
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QHBoxLayout>
+#include <QHash>
+#include <QJsonArray>
 #include <QMap>
 #include <QHeaderView>
 #include <QInputDialog>
@@ -535,6 +537,138 @@ void ExportTrainerDialog::editGameFunction() {
         dialog.accept();
     });
     dialog.exec();
+}
+
+QString ExportTrainerDialog::rowKey(int row) const {
+    const Row& r = rows_.at(row);
+    switch (r.kind) {
+    case Row::Kind::Value: {
+        const AddressEntry& e = entries_.at(r.entry);
+        return QStringLiteral("value|%1|%2").arg(addressText(e), typeLabel(e.type, e.length));
+    }
+    case Row::Kind::Lua: return QStringLiteral("lua|") + r.script.name;
+    case Row::Kind::AutoAssembler: return QStringLiteral("aa|") + r.script.name;
+    case Row::Kind::Call: return {};
+    }
+    return {};
+}
+
+namespace {
+
+QJsonArray texts(const QStringList& list) {
+    QJsonArray a;
+    for (const QString& t : list) a.append(t);
+    return a;
+}
+QStringList texts(const QJsonArray& a) {
+    QStringList list;
+    for (const auto& v : a) list << v.toString();
+    return list;
+}
+
+}  // namespace
+
+QJsonObject ExportTrainerDialog::settings() const {
+    QJsonObject out;
+    out[QStringLiteral("title")] = title_->text();
+    out[QStringLiteral("game")] = process_->text();
+    QJsonArray rows;
+    QHash<QString, int> seen;  // the same address twice: told apart by order
+    QHash<int, QString> keys;
+    for (int r = 0; r < rows_.size(); ++r) {
+        QJsonObject o;
+        const Row& row = rows_.at(r);
+        auto checked = [&](int column) { return table_->item(r, column)->checkState() == Qt::Checked; };
+        o[QStringLiteral("name")] = table_->item(r, NameColumn)->text();
+        o[QStringLiteral("on")] = checked(NameColumn);
+        o[QStringLiteral("hotkey")] = table_->item(r, HotkeyColumn)->text();
+        if (row.kind == Row::Kind::Call) {
+            QJsonArray args;
+            for (const QStringList& set : row.function.arguments) args.append(texts(set));
+            o[QStringLiteral("function")] = row.function.method;
+            o[QStringLiteral("labels")] = texts(row.function.labels);
+            o[QStringLiteral("arguments")] = args;
+        } else {
+            const QString key = rowKey(r) + QStringLiteral("#%1").arg(seen[rowKey(r)]++);
+            keys[r] = key;
+            o[QStringLiteral("key")] = key;
+            if (row.kind == Row::Kind::Value) {
+                o[QStringLiteral("value")] = table_->item(r, ValueColumn)->text();
+                o[QStringLiteral("putBack")] = checked(RestoreColumn);
+                o[QStringLiteral("canChange")] = checked(EditableColumn);
+            }
+        }
+        rows.append(o);
+    }
+    out[QStringLiteral("rows")] = rows;
+    QJsonArray choices;
+    for (auto it = choices_.cbegin(); it != choices_.cend(); ++it) {
+        QJsonObject c;
+        QJsonArray members;
+        for (const int r : it->rows) members.append(keys.value(r));
+        QJsonArray values;
+        for (const QStringList& set : it->values) values.append(texts(set));
+        c[QStringLiteral("rows")] = members;
+        c[QStringLiteral("labels")] = texts(it->labels);
+        c[QStringLiteral("values")] = values;
+        choices.append(c);
+    }
+    if (!choices.isEmpty()) out[QStringLiteral("choices")] = choices;
+    return out;
+}
+
+void ExportTrainerDialog::applySettings(const QJsonObject& settings) {
+    if (settings.isEmpty()) return;
+    if (const QString t = settings.value(QStringLiteral("title")).toString(); !t.isEmpty()) title_->setText(t);
+    if (const QString g = settings.value(QStringLiteral("game")).toString(); !g.isEmpty()) process_->setText(g);
+    QHash<QString, int> rowOf;  // key -> row, as settings() made them
+    QHash<QString, int> seen;
+    for (int r = 0; r < rows_.size(); ++r) {
+        if (rows_.at(r).kind == Row::Kind::Call) continue;
+        rowOf[rowKey(r) + QStringLiteral("#%1").arg(seen[rowKey(r)]++)] = r;
+    }
+    auto setChecked = [&](int r, int column, const QJsonValue& v) {
+        if (v.isBool() && (table_->item(r, column)->flags() & Qt::ItemIsUserCheckable)) {
+            table_->item(r, column)->setCheckState(v.toBool() ? Qt::Checked : Qt::Unchecked);
+        }
+    };
+    const QJsonArray rows = settings.value(QStringLiteral("rows")).toArray();
+    for (const auto& value : rows) {
+        const QJsonObject o = value.toObject();
+        int r = -1;
+        if (o.contains(QStringLiteral("function"))) {
+            GameFunction f;
+            f.name = o.value(QStringLiteral("name")).toString();
+            f.method = o.value(QStringLiteral("function")).toString();
+            f.labels = texts(o.value(QStringLiteral("labels")).toArray());
+            for (const auto& set : o.value(QStringLiteral("arguments")).toArray()) f.arguments << texts(set.toArray());
+            if (f.method.isEmpty() || f.arguments.isEmpty()) continue;
+            r = setGameFunction(f);
+        } else {
+            r = rowOf.value(o.value(QStringLiteral("key")).toString(), -1);
+            if (r < 0 || !(table_->item(r, NameColumn)->flags() & Qt::ItemIsEnabled)) continue;  // gone, or unusable now
+            table_->item(r, NameColumn)->setText(o.value(QStringLiteral("name")).toString());
+            if (rows_.at(r).kind == Row::Kind::Value) {
+                if (o.contains(QStringLiteral("value"))) table_->item(r, ValueColumn)->setText(o.value(QStringLiteral("value")).toString());
+                setChecked(r, RestoreColumn, o.value(QStringLiteral("putBack")));
+                setChecked(r, EditableColumn, o.value(QStringLiteral("canChange")));
+            }
+        }
+        setChecked(r, NameColumn, o.value(QStringLiteral("on")));
+        table_->item(r, HotkeyColumn)->setText(o.value(QStringLiteral("hotkey")).toString());
+    }
+    // Choices, for cheats whose rows are all still there (and still make up that cheat).
+    for (const auto& value : settings.value(QStringLiteral("choices")).toArray()) {
+        const QJsonObject c = value.toObject();
+        QList<int> members;
+        for (const auto& k : c.value(QStringLiteral("rows")).toArray()) members << rowOf.value(k.toString(), -1);
+        if (members.isEmpty() || members.contains(-1) || cheatRows(members.front()) != members) continue;
+        QList<QStringList> values;
+        for (const auto& set : c.value(QStringLiteral("values")).toArray()) values << texts(set.toArray());
+        QString ignored;
+        setChoices(members.front(), texts(c.value(QStringLiteral("labels")).toArray()), values, &ignored);
+    }
+    updateButtons();
 }
 
 QList<int> ExportTrainerDialog::selectedRows() const {

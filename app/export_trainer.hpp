@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QDialog>
+#include <QJsonObject>
 #include <QList>
 #include <QMap>
 
@@ -68,12 +69,20 @@ public:
     // The game, for "Try it" in the game function editor (0: not attached).
     void setGame(std::uint32_t pid) { pid_ = pid; }
 
+    // Everything set up in the dialog (title, what's ticked, names, values, hotkeys, Put back, Can
+    // change, choices and game functions), kept in the project so the next export starts from it.
+    // Rows are matched by what they are (an address list entry by its address and type, a script
+    // by its name); settings for rows that are gone are dropped.
+    QJsonObject settings() const;
+    void applySettings(const QJsonObject& settings);
+
 private:
     void exportClicked();
     void updateButtons();
     void editChoices();
     void editGameFunction();
     QList<int> selectedRows() const;
+    QString rowKey(int row) const;  // what a row is, for settings(): "" for game functions
 
     struct Row {
         enum class Kind { Value, AutoAssembler, Lua, Call } kind = Kind::Value;
