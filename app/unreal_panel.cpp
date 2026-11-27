@@ -246,6 +246,7 @@ void UnrealPanel::finishAttach() {
     attaching_ = false;
     const AttachOutcome outcome = attachWatcher_->result();
     reader_ = outcome.reader;
+    lastError_ = outcome.error;
     if (!reader_) {
         statusLabel_->setText(tr("Not an Unreal Engine game MMOD can read (%1)").arg(outcome.error));
         updateControls();

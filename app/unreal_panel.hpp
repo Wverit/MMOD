@@ -39,6 +39,8 @@ public:
     void setModules(const mmod::ModuleMap& modules) { modules_ = modules; }
 
     bool isReady() const { return reader_ != nullptr; }
+    // Why the last attach found no Unreal Engine ("" if it did, or hasn't looked).
+    const QString& lastError() const { return lastError_; }
     std::shared_ptr<mmod::unreal::Reader> reader() const { return reader_; }
     void showPlayer();
     void showWorld();
@@ -96,6 +98,7 @@ private:
     QFutureWatcher<AttachOutcome>* attachWatcher_ = nullptr;
     QFutureWatcher<std::vector<mmod::unreal::ObjectInfo>>* searchWatcher_ = nullptr;
     bool attaching_ = false;
+    QString lastError_;
     bool searching_ = false;
     std::unordered_map<QTreeWidgetItem*, Node> nodes_;
 
