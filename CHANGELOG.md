@@ -1,0 +1,32 @@
+# Changes
+
+## 0.5.0 (not released yet)
+
+MMOD is now under the **MIT License** (it was Apache 2.0). For single-player and offline games
+only, as before.
+
+### New
+
+- **Standalone trainers** (File > Export Trainer): a single-file trainer for people without MMOD.
+  Address-list values kept at a value, Auto Assembler and Lua scripts, a hotkey each (any keys,
+  punctuation included). The trainer waits for the game, refuses anti-cheat (also anti-cheat that
+  loads later), takes in DLLs the game loads later, beeps on each hotkey press, lets people change
+  hotkeys themselves (kept between runs), and switches everything off when it closes.
+- **Character speed** (Unreal games): "Your character" in the toolbar's Game speed box speeds up
+  only the player character; agents `set_game_speed method=character`, Lua
+  `unreal.setCharacterSpeed`, and a "Faster character" Lua starter that also works in trainers.
+- **Decompiler**: C# methods of Unity games come out with their types and the class's fields;
+  references, strings and your own function names; code the IL2CPP linker shared between methods
+  is reported as shared.
+- **C# source** for Unity Mono games (ILSpy's decompiler).
+- **Obfuscated Unity games**: scrambled names get stand-ins that stay the same every session
+  (`Class_SDM0EEAA`, `float_TV0A51PW`), work everywhere a name does, and can be renamed (saved with
+  the project). Suggest names guesses some from clues. Detects names in other alphabets and, in
+  games mostly named like that, generated ASCII; the first can be switched off for games with real
+  non-English names.
+- **Find objects** shows which game object each Unity component is on.
+
+### Fixed
+
+- Closing MMOD's window takes its helper out of the game (it used to stay until the game closed).
+- Many smaller fixes from code reviews (see the git history).
