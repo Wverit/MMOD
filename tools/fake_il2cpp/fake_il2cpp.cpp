@@ -189,7 +189,8 @@ struct World {
         inventory.methods = {{reinterpret_cast<void*>(&get_health), "get_Weight", &inventory, &single, {}, 0x886}};
         manager.fields = {{"instance", &manager.type, 0x00, 0x16}, {"difficulty", &difficulty.type, 0x08, 0x16},
                           {"MaxPlayers", &int32, 0x00, 0x56}, {"player", &player.type, 0x10, 0x06},
-                          {"level", &int32, 0x18, 0x06}};
+                          {"level", &int32, 0x18, 0x06},
+                          {"ghost", &obf.type, 0x10, 0x16}};  // a real name for the obfuscated class: a clue
         manager.methods = {{reinterpret_cast<void*>(&manager_update), "Update", &manager, &nothing, {}, 0x81}};
         difficulty.fields = {{"value__", &int32, 0x10, 0x606}};
         settings.fields = {{"volume", &single, 0x10, 0x06}};
@@ -212,6 +213,7 @@ struct World {
         the_obf = new ObfObject{&obf, nullptr, 77.0f, 5, nullptr};
         the_obf->self = the_obf;
         *reinterpret_cast<ObfObject**>(obf.statics) = the_obf;
+        *reinterpret_cast<ObfObject**>(manager.statics + 0x10) = the_obf;
     }
 };
 

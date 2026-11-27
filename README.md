@@ -74,7 +74,11 @@ from disk, 15: standalone trainers).
   The original names aren't in the game, so they can't be recovered, but once you've worked out
   what something is you can name it: **Rename…** on a class, field or method in the Unity tab
   (agents: `rename_csharp`; Lua: `mono.rename`). Names are saved with the project, show
-  everywhere the stand-in did, and the stand-in keeps working in paths and scripts.
+  everywhere the stand-in did, and the stand-in keeps working in paths and scripts. **Suggest
+  names…** guesses some from clues: what other classes call their fields of the class's type
+  (`GameController.ghostAI` -> `GhostAI`), a static field of its own type (`Instance`), and
+  fields whose type is unique in the class (`audioSource`); you pick which to keep (agents:
+  `suggest_csharp_names`).
 
 - **Speedhack (any game without anti-cheat):** the toolbar's Game speed box makes the game's
   clocks run faster or slower (0.01x to 20x). MMOD's in-game helper replaces the Windows

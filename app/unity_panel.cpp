@@ -5,11 +5,14 @@
 #include <QApplication>
 #include <QClipboard>
 #include <QComboBox>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
+#include <QListWidget>
 #include <QMenu>
 #include <QMessageBox>
 #include <QPushButton>
@@ -125,6 +128,10 @@ UnityPanel::UnityPanel(QWidget* parent) : QWidget(parent) {
     csharpButton_->setObjectName(QStringLiteral("unityCSharpButton"));
     csharpButton_->setToolTip(tr("The class's C# code (Mono games), from the game's assembly on disk"));
     bottom->addWidget(csharpButton_);
+    suggestButton_ = new QPushButton(tr("Suggest names…"), this);
+    suggestButton_->setObjectName(QStringLiteral("unitySuggestNamesButton"));
+    suggestButton_->setToolTip(tr("Names for this obfuscated class and its fields, guessed from clues in the game"));
+    bottom->addWidget(suggestButton_);
     bottom->addWidget(findObjectsButton_);
     bottom->addWidget(addButton_);
     layout->addLayout(bottom);
@@ -160,6 +167,7 @@ UnityPanel::UnityPanel(QWidget* parent) : QWidget(parent) {
         if (shown_) emit csharpRequested(QString::fromStdString(shown_->full_name), {});
     });
     connect(addButton_, &QPushButton::clicked, this, &UnityPanel::addSelectedToList);
+    connect(suggestButton_, &QPushButton::clicked, this, &UnityPanel::askSuggestions);
     connect(refreshTimer_, &QTimer::timeout, this, &UnityPanel::refreshValues);
     updateControls();
 }
@@ -713,6 +721,58 @@ bool UnityPanel::rename(const QString& target, const QString& name, QString* err
     return true;
 }
 
+std::vector<mmod::mono::NameSuggestion> UnityPanel::suggestions() {
+    if (!client_ || !shown_) return {};
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    auto list = mmod::mono::suggest_names(*client_, *shown_);
+    QApplication::restoreOverrideCursor();
+    return list;
+}
+
+void UnityPanel::askSuggestions() {
+    const auto list = suggestions();
+    if (list.empty()) {
+        QMessageBox::information(this, tr("Suggest names"),
+                                 tr("No clues for names here. Work out what things are from their values and code, then "
+                                    "use Rename… on them."));
+        return;
+    }
+    QDialog dialog(this);
+    dialog.setWindowTitle(tr("Suggest names"));
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* label = new QLabel(tr("Guesses from clues in the game. Untick the ones that don't fit; the rest are renamed "
+                                "(saved with the project, and the stand-ins keep working)."));
+    label->setWordWrap(true);
+    layout->addWidget(label);
+    auto* view = new QListWidget(&dialog);
+    view->setObjectName(QStringLiteral("unitySuggestionList"));
+    for (const auto& s : list) {
+        auto* item = new QListWidgetItem(QStringLiteral("%1  →  %2").arg(QString::fromStdString(s.current), QString::fromStdString(s.name)),
+                                         view);
+        item->setToolTip(QString::fromStdString(s.why));
+        item->setFlags(item->flags() | Qt::ItemIsUserCheckable);
+        item->setCheckState(Qt::Checked);
+    }
+    layout->addWidget(view);
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel, &dialog);
+    buttons->button(QDialogButtonBox::Ok)->setText(tr("Rename"));
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, &QDialog::accept);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    layout->addWidget(buttons);
+    dialog.resize(560, 320);
+    if (dialog.exec() != QDialog::Accepted) return;
+    // The class last: its fields are found by the name it has now.
+    for (int pass = 0; pass < 2; ++pass) {
+        for (int i = 0; i < view->count(); ++i) {
+            const auto& s = list[static_cast<std::size_t>(i)];
+            const bool isClass = s.target == shown_->full_name;
+            if (view->item(i)->checkState() != Qt::Checked || isClass != (pass == 1)) continue;
+            QString error;
+            if (!rename(QString::fromStdString(s.target), QString::fromStdString(s.name), &error)) emit logMessage(error);
+        }
+    }
+}
+
 void UnityPanel::askRename(const QString& target) {
     if (!client_) return;
     std::string why;
@@ -739,6 +799,10 @@ void UnityPanel::updateControls() {
     searchEdit_->setEnabled(client_ != nullptr);
     findObjectsButton_->setEnabled(client_ && shown_ && !shown_->value_type);
     csharpButton_->setEnabled(client_ && shown_ && !client_->il2cpp());
+    // Only where something is obfuscated.
+    suggestButton_->setVisible(client_ && shown_ &&
+                               (shown_->obfuscated() || std::any_of(shown_->fields.begin(), shown_->fields.end(),
+                                                                    [](const auto& f) { return f.key != f.raw_name; })));
     csharpButton_->setToolTip(client_ && client_->il2cpp() ? tr("IL2CPP games have no C# code left; use Decompile on a method")
                                                            : tr("The class's C# code, from the game's assembly on disk"));
     auto* item = tree_->currentItem();

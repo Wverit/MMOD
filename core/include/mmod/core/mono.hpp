@@ -260,6 +260,23 @@ private:
     std::map<std::string, std::string> renames_;
 };
 
+// A name MMOD guesses for an obfuscated class, field or method, and why. Only a suggestion:
+// nothing is renamed until someone accepts it (Client::set_renames).
+struct NameSuggestion {
+    std::string target;   // for Client::rename_target: "Ns.Class_X", "Ns.Class_X.float_Y"
+    std::string current;  // the name shown now
+    std::string name;     // the suggestion
+    std::string why;
+};
+// Suggestions for a class and its own fields, from clues in the game:
+//  - the class, from what other classes in its assembly call their fields of its type
+//    (GameController.ghostAI -> GhostAI); with `references` false this slower part is skipped;
+//  - a static field holding the class's own type -> Instance (a singleton);
+//  - a field whose type no other field of the class has -> that type's name (AudioSource ->
+//    audioSource, List<Player> -> players).
+// Each one is a name the rename would accept, and no two are the same.
+std::vector<NameSuggestion> suggest_names(Client& client, const ClassInfo& klass, bool references = true);
+
 // ---- Paths --------------------------------------------------------------------------------------
 //
 // "mono:Game.GameManager.instance.player.health": a class's static field, followed by fields

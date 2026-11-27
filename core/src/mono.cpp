@@ -8,6 +8,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <cwctype>
+#include <set>
 
 namespace mmod::mono {
 namespace {
@@ -890,6 +891,132 @@ std::optional<MethodAt> Client::method_at(Address code, std::string* error) {
         }
     }
     return m;
+}
+
+// ---- Name suggestions -------------------------------------------------------------------------------
+
+namespace {
+
+// "System.Collections.Generic.List<Game.Player>" -> "List"; "Game.Outer+Inner[]" -> "Inner".
+std::string simpleTypeName(std::string_view type) {
+    std::string base(type.substr(0, std::min(type.find('<'), type.find('['))));
+    if (const auto cut = base.find_last_of(".+"); cut != std::string::npos) base = base.substr(cut + 1);
+    return base.substr(0, base.find('`'));
+}
+
+// What a collection holds: "X[]" and List<X>, HashSet<X>, ... -> "X"; anything else: empty.
+std::string collectionElement(const std::string& type) {
+    if (type.ends_with("[]")) return type.substr(0, type.size() - 2);
+    static const std::set<std::string> lists = {"List", "HashSet", "Queue", "Stack", "IEnumerable", "IList", "ICollection", "LinkedList"};
+    if (!lists.contains(simpleTypeName(type))) return {};
+    const auto open = type.find('<');
+    if (open == std::string::npos || type.back() != '>') return {};
+    return type.substr(open + 1, type.size() - open - 2);
+}
+
+// "AudioSource" -> "audioSource", "UIManager" -> "uiManager", "GPS" -> "gps".
+std::string lowerCamel(std::string s) {
+    std::size_t upper = 0;
+    while (upper < s.size() && std::isupper(static_cast<unsigned char>(s[upper]))) ++upper;
+    const std::size_t lowerTo = upper > 1 && upper < s.size() ? upper - 1 : upper;
+    for (std::size_t i = 0; i < lowerTo; ++i) s[i] = static_cast<char>(std::tolower(static_cast<unsigned char>(s[i])));
+    return s;
+}
+
+std::string upperFirst(std::string s) {
+    if (!s.empty()) s[0] = static_cast<char>(std::toupper(static_cast<unsigned char>(s[0])));
+    return s;
+}
+
+std::string plural(const std::string& s) {
+    if (s.empty()) return s;
+    if (s.ends_with("s") || s.ends_with("x") || s.ends_with("ch") || s.ends_with("sh")) return s + "es";
+    if (s.size() > 1 && s.back() == 'y' && !std::strchr("aeiou", s[s.size() - 2])) return s.substr(0, s.size() - 1) + "ies";
+    return s + "s";
+}
+
+std::string singular(const std::string& s) {
+    if (s.size() > 3 && s.ends_with("ies")) return s.substr(0, s.size() - 3) + "y";
+    if (s.size() > 1 && s.ends_with("s") && !s.ends_with("ss")) return s.substr(0, s.size() - 1);
+    return s;
+}
+
+// A field's real name as a class name: "<GhostAI>k__BackingField" -> "GhostAI", "m_ghost" -> "Ghost".
+std::string classNameFromField(std::string name, bool collection) {
+    if (name.starts_with('<')) name = name.substr(1, name.find('>') - 1);
+    if (name.starts_with("m_")) name = name.substr(2);
+    while (name.starts_with('_')) name.erase(0, 1);
+    if (collection) name = singular(name);
+    return upperFirst(name);
+}
+
+}  // namespace
+
+std::vector<NameSuggestion> suggest_names(Client& client, const ClassInfo& klass, bool references) {
+    std::vector<NameSuggestion> out;
+    std::set<std::string> used;
+    auto offer = [&](const std::string& target, const std::string& current, const std::string& name, const std::string& why) {
+        if (name.empty() || name == current || used.contains(name)) return;
+        const auto t = client.rename_target(target);
+        if (!t || !client.check_new_name(*t, name)) return;
+        used.insert(name);
+        out.push_back({target, current, name, why});
+    };
+
+    // The class: what other classes call their fields of its type.
+    const std::string classStand = stand_in(klass.raw_name, NameKind::Class);
+    if (references && classStand != klass.raw_name && klass.name == classStand) {
+        std::map<std::string, std::vector<std::string>> byName;
+        if (const auto a = client.assembly(klass.assembly)) {
+            if (const auto list = client.types(a->image)) {
+                for (const auto& t : *list) {
+                    if (t.raw_name.starts_with('<')) continue;
+                    const auto c = client.class_at(a->image, t.token);
+                    if (!c || c->handle == klass.handle) continue;  // its own fields would name it after themselves
+                    for (const auto& f : c->fields) {
+                        if (f.key != f.raw_name) continue;  // an obfuscated name says nothing
+                        const std::string element = collectionElement(f.type_name);
+                        const bool collection = !element.empty() && element == klass.full_name;
+                        if (f.type_name != klass.full_name && !collection) continue;
+                        const std::string name = classNameFromField(f.name, collection);
+                        if (!name.empty()) byName[name].push_back(c->full_name + "." + f.name);
+                    }
+                }
+            }
+        }
+        const auto best = std::max_element(byName.begin(), byName.end(), [](const auto& a, const auto& b) {
+            return a.second.size() < b.second.size();
+        });
+        if (best != byName.end()) {
+            std::string why = std::to_string(best->second.size()) + " field" + (best->second.size() == 1 ? "" : "s") +
+                              " of this type in other classes " + (best->second.size() == 1 ? "is" : "are") + " called that: ";
+            for (std::size_t i = 0; i < best->second.size() && i < 3; ++i) why += (i ? ", " : "") + best->second[i];
+            if (best->second.size() > 3) why += ", ...";
+            offer(klass.full_name, klass.name, best->first, why);
+        }
+    }
+
+    // Its own fields.
+    std::map<std::string, int> typeCount;
+    for (const auto& f : klass.fields) ++typeCount[f.type_name];
+    static const std::set<std::string> plain = {"Single", "Double", "Int32", "UInt32", "Int64", "UInt64", "Int16", "UInt16", "Byte",
+                                                "SByte", "Boolean", "String", "Char", "Object", "IntPtr", "Vector2", "Vector3",
+                                                "Vector4", "Quaternion", "Color", "Decimal"};
+    for (const auto& f : klass.fields) {
+        if (f.key == f.raw_name || f.name != f.key) continue;  // a real name, or already named
+        const std::string target = klass.full_name + "." + f.key;
+        if (f.is_static() && f.type_name == klass.full_name) {
+            offer(target, f.name, "Instance", "a static field holding an object of its own class: usually the one object of a singleton");
+            continue;
+        }
+        if (typeCount[f.type_name] != 1) continue;
+        const std::string element = collectionElement(f.type_name);
+        const std::string base = simpleTypeName(element.empty() ? f.type_name : element);
+        if (base.empty() || plain.contains(base) || looksLikeStandIn(base)) continue;
+        const std::string name = element.empty() ? lowerCamel(base) : plural(lowerCamel(base));
+        offer(target, f.name, name, "the class's only field of type " + f.type_name);
+    }
+    return out;
 }
 
 // ---- Paths ----------------------------------------------------------------------------------------

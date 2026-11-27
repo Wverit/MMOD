@@ -416,6 +416,13 @@ QJsonArray Toolbox::definitions() {
                                                     "method (Class_SDM0EEAA:Method_NDK6YMDP), by any of its names")},
                               {"name", stringProp("e.g. Ghost, huntSpeed, StartHunt: letters, digits and _")}},
                              {"target", "name"})));
+    tools.append(tool("suggest_csharp_names",
+                      "Unity games (Mono or IL2CPP), after mono_connect. Suggests names for an obfuscated class and its "
+                      "obfuscated fields from clues in the game: what other classes call their fields of its type, a "
+                      "static field of its own type (a singleton's Instance), and fields whose type is unique in the "
+                      "class. Nothing is renamed: check each suggestion against what you know, then use rename_csharp. "
+                      "Looking for the class's name reads every class of its assembly, which takes a few seconds.",
+                      schema({{"class", stringProp("The class, e.g. Class_SDM0EEAA or Ns_PJCZG692.Class_SDM0EEAA")}}, {"class"})));
     tools.append(tool("disable_instruction",
                       "Disables one instruction in the game's code by replacing it with NOPs, e.g. the one that "
                       "drains hunger (found with watch_access). The user is asked to approve it first; undo restores "
@@ -478,6 +485,7 @@ ToolResult Toolbox::run(const ToolCall& call) {
         if (n == "mono_find_objects") return monoFindObjects(call.input);
         if (n == "mono_method") return monoMethod(call.input);
         if (n == "rename_csharp") return renameCSharp(call.input);
+        if (n == "suggest_csharp_names") return suggestCSharpNames(call.input);
         if (n == "csharp_source") return csharpSourceTool(call.input);
         if (n == "read_value") return readValue(call.input);
         if (n == "scan_first") return scan(call.input, true);
@@ -1885,6 +1893,29 @@ ToolResult Toolbox::renameCSharp(const QJsonObject& input) const {
     const auto done = CSharpNames::instance().rename(*client, input.value("target").toString(), input.value("name").toString(), &error);
     if (!done) return {error, true};
     return {*done};
+}
+
+ToolResult Toolbox::suggestCSharpNames(const QJsonObject& input) const {
+    QString error;
+    const auto client = mono(&error);
+    if (!client) return {error, true};
+    std::string why;
+    const auto klass = client->find(input.value("class").toString().toStdString(), &why);
+    if (!klass) return {QString::fromStdString(why), true};
+    const auto list = mmod::mono::suggest_names(*client, *klass);
+    if (list.empty()) {
+        return {QStringLiteral("No suggestions for %1: no clues found (or nothing in it is obfuscated). Work it out from its "
+                               "values and code (mono_describe, decompile), then rename_csharp.")
+                    .arg(QString::fromStdString(klass->full_name))};
+    }
+    QStringList lines{QStringLiteral("Suggestions for %1 (nothing renamed; use rename_csharp for the ones that fit):")
+                          .arg(QString::fromStdString(klass->full_name))};
+    for (const auto& s : list) {
+        lines << QStringLiteral("  %1 -> %2   (target %3; %4)")
+                     .arg(QString::fromStdString(s.current), QString::fromStdString(s.name), QString::fromStdString(s.target),
+                          QString::fromStdString(s.why));
+    }
+    return {lines.join('\n')};
 }
 
 QString Toolbox::undoLast() {

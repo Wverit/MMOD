@@ -47,6 +47,8 @@ public:
     // Gives an obfuscated class ("Class_X"), field ("Class_X.float_Y") or method ("Class_X:Method_Y")
     // a name (see CSharpNames); empty goes back to the stand-in. What's shown is named again.
     bool rename(const QString& target, const QString& name, QString* error = nullptr);
+    // Name suggestions for the shown class (mmod::mono::suggest_names).
+    std::vector<mmod::mono::NameSuggestion> suggestions();
 
 signals:
     void addPath(const mmod::PointerPath& path, mmod::ValueType type, int length, const QString& description,
@@ -82,6 +84,7 @@ private:
     void addSelectedToList();
     void showMenu(const QPoint& at);
     void askRename(const QString& target);
+    void askSuggestions();
     void editValue(QTreeWidgetItem* item);
     void updateControls();
 
@@ -102,6 +105,7 @@ private:
     QTreeWidget* tree_ = nullptr;
     QPushButton* findObjectsButton_ = nullptr;
     QPushButton* csharpButton_ = nullptr;
+    QPushButton* suggestButton_ = nullptr;
     QPushButton* addButton_ = nullptr;
     QTimer* refreshTimer_ = nullptr;
 };

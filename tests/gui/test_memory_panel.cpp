@@ -702,6 +702,10 @@ void MemoryPanelTest::unityPanel() {
     window.newProject();
     panel->searchFor(QStringLiteral("Class_SDM0EEAA"));
     QCOMPARE(classes->topLevelItemCount(), 1);
+    // Suggestions for it: the class (from GameManager.ghost) and its singleton field.
+    QVERIFY2(panel->showClass(QStringLiteral("Class_SDM0EEAA"), &error), qPrintable(error));
+    QVERIFY(window.findChild<QPushButton*>(QStringLiteral("unitySuggestNamesButton"))->isVisible());
+    QCOMPARE(panel->suggestions().size(), std::size_t{2});
     panel->searchFor(QStringLiteral("player"));
     QCOMPARE(classes->topLevelItemCount(), 1);
     QCOMPARE(classes->topLevelItem(0)->text(0), QStringLiteral("Game.PlayerStats"));

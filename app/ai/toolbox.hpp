@@ -161,6 +161,7 @@ private:
     ToolResult monoFindObjects(const QJsonObject& input) const;
     ToolResult monoMethod(const QJsonObject& input) const;
     ToolResult renameCSharp(const QJsonObject& input) const;
+    ToolResult suggestCSharpNames(const QJsonObject& input) const;
     ToolResult csharpSourceTool(const QJsonObject& input) const;
     ToolResult readValue(const QJsonObject& input) const;
     ToolResult scan(const QJsonObject& input, bool first);

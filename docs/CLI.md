@@ -521,6 +521,16 @@ Unity games (Mono or IL2CPP), after mono_connect. Gives an obfuscated class, fie
 | `name` | string | yes | e.g. Ghost, huntSpeed, StartHunt: letters, digits and _ |
 | `target` | string | yes | A class (Class_SDM0EEAA), a field (Class_SDM0EEAA.float_TV0A51PW) or a method (Class_SDM0EEAA:Method_NDK6YMDP), by any of its names |
 
+### suggest_csharp_names
+
+Unity games (Mono or IL2CPP), after mono_connect. Suggests names for an obfuscated class and its obfuscated fields from clues in the game: what other classes call their fields of its type, a static field of its own type (a singleton's Instance), and fields whose type is unique in the class. Nothing is renamed: check each suggestion against what you know, then use rename_csharp. Looking for the class's name reads every class of its assembly, which takes a few seconds.
+
+`mmod-cli suggest_csharp_names <class>`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `class` | string | yes | The class, e.g. Class_SDM0EEAA or Ns_PJCZG692.Class_SDM0EEAA |
+
 ### disable_instruction
 
 Disables one instruction in the game's code by replacing it with NOPs, e.g. the one that drains hunger (found with watch_access). The user is asked to approve it first; undo restores the original bytes. Changes game behaviour until the game restarts. Refused for shared code in Windows or C runtime DLLs (it would break the whole game).

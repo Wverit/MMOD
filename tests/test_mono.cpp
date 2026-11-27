@@ -385,6 +385,16 @@ TEST_CASE("Unity (Mono and IL2CPP): renaming obfuscated classes, fields and meth
     // Back to the stand-ins.
     client.set_renames({});
     CHECK(client.find(cls, &error)->full_name == cls);
+
+    // Suggestions: the class from GameManager.ghost (a real name), the singleton field.
+    const auto suggestions = mmod::mono::suggest_names(client, *client.find(cls));
+    REQUIRE(suggestions.size() == 2);
+    CHECK(suggestions[0].target == cls);
+    CHECK(suggestions[0].name == "Ghost");
+    CHECK_THAT(suggestions[0].why, ContainsSubstring("Game.GameManager.ghost"));
+    CHECK(suggestions[1].target == cls + "." + instance);
+    CHECK(suggestions[1].name == "Instance");
+    CHECK(mmod::mono::suggest_names(client, *client.find(cls), false).size() == 1);  // without the slow part
 }
 
 TEST_CASE("the helper serves several connections and leaves cleanly with Mono attached") {

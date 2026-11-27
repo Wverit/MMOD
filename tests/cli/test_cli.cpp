@@ -525,6 +525,9 @@ void CliTest::unityIl2cppGame() {
     QCOMPARE(renamed.value("Class_SDM0EEAA").toString(), QStringLiteral("Ghost"));
     QCOMPARE(renamed.value("Ns_PJCZG692.Class_SDM0EEAA." + value).toString(), QStringLiteral("speed"));
     QVERIFY(cli({"rename_csharp", "Ghost", ""}).out.contains("again"));
+    r = cli({"suggest_csharp_names", "Class_SDM0EEAA"});
+    QVERIFY2(r.exit == 0 && r.out.contains("-> Ghost") && r.out.contains("-> Instance") && r.out.contains("Game.GameManager.ghost"),
+             qPrintable(r.out + r.err));
     QVERIFY(cli({"mono_describe", "Class_SDM0EEAA"}).out.contains("speed: System.Single"));  // the field keeps its name
     auto process = mmod::Process::open(pid);
     QVERIFY(cli({"detach"}).exit == 0);
