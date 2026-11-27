@@ -1,5 +1,10 @@
 # Changes
 
+## Next
+
+- **Processes** keeps up by itself: games started after MMOD appear (and closed ones go) while the
+  list is shown and as you search, without pressing Refresh; the selection stays put.
+
 ## 0.6.0 (2026-11-27)
 
 Trainers grow up: cheats with several values, settings to pick from, and cheats that run the

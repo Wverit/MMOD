@@ -119,7 +119,10 @@ private:
     void addRecentProject(const QString& path);
     void updateRecentMenu();
 
-    void refreshProcesses();
+    void refreshProcesses();  // Refresh: reads the list again and says how many there are
+    // Brings the list up to date in place (new processes added, closed ones removed; the selection
+    // and scroll position stay), every 2 s while it's on screen and as the search text changes.
+    void updateProcesses(bool report);
     void attachSelected();
     // interactive: show a message box on failure (menus); agents get *error instead.
     bool attachTo(std::uint32_t pid, bool interactive = true, QString* error = nullptr);
@@ -201,6 +204,7 @@ private:
 
     QList<QDockWidget*> docks_;
     QTimer* aliveTimer_ = nullptr;
+    QTimer* processTimer_ = nullptr;  // keeps the process list current while it's shown
     QByteArray defaultState_;
 };
 

@@ -52,6 +52,7 @@ class MainWindowTest : public QObject {
 private slots:
     void initTestCase();
     void attachScanAndDetectExit();
+    void processListKeepsUp();
     void addressText();
     void hoveredItemsReadable();
     void liveGame();
@@ -121,6 +122,39 @@ void MainWindowTest::initTestCase() {
     const auto unrealMatch = unrealLine.match(output);
     QVERIFY2(unrealMatch.hasMatch(), qPrintable("Target output was:\n" + output));
     unrealHealthAt_ = static_cast<mmod::Address>(unrealMatch.captured(1).toULongLong(nullptr, 16));
+}
+
+// A game started after MMOD shows up in Processes by itself (no Refresh), and goes when it exits;
+// the selection stays where it was meanwhile.
+void MainWindowTest::processListKeepsUp() {
+    mmod::app::MainWindow window;
+    window.resize(1200, 800);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto* processes = window.findChild<QTableView*>(QStringLiteral("processView"));
+    QVERIFY(processes);
+    auto rowOf = [&](qint64 pid) {
+        for (int r = 0; r < processes->model()->rowCount(); ++r) {
+            if (processes->model()->index(r, 1).data().toString() == QString::number(pid)) return r;
+        }
+        return -1;
+    };
+    // Something selected: it stays selected through the updates.
+    QVERIFY(processes->model()->rowCount() > 0);
+    processes->selectRow(0);
+    const QString selected = processes->model()->index(0, 1).data().toString();
+
+    QProcess late;
+    late.start(QStringLiteral(MMOD_TEST_TARGET_PATH), {});
+    QVERIFY(late.waitForStarted(5000));
+    QTRY_VERIFY_WITH_TIMEOUT(rowOf(late.processId()) >= 0, 5000);
+    const auto rows = processes->selectionModel()->selectedRows(1);
+    QCOMPARE(rows.size(), 1);
+    QCOMPARE(rows.front().data().toString(), selected);
+
+    late.kill();
+    late.waitForFinished(5000);
+    QTRY_VERIFY_WITH_TIMEOUT(rowOf(late.processId()) < 0, 5000);
 }
 
 void MainWindowTest::attachScanAndDetectExit() {

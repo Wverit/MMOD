@@ -31,6 +31,7 @@
 #include <QFormLayout>
 #include <QHBoxLayout>
 #include <QHash>
+#include <QSet>
 #include <QHeaderView>
 #include <QIcon>
 #include <QJsonDocument>
@@ -385,6 +386,13 @@ void MainWindow::buildDocks() {
     hideSystemCheck_->setObjectName(QStringLiteral("hideSystemCheck"));
     hideSystemCheck_->setChecked(true);
     connect(hideSystemCheck_, &QCheckBox::toggled, this, &MainWindow::refreshProcesses);
+    // Games started after MMOD show up by themselves (not only after Refresh).
+    processTimer_ = new QTimer(this);
+    processTimer_->setInterval(2000);
+    connect(processTimer_, &QTimer::timeout, this, [this] {
+        if (processView_->isVisible()) updateProcesses(false);
+    });
+    processTimer_->start();
 
     auto* processesWidget = new QWidget(this);
     auto* processesLayout = new QVBoxLayout(processesWidget);
@@ -638,6 +646,8 @@ void MainWindow::buildToolbar() {
     search_->setMaximumWidth(420);
     toolbar->addWidget(search_);
     connect(search_, &QLineEdit::textChanged, this, [this](const QString& text) {
+        // Searching for a game that was just started: look for new processes first.
+        if (processView_->isVisible()) updateProcesses(false);
         processProxy_->setFilterFixedString(text);
         moduleProxy_->setFilterFixedString(text);
     });
@@ -1061,22 +1071,46 @@ void MainWindow::updateRecentMenu() {
 // ---- Processes ------------------------------------------------------------------------
 
 void MainWindow::refreshProcesses() {
+    updateProcesses(true);
+}
+
+void MainWindow::updateProcesses(bool report) {
     const auto keep = selectedPid();
 
     std::vector<mmod::ProcessInfo> processes;
     try {
         processes = mmod::list_processes();
     } catch (const std::system_error& e) {
-        log(tr("Could not list processes: %1").arg(QString::fromLocal8Bit(e.what())));
+        if (report) log(tr("Could not list processes: %1").arg(QString::fromLocal8Bit(e.what())));
         return;
     }
 
+    // What should be listed, by PID (with its name and path: a PID can be reused by a new process).
     const bool hideSystem = hideSystemCheck_->isChecked();
-    processModel_->setRowCount(0);
-    QFileIconProvider iconProvider;
-    QHash<QString, QIcon> icons;
+    QHash<quint32, const mmod::ProcessInfo*> wanted;
     for (const auto& p : processes) {
         if (hideSystem && p.is_system) continue;
+        wanted.insert(p.pid, &p);
+    }
+    // Rows that are gone (or whose PID now belongs to another program) go; the rest stay as they are.
+    QSet<quint32> listed;
+    for (int row = processModel_->rowCount() - 1; row >= 0; --row) {
+        const auto pid = processModel_->item(row, 0)->data(kPidRole).toUInt();
+        const auto it = wanted.constFind(pid);
+        const bool same = it != wanted.constEnd() &&
+                          processModel_->item(row, 0)->text() == QString::fromStdWString((*it)->name) &&
+                          processModel_->item(row, 3)->text() == QString::fromStdWString((*it)->path);
+        if (same) {
+            listed.insert(pid);
+        } else {
+            processModel_->removeRow(row);
+        }
+    }
+    QFileIconProvider iconProvider;
+    QHash<QString, QIcon> icons;
+    bool added = false;
+    for (const auto& p : processes) {
+        if (!wanted.contains(p.pid) || listed.contains(p.pid)) continue;
         const QString name = QString::fromStdWString(p.name);
         const QString path = QString::fromStdWString(p.path);
 
@@ -1093,9 +1127,11 @@ void MainWindow::refreshProcesses() {
             cell(p.is64bit ? QStringLiteral("x64") : QStringLiteral("x86"), p.is64bit),
             cell(path, path.toLower()),
         });
+        added = true;
     }
 
-    processView_->resizeColumnsToContents();
+    if (!report) return;  // quiet updates leave the columns and the selection as they are
+    if (added) processView_->resizeColumnsToContents();
     if (keep) {
         for (int row = 0; row < processProxy_->rowCount(); ++row) {
             if (processProxy_->index(row, 0).data(kPidRole).toUInt() == *keep) {
