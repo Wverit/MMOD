@@ -42,6 +42,14 @@ std::vector<MemoryRegion> module_data(const Process& process, const ModuleInfo& 
 
 }  // namespace
 
+bool named_like_unreal(const Process& process) {
+    const std::string name = lower(std::string(process.name().begin(), process.name().end()));
+    for (const char* suffix : {"-win64-shipping.exe", "-win64-test.exe", "-win64-development.exe"}) {
+        if (name.ends_with(suffix)) return true;
+    }
+    return false;
+}
+
 bool Property::is_object() const {
     return type == "ObjectProperty" || type == "ClassProperty" || type == "WeakObjectProperty" ||
            type == "SoftObjectProperty" || type == "LazyObjectProperty" || type == "InterfaceProperty";

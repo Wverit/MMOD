@@ -799,6 +799,8 @@ ai::ToolResult MainWindow::hostAttach(std::uint32_t pid) {
         text += tr(" A Unity game: mono_connect reads its C# classes.");
     } else if (std::string version; !unrealPanel_->isReady() && mmod::godot::is_godot(*process_, mmod::ModuleMap(process_->modules()), &version)) {
         text += tr(" A Godot %1 game: godot_tree shows its scene tree, godot_describe a node's script variables (godot: paths).").arg(QString::fromStdString(version));
+    } else if (!unrealPanel_->isReady() && mmod::unreal::named_like_unreal(*process_)) {
+        text += tr(" It looks like %1; use the memory scanner.").arg(tr("an Unreal Engine game MMOD can't read (older than 4.25, or a custom engine build)"));
     } else if (!unrealPanel_->isReady()) {
         text += tr(" Not an Unreal Engine, Unity or Godot game MMOD knows; use the memory scanner.");
     }

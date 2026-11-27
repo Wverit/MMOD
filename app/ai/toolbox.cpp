@@ -679,6 +679,8 @@ ToolResult Toolbox::getContext() const {
                        .arg(godot_->object_count());
         } else if (!reader_ && godotChecked_ == 1) {
             out << "A Godot game, but MMOD can't read its scene tree yet: " + why;
+        } else if (!reader_ && mmod::unreal::named_like_unreal(*process_)) {
+            out << "It looks like an Unreal Engine game MMOD can't read (older than 4.25, or a custom engine build); MMOD's Unreal features don't work here: use the memory scanner.";
         } else if (!reader_) {
             out << "Not recognised as an Unreal Engine (4.25 or newer), Unity or Godot game (or still being checked): use the memory scanner.";
         }

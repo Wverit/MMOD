@@ -82,6 +82,10 @@ struct ObjectInfo {
     std::string class_name;
 };
 
+// Whether the game's EXE is named like an Unreal Engine game's ("Game-Win64-Shipping.exe"), for
+// saying so when Reader::attach can't read it (Unreal 4 before 4.25, or a custom engine build).
+bool named_like_unreal(const Process& process);
+
 // Reads a running Unreal Engine game (4.25 to 4.27, or 5)'s objects, names and reflection data.
 // Everything is read-only; values are read on demand, so it always shows the live state.
 class Reader {
