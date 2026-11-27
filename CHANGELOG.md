@@ -1,6 +1,6 @@
 # Changes
 
-## 0.5.0 (not released yet)
+## 0.5.0 (2026-11-26)
 
 MMOD is now under the **MIT License** (it was Apache 2.0). For single-player and offline games
 only, as before.
