@@ -31,6 +31,10 @@ public:
     std::optional<QString> rename(mmod::mono::Client& client, const QString& target, const QString& name, QString* error);
 
     std::map<std::string, std::string> all() const;
+    // Whether names in other alphabets count as obfuscated (mmod::mono::NameRules); off for a
+    // game whose real names are in another language. Saved with the project.
+    bool otherAlphabets() const;
+    void setOtherAlphabets(bool on);
     int count() const;
     QJsonObject toJson() const;
     void fromJson(const QJsonObject& object);
@@ -42,6 +46,7 @@ signals:
 private:
     mutable std::mutex lock_;
     std::map<std::string, std::string> names_;
+    bool otherAlphabets_ = true;
 };
 
 }  // namespace mmod::app

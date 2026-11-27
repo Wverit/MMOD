@@ -3,6 +3,7 @@
 #include "csharp_names.hpp"
 
 #include <QApplication>
+#include <QCheckBox>
 #include <QClipboard>
 #include <QComboBox>
 #include <QDialog>
@@ -89,6 +90,14 @@ UnityPanel::UnityPanel(QWidget* parent) : QWidget(parent) {
     leftLayout->addWidget(assemblyBox_);
     leftLayout->addWidget(searchEdit_);
     leftLayout->addWidget(classList_, 1);
+    otherAlphabetsBox_ = new QCheckBox(tr("Names in other alphabets are scrambled"), left);
+    otherAlphabetsBox_->setObjectName(QStringLiteral("unityOtherAlphabetsBox"));
+    otherAlphabetsBox_->setChecked(true);
+    otherAlphabetsBox_->setToolTip(tr("On: names with letters outside English (as obfuscators make them) get stand-ins such as "
+                                      "Class_SDM0EEAA. Turn it off for a game whose real names are in another language. "
+                                      "Saved with the project."));
+    leftLayout->addWidget(otherAlphabetsBox_);
+    connect(otherAlphabetsBox_, &QCheckBox::toggled, this, [](bool on) { CSharpNames::instance().setOtherAlphabets(on); });
 
     auto* right = new QWidget(splitter);
     auto* rightLayout = new QVBoxLayout(right);
@@ -742,7 +751,12 @@ bool UnityPanel::rename(const QString& target, const QString& name, QString* err
 }
 
 void UnityPanel::renamesChanged() {
+    if (otherAlphabetsBox_->isChecked() != CSharpNames::instance().otherAlphabets()) {
+        const QSignalBlocker block(otherAlphabetsBox_);
+        otherAlphabetsBox_->setChecked(CSharpNames::instance().otherAlphabets());
+    }
     if (!client_) return;
+    client_->set_other_alphabets(CSharpNames::instance().otherAlphabets());
     client_->set_renames(CSharpNames::instance().all());
     const auto showing = shown_;
     searchFor(searchEdit_->text());

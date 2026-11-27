@@ -46,15 +46,32 @@ std::map<std::string, std::string> CSharpNames::all() const {
     return names_;
 }
 
-int CSharpNames::count() const {
+bool CSharpNames::otherAlphabets() const {
     std::lock_guard guard(lock_);
-    return static_cast<int>(names_.size());
+    return otherAlphabets_;
 }
 
+void CSharpNames::setOtherAlphabets(bool on) {
+    {
+        std::lock_guard guard(lock_);
+        if (otherAlphabets_ == on) return;
+        otherAlphabets_ = on;
+    }
+    emit changed();
+}
+
+int CSharpNames::count() const {
+    std::lock_guard guard(lock_);
+    return static_cast<int>(names_.size()) + (otherAlphabets_ ? 0 : 1);
+}
+
+// {"Ns_X.Class_Y": "Ghost", ...}, and "*otherAlphabets": false when switched off (no key or
+// stand-in starts with '*').
 QJsonObject CSharpNames::toJson() const {
     std::lock_guard guard(lock_);
     QJsonObject object;
     for (const auto& [key, name] : names_) object[QString::fromStdString(key)] = QString::fromStdString(name);
+    if (!otherAlphabets_) object[QStringLiteral("*otherAlphabets")] = false;
     return object;
 }
 
@@ -62,7 +79,9 @@ void CSharpNames::fromJson(const QJsonObject& object) {
     {
         std::lock_guard guard(lock_);
         names_.clear();
+        otherAlphabets_ = object.value(QStringLiteral("*otherAlphabets")).toBool(true);
         for (auto it = object.begin(); it != object.end(); ++it) {
+            if (it.key().startsWith('*')) continue;
             const QString name = it.value().toString().trimmed();
             if (!name.isEmpty()) names_[it.key().toStdString()] = name.toStdString();
         }
@@ -73,8 +92,9 @@ void CSharpNames::fromJson(const QJsonObject& object) {
 void CSharpNames::clear() {
     {
         std::lock_guard guard(lock_);
-        if (names_.empty()) return;
+        if (names_.empty() && otherAlphabets_) return;
         names_.clear();
+        otherAlphabets_ = true;
     }
     emit changed();
 }

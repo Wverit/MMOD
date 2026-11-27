@@ -168,12 +168,39 @@ bool looksLikeStandIn(std::string_view word) {
 
 }  // namespace
 
-bool is_obfuscated(std::string_view raw) {
+bool looks_generated(std::string_view raw) {
+    if (raw.size() >= 8) {
+        return std::all_of(raw.begin(), raw.end(), [](char c) { return c >= 'A' && c <= 'Z'; });
+    }
+    // a, b, aB: lower case first (T, U are generic type parameters).
+    return !raw.empty() && raw.size() <= 2 && raw[0] >= 'a' && raw[0] <= 'z' &&
+           std::all_of(raw.begin(), raw.end(), [](char c) { return std::isalpha(static_cast<unsigned char>(c)) != 0; });
+}
+
+bool ascii_obfuscated(const std::vector<std::string>& class_names) {
+    std::size_t generated = 0, total = 0;
+    for (const auto& name : class_names) {
+        if (name.empty() || name.starts_with('<')) continue;
+        ++total;
+        if (looks_generated(name)) ++generated;
+    }
+    return generated >= 20 && generated * 4 >= total;
+}
+
+bool is_obfuscated(std::string_view raw, const NameRules& rules) {
+    bool otherAlphabet = false;
     for (const char ch : raw) {
         const auto c = static_cast<unsigned char>(ch);
-        if (c >= 0x7F || c <= 0x20) return true;
+        if (c == 0x7F || c <= 0x20) return true;
+        if (c >= 0x80) otherAlphabet = true;
     }
-    return false;
+    if (otherAlphabet) return rules.other_alphabets;
+    if (!rules.ascii_gibberish) return false;
+    // <Name>k__BackingField: the property's name.
+    if (raw.starts_with('<')) {
+        if (const auto end = raw.find('>'); end != std::string_view::npos) raw = raw.substr(1, end - 1);
+    }
+    return looks_generated(raw);
 }
 
 std::string name_code(std::string_view raw) {
@@ -188,8 +215,8 @@ std::string name_code(std::string_view raw) {
     return out;
 }
 
-std::string stand_in(std::string_view raw, NameKind kind, std::string_view type) {
-    if (!is_obfuscated(raw)) return std::string(raw);
+std::string stand_in(std::string_view raw, NameKind kind, std::string_view type, const NameRules& rules) {
+    if (!is_obfuscated(raw, rules)) return std::string(raw);
     // A property's compiler-made field keeps its shape: <float_X>k__BackingField.
     constexpr std::string_view kBacking = ">k__BackingField";
     if (kind == NameKind::Field && raw.starts_with('<') && raw.ends_with(kBacking)) {
@@ -205,9 +232,9 @@ std::string stand_in(std::string_view raw, NameKind kind, std::string_view type)
     return fieldPrefix(type) + "_" + name_code(raw);
 }
 
-std::string readable_type(std::string_view raw) {
-    return mapTypeParts(raw, [](std::string_view part, bool dot, char) {
-        return stand_in(part, dot ? NameKind::Namespace : NameKind::Class);
+std::string readable_type(std::string_view raw, const NameRules& rules) {
+    return mapTypeParts(raw, [&rules](std::string_view part, bool dot, char) {
+        return stand_in(part, dot ? NameKind::Namespace : NameKind::Class, {}, rules);
     });
 }
 
@@ -263,11 +290,25 @@ std::unique_ptr<Client> Client::attach(const Process& process, const ModuleMap& 
     if (!info) return nullptr;
     client->runtime_ = info->substr(0, info->find(' '));
     client->il2cpp_ = info->ends_with(" il2cpp");
+    // Obfuscated into ASCII gibberish? Judged from the game's own classes before anything is named.
+    if (const auto all = client->assemblies(nullptr)) {
+        std::vector<std::string> names;
+        for (const auto& a : *all) {
+            if (!a.name.starts_with("Assembly-CSharp")) continue;
+            if (const auto reply = client->ask("types " + hex(a.image), nullptr)) {
+                for (const auto& line : splitOn(*reply, '\n')) {
+                    const auto cols = splitOn(line, '\t');
+                    if (cols.size() >= 3) names.push_back(cols[2]);
+                }
+            }
+        }
+        client->rules_.ascii_gibberish = ascii_obfuscated(names);
+    }
     return client;
 }
 
 std::string Client::show(const std::string& raw, NameKind kind, std::string_view type, std::string_view classKey) {
-    const std::string stand = stand_in(raw, kind, type);
+    const std::string stand = stand_in(raw, kind, type, rules_);
     if (stand == raw) return raw;
     std::string readable = stand;
     if (kind == NameKind::Class && !classKey.empty()) {
@@ -282,13 +323,13 @@ std::string Client::show(const std::string& raw, NameKind kind, std::string_view
 namespace {
 
 // A namespace with each part as its stand-in (never renamed).
-std::string namespaceKey(const std::string& raw) {
+std::string namespaceKey(const std::string& raw, const NameRules& rules) {
     std::string out;
     std::size_t start = 0;
     while (start <= raw.size() && !raw.empty()) {
         const auto dot = raw.find('.', start);
         if (start) out += '.';
-        out += stand_in(raw.substr(start, dot == std::string::npos ? std::string::npos : dot - start), NameKind::Namespace);
+        out += stand_in(raw.substr(start, dot == std::string::npos ? std::string::npos : dot - start), NameKind::Namespace, {}, rules);
         if (dot == std::string::npos) break;
         start = dot + 1;
     }
@@ -312,6 +353,17 @@ bool isClassKey(const std::string& key) {
 void Client::set_renames(std::map<std::string, std::string> renames) {
     if (renames == renames_) return;
     renames_ = std::move(renames);
+    forgetNames();
+}
+
+void Client::set_other_alphabets(bool on) {
+    if (rules_.other_alphabets == on) return;
+    rules_.other_alphabets = on;
+    rawOf_.clear();
+    forgetNames();
+}
+
+void Client::forgetNames() {
     // Everything named is named again, and names given before no longer lead anywhere.
     types_.clear();
     classes_.clear();
@@ -352,7 +404,7 @@ std::optional<Client::RenameTarget> Client::rename_target(std::string_view text,
         return target;
     }
     if (const auto klass = find(t, nullptr)) {
-        const std::string stand = stand_in(klass->raw_name, NameKind::Class);
+        const std::string stand = stand_in(klass->raw_name, NameKind::Class, {}, rules_);
         if (stand == klass->raw_name) return fail(klass->full_name + " isn't obfuscated: only obfuscated names can be renamed.");
         target = {klass->key, NameKind::Class, klass->name, stand, klass->raw_name, klass->handle};
         return target;
@@ -410,7 +462,7 @@ std::string Client::showType(const std::string& raw) {
     // The key of the name so far ("Ns_X.Class_Y"), to find a class's new name.
     std::string key;
     return mapTypeParts(raw, [this, &key](std::string_view part, bool dot, char before) {
-        const std::string stand = stand_in(part, dot ? NameKind::Namespace : NameKind::Class);
+        const std::string stand = stand_in(part, dot ? NameKind::Namespace : NameKind::Class, {}, rules_);
         key = before == '.' || before == '+' ? key + before + stand : stand;
         if (dot) return show(std::string(part), NameKind::Namespace);
         std::string classKey = key;
@@ -552,7 +604,7 @@ std::optional<std::vector<TypeEntry>> Client::types(Address image, std::string* 
         t.raw_ns = cols[1];
         t.raw_name = cols[2];
         t.ns = showNamespace(t.raw_ns);
-        t.key = stand_in(t.raw_name, NameKind::Class);  // the simple name for now
+        t.key = stand_in(t.raw_name, NameKind::Class, {}, rules_);  // the simple name for now
         t.enclosing = static_cast<std::uint32_t>(hexNumber(cols[3]));
         t.flags = static_cast<std::uint32_t>(hexNumber(cols[4]));
         byToken[t.token] = list.size();
@@ -581,7 +633,7 @@ std::optional<std::vector<TypeEntry>> Client::types(Address image, std::string* 
     for (const auto& t : list) {
         std::string ns, rawNs;
         const std::string keyName = chain(t, [&](const TypeEntry& e) { return simpleKeys[&e - list.data()]; }, &ns, &rawNs);
-        keys.push_back(rawNs.empty() ? keyName : namespaceKey(rawNs) + "." + keyName);
+        keys.push_back(rawNs.empty() ? keyName : namespaceKey(rawNs, rules_) + "." + keyName);
     }
     for (std::size_t i = 0; i < list.size(); ++i) list[i].name = show(list[i].raw_name, NameKind::Class, {}, keys[i]);
     for (std::size_t i = 0; i < list.size(); ++i) {
@@ -623,7 +675,7 @@ std::optional<ClassInfo> Client::parseClass(const std::string& reply, std::strin
             Field f;
             f.raw_name = cols[1];
             f.type_name = showType(cols[2]);
-            f.key = stand_in(f.raw_name, NameKind::Field, readable_type(cols[2]));  // named below
+            f.key = stand_in(f.raw_name, NameKind::Field, readable_type(cols[2], rules_), rules_);  // named below
             f.type_code = static_cast<int>(hexNumber(cols[3]));
             f.offset = static_cast<std::uint32_t>(hexNumber(cols[4]));
             f.flags = static_cast<std::uint32_t>(hexNumber(cols[5]));
@@ -633,14 +685,14 @@ std::optional<ClassInfo> Client::parseClass(const std::string& reply, std::strin
             Method m;
             m.handle = hexNumber(cols[1]);
             m.raw_name = cols[2];
-            m.key = stand_in(m.raw_name, NameKind::Method);  // named below
+            m.key = stand_in(m.raw_name, NameKind::Method, {}, rules_);  // named below
             m.signature = showType(cols[3]);
             m.flags = static_cast<std::uint32_t>(hexNumber(cols[4]));
             m.params = static_cast<std::uint32_t>(hexNumber(cols[5]));
             m.return_type = showType(cols[6]);
             if (cols.size() >= 8 && !cols[7].empty()) m.param_names = splitOn(cols[7], ',');
             for (std::size_t i = 0; i < m.param_names.size(); ++i) {
-                if (is_obfuscated(m.param_names[i])) m.param_names[i] = "arg" + std::to_string(i + 1);
+                if (is_obfuscated(m.param_names[i], rules_)) m.param_names[i] = "arg" + std::to_string(i + 1);
             }
             c.methods.push_back(std::move(m));
         }
@@ -654,8 +706,8 @@ std::optional<ClassInfo> Client::parseClass(const std::string& reply, std::strin
         classes_[c.handle] = c;  // (in case of a loop)
         outer = describe(c.outer);
     }
-    const std::string keyName = stand_in(c.raw_name, NameKind::Class);
-    c.key = outer ? outer->key + "+" + keyName : c.raw_ns.empty() ? keyName : namespaceKey(c.raw_ns) + "." + keyName;
+    const std::string keyName = stand_in(c.raw_name, NameKind::Class, {}, rules_);
+    c.key = outer ? outer->key + "+" + keyName : c.raw_ns.empty() ? keyName : namespaceKey(c.raw_ns, rules_) + "." + keyName;
     c.name = show(c.raw_name, NameKind::Class, {}, c.key);
     if (outer) {
         c.full_name = outer->full_name + "+" + c.name;
@@ -936,7 +988,7 @@ std::optional<MethodAt> Client::method_at(Address code, std::string* error) {
         if (const auto c = describe(m.klass)) {
             const auto dot = cols[3].rfind('.');
             const std::string method = dot == std::string::npos ? cols[3] : cols[3].substr(dot + 1);
-            std::string shown = stand_in(method, NameKind::Method);
+            std::string shown = stand_in(method, NameKind::Method, {}, rules_);
             for (const auto& own : c->methods) {
                 if (own.handle == m.method) shown = own.name;  // the user's name, if they gave one
             }
@@ -1134,7 +1186,7 @@ std::vector<NameSuggestion> suggest_names(Client& client, const ClassInfo& klass
         out.push_back({target, current, name, why});
     };
 
-    const std::string classStand = stand_in(klass.raw_name, NameKind::Class);
+    const std::string classStand = stand_in(klass.raw_name, NameKind::Class, {}, client.rules());
     const bool nameable = classStand != klass.raw_name && klass.name == classStand;
     const std::vector<Field> fields = client.all_fields(klass);
 

@@ -52,16 +52,33 @@ inline constexpr std::uint32_t kThreadStatic = 0xFFFFFFFF;
 // (the Unity tab, paths, agents, Lua, the decompiler); the raw names are kept next to them, and
 // every lookup accepts both.
 
-// A name with a character no ordinary C# name has: anything outside ASCII, or a control or
-// space character. Compiler-made names (<Name>k__BackingField) are judged by what's inside.
-bool is_obfuscated(std::string_view raw);
+// Which names count as obfuscated, besides those with control or space characters (never in a
+// real name).
+struct NameRules {
+    // Letters outside ASCII (most obfuscators use other alphabets). Off for games whose real
+    // names are in another language.
+    bool other_alphabets = true;
+    // ASCII names shaped like generated ones (see looks_generated). Only for games whose own
+    // code is mostly named like that (see ascii_obfuscated), since real names can be too.
+    bool ascii_gibberish = false;
+};
+// An ASCII name shaped like an obfuscator's: 8 or more capitals and nothing else (EOFGNPLMDJK)
+// or one or two letters (a, Bc).
+bool looks_generated(std::string_view raw);
+// Whether a game's own classes (their names) are mostly named like that: a quarter or more of
+// them, and at least 20.
+bool ascii_obfuscated(const std::vector<std::string>& class_names);
+// A name with a character no ordinary C# name has (or, by `rules`, from another alphabet or
+// shaped like generated ASCII). Compiler-made names (<Name>k__BackingField) are judged by what's
+// inside.
+bool is_obfuscated(std::string_view raw, const NameRules& rules = {});
 enum class NameKind { Namespace, Class, Field, Method };
 // The stand-in for an obfuscated name (`raw` itself if it isn't). For fields, `type` is the
 // field's readable type name ("System.Single"), which gives the stand-in its first part.
-std::string stand_in(std::string_view raw, NameKind kind, std::string_view type = {});
+std::string stand_in(std::string_view raw, NameKind kind, std::string_view type = {}, const NameRules& rules = {});
 // "Ns.Outer+Inner", "List<Ns.Cls>[]" and the like with each obfuscated part replaced by its
 // stand-in (a namespace if a '.' follows it, a class otherwise).
-std::string readable_type(std::string_view raw);
+std::string readable_type(std::string_view raw, const NameRules& rules = {});
 // The 8-character code in a stand-in: FNV-1a (64-bit) of the raw UTF-8 bytes, its low 40 bits
 // in Crockford base 32.
 std::string name_code(std::string_view raw);
@@ -246,6 +263,12 @@ public:
     // component is used.
     std::vector<std::string> game_object_names(const Process& process, const std::vector<Address>& objects);
 
+    // Which names get stand-ins. ascii_gibberish is decided when connecting, from the game's own
+    // classes (ascii_obfuscated); other_alphabets is on unless switched off for a game whose
+    // real names are in another language. Changing it names everything again.
+    const NameRules& rules() const { return rules_; }
+    void set_other_alphabets(bool on);
+
 private:
     std::optional<std::string> ask(const std::string& request, std::string* error);
     std::optional<ClassInfo> parseClass(const std::string& reply, std::string* error);
@@ -269,6 +292,8 @@ private:
     std::map<std::string, std::string> rawOf_;  // stand-in -> raw name
     std::map<std::string, std::string> shown_;  // raw name -> stand-in
     std::map<std::string, std::string> renames_;
+    NameRules rules_;
+    void forgetNames();  // after the names or the rules change
     // game_object_names: the component's native object -> its GameObject, and that -> its name.
     int gameObjectAt_ = -1, nameAt_ = -1;
     bool layoutTried_ = false;

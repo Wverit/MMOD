@@ -10,6 +10,7 @@
 #include <mmod/core/pointer.hpp>
 #include <mmod/core/process.hpp>
 
+class QCheckBox;
 class QComboBox;
 class QLabel;
 class QLineEdit;
@@ -107,6 +108,7 @@ private:
     QPushButton* findObjectsButton_ = nullptr;
     QPushButton* csharpButton_ = nullptr;
     QPushButton* suggestButton_ = nullptr;
+    QCheckBox* otherAlphabetsBox_ = nullptr;
     QPushButton* addButton_ = nullptr;
     QTimer* refreshTimer_ = nullptr;
 };

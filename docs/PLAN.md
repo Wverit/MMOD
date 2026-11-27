@@ -131,10 +131,7 @@ scanner (moved up from milestone 8). Milestone 4 was verified on a UE 5.4 game o
       low 40 bits in Crockford base 32, `[A-Za-z0-9_]`): `Class_SDM0EEAA`, `float_TV0A51PW`.
       Same names every session, in the Unity tab, paths, agents, Lua and the decompiler
       (replacing its per-session `Class_<handle>`), with the raw name still shown. Collisions
-      aren't resolved (about 1 in 10^5 for 5,000 names). Known limits: obfuscation into ASCII
-      gibberish (`a`, `aB3x`) isn't detected, so those names get no stand-ins and can't be
-      renamed; real non-English names get stand-ins too, with no switch to turn that off;
-      a per-assembly decision and renaming any name are possible next steps.
+      aren't resolved (about 1 in 10^5 for 5,000 names). ASCII gibberish (8+ capitals, or one or two letters starting lower case) counts too in games whose own classes are mostly named like that (a quarter or more, at least 20); names in other alphabets can be switched off per project for games with real non-English names.
     - **b. Renames:** rename a class, field or method in the Unity tab, by an agent or from Lua;
       saved in the project (`names`), applied again on reconnect. A rename can't equal a real
       name or another name in the same scope; paths written with the stand-in keep working.

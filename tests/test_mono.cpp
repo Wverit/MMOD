@@ -272,6 +272,35 @@ TEST_CASE("obfuscated names get stand-ins that stay the same") {
           "System.Collections.Generic.Dictionary<System.String,Class_" + name_code("\xE0\xB4\xA2\xE0\xB4\xA3") + ">");
     CHECK_FALSE(is_obfuscated("List`1"));
     CHECK(is_obfuscated("has space"));
+
+    // Real names in another language: kept when other alphabets are switched off.
+    NameRules local;
+    local.other_alphabets = false;
+    CHECK_FALSE(is_obfuscated("\xE7\x8E\xA9\xE5\xAE\xB6", local));  // 玩家 (player)
+    CHECK(stand_in("\xE7\x8E\xA9\xE5\xAE\xB6", NameKind::Class, {}, local) == "\xE7\x8E\xA9\xE5\xAE\xB6");
+    CHECK(is_obfuscated("bad\tname", local));  // never a real name
+
+    // ASCII gibberish: only for games mostly named like that.
+    CHECK(looks_generated("EOFGNPLMDJK"));
+    CHECK(looks_generated("a"));
+    CHECK(looks_generated("bC"));
+    CHECK_FALSE(looks_generated("T"));  // a generic parameter
+    CHECK_FALSE(looks_generated("Player"));
+    CHECK_FALSE(looks_generated("MAX_HEALTH"));
+    CHECK_FALSE(looks_generated("ABCDEFG"));  // too short to tell
+    CHECK_FALSE(is_obfuscated("EOFGNPLMDJK"));  // not without the rule
+    NameRules ascii;
+    ascii.ascii_gibberish = true;
+    CHECK(is_obfuscated("EOFGNPLMDJK", ascii));
+    CHECK(is_obfuscated("<a>k__BackingField", ascii));
+    CHECK(stand_in("a", NameKind::Field, "System.Single", ascii) == "float_" + name_code("a"));
+    CHECK(readable_type("Game.EOFGNPLMDJK", ascii) == "Game.Class_" + name_code("EOFGNPLMDJK"));
+    std::vector<std::string> real = {"Player", "GameManager", "UIController"};
+    std::vector<std::string> scrambled = real;
+    for (int i = 0; i < 25; ++i) scrambled.push_back(std::string(11, static_cast<char>('A' + i)));
+    for (int i = 0; i < 60; ++i) real.push_back("Class" + std::to_string(i));
+    CHECK_FALSE(ascii_obfuscated(real));
+    CHECK(ascii_obfuscated(scrambled));
 }
 
 TEST_CASE("Unity (Mono and IL2CPP): obfuscated classes, fields and methods by their stand-ins") {

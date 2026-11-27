@@ -71,8 +71,10 @@ from disk, 15: standalone trainers).
   scrambled one: `Ns_PJCZG692.Class_SDM0EEAA`, `float_...` for a float field, `Method_...`,
   `argN`. They're the same in every session, work everywhere a name does (paths, Lua, agents,
   the decompiler, C# source), and the game's own name is in the tooltip; lookups take either.
-  (Detected by characters an ordinary name doesn't have; games obfuscated into plain-ASCII
-  gibberish aren't detected yet, and real non-English names get stand-ins too.)
+  Detected by characters an ordinary name doesn't have, and in games whose own classes are
+  mostly named like generated ASCII (`EOFGNPLMDJK`, `a`, `bC`), by that shape too. For a game
+  whose real names are in another language, untick **Names in other alphabets are scrambled**
+  in the Unity tab (saved with the project).
   The original names aren't in the game, so they can't be recovered, but once you've worked out
   what something is you can name it: **Rename…** on a class, field or method in the Unity tab
   (agents: `rename_csharp`; Lua: `mono.rename`). Names are saved with the project, show

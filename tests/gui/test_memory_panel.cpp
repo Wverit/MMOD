@@ -2,6 +2,7 @@
 // MMOD-TestTarget.exe, whose hunger value is drained 50 times a second by one instruction.
 // Set MMOD_SCREENSHOT_DIR to save screenshots.
 
+#include <QCheckBox>
 #include <QAction>
 #include <QCoreApplication>
 #include <QDir>
@@ -706,6 +707,18 @@ void MemoryPanelTest::unityPanel() {
     QVERIFY2(panel->showClass(QStringLiteral("Class_SDM0EEAA"), &error), qPrintable(error));
     QVERIFY(window.findChild<QPushButton*>(QStringLiteral("unitySuggestNamesButton"))->isVisible());
     QCOMPARE(panel->suggestions().size(), std::size_t{2});
+    // A game whose real names are in another alphabet: no stand-ins.
+    auto* alphabets = window.findChild<QCheckBox*>(QStringLiteral("unityOtherAlphabetsBox"));
+    QVERIFY(alphabets && alphabets->isChecked());
+    alphabets->setChecked(false);
+    panel->searchFor(QStringLiteral("Class_SDM0EEAA"));
+    QCOMPARE(classes->topLevelItemCount(), 0);
+    panel->searchFor(QString::fromUtf8("\xE0\xB4\xA2\xE0\xB4\xA3"));
+    QCOMPARE(classes->topLevelItemCount(), 1);
+    window.newProject();  // back to the default
+    QVERIFY(alphabets->isChecked());
+    panel->searchFor(QStringLiteral("Class_SDM0EEAA"));
+    QCOMPARE(classes->topLevelItemCount(), 1);
     panel->searchFor(QStringLiteral("player"));
     QCOMPARE(classes->topLevelItemCount(), 1);
     QCOMPARE(classes->topLevelItem(0)->text(0), QStringLiteral("Game.PlayerStats"));

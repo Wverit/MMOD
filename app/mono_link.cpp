@@ -12,7 +12,10 @@ MonoLink& MonoLink::instance() {
         // Names people gave obfuscated classes reach every connection.
         QObject::connect(&CSharpNames::instance(), &CSharpNames::changed, made, [made] {
             const auto names = CSharpNames::instance().all();
-            for (auto& [pid, client] : made->clients_) client->set_renames(names);
+            for (auto& [pid, client] : made->clients_) {
+                client->set_other_alphabets(CSharpNames::instance().otherAlphabets());
+                client->set_renames(names);
+            }
         });
         return made;
     }();
@@ -44,6 +47,7 @@ std::shared_ptr<mmod::mono::Client> MonoLink::connect(const mmod::Process& proce
         if (error) *error = QString::fromStdString(why);
         return nullptr;
     }
+    made->set_other_alphabets(CSharpNames::instance().otherAlphabets());
     made->set_renames(CSharpNames::instance().all());
     clients_[process.pid()] = made;
     emit connected(process.pid());

@@ -309,6 +309,8 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     // Stop background work (and agents) before the process handle goes away.
     agentServer_->close();
     assistantPanel_->assistant()->stop();
+    // Detaching takes MMOD's helper out of the game (closing used to leave it there).
+    if (process_) detach();
     scanPanel_->setProcess(nullptr);
     unrealPanel_->setProcess(nullptr, {});
     unityPanel_->setProcess(nullptr, {});
