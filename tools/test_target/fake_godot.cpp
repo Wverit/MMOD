@@ -12,8 +12,9 @@
 #include <string>
 #include <vector>
 
-// What Godot's EXE says about itself (MMOD looks for this to know it's a Godot game).
-extern "C" const char g_fake_godot_version[] = "Godot Engine v4.1.1.stable.fake - https://godotengine.org";
+// What Godot's EXE says about itself (MMOD looks for this to know it's a Godot game). Filled in
+// only with --godot, so the practice program isn't taken for a Godot game otherwise.
+extern "C" char g_fake_godot_version[64] = "(no fake Godot)";
 
 namespace fake_godot {
 
@@ -183,8 +184,8 @@ const FakeGodot& build_fake_godot() {
     g_fake.player = player;
     g_fake.health = reinterpret_cast<std::int64_t*>(members + 0 * 24 + 8);
     g_fake.speed = reinterpret_cast<double*>(members + 1 * 24 + 8);
-    // Keep the version string in the EXE.
-    volatile char keep = g_fake_godot_version[0];
-    (void)keep;
+    // In two pieces, so the whole text is never in the EXE's read-only data.
+    std::strcpy(g_fake_godot_version, "Godot ");
+    std::strcat(g_fake_godot_version, "Engine v4.1.1.stable.fake");
     return g_fake;
 }

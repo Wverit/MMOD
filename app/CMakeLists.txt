@@ -22,6 +22,8 @@ qt_add_library(mmod_app STATIC
     export_trainer.cpp
     export_trainer.hpp
     function_notes.cpp
+    godot_panel.cpp
+    godot_panel.hpp
     function_notes.hpp
     csharp_names.cpp
     csharp_names.hpp

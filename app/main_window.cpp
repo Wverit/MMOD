@@ -75,6 +75,7 @@
 #include "getting_started.hpp"
 #include "export_trainer.hpp"
 #include "function_notes.hpp"
+#include "godot_panel.hpp"
 #include <mmod/core/godot.hpp>
 #include "csharp_names.hpp"
 #include "mono_link.hpp"
@@ -169,6 +170,10 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(unityPanel_, &UnityPanel::addPath, addressPanel_, &AddressListPanel::addSourcedPath);
     connect(unityPanel_, &UnityPanel::logMessage, this, &MainWindow::log);
     connect(unityPanel_, &UnityPanel::browseMemoryRequested, this, &MainWindow::showMemory);
+    connect(godotPanel_, &GodotPanel::addPath, addressPanel_, &AddressListPanel::addPath);
+    connect(godotPanel_, &GodotPanel::logMessage, this, &MainWindow::log);
+    connect(godotPanel_, &GodotPanel::browseMemoryRequested, this, &MainWindow::showMemory);
+    connect(godotPanel_, &GodotPanel::ready, this, &MainWindow::updateEngineTabs);
     auto decompile = [this](quint64 at) {
         QString error;
         decompilePanel_->decompileAt(at, &error);
@@ -315,6 +320,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     scanPanel_->setProcess(nullptr);
     unrealPanel_->setProcess(nullptr, {});
     unityPanel_->setProcess(nullptr, {});
+    godotPanel_->setProcess(nullptr, {});
     decompilePanel_->setProcess(nullptr, {});
     if (watchDialog_) watchDialog_->close();
     memoryPanel_->setProcess(nullptr, {});
@@ -404,6 +410,9 @@ void MainWindow::buildDocks() {
     unityPanel_ = new UnityPanel(this);
     unityPanel_->setObjectName(QStringLiteral("unityPanel"));
     tabs_->addTab(unityPanel_, tr("Unity"));
+    godotPanel_ = new GodotPanel(this);
+    godotPanel_->setObjectName(QStringLiteral("godotPanel"));
+    tabs_->addTab(godotPanel_, tr("Godot"));
 
     // Memory viewer and disassembly
     memoryPanel_ = new MemoryPanel(this);
@@ -439,6 +448,7 @@ void MainWindow::buildDocks() {
         {scanPanel_, tr("Find a value you can see in the game (health, gold) by scanning for it")},
         {unrealPanel_, tr("Unreal Engine games (4.25+, 5): the player and the world by name")},
         {unityPanel_, tr("Unity games: the game's C# classes, fields, objects and methods")},
+        {godotPanel_, tr("Godot 4 games: the scene tree and the nodes' script variables")},
         {memoryPanel_, tr("Raw memory and the game's code (disassembly)")},
         {decompilePanel_, tr("The game's code (or a program file) as readable C; C# source for Unity Mono games")},
         {dissectPanel_, tr("The layout of a structure in memory: the values around one you know")},
@@ -1109,6 +1119,7 @@ bool MainWindow::attachTo(std::uint32_t pid, bool interactive, QString* error) {
     refreshModules();
     unrealPanel_->setProcess(&*process_, mmod::ModuleMap(process_->modules()));
     unityPanel_->setProcess(&*process_, mmod::ModuleMap(process_->modules()));
+    godotPanel_->setProcess(&*process_, mmod::ModuleMap(process_->modules()));
     decompilePanel_->setProcess(&*process_, mmod::ModuleMap(process_->modules()));
     // Address list entries made from Mono paths wait until they're found again in this game.
     if (MonoLink::instance().client(process_->pid())) {
@@ -1165,6 +1176,7 @@ void MainWindow::detach() {
     addressPanel_->setProcess(nullptr, {});
     unrealPanel_->setProcess(nullptr, {});
     unityPanel_->setProcess(nullptr, {});
+    godotPanel_->setProcess(nullptr, {});
     decompilePanel_->setProcess(nullptr, {});
     if (watchDialog_) watchDialog_->close();
     memoryPanel_->setProcess(nullptr, {});
@@ -1228,9 +1240,11 @@ void MainWindow::updateEngineTabs() {
     const bool unity = !process_ || unityPanel_->isUnityGame();
     tabs_->setTabVisible(tabs_->indexOf(unrealPanel_), unreal);
     tabs_->setTabVisible(tabs_->indexOf(unityPanel_), unity);
+    tabs_->setTabVisible(tabs_->indexOf(godotPanel_), !process_ || godotPanel_->isGodotGame());
     if (!process_) return;
     QStringList engines;
     if (unrealPanel_->isReady()) engines << QString::fromStdString(unrealPanel_->reader()->engine_name());
+    if (godotPanel_->isGodotGame()) engines << QString::fromStdString(godotPanel_->reader()->engine_name());
     if (unityPanel_->isUnityGame()) {
         engines << (mmod::mono::present(mmod::ModuleMap(process_->modules())) ? tr("Unity (Mono)") : tr("Unity (IL2CPP)"));
     }

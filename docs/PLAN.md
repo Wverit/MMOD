@@ -105,7 +105,10 @@ scanner (moved up from milestone 8). Milestone 4 was verified on a UE 5.4 game o
     speed changes, wall clock untouched; toolbar, agents (`set_game_speed method=clock`), Lua.
 13. **Other engines:** Unreal Engine 4.25-4.27 **(done)**: the same reader with the older
     FField layout (worked out at attach), checked read-only on a 4.27 game; 4.23-4.24 (UProperty
-    instead of FProperty) aren't supported. Godot 4 **(first part done)**: ObjectDB, the scene
+    instead of FProperty) aren't supported. Older Unreal 4 (probed on a ~4.10 game): names are a
+    TNameEntryArray (static pointer -> chunk table -> FNameEntry*, the text at +0x10), objects a
+    flat array of UObject* (index at +0xC) that nothing static points at, and fields are UProperty
+    objects; supporting it means finding the object array by searching memory at attach. Godot 4 **(first part done)**: ObjectDB, the scene
     tree and GDScript variables read from memory (class names from the C++ run-time type info,
     node fields placed from the root window's link back to the SceneTree), `godot:` paths as
     pointer chains from SceneTree::singleton, agent tools; checked read-only on a 4.1 game. Next:

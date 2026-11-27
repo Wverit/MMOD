@@ -18,6 +18,7 @@
 #include <QTableWidget>
 #include <QListView>
 #include <QMenu>
+#include <QSignalSpy>
 #include <QtTest>
 
 #include <cmath>
@@ -38,6 +39,7 @@
 #include "address_list.hpp"
 #include "export_trainer.hpp"
 #include "format.hpp"
+#include "godot_panel.hpp"
 #include "main_window.hpp"
 #include "pointer_scan_dialog.hpp"
 #include "theme.hpp"
@@ -53,6 +55,7 @@ private slots:
     void hoveredItemsReadable();
     void liveGame();
     void exportTrainer();
+    void godotTab();
     void cleanupTestCase();
 
 private:
@@ -590,6 +593,70 @@ void MainWindowTest::addressText() {
 
 // Read-only check against a real Unreal game, e.g. MMOD_LIVE_GAME=MISERY-Win64-Shipping.exe.
 // Skipped unless that variable is set. Optionally MMOD_LIVE_FIELD names a player field to open.
+// The Godot tab on the practice program's fake Godot game: the tree, script variables, changing
+// one, and adding one to the address list.
+void MainWindowTest::godotTab() {
+    QProcess game;
+    game.start(QStringLiteral(MMOD_TEST_TARGET_PATH), {QStringLiteral("--godot")});
+    QVERIFY(game.waitForStarted(5000));
+    QTest::qWait(500);
+    auto process = mmod::Process::open(static_cast<std::uint32_t>(game.processId()));
+    mmod::app::GodotPanel panel;
+    QSignalSpy ready(&panel, &mmod::app::GodotPanel::ready);
+    std::vector<std::pair<mmod::PointerPath, QString>> added;
+    connect(&panel, &mmod::app::GodotPanel::addPath, this,
+            [&added](const mmod::PointerPath& path, mmod::ValueType, int, const QString& description) {
+                added.emplace_back(path, description);
+            });
+    panel.resize(900, 600);
+    panel.show();
+    panel.setProcess(&process, mmod::ModuleMap(process.modules()));
+    QVERIFY(panel.isGodotGame());
+    QCOMPARE(ready.count(), 1);
+    auto* tree = panel.findChild<QTreeWidget*>(QStringLiteral("godotTree"));
+    QCOMPARE(tree->topLevelItemCount(), 2);  // Globals, main
+    QTreeWidgetItem* main = tree->topLevelItem(1);
+    QCOMPARE(main->text(0), QStringLiteral("main"));
+    main->setExpanded(true);
+    QTreeWidgetItem* player = childNamed(main, QStringLiteral("Player"));
+    QVERIFY(player);
+    QCOMPARE(player->text(2), QStringLiteral("Node3D"));
+    player->setExpanded(true);
+    QTreeWidgetItem* health = childNamed(player, QStringLiteral("health"));
+    QVERIFY(health);
+    QTRY_COMPARE_WITH_TIMEOUT(health->text(1), QStringLiteral("100"), 2000);
+    QCOMPARE(health->text(2), QStringLiteral("int"));
+    QCOMPARE(childNamed(player, QStringLiteral("title"))->text(1), QStringLiteral("\"Hero\""));
+
+    // Changing values: an int, a bool; a String is refused.
+    QString error;
+    QVERIFY2(panel.setValue(health, QStringLiteral("250"), &error), qPrintable(error));
+    QCOMPARE(health->text(1), QStringLiteral("250"));
+    QVERIFY(panel.setValue(childNamed(player, QStringLiteral("alive")), QStringLiteral("false"), &error));
+    QCOMPARE(childNamed(player, QStringLiteral("alive"))->text(1), QStringLiteral("false"));
+    QVERIFY(!panel.setValue(childNamed(player, QStringLiteral("title")), QStringLiteral("x"), &error));
+    QVERIFY(!panel.setValue(health, QStringLiteral("lots"), &error));
+
+    // Into the address list: a pointer chain that leads to the value.
+    tree->setCurrentItem(health);
+    panel.findChild<QPushButton*>(QStringLiteral("godotAddButton"))->click();
+    QCOMPARE(added.size(), std::size_t{1});
+    const auto at = mmod::resolve(process, mmod::ModuleMap(process.modules()), added[0].first);
+    QVERIFY(at);
+    QCOMPARE(process.read<std::int64_t>(*at).value_or(0), 250);
+    QCOMPARE(added[0].second, QStringLiteral("main/Player.health"));
+
+    // Search and paths.
+    panel.searchFor(QStringLiteral("enemy"));
+    QCOMPARE(tree->topLevelItemCount(), 1);
+    QCOMPARE(tree->topLevelItem(0)->text(0), QStringLiteral("main/Enemy"));
+    QVERIFY(panel.showPath(QStringLiteral("godot:main/Player.speed"), &error));
+    QCOMPARE(tree->currentItem()->text(0), QStringLiteral("speed"));
+    panel.setProcess(nullptr, {});
+    game.kill();
+    game.waitForFinished(5000);
+}
+
 void MainWindowTest::liveGame() {
     const QString game = qEnvironmentVariable("MMOD_LIVE_GAME");
     if (game.isEmpty()) QSKIP("Set MMOD_LIVE_GAME to a running Unreal game's process name");

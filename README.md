@@ -49,8 +49,10 @@ from disk, 15: standalone trainers).
   values of every node's script variables from the game's memory. Write them as `godot:` paths,
   e.g. `godot:main/Player.health` (bool, int and float variables), in read_value/write_value,
   the address list (kept as a pointer chain from the scene tree), the Memory and Dissect tabs and
-  Lua; agents get `godot_tree` and `godot_describe`. Checked read-only on a Godot 4.1 game. No
-  Godot tab yet; C# Godot games and Godot 3 aren't read.
+  Lua; agents get `godot_tree` and `godot_describe`. Checked on a Godot 4.1 game. The **Godot** tab
+  browses the tree (expand a node for its children and variables, live), finds nodes by name,
+  changes values (double-click) and adds them to the address list. C# Godot games and Godot 3
+  aren't read.
 - **Unity games (Mono and IL2CPP), the Unity tab:** MMOD reads a Unity game's C# code by asking
   the game's own C# runtime through its in-game helper: Mono, or for IL2CPP games the il2cpp_*
   functions in GameAssembly.dll (so it works across versions of both). **Connect**

@@ -13,8 +13,7 @@ only, as before.
   classes, and the live values of every node's script variables. `godot:` paths
   (`godot:main/Player.health`) work in read_value, write_value, freeze_value, the address list
   (saved as a pointer chain from the scene tree), the Memory and Dissect tabs and Lua; agents get
-  `godot_tree` and `godot_describe`. No Godot tab in the window yet.
-
+  `godot_tree` and `godot_describe`; the **Godot** tab browses the tree, changes values and adds them to the address list.
 - **Standalone trainers** (File > Export Trainer): a single-file trainer for people without MMOD.
   Address-list values kept at a value, Auto Assembler and Lua scripts, a hotkey each (any keys,
   punctuation included). The trainer waits for the game, refuses anti-cheat (also anti-cheat that

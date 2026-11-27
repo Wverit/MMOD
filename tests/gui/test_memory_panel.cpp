@@ -132,7 +132,7 @@ void MemoryPanelTest::browseWatchAndDisable() {
     auto* code = window.findChild<QTableWidget*>(QStringLiteral("memoryCodeTable"));
     auto* go = window.findChild<QPushButton*>(QStringLiteral("memoryGoButton"));
     QVERIFY(tabs && search && processes && attach && memory && hex && addressEdit && region && code && go);
-    QCOMPARE(tabs->tabText(4), QStringLiteral("Memory"));
+    QCOMPARE(tabs->tabText(5), QStringLiteral("Memory"));
 
     // ---- Attach ----
     search->setText(QStringLiteral("MMOD-TestTarget"));
@@ -242,7 +242,7 @@ void MemoryPanelTest::dissectData() {
     auto* status = window.findChild<QLabel*>(QStringLiteral("dissectStatusLabel"));
     auto* layoutCombo = window.findChild<QComboBox*>(QStringLiteral("dissectLayoutCombo"));
     QVERIFY(tabs && dissect && table && status && layoutCombo);
-    QCOMPARE(tabs->tabText(6), QStringLiteral("Dissect"));
+    QCOMPARE(tabs->tabText(7), QStringLiteral("Dissect"));
     search->setText(QStringLiteral("MMOD-TestTarget"));
     for (int r = 0; r < processes->model()->rowCount(); ++r) {
         if (processes->model()->index(r, 1).data().toString() == QString::number(pid_)) processes->selectRow(r);
@@ -347,7 +347,7 @@ void MemoryPanelTest::scriptsAndAssembler() {
     auto* editor = window.findChild<QPlainTextEdit*>(QStringLiteral("scriptEditor"));
     auto* status = window.findChild<QLabel*>(QStringLiteral("scriptStatus"));
     QVERIFY(tabs && scripts && memory && list && editor && status);
-    QCOMPARE(tabs->tabText(7), QStringLiteral("Scripts"));
+    QCOMPARE(tabs->tabText(8), QStringLiteral("Scripts"));
     search->setText(QStringLiteral("MMOD-TestTarget"));
     for (int r = 0; r < processes->model()->rowCount(); ++r) {
         if (processes->model()->index(r, 1).data().toString() == QString::number(pid_)) processes->selectRow(r);

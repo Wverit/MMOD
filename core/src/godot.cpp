@@ -41,7 +41,10 @@ bool is_godot(const Process& process, const ModuleMap& modules, std::string* ver
     const ModuleInfo* main = mainModule(process, modules);
     if (!main) return false;
     static constexpr char kMarker[] = "Godot Engine v";
-    for (const auto& region : moduleRegions(process, *main, false)) {
+    auto regions = moduleRegions(process, *main, false);
+    const auto writable = moduleRegions(process, *main, true);
+    regions.insert(regions.end(), writable.begin(), writable.end());
+    for (const auto& region : regions) {
         std::string data(region.size, '\0');
         const std::size_t got = process.read(region.base, data.data(), data.size());
         data.resize(got);

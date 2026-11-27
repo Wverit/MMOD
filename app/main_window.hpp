@@ -45,6 +45,7 @@ class PointerScanDialog;
 class ScanPanel;
 class DecompilePanel;
 class UnityPanel;
+class GodotPanel;
 class UnrealPanel;
 
 namespace service {
@@ -149,6 +150,7 @@ private:
     AddressListPanel* addressPanel_ = nullptr;
     UnrealPanel* unrealPanel_ = nullptr;
     UnityPanel* unityPanel_ = nullptr;
+    GodotPanel* godotPanel_ = nullptr;
     DecompilePanel* decompilePanel_ = nullptr;
     MemoryPanel* memoryPanel_ = nullptr;
     DissectPanel* dissectPanel_ = nullptr;

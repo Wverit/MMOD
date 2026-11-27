@@ -30,12 +30,13 @@ std::unique_ptr<mmod::godot::Reader> attach(const mmod::Process& process) {
 }  // namespace
 
 TEST_CASE("a game without Godot isn't taken for one") {
-    TestTarget target;  // no --godot: the version string is there, the engine isn't
+    TestTarget target;  // no --godot
     auto process = mmod::Process::open(target.pid());
     std::string error;
     std::this_thread::sleep_for(std::chrono::milliseconds(300));
+    CHECK_FALSE(mmod::godot::is_godot(process, mmod::ModuleMap(process.modules())));
     CHECK_FALSE(mmod::godot::Reader::attach(process, mmod::ModuleMap(process.modules()), &error));
-    CHECK_THAT(error, ContainsSubstring("object list"));
+    CHECK_THAT(error, ContainsSubstring("Not a Godot game"));
 }
 
 TEST_CASE("the Godot reader walks the scene tree and reads GDScript variables") {
