@@ -70,8 +70,10 @@ std::optional<Address> Runtime::find(const HeldValue& v) const {
 
 void Runtime::leaveHelper() {
     if (!mono_) return;
-    if (process_) mono_->helper().unload(*process_, nullptr);
+    // Only a helper the trainer put there: if MMOD loaded it, MMOD is still using it.
+    if (process_ && helperIsOurs_) mono_->helper().unload(*process_, nullptr);
     mono_.reset();
+    helperIsOurs_ = false;
 }
 
 void Runtime::setKeysForTests(std::function<bool(int key)> keyDown) {
@@ -332,6 +334,11 @@ bool Runtime::call(std::size_t index, std::string* error) {
 }
 
 mono::Client* Runtime::connectMono(std::string* error) {
+    // Still there? (MMOD may have taken it out of the game since.)
+    if (mono_ && !mono_->helper().ping()) {
+        mono_.reset();
+        helperIsOurs_ = false;
+    }
     if (mono_) return mono_.get();
     if (!process_) {
         if (error) *error = "the game isn't running";
@@ -345,7 +352,9 @@ mono::Client* Runtime::connectMono(std::string* error) {
         if (error) *error = status_;
         return nullptr;
     }
+    const bool there = helper_loaded(*process_);
     mono_ = mono::Client::attach(*process_, modules_, helperPath_, error);
+    if (mono_) helperIsOurs_ = !there;
     return mono_.get();
 }
 

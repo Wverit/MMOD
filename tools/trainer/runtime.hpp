@@ -122,6 +122,7 @@ private:
     std::vector<int> choice_;
     std::filesystem::path helperPath_;
     std::unique_ptr<mono::Client> mono_;  // the game's C# runtime, through the helper (Call cheats)
+    bool helperIsOurs_ = false;            // the trainer loaded it (MMOD may have, and keeps using it)
     std::vector<std::vector<int>> keys_;  // each cheat's hotkey (virtual-key codes)
     std::vector<std::string> defaults_;   // the hotkeys the trainer came with
     std::vector<bool> keyWasDown_;

@@ -213,7 +213,7 @@ ExportTrainerDialog::ExportTrainerDialog(const AddressListModel& entries, const 
     functionButton_ = new QPushButton(tr("Game function…"));
     functionButton_->setObjectName(QStringLiteral("gameFunctionButton"));
     functionButton_->setToolTip(tr("A cheat that runs one of the game's own C# functions (Unity games), "
-                                   "e.g. a debug command that gives an item. Select one to change it."));
+                                   "e.g. one of the game's debug commands. Select one to change it."));
     tools->addWidget(functionButton_);
     connect(functionButton_, &QPushButton::clicked, this, &ExportTrainerDialog::editGameFunction);
     layout->addLayout(tools);
@@ -433,14 +433,15 @@ void ExportTrainerDialog::editGameFunction() {
     dialog.resize(620, 420);
     auto* layout = new QVBoxLayout(&dialog);
     auto* intro = new QLabel(tr("A cheat that runs one of the game's own static C# functions each time it's switched on "
-                                "(Unity games), such as a debug command that gives an item. Find them in "
+                                "(Unity games), such as one of the game's debug commands. Find them in "
                                 "the Unity tab or with the assistant. Arguments, one per parameter: numbers, true/false, "
                                 "text, null, 1,2,3 for a Vector3, or the name of a Unity object (an item, say). With "
                                 "several rows, people pick one in the trainer's Setting dropdown."));
     intro->setWordWrap(true);
     layout->addWidget(intro);
     auto* form = new QFormLayout;
-    auto* name = new QLineEdit(f.name.isEmpty() ? tr("Give item") : f.name);
+    auto* name = new QLineEdit(f.name);
+    name->setPlaceholderText(tr("What the trainer calls it, e.g. Give gold"));
     name->setObjectName(QStringLiteral("functionName"));
     auto* method = new QLineEdit(f.method);
     method->setObjectName(QStringLiteral("functionMethod"));

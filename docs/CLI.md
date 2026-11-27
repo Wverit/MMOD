@@ -35,7 +35,7 @@ mmod-cli status
 
 | Command | What it does |
 |---|---|
-| `mmod-cli <tool> [args]` | Runs a tool (see below). Required arguments can be given in order; others as `name=value`. |
+| `mmod-cli <tool> [args]` | Runs a tool (see below). Required arguments can be given in order; others as `name=value`. Lists: repeat `name=value` for each item, or give a JSON array (`arguments=["10","5"]`). |
 | `mmod-cli <tool> --input '{...}'` | Runs a tool with JSON input. |
 | `... --json` | Prints `{"ok", "result", "is_error"}` instead of plain text. |
 | `mmod-cli tools [--json]` | Lists the tools (`--json`: names, descriptions and input schemas). |

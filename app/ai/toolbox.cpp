@@ -135,10 +135,12 @@ QString Change::summary() const {
             return QObject::tr("Connect to %1's C# code (loads MMOD's helper into the game; it leaves when MMOD detaches)")
                 .arg(target);
         case Kind::Call:
-            return (on.isEmpty() ? QObject::tr("Run the game's C# method %1(%2) on its main thread (undo can't take this back)")
-                                 : QObject::tr("Run the game's C# method %1(%2) on %3, on the game's main thread (undo "
-                                               "can't take this back)").arg(QString(), QString(), on))
-                .arg(target, arguments.join(QStringLiteral(", ")));
+            if (on.isEmpty()) {
+                return QObject::tr("Run the game's C# method %1(%2) on its main thread (undo can't take this back)")
+                    .arg(target, arguments.join(QStringLiteral(", ")));
+            }
+            return QObject::tr("Run the game's C# method %1(%2) on %3, on the game's main thread (undo can't take this back)")
+                .arg(target, arguments.join(QStringLiteral(", ")), on);
     }
     return {};
 }
@@ -763,7 +765,9 @@ ToolResult Toolbox::getContext() const {
             const QString value = model->index(r, AddressListModel::ValueColumn).data().toString();
             out << QStringLiteral("  %1. %2 | %3 | %4 | %5%6")
                        .arg(r + 1)
-                       .arg(e.description.isEmpty() ? QStringLiteral("(no description)") : e.description, addressText(e),
+                       .arg(e.description.isEmpty() ? QStringLiteral("(no description)") : e.description,
+                            addressText(e) + (e.backups.isEmpty() ? QString()
+                                                                  : QStringLiteral(" (+%1 backups)").arg(e.backups.size())),
                             typeLabel(e.type, e.length), value, e.frozen ? QStringLiteral(" | frozen") : QString());
         }
     }
@@ -1019,7 +1023,9 @@ ToolResult Toolbox::addToAddressList(const QJsonObject& input) {
     if (!target) return {error, true};
     const QString description = input.value("description").toString().trimmed();
     QList<mmod::PointerPath> backups;
-    for (const auto& b : input.value("backups").toArray()) {
+    QJsonArray backupTexts = input.value("backups").toArray();
+    if (input.value("backups").isString()) backupTexts.append(input.value("backups"));  // one backup
+    for (const auto& b : backupTexts) {
         AddressEntry e;
         if (!parseAddressText(b.toString(), &e.module, &e.offset, &e.offsets)) {
             return {QStringLiteral("Backup %1 isn't a pointer chain or address.").arg(b.toString()), true};
@@ -1558,7 +1564,11 @@ std::variant<ToolResult, Change> Toolbox::prepare(const ToolCall& call) {
         change.target = call.input.value("method").toString().trimmed();
         if (change.target.isEmpty()) return ToolResult{"Missing method.", true};
         const QJsonValue args = call.input.value("arguments");
-        if (!args.isUndefined() && !args.isNull() && !args.isArray()) return ToolResult{"arguments must be a list of texts.", true};
+        if (args.isString()) {
+            change.arguments << args.toString();  // one argument
+        } else if (!args.isUndefined() && !args.isNull() && !args.isArray()) {
+            return ToolResult{"arguments must be a list of texts.", true};
+        }
         for (const auto& a : args.toArray()) {
             change.arguments << (a.isString() ? a.toString() : a.toVariant().toString());
         }

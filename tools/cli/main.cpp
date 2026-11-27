@@ -130,7 +130,8 @@ QString docs() {
        << ""
        << "| Command | What it does |"
        << "|---|---|"
-       << "| `mmod-cli <tool> [args]` | Runs a tool (see below). Required arguments can be given in order; others as `name=value`. |"
+       << "| `mmod-cli <tool> [args]` | Runs a tool (see below). Required arguments can be given in order; others as `name=value`. "
+          "Lists: repeat `name=value` for each item, or give a JSON array (`arguments=[\"10\",\"5\"]`). |"
        << "| `mmod-cli <tool> --input '{...}'` | Runs a tool with JSON input. |"
        << "| `... --json` | Prints `{\"ok\", \"result\", \"is_error\"}` instead of plain text. |"
        << "| `mmod-cli tools [--json]` | Lists the tools (`--json`: names, descriptions and input schemas). |"
@@ -232,6 +233,16 @@ bool buildInput(const QJsonObject& tool, const QStringList& args, QJsonObject* i
                 return false;
             }
             input->insert(key, n);
+        } else if (type == "array") {
+            // A JSON array as it is; otherwise each name=value adds one item.
+            QJsonArray items = input->value(key).toArray();
+            const QJsonDocument parsed = value.startsWith('[') ? QJsonDocument::fromJson(value.toUtf8()) : QJsonDocument();
+            if (parsed.isArray()) {
+                for (const auto& item : parsed.array()) items.append(item.isString() ? item : QJsonValue(item.toVariant().toString()));
+            } else {
+                items.append(value);
+            }
+            input->insert(key, items);
         } else if (type == "boolean") {
             const QString v = value.toLower();
             if (v != "true" && v != "false" && v != "on" && v != "off" && v != "1" && v != "0") {

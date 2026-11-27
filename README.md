@@ -19,8 +19,8 @@ from disk, 15: standalone trainers).
   **Choices…** gives a cheat settings people pick from in the trainer's **Setting** dropdown (e.g.
   Speed: 1.5x, 2x, 5x), and **Player: Can change** lets them type their own value (**Change value…**).
   **Game function…** adds a cheat that runs one of a Unity game's own C# functions
-  each time it's switched on, such as a debug command that gives an item, with its arguments or
-  several sets of them to pick from (Give item: Bandages / Rope / ...); **Try it** runs it once in
+  each time it's switched on, such as one of the game's debug commands, with its arguments or
+  several sets of them to pick from (Give gold: 100 / 1000 / ...); **Try it** runs it once in
   the game. What you set up in the dialog is kept in the project for the next export. Each cheat
   gets a hotkey (F1, F2, ... to
   start with; any key names such as `Ctrl+Shift+H` or `Numpad1`). The trainer is a single EXE (a

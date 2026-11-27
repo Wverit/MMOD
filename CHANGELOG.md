@@ -14,7 +14,7 @@
   path to it, its address, or a Unity object's name; virtual methods run its override), on the game's main thread,
   with arguments (numbers, text, a Vector3, or a Unity object by name). In Lua (`mono.call`), for
   agents (`mono_call`, asked for approval like other changes) and in trainers (**Game function…** in
-  Export Trainer, with choices for the Setting dropdown, e.g. Give item: Bandages / Rope). Trainers
+  Export Trainer, with choices for the Setting dropdown, e.g. Give gold: 100 / 1000). Trainers
   carry MMOD's helper for this.
 - **Export Trainer remembers:** what you set up there (ticks, names, values, hotkeys, Combine, Choices,
   Put back, Can change, game functions) is kept in the project, so the next export starts from it.

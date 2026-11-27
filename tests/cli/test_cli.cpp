@@ -418,6 +418,28 @@ void CliTest::unityGame() {
     QVERIFY(cli({"undo"}).exit == 0);
     QVERIFY(cli({"read_value", gold}).out.contains("= 250"));
 
+    // The game's functions: static ones (a list argument given by repeating it, or as JSON), and
+    // methods of an object.
+    r = cli({"mono_call", "Game.GameManager:AddGold", "Testing a call", "arguments=5"});
+    QVERIFY2(r.exit == 0 && r.out.contains("ran on the game's main thread"), qPrintable(r.out + r.err));
+    QVERIFY(cli({"read_value", gold}).out.contains("= 255"));
+    r = cli({"mono_call", "Game.GameManager:Greet", "Testing a call", "arguments=[\"Gnome\"]"});
+    QVERIFY2(r.exit == 0 && r.out.contains("returned Hello Gnome"), qPrintable(r.out + r.err));
+    r = cli({"mono_call", "Game.PlayerStats:TakeDamage", "Testing a call on an object", "arguments=10",
+             "on=mono:Game.GameManager.instance.player"});
+    QVERIFY2(r.exit == 0, qPrintable(r.out + r.err));
+    QVERIFY(cli({"read_value", "mono:Game.GameManager.instance.player.health"}).out.contains("= 90"));
+    r = cli({"mono_call", "Game.PlayerStats:TakeDamage", "Testing a call", "arguments=-10"});
+    QVERIFY2(r.exit == 1 && r.err.contains("belongs to an object"), qPrintable(r.out + r.err));
+    // Changes switched off: refused.
+    QVERIFY(cli({"allow_writes", "false"}).exit == 0);
+    r = cli({"mono_call", "Game.GameManager:AddGold", "Testing a call", "arguments=1"});
+    QVERIFY2(r.exit == 1 && r.err.contains("switched off"), qPrintable(r.out + r.err));
+    QVERIFY(cli({"allow_writes", "true"}).exit == 0);
+    QVERIFY(cli({"read_value", gold}).out.contains("= 255"));
+    QVERIFY(cli({"mono_call", "Game.PlayerStats:TakeDamage", "Putting health back", "arguments=-10",
+                 "on=mono:Game.GameManager.instance.player"}).exit == 0);
+
     r = cli({"mono_method", "Game.PlayerStats:TakeDamage"});
     QVERIFY2(r.exit == 0 && r.out.contains("is compiled at"), qPrintable(r.out + r.err));
     r = cli({"disassemble", "mono:Game.PlayerStats:TakeDamage", "count=2"});
@@ -555,6 +577,11 @@ void CliTest::pointerChains() {
     QVERIFY2(r.exit == 0 && r.out.contains("still lead to") && r.out.contains(chain.captured(1)), qPrintable(r.out + r.err));
     r = cli({"read_value", chain.captured(1), "type=int32"});
     QVERIFY2(r.exit == 0 && r.out.contains("(int32)"), qPrintable(r.out + r.err));
+    // Into the address list with backup chains (repeat backups= for each).
+    r = cli({"add_to_address_list", chain.captured(1), "Hunger", "type=int32", "backups=" + chain.captured(1),
+             "backups=" + chain.captured(1)});
+    QVERIFY2(r.exit == 0 && r.out.contains("with 2 backup chain(s)"), qPrintable(r.out + r.err));
+    QVERIFY2(cli({"get_context"}).out.contains("(+2 backups)"), qPrintable(cli({"get_context"}).out));
     // Nothing to rescan in a fresh session without a file.
     cli({"stop"});
     QVERIFY(cli({"attach", QString::number(pid_)}).exit == 0);

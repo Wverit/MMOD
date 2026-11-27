@@ -6,6 +6,7 @@
 
 #include <mmod/core/autoassembler.hpp>
 #include <mmod/core/helper.hpp>
+#include <mmod/core/mono.hpp>
 #include <mmod/core/trainer.hpp>
 
 #include <algorithm>
@@ -807,4 +808,61 @@ TEST_CASE("a trainer's Lua scripts reach a Unity game's C# code (mono.*, mono: p
     CHECK(process.read<std::int32_t>(gold) == 5007);  // a script's writes stay (only Undo in MMOD puts them back)
     CHECK_FALSE(mmod::helper_loaded(process));
     process.write(gold, before);
+}
+
+TEST_CASE("a trainer leaves MMOD's helper in the game, and finds it again if it was taken out") {
+    TestTarget target(L"--mono");
+    auto process = mmod::Process::open(target.pid());
+    const Address gold = target.address("mono player") + 0x14;
+    std::string error;
+    // MMOD connected first (its helper is in the game).
+    auto mmodClient = mmod::mono::Client::attach(process, mmod::ModuleMap(process.modules()), MMOD_HELPER_PATH_W, &error);
+    INFO(error);
+    REQUIRE(mmodClient);
+
+    Cheat give;
+    give.kind = Cheat::Kind::Call;
+    give.name = "Give gold";
+    give.method = "Game.GameManager:AddGold";
+    give.arguments = {"1"};
+    Spec spec;
+    spec.title = "Shared helper";
+    spec.process = exeName();
+    spec.cheats = {give};
+    {
+        Runtime runtime(spec);
+        runtime.setKeysForTests([](int) { return false; });
+        runtime.setHelperPath(MMOD_HELPER_PATH_W);
+        runtime.setPidForTests(target.pid());
+        run(runtime, 50ms);
+        REQUIRE(runtime.state() == Runtime::State::Attached);
+        const std::int32_t before = process.read<std::int32_t>(gold).value_or(0);
+        REQUIRE(runtime.set(0, true, &error));
+        CHECK(process.read<std::int32_t>(gold) == before + 1);
+
+        // MMOD takes its helper out (it detached): the trainer loads it again when it needs it.
+        REQUIRE(mmodClient->helper().unload(process, &error));
+        mmodClient.reset();
+        CHECK_FALSE(mmod::helper_loaded(process));
+        REQUIRE(runtime.set(0, true, &error));
+        CHECK(process.read<std::int32_t>(gold) == before + 2);
+        CHECK(mmod::helper_loaded(process));
+    }
+    // The trainer loaded that one itself: it's gone with the trainer.
+    CHECK_FALSE(mmod::helper_loaded(process));
+
+    // But one MMOD loaded stays when the trainer closes.
+    mmodClient = mmod::mono::Client::attach(process, mmod::ModuleMap(process.modules()), MMOD_HELPER_PATH_W, &error);
+    REQUIRE(mmodClient);
+    {
+        Runtime runtime(spec);
+        runtime.setKeysForTests([](int) { return false; });
+        runtime.setHelperPath(MMOD_HELPER_PATH_W);
+        runtime.setPidForTests(target.pid());
+        run(runtime, 50ms);
+        REQUIRE(runtime.set(0, true, &error));
+    }
+    CHECK(mmod::helper_loaded(process));
+    CHECK(mmodClient->helper().ping(&error));
+    mmodClient->helper().unload(process, nullptr);
 }
