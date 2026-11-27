@@ -192,6 +192,16 @@ private:
     ModuleInfo main_;
     Layout layout_;
     bool unreal4_ = false;
+    // Unreal 4 before 4.23: a TNameEntryArray name table (legacy_), one flat object array found by
+    // searching memory (legacy_count_ objects), and UProperty objects as fields (legacy_props_).
+    bool legacy_ = false;
+    bool legacy_props_ = false;
+    std::int32_t legacy_count_ = 0;
+    std::size_t legacy_count_offset_ = 0;  // old chunk table: where its element count is
+    bool find_legacy_names();
+    bool find_legacy_chunk_table();
+    bool find_legacy_objects(std::string* error);
+    bool find_legacy_property_layout(Address actor);
     std::string version_;  // "4.27", "5.4", from the EXE (empty if not found)
     void find_version(const std::wstring& exe);
     Address names_ = 0;

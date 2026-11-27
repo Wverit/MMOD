@@ -108,7 +108,10 @@ scanner (moved up from milestone 8). Milestone 4 was verified on a UE 5.4 game o
     instead of FProperty) aren't supported. Older Unreal 4 (probed on a ~4.10 game): names are a
     TNameEntryArray (static pointer -> chunk table -> FNameEntry*, the text at +0x10), objects a
     flat array of UObject* (index at +0xC) that nothing static points at, and fields are UProperty
-    objects; supporting it means finding the object array by searching memory at attach. Godot 4 **(first part done)**: ObjectDB, the scene
+    objects. **(done)**: the objects come from a TStaticIndirectArray in the module (16384
+    UObject* per chunk, then the counts; an old copy of the flat array can be lying around), and
+    UProperty fields are read with offsets worked out from Object, Actor and Vector; the practice
+    program's --ue4old builds that layout. Godot 4 **(first part done)**: ObjectDB, the scene
     tree and GDScript variables read from memory (class names from the C++ run-time type info,
     node fields placed from the root window's link back to the SceneTree), `godot:` paths as
     pointer chains from SceneTree::singleton, agent tools; checked read-only on a 4.1 game. Next:

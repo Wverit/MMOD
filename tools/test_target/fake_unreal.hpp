@@ -19,3 +19,5 @@ struct FakeUnreal {
 const FakeUnreal& build_fake_unreal();
 // Before build_fake_unreal(): lay properties out like Unreal 4.25-4.27 instead of Unreal 5.
 void use_unreal4_layout();
+// ... or like Unreal 4 before 4.23: TNameEntryArray, the old object chunk table, UProperty objects.
+void use_old_unreal4_layout();

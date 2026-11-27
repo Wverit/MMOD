@@ -295,7 +295,7 @@ ai::ToolResult Session::attach(const QJsonObject& input) {
                                              "script variables (godot: paths).")
                                   .arg(QString::fromStdString(godotVersion));
         } else if (!reader_ && mmod::unreal::named_like_unreal(*ownProcess_)) {
-            result.content += QStringLiteral(" It looks like an Unreal Engine game MMOD can't read (older than 4.25, or a custom engine build) (%1); use the memory scanner.")
+            result.content += QStringLiteral(" It looks like an Unreal Engine game MMOD can't read (a custom engine build, or a version it doesn't know) (%1); use the memory scanner.")
                                   .arg(QString::fromStdString(unrealError));
         } else if (!reader_) {
             result.content += QStringLiteral(" Not an Unreal Engine or Unity game MMOD knows (%1); use the memory scanner.")

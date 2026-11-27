@@ -149,7 +149,152 @@ bool Reader::find_names(std::string* error) {
             }
         }
     }
-    *error = "Couldn't find Unreal's name table. This may not be an Unreal Engine game, or one older than 4.23.";
+    if (find_legacy_names()) return true;
+    *error = "Couldn't find Unreal's name table. This may not be an Unreal Engine game.";
+    return false;
+}
+
+bool Reader::find_legacy_names() {
+    // Unreal 4 before 4.23: TNameEntryArray, a table of chunk pointers (16384 entries each) to
+    // FNameEntry {FNameEntry* HashNext; int32 Index; ...; char Name[] at +0x10}. The module holds a
+    // pointer to the table.
+    auto text = [&](Address entry) {
+        char buffer[16] = {};
+        process_->read(entry + 0x10, buffer, sizeof(buffer) - 1);
+        return std::string(buffer);
+    };
+    for (const auto& region : module_data(*process_, main_)) {
+        std::vector<Address> words(region.size / sizeof(Address));
+        const std::size_t got = process_->read(region.base, words.data(), words.size() * sizeof(Address)) / sizeof(Address);
+        for (std::size_t k = 0; k < got; ++k) {
+            const Address table = words[k];
+            if (table < 0x10000 || (table >= main_.base && table < main_.base + main_.size)) continue;
+            const Address chunk = read<Address>(table);
+            if (!chunk) continue;
+            const Address first = read<Address>(chunk);
+            if (!first || text(first) != "None") continue;
+            const Address second = read<Address>(chunk + 8);
+            if (!second || text(second) != "ByteProperty") continue;
+            names_ = table;
+            legacy_ = true;
+            return true;
+        }
+    }
+    return false;
+}
+
+bool Reader::find_legacy_chunk_table() {
+    // TStaticIndirectArray<UObjectBase*, ..., 16384>: in the module, a table of chunk pointers
+    // (16384 UObject* each), then the element count and chunk count. Object i says it's i.
+    for (const auto& region : module_data(*process_, main_)) {
+        std::vector<Address> words(region.size / sizeof(Address));
+        const std::size_t got = process_->read(region.base, words.data(), words.size() * sizeof(Address)) / sizeof(Address);
+        for (std::size_t k = 0; k + 1 < got; ++k) {
+            const Address chunk0 = words[k];
+            if (chunk0 < 0x10000 || (chunk0 >= main_.base && chunk0 < main_.base + main_.size)) continue;
+            int good = 0;
+            std::vector<Address> items(64);
+            if (process_->read(chunk0, items.data(), items.size() * 8) != items.size() * 8) continue;
+            for (std::int32_t i = 0; i < 64; ++i) {
+                if (items[static_cast<std::size_t>(i)] && read<std::int32_t>(items[static_cast<std::size_t>(i)] + layout_.object_index) == i) ++good;
+            }
+            if (good < 48) continue;
+            // The counts after the table: {int32 NumElements, int32 NumChunks}, the chunks used
+            // before them and nulls in between.
+            for (std::size_t c = 1; c < 1100 && k + c < got; ++c) {
+                const Address w = words[k + c];
+                const auto num = static_cast<std::int32_t>(w & 0xFFFFFFFF);
+                const auto chunks = static_cast<std::int32_t>(w >> 32);
+                if (chunks >= 1 && chunks <= static_cast<std::int32_t>(c) && num > 0 && (num + 16383) / 16384 == chunks) {
+                    bool used = true;
+                    for (std::int32_t j = 0; j < chunks; ++j) used = used && words[k + static_cast<std::size_t>(j)] != 0;
+                    bool empty = true;
+                    for (std::size_t j = static_cast<std::size_t>(chunks); j < c; ++j) empty = empty && words[k + j] == 0;
+                    if (used && empty && c >= 64) {
+                        objects_ = region.base + k * 8;
+                        legacy_count_offset_ = c * 8;
+                        layout_.item_size = 8;
+                        return true;
+                    }
+                }
+                if (w && (w < 0x10000 || c > 512)) break;
+            }
+        }
+    }
+    return false;
+}
+
+bool Reader::find_legacy_objects(std::string* error) {
+    if (find_legacy_chunk_table()) return true;
+    // Unreal 4 before 4.20 or so keeps every object in one array of UObject* that no static
+    // pointer leads to (in the versions seen), so it's found from an object that is surely in it:
+    // the class "Class", whose class is itself.
+    std::uint32_t class_name_index = 0;
+    for (std::uint32_t i = 0; i < 4096 && !class_name_index; ++i) {
+        if (read_name_entry(i) == "Class") class_name_index = i;
+    }
+    if (!class_name_index) {
+        *error = "Found Unreal's names but not the name \"Class\".";
+        return false;
+    }
+    Address class_class = 0;
+    const auto regions = process_->regions();
+    for (const auto& r : regions) {
+        if (class_class || !r.readable() || !r.writable() || r.executable() || r.type != 0x20000 || r.size > (512u << 20)) continue;
+        std::vector<std::uint8_t> data(r.size);
+        const std::size_t got = process_->read(r.base, data.data(), data.size());
+        for (std::size_t o = 0; o + layout_.object_name + 4 <= got; o += 8) {
+            std::uint32_t n = 0;
+            Address cls = 0;
+            std::memcpy(&n, &data[o + layout_.object_name], 4);
+            if (n != class_name_index) continue;
+            std::memcpy(&cls, &data[o + layout_.object_class], 8);
+            if (cls == r.base + o) {
+                class_class = cls;
+                break;
+            }
+        }
+    }
+    if (!class_class) {
+        *error = "Found Unreal's names but not its objects (an Unreal 4 version MMOD doesn't know?).";
+        return false;
+    }
+    const auto index = read<std::int32_t>(class_class + layout_.object_index);
+    for (const auto& r : regions) {
+        if (!r.readable() || r.executable() || r.size > (512u << 20)) continue;
+        std::vector<Address> words(r.size / 8);
+        const std::size_t got = process_->read(r.base, words.data(), words.size() * 8) / 8;
+        for (std::size_t k = 0; k < got; ++k) {
+            if (words[k] != class_class) continue;
+            const Address base = r.base + k * 8 - static_cast<Address>(index) * 8;
+            int good = 0;
+            for (std::int32_t i = 0; i < 64; ++i) {
+                const Address o = read<Address>(base + static_cast<Address>(i) * 8);
+                if (o && read<std::int32_t>(o + layout_.object_index) == i) ++good;
+            }
+            if (good < 48) continue;
+            // How many: up to the last object that says its own index (gaps are freed objects).
+            // The array grows by moving, and an old copy can still be lying around: the live one
+            // is the longest.
+            std::int32_t last = 0, misses = 0;
+            for (std::int32_t i = 0; misses < 4096 && i < (1 << 24); ++i) {
+                const Address o = read<Address>(base + static_cast<Address>(i) * 8);
+                if (o && read<std::int32_t>(o + layout_.object_index) == i) {
+                    last = i;
+                    misses = 0;
+                } else {
+                    ++misses;
+                }
+            }
+            if (last + 1 > legacy_count_) {
+                legacy_count_ = last + 1;
+                objects_ = base;
+                layout_.item_size = 8;
+            }
+        }
+    }
+    if (objects_) return true;
+    *error = "Found Unreal's names but not the list of its objects.";
     return false;
 }
 
@@ -191,7 +336,68 @@ bool Reader::find_objects_array(std::string* error) {
         }
     }
     if (objects_) return true;
+    if (legacy_) return find_legacy_objects(error);  // Unreal 4 before the chunked array
     *error = "Found Unreal's names but not its object list.";
+    return false;
+}
+
+bool Reader::find_legacy_property_layout(Address actor) {
+    // Before 4.25 a struct's fields are UProperty objects in its Children list (UField::Next
+    // chains them), named by their own FName. Work the offsets out from things every game has:
+    // Actor's parent is Object (UStruct::SuperStruct), Object is 0x28 bytes and Vector 12
+    // (PropertiesSize), and Vector's X, Y, Z sit at 0, 4 and 8 (UProperty::Offset_Internal).
+    const Address object = find_class("Object");
+    Address vector = 0;
+    for (std::int32_t i = 0, n = object_count(); i < n && !vector; ++i) {
+        const Address o = object_at(i);
+        if (o && object_name(o) == "Vector" && class_name(o) == "ScriptStruct") vector = o;
+    }
+    if (!object || !vector) return false;
+    Layout trial = layout_;
+    trial.field_next = 0x28;
+    trial.field_name = layout_.object_name;
+    trial.struct_super = 0;
+    for (std::size_t off = 0x28; off <= 0x50 && !trial.struct_super; off += 8) {
+        if (read<Address>(actor + off) == object) trial.struct_super = off;
+    }
+    if (!trial.struct_super) return false;
+    trial.struct_properties = 0;
+    for (std::size_t off = trial.struct_super + 8; off <= trial.struct_super + 0x30 && !trial.struct_properties; off += 8) {
+        const Address first = read<Address>(vector + off);
+        if (first && is_object(first) && object_name(first) == "X" && class_name(first) == "FloatProperty") trial.struct_properties = off;
+    }
+    if (!trial.struct_properties) return false;
+    trial.struct_size = 0;
+    for (std::size_t off = trial.struct_properties + 8; off <= trial.struct_properties + 0x20 && !trial.struct_size; off += 4) {
+        if (read<std::int32_t>(object + off) == 0x28 && read<std::int32_t>(vector + off) == 12) trial.struct_size = off;
+    }
+    const Address x = read<Address>(vector + trial.struct_properties);
+    const Address y = read<Address>(x + trial.field_next);
+    const Address z = y ? read<Address>(y + trial.field_next) : 0;
+    if (!z || !trial.struct_size) return false;
+    trial.property_offset = 0;
+    for (std::size_t off = 0x30; off <= 0x70 && !trial.property_offset; off += 4) {
+        if (read<std::int32_t>(x + off) == 0 && read<std::int32_t>(y + off) == 4 && read<std::int32_t>(z + off) == 8) trial.property_offset = off;
+    }
+    trial.property_array_dim = 0x30;
+    trial.property_element_size = 0x34;
+    if (!trial.property_offset || read<std::int32_t>(x + 0x30) != 1 || read<std::int32_t>(x + 0x34) != 4) return false;
+    // Type data (an ObjectProperty's class): Actor.RootComponent points to SceneComponent.
+    Address field = read<Address>(actor + trial.struct_properties);
+    for (int n = 0; field && n < 2000; ++n, field = read<Address>(field + trial.field_next)) {
+        if (object_name(field) != "RootComponent") continue;
+        for (std::size_t off = 0x50; off <= 0xA0; off += 8) {
+            const Address p = read<Address>(field + off);
+            if (p && is_object(p) && class_name(p) == "Class" && object_name(p) == "SceneComponent") {
+                trial.property_extra = off;
+                layout_ = trial;
+                legacy_props_ = true;
+                unreal4_ = true;
+                return true;
+            }
+        }
+        break;
+    }
     return false;
 }
 
@@ -203,6 +409,7 @@ bool Reader::find_property_extra(std::string* error) {
         *error = "Found Unreal's objects but not the Actor class.";
         return false;
     }
+    if (legacy_ && find_legacy_property_layout(actor)) return true;
     // FField's owner is 8 bytes in Unreal 5 but 16 in Unreal 4.25-4.27 (FFieldVariant: a pointer
     // and a flag), which moves everything after it 8 bytes on: try both.
     for (const std::size_t shift : {std::size_t{0}, std::size_t{8}}) {
@@ -297,6 +504,22 @@ Address Reader::world() const {
 // ---- Names --------------------------------------------------------------------------------
 
 std::string Reader::read_name_entry(std::uint32_t index) const {
+    if (legacy_) {
+        // TNameEntryArray: chunks of 16384 FNameEntry*; the text at +0x10 (wide if Index's bit 0 is set).
+        const Address chunk = read<Address>(names_ + (index / 16384) * 8);
+        const Address entry = chunk ? read<Address>(chunk + (index % 16384) * 8) : 0;
+        if (!entry) return {};
+        if (read<std::uint32_t>(entry + 8) & 1) {
+            wchar_t wide[256] = {};
+            process_->read(entry + 0x10, wide, sizeof(wide) - 2);
+            std::string out;
+            for (const wchar_t* c = wide; *c; ++c) out += *c < 128 ? static_cast<char>(*c) : '?';
+            return out;
+        }
+        char text[512] = {};
+        process_->read(entry + 0x10, text, sizeof(text) - 1);
+        return text;
+    }
     const std::uint32_t block = index >> 16;
     const std::uint32_t offset = (index & 0xFFFF) * 2;  // entries are 2-byte aligned
     if (block >= 8192) return {};
@@ -336,11 +559,23 @@ std::string Reader::name(std::uint32_t index, std::uint32_t number) const {
 // ---- Objects ------------------------------------------------------------------------------
 
 std::int32_t Reader::object_count() const {
+    if (legacy_count_offset_) return read<std::int32_t>(objects_ + legacy_count_offset_);
+    if (legacy_count_) return legacy_count_;
     return read<std::int32_t>(objects_ + 0x14);
 }
 
 Address Reader::object_at(std::int32_t index) const {
     if (index < 0 || index >= object_count()) return 0;
+    if (legacy_count_offset_) {
+        // The old chunk table: 16384 UObject* per chunk.
+        const Address chunk = read<Address>(objects_ + static_cast<Address>(index / 16384) * 8);
+        return chunk ? read<Address>(chunk + static_cast<Address>(index % 16384) * 8) : 0;
+    }
+    if (legacy_count_) {
+        // One flat array of UObject*; a slot whose object doesn't carry its index is stale.
+        const Address o = read<Address>(objects_ + static_cast<Address>(index) * 8);
+        return o && read<std::int32_t>(o + layout_.object_index) == index ? o : 0;
+    }
     const Address chunk = read<Address>(read<Address>(objects_) + (index / kChunkElements) * 8);
     return chunk ? read<Address>(chunk + (index % kChunkElements) * layout_.item_size) : 0;
 }
@@ -424,7 +659,8 @@ std::vector<Property> Reader::own_properties(Address strukt) const {
     std::vector<Property> out;
     Address field = strukt ? read<Address>(strukt + layout_.struct_properties) : 0;
     for (int n = 0; field && n < 4096; ++n) {
-        out.push_back(read_property(field));
+        // Before 4.25 the fields are UObjects mixed with the struct's functions (UField::Children).
+        if (!legacy_props_ || class_name(field).ends_with("Property")) out.push_back(read_property(field));
         field = read<Address>(field + layout_.field_next);
     }
     return out;
@@ -435,8 +671,12 @@ Property Reader::read_property(Address field) const {
     {
         p.field = field;
         p.name = name(read<std::uint32_t>(field + layout_.field_name), read<std::uint32_t>(field + layout_.field_name + 4));
-        const Address field_class = read<Address>(field + layout_.field_class);
-        p.type = field_class ? name(read<std::uint32_t>(field_class)) : std::string("?");
+        if (legacy_props_) {
+            p.type = class_name(field);  // a UProperty is an object: FloatProperty, ObjectProperty...
+        } else {
+            const Address field_class = read<Address>(field + layout_.field_class);
+            p.type = field_class ? name(read<std::uint32_t>(field_class)) : std::string("?");
+        }
         p.array_dim = read<std::int32_t>(field + layout_.property_array_dim);
         p.element_size = read<std::int32_t>(field + layout_.property_element_size);
         p.offset = read<std::int32_t>(field + layout_.property_offset);

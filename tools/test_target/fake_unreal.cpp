@@ -45,7 +45,7 @@ struct FString {
 // UObject offsets
 constexpr std::size_t kIndex = 0x0C, kClass = 0x10, kName = 0x18, kOuter = 0x20;
 // UStruct offsets
-constexpr std::size_t kSuper = 0x40, kChildProperties = 0x50, kSize = 0x58;
+std::size_t kSuper = 0x40, kChildProperties = 0x50, kSize = 0x58;  // (old Unreal 4: 0x30, 0x38, 0x40)
 // FField / FProperty offsets. Unreal 4.25-4.27 (use_unreal4_layout) has a 16-byte owner where
 // Unreal 5 has 8, so everything after it is 8 bytes further on.
 constexpr std::size_t kFieldClass = 0x08;
@@ -74,6 +74,22 @@ NamePool g_fake_name_pool;
 ObjectArray g_fake_object_array;
 void* g_fake_gworld;
 
+// Unreal 4 before 4.23 (use_old_unreal4_layout): a TNameEntryArray (16384 FNameEntry* per chunk,
+// the module points at it) and the objects in a TStaticIndirectArray of UObject* (in the module).
+struct LegacyNames {
+    std::uint8_t** chunks[128];
+    std::int32_t num_elements;
+    std::int32_t num_chunks;
+};
+struct LegacyObjects {
+    void** chunks[512];
+    std::int32_t num_elements;
+    std::int32_t num_chunks;
+};
+LegacyNames* g_fake_legacy_names = nullptr;
+LegacyObjects g_fake_legacy_objects;
+bool g_fake_legacy = false;
+
 namespace {
 
 std::unordered_map<std::string, std::uint32_t> g_names;
@@ -82,6 +98,19 @@ FakeUnreal g_fake;
 
 std::uint32_t name(const std::string& text) {
     if (auto it = g_names.find(text); it != g_names.end()) return it->second;
+    if (g_fake_legacy) {
+        // FNameEntry {FNameEntry* HashNext; int32 Index (shifted, bit 0: wide); ...; char Name[] at +0x10}
+        auto& names = *g_fake_legacy_names;
+        const auto index = static_cast<std::uint32_t>(names.num_elements++);
+        if (!names.chunks[0]) names.chunks[0] = static_cast<std::uint8_t**>(std::calloc(16384, sizeof(void*)));
+        names.num_chunks = 1;
+        std::uint8_t* entry = allocate(0x10 + text.size() + 1);
+        put<std::int32_t>(entry, 8, static_cast<std::int32_t>(index << 1));
+        std::memcpy(entry + 0x10, text.data(), text.size());
+        names.chunks[0][index] = entry;
+        g_names.emplace(text, index);
+        return index;
+    }
     auto& pool = g_fake_name_pool;
     if (!pool.blocks[0]) pool.blocks[0] = allocate(0x20000);
     const std::uint32_t cursor = pool.current_byte_cursor;
@@ -96,9 +125,16 @@ std::uint32_t name(const std::string& text) {
 
 std::uint8_t* object(const std::string& object_name, std::uint8_t* cls, std::uint8_t* outer, std::size_t size) {
     std::uint8_t* o = allocate(size < 0x60 ? 0x60 : size);
-    auto& array = g_fake_object_array;
-    const std::int32_t index = array.num_elements++;
-    array.objects[0][index].object = o;
+    std::int32_t index = 0;
+    if (g_fake_legacy) {
+        auto& objects = g_fake_legacy_objects;
+        index = objects.num_elements++;
+        objects.chunks[0][index] = o;
+    } else {
+        auto& array = g_fake_object_array;
+        index = array.num_elements++;
+        array.objects[0][index].object = o;
+    }
     put<std::int32_t>(o, kIndex, index);
     put<void*>(o, kClass, cls);
     put<std::uint32_t>(o, kName, name(object_name));
@@ -116,9 +152,13 @@ std::uint8_t* make_class(const std::string& class_name, std::uint8_t* super, std
     return c;
 }
 
+std::uint8_t* make_class(const std::string& class_name, std::uint8_t* super, std::int32_t size);
+
 std::uint8_t* field_class(const std::string& type) {
     auto& fc = g_field_classes[type];
-    if (!fc) {
+    if (!fc && g_fake_legacy) {
+        fc = make_class(type, nullptr, 0x80);  // a UProperty's class is a UClass named after it
+    } else if (!fc) {
         fc = allocate(0x40);
         put<std::uint32_t>(fc, 0, name(type));  // FFieldClass starts with its FName
     }
@@ -127,9 +167,14 @@ std::uint8_t* field_class(const std::string& type) {
 
 std::uint8_t* add_property(std::uint8_t* strukt, const std::string& property_name, const std::string& type,
                            std::int32_t offset, std::int32_t size, void* extra = nullptr) {
-    std::uint8_t* p = allocate(0xA0);
-    put<void*>(p, kFieldClass, field_class(type));
-    put<std::uint32_t>(p, kFieldName, name(property_name));
+    std::uint8_t* p = nullptr;
+    if (g_fake_legacy) {
+        p = object(property_name, field_class(type), strukt, 0xA0);  // a UProperty is a UObject
+    } else {
+        p = allocate(0xA0);
+        put<void*>(p, kFieldClass, field_class(type));
+        put<std::uint32_t>(p, kFieldName, name(property_name));
+    }
     put<std::int32_t>(p, kArrayDim, 1);
     put<std::int32_t>(p, kElementSize, size);
     put<std::int32_t>(p, kOffset, offset);
@@ -145,7 +190,31 @@ std::uint8_t* add_property(std::uint8_t* strukt, const std::string& property_nam
     return p;
 }
 
+// A property that isn't in a struct's list (an array's element, a map's key or value).
+std::uint8_t* inner_property(const std::string& type) {
+    if (g_fake_legacy) return object("Inner", field_class(type), g_package, 0xA0);  // a UProperty is a UObject
+    std::uint8_t* p = allocate(0xA0);
+    put<void*>(p, kFieldClass, field_class(type));
+    return p;
+}
+
 }  // namespace
+
+void use_old_unreal4_layout() {
+    g_fake_legacy = true;
+    g_fake_legacy_names = static_cast<LegacyNames*>(std::calloc(1, sizeof(LegacyNames)));
+    g_fake_legacy_objects.chunks[0] = static_cast<void**>(std::calloc(16384, sizeof(void*)));
+    g_fake_legacy_objects.num_chunks = 1;
+    kSuper = 0x30;
+    kChildProperties = 0x38;  // UStruct::Children
+    kSize = 0x40;
+    kNext = 0x28;             // UField::Next
+    kFieldName = 0x18;        // the UObject's own name
+    kArrayDim = 0x30;
+    kElementSize = 0x34;
+    kOffset = 0x4C;
+    kExtra = 0x70;
+}
 
 void use_unreal4_layout() {
     for (std::size_t* offset : {&kNext, &kFieldName, &kArrayDim, &kElementSize, &kOffset, &kExtra}) *offset += 8;
@@ -159,8 +228,10 @@ const FakeUnreal& build_fake_unreal() {
     name("ByteProperty");
 
     auto& array = g_fake_object_array;
-    array.objects = static_cast<ObjectItem**>(std::calloc(1, sizeof(ObjectItem*)));
-    array.objects[0] = static_cast<ObjectItem*>(std::calloc(65536, sizeof(ObjectItem)));
+    if (!g_fake_legacy) {
+        array.objects = static_cast<ObjectItem**>(std::calloc(1, sizeof(ObjectItem*)));
+        array.objects[0] = static_cast<ObjectItem*>(std::calloc(65536, sizeof(ObjectItem)));
+    }
     array.max_elements = 65536;
     array.max_chunks = 1;
     array.num_chunks = 1;
@@ -195,8 +266,7 @@ const FakeUnreal& build_fake_unreal() {
     std::uint8_t* level_class = make_class("Level", object_class, 0x400);
     add_property(level_class, "WorldSettings", "ObjectProperty", 0x298, 8, world_settings_class);
     add_property(world_class, "PersistentLevel", "ObjectProperty", 0x30, 8, level_class);
-    std::uint8_t* local_player_prop = allocate(0xA0);  // the array's element type
-    put<void*>(local_player_prop, kFieldClass, field_class("ObjectProperty"));
+    std::uint8_t* local_player_prop = inner_property("ObjectProperty");
     put<std::uint32_t>(local_player_prop, kFieldName, name("LocalPlayers"));
     put<std::int32_t>(local_player_prop, kElementSize, 8);
     put<void*>(local_player_prop, kExtra, local_player_class);
@@ -208,6 +278,12 @@ const FakeUnreal& build_fake_unreal() {
     put<std::int32_t>(stats_struct, kSize, 8);
     add_property(stats_struct, "Level", "IntProperty", 0x0, 4);
     add_property(stats_struct, "XP", "FloatProperty", 0x4, 4);
+    // The engine's Vector (old Unreal 4's layout is worked out from it).
+    std::uint8_t* vector_struct = object("Vector", script_struct, g_package, 0x100);
+    put<std::int32_t>(vector_struct, kSize, 12);
+    add_property(vector_struct, "X", "FloatProperty", 0x0, 4);
+    add_property(vector_struct, "Y", "FloatProperty", 0x4, 4);
+    add_property(vector_struct, "Z", "FloatProperty", 0x8, 4);
 
     // Blueprint script: a class with a function, run by the "script interpreter" in main.cpp.
     std::uint8_t* function_class = make_class("Function", object_class, 0xE0);
@@ -233,8 +309,7 @@ const FakeUnreal& build_fake_unreal() {
     add_property(character, "Stats", "StructProperty", 0x430, 8, stats_struct);
     // TMap<uint8, double> Speeds, laid out like UE 5.4's FMapProperty (as seen in MISERY).
     std::uint8_t* speeds = add_property(character, "Speeds", "MapProperty", 0x440, 0x50);
-    std::uint8_t* speed_key = allocate(0xA0);
-    put<void*>(speed_key, kFieldClass, field_class("ByteProperty"));
+    std::uint8_t* speed_key = inner_property("ByteProperty");
     put<std::uint32_t>(speed_key, kFieldName, name("Speeds_Key"));
     put<std::int32_t>(speed_key, kElementSize, 1);
     // Its keys are an enum: UEnum with Names (TArray<TPair<FName, int64>>) at +0x40.
@@ -251,8 +326,7 @@ const FakeUnreal& build_fake_unreal() {
     put<std::int32_t>(speed_enum, 0x48, 3);
     put<std::int32_t>(speed_enum, 0x4C, 3);
     put<void*>(speed_key, kExtra, speed_enum);
-    std::uint8_t* speed_value = allocate(0xA0);
-    put<void*>(speed_value, kFieldClass, field_class("DoubleProperty"));
+    std::uint8_t* speed_value = inner_property("DoubleProperty");
     put<std::uint32_t>(speed_value, kFieldName, name("Speeds_Value"));
     put<std::int32_t>(speed_value, kElementSize, 8);
     put<void*>(speeds, kExtra, speed_key);

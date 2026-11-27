@@ -7,7 +7,8 @@ only, as before.
 
 ### New
 
-- **Unreal Engine 4 games** (4.25 to 4.27; checked on 4.27): the Unreal tab, Unreal paths, agents
+- **Unreal Engine 4 games** (4.25 to 4.27, checked on 4.27; older Unreal 4 too, checked on a
+  2016 game): the Unreal tab, Unreal paths, agents
   and Lua work as for Unreal 5. MMOD names the engine version it found ("Unreal Engine 4.27").
 - **Godot 4 games** (checked on a Godot 4.1 game; GDScript): the scene tree with node names and
   classes, and the live values of every node's script variables. `godot:` paths

@@ -109,6 +109,32 @@ TEST_CASE("the Unreal reader also reads Unreal Engine 4 (4.25-4.27) games") {
     CHECK(mmod::unreal::character_speed(*reader, process, modules) == 1.0f);
 }
 
+TEST_CASE("the Unreal reader also reads Unreal Engine 4 before 4.23") {
+    TestTarget target(L"--ue4old");
+    auto process = mmod::Process::open(target.pid());
+    mmod::ModuleMap modules;
+    auto reader = attach(process, &modules);
+    CHECK(reader->unreal4());
+    CHECK(reader->name(1) == "ByteProperty");
+    CHECK(reader->layout().struct_super == 0x30);
+    CHECK(reader->layout().struct_properties == 0x38);
+    CHECK(reader->layout().property_offset == 0x4C);
+    CHECK(reader->object_count() > 50);
+    const Address pawn = reader->player_pawn();
+    REQUIRE(pawn != 0);
+    CHECK(reader->object_name(pawn) == "BP_TestCharacter_C_0");
+    std::string error;
+    const auto health = mmod::unreal::resolve_path(*reader, process, modules, "player.Health", &error);
+    INFO(error);
+    REQUIRE(health);
+    CHECK(process.read<float>(*mmod::resolve(process, modules, health->path)) == 87.5f);
+    CHECK(mmod::unreal::resolve_path(*reader, process, modules, "player.Speeds[Crawling]", &error));
+    CHECK(mmod::unreal::resolve_path(*reader, process, modules, "player.bGodMode", &error));
+    // A class's fields are its properties only (its functions are in the same list).
+    const auto props = reader->properties(reader->class_of(pawn));
+    CHECK(std::none_of(props.begin(), props.end(), [](const auto& p) { return p.type == "Function"; }));
+}
+
 TEST_CASE("the Unreal reader follows GWorld to the player and reads its fields") {
     TestTarget target;
     auto process = mmod::Process::open(target.pid());
