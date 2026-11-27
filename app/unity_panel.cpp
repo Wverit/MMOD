@@ -559,9 +559,14 @@ int UnityPanel::findObjects() {
     QApplication::setOverrideCursor(Qt::WaitCursor);
     const auto fields = client_->all_fields(*shown_);
     const auto objects = mmod::mono::find_instances(*process_, *shown_, kMaxObjects, &fields);
+    // Components: the game object each is on (Unity's name for it) tells them apart.
+    const bool component = std::any_of(fields.begin(), fields.end(), [](const auto& f) { return f.name == "m_CachedPtr"; });
+    const auto onObjects = component ? client_->game_object_names(*process_, objects) : std::vector<std::string>(objects.size());
     QApplication::restoreOverrideCursor();
-    for (const auto object : objects) {
-        auto* item = new QTreeWidgetItem(objectsGroup_, {formatAddress(object), QString(), QString::fromStdString(shown_->full_name)});
+    for (std::size_t i = 0; i < objects.size(); ++i) {
+        const auto object = objects[i];
+        const QString on = onObjects[i].empty() ? QString() : tr("on \"%1\"").arg(QString::fromStdString(onObjects[i]));
+        auto* item = new QTreeWidgetItem(objectsGroup_, {formatAddress(object), on, QString::fromStdString(shown_->full_name)});
         item->setChildIndicatorPolicy(QTreeWidgetItem::ShowIndicator);
         Node node;
         node.object = object;
@@ -749,7 +754,7 @@ void UnityPanel::renamesChanged() {
 std::vector<mmod::mono::NameSuggestion> UnityPanel::suggestions() {
     if (!client_ || !shown_) return {};
     QApplication::setOverrideCursor(Qt::WaitCursor);
-    auto list = mmod::mono::suggest_names(*client_, *shown_);
+    auto list = mmod::mono::suggest_names(*client_, *shown_, true, process_);
     QApplication::restoreOverrideCursor();
     return list;
 }

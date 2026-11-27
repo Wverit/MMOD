@@ -418,7 +418,8 @@ QJsonArray Toolbox::definitions() {
                              {"target", "name"})));
     tools.append(tool("suggest_csharp_names",
                       "Unity games (Mono or IL2CPP), after mono_connect. Suggests names for an obfuscated class and its "
-                      "obfuscated fields from clues in the game: what other classes call their fields of its type, a "
+                      "obfuscated fields from clues in the game: the names of the game objects its objects are on (for "
+                      "components), what other classes call their fields of its type, a "
                       "static field of its own type (a singleton's Instance), and fields whose type is unique in the "
                       "class. Nothing is renamed: check each suggestion against what you know, then use rename_csharp. "
                       "Looking for the class's name reads every class of its assembly (as opening each in the Unity "
@@ -1849,8 +1850,14 @@ ToolResult Toolbox::monoFindObjects(const QJsonObject& input) const {
     if (objects.empty()) return {QStringLiteral("No %1 objects in the game right now.").arg(QString::fromStdString(klass->full_name))};
     QStringList lines{QStringLiteral("%1 object(s) of %2:").arg(objects.size() > max ? QStringLiteral("%1+").arg(max) : QString::number(objects.size()),
                                                                   QString::fromStdString(klass->full_name))};
-    for (std::size_t i = 0; i < objects.size() && i < max; ++i) {
-        lines << QStringLiteral("  %1object:%2").arg(QString::fromStdString(client->prefix()), QString::number(objects[i], 16).toUpper());
+    // Components (MonoBehaviours): the game object each is on tells them apart.
+    const bool component = std::any_of(fields.begin(), fields.end(), [](const auto& f) { return f.name == "m_CachedPtr"; });
+    const std::vector<mmod::Address> shown(objects.begin(), objects.begin() + static_cast<std::ptrdiff_t>(std::min(objects.size(), max)));
+    const auto onObjects = component ? client->game_object_names(*process_, shown) : std::vector<std::string>(shown.size());
+    for (std::size_t i = 0; i < shown.size(); ++i) {
+        lines << QStringLiteral("  %1object:%2%3")
+                     .arg(QString::fromStdString(client->prefix()), QString::number(shown[i], 16).toUpper(),
+                          onObjects[i].empty() ? QString() : QStringLiteral("  (on game object \"%1\")").arg(QString::fromStdString(onObjects[i])));
     }
     lines << "mono_describe one to see its fields and values.";
     return {lines.join('\n')};
@@ -1903,7 +1910,7 @@ ToolResult Toolbox::suggestCSharpNames(const QJsonObject& input) const {
     std::string why;
     const auto klass = client->find(input.value("class").toString().toStdString(), &why);
     if (!klass) return {QString::fromStdString(why), true};
-    const auto list = mmod::mono::suggest_names(*client, *klass);
+    const auto list = mmod::mono::suggest_names(*client, *klass, true, process_);
     if (list.empty()) {
         return {QStringLiteral("No suggestions for %1: no clues found (or nothing in it is obfuscated). Work it out from its "
                                "values and code (mono_describe, decompile), then rename_csharp.")

@@ -1004,9 +1004,126 @@ std::string classNameFromField(std::string name, bool collection) {
     return upperFirst(name);
 }
 
+// A short C string of printable ASCII with at least one letter (a game object's name), or nullopt.
+std::optional<std::string> shortText(const Process& process, Address at) {
+    if (at < 0x10000) return std::nullopt;
+    char buffer[96] = {};
+    const std::size_t got = process.read(at, buffer, sizeof(buffer));
+    std::size_t length = 0;
+    bool letter = false;
+    for (; length < got && buffer[length]; ++length) {
+        const auto c = static_cast<unsigned char>(buffer[length]);
+        if (c < 0x20 || c >= 0x7F) return std::nullopt;
+        letter = letter || std::isalpha(c);
+    }
+    if (length == 0 || length >= got || !letter) return std::nullopt;
+    return std::string(buffer, length);
+}
+
+// "Ghost (Clone)", "ghost_ai (2)", "Main Camera" -> "Ghost", "GhostAi", "MainCamera".
+std::string classNameFromObject(std::string name) {
+    if (const auto clone = name.find("(Clone)"); clone != std::string::npos) name.erase(clone);
+    while (!name.empty() && (name.back() == ' ' || name.back() == ')' || std::isdigit(static_cast<unsigned char>(name.back())))) {
+        if (name.back() == ')') {
+            const auto open = name.rfind('(');
+            if (open == std::string::npos) break;
+            name.erase(open);
+        } else {
+            name.pop_back();
+        }
+    }
+    std::string out;
+    bool up = true;
+    for (const char ch : name) {
+        if (std::isalnum(static_cast<unsigned char>(ch))) {
+            out += up ? static_cast<char>(std::toupper(static_cast<unsigned char>(ch))) : ch;
+            up = false;
+        } else {
+            up = true;
+        }
+    }
+    if (!out.empty() && std::isdigit(static_cast<unsigned char>(out[0]))) out.clear();
+    return out;
+}
+
 }  // namespace
 
-std::vector<NameSuggestion> suggest_names(Client& client, const ClassInfo& klass, bool references) {
+std::vector<std::string> Client::game_object_names(const Process& process, const std::vector<Address>& objects) {
+    std::vector<std::string> names(objects.size());
+    // Every UnityEngine.Object keeps its native object in m_CachedPtr.
+    const auto unityObject = find("UnityEngine.Object");
+    if (!unityObject) return names;
+    const auto cached = field(*unityObject, "m_CachedPtr");
+    if (!cached) return names;
+    auto native = [&](Address object) { return process.read<Address>(object + cached->offset).value_or(0); };
+
+    if (!layoutTried_) {
+        layoutTried_ = true;
+        // Samples: these objects and a few engine components, each with its kind. Only real ones:
+        // a live native object points back to its C# object (directly or through one pointer),
+        // where a stale copy of a C# object in memory leads nowhere.
+        std::vector<std::pair<Address, Address>> samples;  // native object, class
+        auto add = [&](Address object, Address kind) {
+            const Address n = native(object);
+            if (n < 0x10000) return;
+            for (int off = 0x8; off <= 0x40; off += 8) {
+                const Address p = process.read<Address>(n + off).value_or(0);
+                if (p == object || (p > 0x10000 && process.read<Address>(p).value_or(0) == object)) {
+                    samples.emplace_back(n, kind);
+                    return;
+                }
+            }
+        };
+        for (std::size_t i = 0; i < objects.size() && i < 6; ++i) {
+            if (const auto c = object_class(objects[i])) add(objects[i], c->handle);
+        }
+        for (const char* engine : {"UnityEngine.Camera", "UnityEngine.Light", "UnityEngine.AudioListener", "UnityEngine.Canvas"}) {
+            const auto c = find(engine);
+            if (!c) continue;
+            const auto fields = all_fields(*c);
+            for (const Address o : find_instances(process, *c, 8, &fields)) add(o, c->handle);
+        }
+        // The (game object, name) offsets that give the most different names (then names for the
+        // most samples), from at least two kinds of component, with one game object class (they
+        // all point to GameObjects). Other text nearby is the same for every object.
+        std::size_t bestScore = 1;
+        for (int go = 0x8; go <= 0x60; go += 8) {
+            for (int nm = 0x10; nm <= 0x100; nm += 8) {
+                std::set<Address> kinds, vtables;
+                std::set<std::string> seen;
+                std::size_t found = 0;
+                for (const auto& [n, kind] : samples) {
+                    if (!n) continue;
+                    const Address object = process.read<Address>(n + go).value_or(0);
+                    if (object < 0x10000) continue;
+                    const auto text = shortText(process, process.read<Address>(object + nm).value_or(0));
+                    if (!text) continue;
+                    vtables.insert(process.read<Address>(object).value_or(0));
+                    kinds.insert(kind);
+                    seen.insert(*text);
+                    ++found;
+                }
+                const std::size_t score = seen.size() * 1000 + found;
+                if (score > bestScore && kinds.size() >= 2 && vtables.size() == 1 && seen.size() >= 2) {
+                    bestScore = score;
+                    gameObjectAt_ = go;
+                    nameAt_ = nm;
+                }
+            }
+        }
+    }
+    if (gameObjectAt_ < 0) return names;
+    for (std::size_t i = 0; i < objects.size(); ++i) {
+        const Address n = native(objects[i]);
+        if (!n) continue;
+        const Address object = process.read<Address>(n + gameObjectAt_).value_or(0);
+        if (object < 0x10000) continue;
+        if (const auto text = shortText(process, process.read<Address>(object + nameAt_).value_or(0))) names[i] = *text;
+    }
+    return names;
+}
+
+std::vector<NameSuggestion> suggest_names(Client& client, const ClassInfo& klass, bool references, const Process* process) {
     std::vector<NameSuggestion> out;
     std::set<std::string> used;
     auto offer = [&](const std::string& target, const std::string& current, const std::string& name, const std::string& why) {
@@ -1017,9 +1134,31 @@ std::vector<NameSuggestion> suggest_names(Client& client, const ClassInfo& klass
         out.push_back({target, current, name, why});
     };
 
-    // The class: what other classes call their fields of its type.
     const std::string classStand = stand_in(klass.raw_name, NameKind::Class);
-    if (references && classStand != klass.raw_name && klass.name == classStand) {
+    const bool nameable = classStand != klass.raw_name && klass.name == classStand;
+    const std::vector<Field> fields = client.all_fields(klass);
+
+    // The class, if it's a component: the names of the game objects its objects are on.
+    const bool component = std::any_of(fields.begin(), fields.end(), [](const Field& f) { return f.name == "m_CachedPtr"; });
+    if (process && nameable && component && !klass.value_type) {
+        const auto objects = find_instances(*process, klass, 30, &fields);
+        std::map<std::string, std::vector<std::string>> byName;
+        const auto names = client.game_object_names(*process, objects);
+        for (const auto& n : names) {
+            if (const std::string name = classNameFromObject(n); !name.empty()) byName[name].push_back(n);
+        }
+        const auto best = std::max_element(byName.begin(), byName.end(), [](const auto& a, const auto& b) {
+            return a.second.size() < b.second.size();
+        });
+        if (best != byName.end()) {
+            offer(klass.full_name, klass.name, best->first,
+                  std::to_string(best->second.size()) + " of its " + std::to_string(objects.size()) +
+                      " object(s) in the game sit on game objects called \"" + best->second.front() + "\"");
+        }
+    }
+
+    // The class: what other classes call their fields of its type.
+    if (references && nameable && std::none_of(out.begin(), out.end(), [&](const NameSuggestion& s) { return s.target == klass.full_name; })) {
         std::map<std::string, std::vector<std::string>> byName;
         if (const auto a = client.assembly(klass.assembly)) {
             if (const auto list = client.types(a->image)) {
@@ -1051,7 +1190,6 @@ std::vector<NameSuggestion> suggest_names(Client& client, const ClassInfo& klass
     }
 
     // Its fields, inherited ones too (a field is renamed in the class that declares it).
-    const std::vector<Field> fields = client.all_fields(klass);
     std::map<std::string, int> typeCount;
     for (const auto& f : fields) ++typeCount[f.type_name];
     static const std::set<std::string> plain = {"Single", "Double", "Int32", "UInt32", "Int64", "UInt64", "Int16", "UInt16", "Byte",

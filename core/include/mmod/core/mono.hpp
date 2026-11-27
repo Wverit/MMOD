@@ -239,6 +239,13 @@ public:
     // is fine (back to the stand-in).
     bool check_new_name(const RenameTarget& target, std::string_view name, std::string* error = nullptr);
 
+    // Unity: the names of the game objects these components (MonoBehaviours, Cameras, ...) are
+    // on, read from Unity's own memory ("" where there's none). Where Unity keeps them differs
+    // between versions, so it's worked out once per connection from the objects themselves and
+    // a few engine components (Camera, Light, ...): only a layout that holds for several kinds of
+    // component is used.
+    std::vector<std::string> game_object_names(const Process& process, const std::vector<Address>& objects);
+
 private:
     std::optional<std::string> ask(const std::string& request, std::string* error);
     std::optional<ClassInfo> parseClass(const std::string& reply, std::string* error);
@@ -262,6 +269,9 @@ private:
     std::map<std::string, std::string> rawOf_;  // stand-in -> raw name
     std::map<std::string, std::string> shown_;  // raw name -> stand-in
     std::map<std::string, std::string> renames_;
+    // game_object_names: the component's native object -> its GameObject, and that -> its name.
+    int gameObjectAt_ = -1, nameAt_ = -1;
+    bool layoutTried_ = false;
 };
 
 // A name MMOD guesses for an obfuscated class, field or method, and why. Only a suggestion:
@@ -279,7 +289,10 @@ struct NameSuggestion {
 //  - a field whose type no other field of the class has -> that type's name (AudioSource ->
 //    audioSource, List<Player> -> players).
 // Each one is a name the rename would accept, and no two are the same.
-std::vector<NameSuggestion> suggest_names(Client& client, const ClassInfo& klass, bool references = true);
+std::vector<NameSuggestion> suggest_names(Client& client, const ClassInfo& klass, bool references = true,
+                                          const Process* process = nullptr);
+// (With `process`, also: a component class from the names of the game objects its objects are
+// on, e.g. objects on "Ghost" -> Ghost.)
 
 // ---- Paths --------------------------------------------------------------------------------------
 //

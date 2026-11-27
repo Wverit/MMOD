@@ -523,7 +523,7 @@ Unity games (Mono or IL2CPP), after mono_connect. Gives an obfuscated class, fie
 
 ### suggest_csharp_names
 
-Unity games (Mono or IL2CPP), after mono_connect. Suggests names for an obfuscated class and its obfuscated fields from clues in the game: what other classes call their fields of its type, a static field of its own type (a singleton's Instance), and fields whose type is unique in the class. Nothing is renamed: check each suggestion against what you know, then use rename_csharp. Looking for the class's name reads every class of its assembly (as opening each in the Unity tab would), which takes a few seconds.
+Unity games (Mono or IL2CPP), after mono_connect. Suggests names for an obfuscated class and its obfuscated fields from clues in the game: the names of the game objects its objects are on (for components), what other classes call their fields of its type, a static field of its own type (a singleton's Instance), and fields whose type is unique in the class. Nothing is renamed: check each suggestion against what you know, then use rename_csharp. Looking for the class's name reads every class of its assembly (as opening each in the Unity tab would), which takes a few seconds.
 
 `mmod-cli suggest_csharp_names <class>`
 

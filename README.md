@@ -80,7 +80,9 @@ from disk, 15: standalone trainers).
   names…** guesses some from clues: what other classes call their fields of the class's type
   (`GameController.ghostAI` -> `GhostAI`), a static field of its own type (`Instance`), and
   fields whose type is unique in the class (`audioSource`); you pick which to keep (agents:
-  `suggest_csharp_names`).
+  `suggest_csharp_names`). **Find objects** shows which game object each component (a
+  MonoBehaviour, a Camera, ...) is on, e.g. "on "Noise Cube"", read from Unity's own memory;
+  where Unity keeps the name is worked out per game, from several kinds of component.
 
 - **Speedhack (any game without anti-cheat):** the toolbar's Game speed box makes the game's
   clocks run faster or slower (0.01x to 20x). MMOD's in-game helper replaces the Windows
