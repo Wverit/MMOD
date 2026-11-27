@@ -81,8 +81,7 @@ std::optional<QString> csharpSourceInGame(mmod::mono::Client& client, const QStr
     const auto source = csharpSource(QString::fromStdString(assembly->file), QString::fromStdString(klass->raw_full_name),
                                      rawMethod, error);
     if (!source) return source;
-    client.all_fields(*klass);  // so its parents' names are known too
-    return QString::fromStdString(client.readable_text(source->toStdString()));
+    return QString::fromStdString(client.readable_text(source->toStdString(), *klass));
 }
 
 }  // namespace mmod::app

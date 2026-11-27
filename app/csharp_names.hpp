@@ -17,7 +17,7 @@ namespace mmod::app {
 // The names people gave obfuscated C# classes, fields and methods (Unity games), saved with the
 // project ("names" section) and given to every connection to the game's C# code. Keys are
 // MMOD's stand-ins, which never change (see mmod::mono::Client::set_renames):
-//   "Class_SDM0EEAA" -> "Ghost"
+//   "Ns_PJCZG692.Class_SDM0EEAA" -> "Ghost"
 //   "Ns_PJCZG692.Class_SDM0EEAA.float_TV0A51PW" -> "speed"
 // Shared by the window, agents and Lua.
 class CSharpNames final : public QObject {

@@ -85,6 +85,7 @@ private:
     void showMenu(const QPoint& at);
     void askRename(const QString& target);
     void askSuggestions();
+    void renamesChanged();
     void editValue(QTreeWidgetItem* item);
     void updateControls();
 

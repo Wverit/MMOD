@@ -209,12 +209,15 @@ public:
     // Text from elsewhere (C# source, a raw name) with every obfuscated name MMOD has seen in the
     // game replaced by its readable one.
     std::string readable_text(std::string_view text) const;
+    // The same for a class's code: its own and its parents' field and method names come first
+    // (obfuscators reuse member names from class to class).
+    std::string readable_text(std::string_view text, const ClassInfo& klass);
     // A readable class name ("Ns_X.Class_Y+Class_Z") back as the game has it; `text` itself if
     // it has no stand-in MMOD knows (after listing every class, so it's found if it's there).
     std::string raw_class_name(std::string_view text);
 
     // Names people gave obfuscated classes, fields and methods, keyed by stand-in, which never
-    // changes: "Class_SDM0EEAA" -> "Ghost" (a class, by its own stand-in), and
+    // changes: "Ns_PJCZG692.Class_SDM0EEAA" -> "Ghost" (a class, by its key), and
     // "Ns_PJCZG692.Class_SDM0EEAA.float_TV0A51PW" -> "speed" (a field or method: its class's
     // key, a dot, its own). Renamed names show everywhere stand-ins did; lookups still take the
     // stand-in and the raw name too. Replaces the whole set.
@@ -240,7 +243,8 @@ private:
     std::optional<std::string> ask(const std::string& request, std::string* error);
     std::optional<ClassInfo> parseClass(const std::string& reply, std::string* error);
     // stand_in()/readable_type() that also remember the raw name, for lookups by stand-in.
-    std::string show(const std::string& raw, NameKind kind, std::string_view type = {});
+    // For classes, `classKey` (the class's key) finds the name people gave it.
+    std::string show(const std::string& raw, NameKind kind, std::string_view type = {}, std::string_view classKey = {});
     std::string showType(const std::string& raw);
     std::string showNamespace(const std::string& raw);
     // A field's or method's name: the user's, else its stand-in (also remembered for readable_text).

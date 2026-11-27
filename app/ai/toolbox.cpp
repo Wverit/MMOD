@@ -421,7 +421,8 @@ QJsonArray Toolbox::definitions() {
                       "obfuscated fields from clues in the game: what other classes call their fields of its type, a "
                       "static field of its own type (a singleton's Instance), and fields whose type is unique in the "
                       "class. Nothing is renamed: check each suggestion against what you know, then use rename_csharp. "
-                      "Looking for the class's name reads every class of its assembly, which takes a few seconds.",
+                      "Looking for the class's name reads every class of its assembly (as opening each in the Unity "
+                      "tab would), which takes a few seconds.",
                       schema({{"class", stringProp("The class, e.g. Class_SDM0EEAA or Ns_PJCZG692.Class_SDM0EEAA")}}, {"class"})));
     tools.append(tool("disable_instruction",
                       "Disables one instruction in the game's code by replacing it with NOPs, e.g. the one that "

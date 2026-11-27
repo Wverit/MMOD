@@ -522,7 +522,7 @@ void CliTest::unityIl2cppGame() {
     QFile namesSaved(namesFile);
     QVERIFY(namesSaved.open(QIODevice::ReadOnly));
     const QJsonObject renamed = QJsonDocument::fromJson(namesSaved.readAll()).object().value("names").toObject();
-    QCOMPARE(renamed.value("Class_SDM0EEAA").toString(), QStringLiteral("Ghost"));
+    QCOMPARE(renamed.value("Ns_PJCZG692.Class_SDM0EEAA").toString(), QStringLiteral("Ghost"));
     QCOMPARE(renamed.value("Ns_PJCZG692.Class_SDM0EEAA." + value).toString(), QStringLiteral("speed"));
     QVERIFY(cli({"rename_csharp", "Ghost", ""}).out.contains("again"));
     r = cli({"suggest_csharp_names", "Class_SDM0EEAA"});

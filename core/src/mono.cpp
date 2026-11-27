@@ -90,19 +90,22 @@ bool typeSeparator(char c) {
            c == '*' || c == '&';
 }
 
-// Calls `part(name, followedByDot)` for each name in a type name and joins what it returns.
+// Calls `part(name, followedByDot, precededBy)` for each name in a type name and joins what it
+// returns (precededBy: the separator before it, 0 at the start).
 template <typename Fn>
 std::string mapTypeParts(std::string_view raw, Fn&& part) {
     std::string out;
     std::size_t i = 0;
+    char before = 0;
     while (i < raw.size()) {
         if (typeSeparator(raw[i])) {
+            before = raw[i];
             out += raw[i++];
             continue;
         }
         std::size_t end = i;
         while (end < raw.size() && !typeSeparator(raw[end])) ++end;
-        out += part(raw.substr(i, end - i), end < raw.size() && raw[end] == '.');
+        out += part(raw.substr(i, end - i), end < raw.size() && raw[end] == '.', before);
         i = end;
     }
     return out;
@@ -203,7 +206,7 @@ std::string stand_in(std::string_view raw, NameKind kind, std::string_view type)
 }
 
 std::string readable_type(std::string_view raw) {
-    return mapTypeParts(raw, [](std::string_view part, bool dot) {
+    return mapTypeParts(raw, [](std::string_view part, bool dot, char) {
         return stand_in(part, dot ? NameKind::Namespace : NameKind::Class);
     });
 }
@@ -263,12 +266,12 @@ std::unique_ptr<Client> Client::attach(const Process& process, const ModuleMap& 
     return client;
 }
 
-std::string Client::show(const std::string& raw, NameKind kind, std::string_view type) {
+std::string Client::show(const std::string& raw, NameKind kind, std::string_view type, std::string_view classKey) {
     const std::string stand = stand_in(raw, kind, type);
     if (stand == raw) return raw;
     std::string readable = stand;
-    if (kind == NameKind::Class) {
-        if (const auto it = renames_.find(stand); it != renames_.end()) readable = it->second;
+    if (kind == NameKind::Class && !classKey.empty()) {
+        if (const auto it = renames_.find(std::string(classKey)); it != renames_.end()) readable = it->second;
     }
     rawOf_.emplace(stand, raw);
     if (readable != stand) rawOf_[readable] = raw;
@@ -297,15 +300,26 @@ bool identifier(std::string_view name) {
     return std::all_of(name.begin(), name.end(), [](char c) { return std::isalnum(static_cast<unsigned char>(c)) || c == '_'; });
 }
 
+// A class's rename key ("Ns_X.Class_Y", "Outer+Class_Y"), not a field's or method's.
+bool isClassKey(const std::string& key) {
+    const auto cut = key.find_last_of(".+");
+    const std::string last = cut == std::string::npos ? key : key.substr(cut + 1);
+    return last.starts_with("Class_") && looksLikeStandIn(last);
+}
+
 }  // namespace
 
 void Client::set_renames(std::map<std::string, std::string> renames) {
     if (renames == renames_) return;
     renames_ = std::move(renames);
-    // Everything named is named again.
+    // Everything named is named again, and names given before no longer lead anywhere.
     types_.clear();
     classes_.clear();
     found_.clear();
+    shown_.clear();
+    for (auto it = rawOf_.begin(); it != rawOf_.end();) {
+        it = looksLikeStandIn(it->first) ? std::next(it) : rawOf_.erase(it);
+    }
 }
 
 std::string Client::memberName(const std::string& classKey, const std::string& memberKey, const std::string& raw) {
@@ -340,7 +354,7 @@ std::optional<Client::RenameTarget> Client::rename_target(std::string_view text,
     if (const auto klass = find(t, nullptr)) {
         const std::string stand = stand_in(klass->raw_name, NameKind::Class);
         if (stand == klass->raw_name) return fail(klass->full_name + " isn't obfuscated: only obfuscated names can be renamed.");
-        target = {stand, NameKind::Class, klass->name, stand, klass->raw_name, klass->handle};
+        target = {klass->key, NameKind::Class, klass->name, stand, klass->raw_name, klass->handle};
         return target;
     }
     const auto dot = t.rfind('.');
@@ -393,8 +407,18 @@ bool Client::check_new_name(const RenameTarget& target, std::string_view name, s
 }
 
 std::string Client::showType(const std::string& raw) {
-    return mapTypeParts(raw, [this](std::string_view part, bool dot) {
-        return show(std::string(part), dot ? NameKind::Namespace : NameKind::Class);
+    // The key of the name so far ("Ns_X.Class_Y"), to find a class's new name.
+    std::string key;
+    return mapTypeParts(raw, [this, &key](std::string_view part, bool dot, char before) {
+        const std::string stand = stand_in(part, dot ? NameKind::Namespace : NameKind::Class);
+        key = before == '.' || before == '+' ? key + before + stand : stand;
+        if (dot) return show(std::string(part), NameKind::Namespace);
+        std::string classKey = key;
+        if (!renames_.contains(classKey)) {
+            // IL2CPP writes nested classes Outer.Inner; their keys are Outer+Inner.
+            if (const auto lastDot = classKey.rfind('.'); lastDot != std::string::npos) classKey[lastDot] = '+';
+        }
+        return show(std::string(part), NameKind::Class, {}, classKey);
     });
 }
 
@@ -414,14 +438,33 @@ std::string Client::readable_text(std::string_view text) const {
     });
 }
 
+std::string Client::readable_text(std::string_view text, const ClassInfo& klass) {
+    // Member names are per class (obfuscators reuse them): this class's and its parents' first.
+    std::map<std::string, std::string> members;
+    std::optional<ClassInfo> c = klass;
+    for (int depth = 0; c && depth < 32; ++depth) {
+        for (const auto& f : c->fields) members.emplace(f.raw_name, f.name);
+        for (const auto& m : c->methods) members.emplace(m.raw_name, m.name);
+        c = c->parent ? describe(c->parent) : std::nullopt;
+    }
+    return mapWords(text, [&](std::string_view word) {
+        const std::string w(word);
+        if (const auto it = members.find(w); it != members.end()) return it->second;
+        const auto it = shown_.find(w);
+        return it == shown_.end() ? w : it->second;
+    });
+}
+
 bool Client::rawParts(std::string_view text, std::string* out) const {
     bool known = true;
     *out = mapWords(text, [&](std::string_view word) {
         if (const auto it = rawOf_.find(std::string(word)); it != rawOf_.end()) return it->second;
         // A class's new name: back to its stand-in, then to the game's name.
         for (const auto& [key, name] : renames_) {
-            if (name != word || key.find('.') != std::string::npos) continue;
-            if (const auto it = rawOf_.find(key); it != rawOf_.end()) return it->second;
+            if (name != word || !isClassKey(key)) continue;
+            const auto cut = key.find_last_of(".+");
+            const std::string stand = cut == std::string::npos ? key : key.substr(cut + 1);
+            if (const auto it = rawOf_.find(stand); it != rawOf_.end()) return it->second;
             known = false;
         }
         if (looksLikeStandIn(word)) known = false;
@@ -509,34 +552,47 @@ std::optional<std::vector<TypeEntry>> Client::types(Address image, std::string* 
         t.raw_ns = cols[1];
         t.raw_name = cols[2];
         t.ns = showNamespace(t.raw_ns);
-        t.name = show(t.raw_name, NameKind::Class);
         t.key = stand_in(t.raw_name, NameKind::Class);  // the simple name for now
         t.enclosing = static_cast<std::uint32_t>(hexNumber(cols[3]));
         t.flags = static_cast<std::uint32_t>(hexNumber(cols[4]));
         byToken[t.token] = list.size();
         list.push_back(std::move(t));
     }
-    // Full names: nested classes as Outer+Inner, in the outer class's namespace.
+    // Keys, then names (a class's new name is found by its key): nested classes as Outer+Inner,
+    // in the outer class's namespace.
     std::vector<std::string> simpleKeys;
     for (const auto& t : list) simpleKeys.push_back(t.key);
-    for (auto& t : list) {
-        std::string name = t.name, rawName = t.raw_name, keyName = t.key;
-        std::string ns = t.ns, rawNs = t.raw_ns;
+    auto chain = [&](const TypeEntry& t, auto&& part, std::string* ns, std::string* rawNs) {
+        std::string out = part(t);
+        *ns = t.ns;
+        *rawNs = t.raw_ns;
         std::uint32_t outer = t.enclosing;
         for (int depth = 0; outer && depth < 16; ++depth) {
             const auto it = byToken.find(outer);
             if (it == byToken.end()) break;
-            name = list[it->second].name + "+" + name;
-            rawName = list[it->second].raw_name + "+" + rawName;
-            keyName = simpleKeys[it->second] + "+" + keyName;
-            ns = list[it->second].ns;
-            rawNs = list[it->second].raw_ns;
+            out = part(list[it->second]) + "+" + out;
+            *ns = list[it->second].ns;
+            *rawNs = list[it->second].raw_ns;
             outer = list[it->second].enclosing;
         }
+        return out;
+    };
+    std::vector<std::string> keys;
+    for (const auto& t : list) {
+        std::string ns, rawNs;
+        const std::string keyName = chain(t, [&](const TypeEntry& e) { return simpleKeys[&e - list.data()]; }, &ns, &rawNs);
+        keys.push_back(rawNs.empty() ? keyName : namespaceKey(rawNs) + "." + keyName);
+    }
+    for (std::size_t i = 0; i < list.size(); ++i) list[i].name = show(list[i].raw_name, NameKind::Class, {}, keys[i]);
+    for (std::size_t i = 0; i < list.size(); ++i) {
+        auto& t = list[i];
+        std::string ns, rawNs;
+        const std::string name = chain(t, [](const TypeEntry& e) { return e.name; }, &ns, &rawNs);
+        const std::string rawName = chain(t, [](const TypeEntry& e) { return e.raw_name; }, &ns, &rawNs);
         t.full_name = ns.empty() ? name : ns + "." + name;
         t.raw_full_name = rawNs.empty() ? rawName : rawNs + "." + rawName;
-        t.key = rawNs.empty() ? keyName : namespaceKey(rawNs) + "." + keyName;
     }
+    for (std::size_t i = 0; i < list.size(); ++i) list[i].key = keys[i];
     types_[image] = list;
     return list;
 }
@@ -555,7 +611,7 @@ std::optional<ClassInfo> Client::parseClass(const std::string& reply, std::strin
             c.raw_ns = cols[4];
             c.raw_name = cols[5];
             c.ns = showNamespace(c.raw_ns);
-            c.name = show(c.raw_name, NameKind::Class);
+            c.name = c.raw_name;  // named below, once its key is known
             c.outer = hexNumber(cols[6]);
             c.parent = hexNumber(cols[7]);
             c.instance_size = static_cast<std::uint32_t>(hexNumber(cols[8]));
@@ -593,23 +649,21 @@ std::optional<ClassInfo> Client::parseClass(const std::string& reply, std::strin
         if (error) *error = "Unexpected answer from the helper about a class.";
         return std::nullopt;
     }
-    std::string name = c.name, rawName = c.raw_name, keyName = stand_in(c.raw_name, NameKind::Class);
-    std::string ns = c.ns, rawNs = c.raw_ns;
-    bool nested = false;
+    std::optional<ClassInfo> outer;
     if (c.outer && c.outer != c.handle) {
-        if (const auto outer = describe(c.outer)) {
-            classes_[c.handle] = c;  // (in case of a loop)
-            name = outer->full_name + "+" + c.name;
-            rawName = outer->raw_full_name + "+" + c.raw_name;
-            keyName = outer->key + "+" + keyName;
-            ns.clear();
-            rawNs.clear();
-            nested = true;
-        }
+        classes_[c.handle] = c;  // (in case of a loop)
+        outer = describe(c.outer);
     }
-    c.full_name = ns.empty() ? name : ns + "." + name;
-    c.raw_full_name = rawNs.empty() ? rawName : rawNs + "." + rawName;
-    c.key = nested || rawNs.empty() ? keyName : namespaceKey(rawNs) + "." + keyName;
+    const std::string keyName = stand_in(c.raw_name, NameKind::Class);
+    c.key = outer ? outer->key + "+" + keyName : c.raw_ns.empty() ? keyName : namespaceKey(c.raw_ns) + "." + keyName;
+    c.name = show(c.raw_name, NameKind::Class, {}, c.key);
+    if (outer) {
+        c.full_name = outer->full_name + "+" + c.name;
+        c.raw_full_name = outer->raw_full_name + "+" + c.raw_name;
+    } else {
+        c.full_name = c.ns.empty() ? c.name : c.ns + "." + c.name;
+        c.raw_full_name = c.raw_ns.empty() ? c.raw_name : c.raw_ns + "." + c.raw_name;
+    }
     for (auto& f : c.fields) f.name = memberName(c.key, f.key, f.raw_name);
     for (auto& m : c.methods) m.name = memberName(c.key, m.key, m.raw_name);
     classes_[c.handle] = c;

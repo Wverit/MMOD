@@ -348,7 +348,7 @@ TEST_CASE("Unity (Mono and IL2CPP): renaming obfuscated classes, fields and meth
     const auto classTarget = client.rename_target(cls, &error);
     INFO(error);
     REQUIRE(classTarget);
-    CHECK(classTarget->key == classStand);
+    CHECK(classTarget->key == cls);
     const auto fieldTarget = client.rename_target(cls + "." + value, &error);
     REQUIRE(fieldTarget);
     CHECK(fieldTarget->key == cls + "." + value);
@@ -363,7 +363,7 @@ TEST_CASE("Unity (Mono and IL2CPP): renaming obfuscated classes, fields and meth
     CHECK_FALSE(client.check_new_name(*fieldTarget, "Class_ABCDEFGH", &error));
     CHECK(client.check_new_name(*fieldTarget, "speed", &error));
 
-    client.set_renames({{classStand, "Ghost"}, {cls + "." + value, "speed"}, {cls + "." + instance, "Instance"},
+    client.set_renames({{cls, "Ghost"}, {cls + "." + value, "speed"}, {cls + "." + instance, "Instance"},
                         {cls + "." + method, "Double"}});
     // Shown with the new names everywhere, the raw names and stand-ins still kept.
     const auto klass = client.find("Ns_PJCZG692.Ghost", &error);
@@ -381,10 +381,16 @@ TEST_CASE("Unity (Mono and IL2CPP): renaming obfuscated classes, fields and meth
     CHECK(at->name == "Ns_PJCZG692.Ghost.Double");
     CHECK(client.method_at(at->code)->name == "Ns_PJCZG692.Ghost.Double");
     CHECK(client.readable_text("\xE0\xB4\xA2\xE0\xB4\xA3.\xE0\xB4\xA5") == "Ghost.Instance");
+    CHECK(client.readable_text("\xE0\xB4\xA2\xE0\xB4\xA3.\xE0\xB4\xA5 = \xE0\xB4\xA4;", *klass) == "Ghost.Instance = speed;");
 
+    // A name given again elsewhere: the old one no longer leads anywhere.
+    client.set_renames({{cls, "Spirit"}});
+    CHECK_FALSE(client.find("Ghost", &error));
+    CHECK(client.find("Spirit", &error)->key == cls);
     // Back to the stand-ins.
     client.set_renames({});
     CHECK(client.find(cls, &error)->full_name == cls);
+    CHECK_FALSE(client.find("Spirit", &error));
 
     // Suggestions: the class from GameManager.ghost (a real name), the singleton field.
     const auto suggestions = mmod::mono::suggest_names(client, *client.find(cls));

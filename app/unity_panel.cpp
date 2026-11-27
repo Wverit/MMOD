@@ -168,6 +168,8 @@ UnityPanel::UnityPanel(QWidget* parent) : QWidget(parent) {
     });
     connect(addButton_, &QPushButton::clicked, this, &UnityPanel::addSelectedToList);
     connect(suggestButton_, &QPushButton::clicked, this, &UnityPanel::askSuggestions);
+    // Names given anywhere (here, an agent, Lua, a project opened) show here at once.
+    connect(&CSharpNames::instance(), &CSharpNames::changed, this, &UnityPanel::renamesChanged);
     connect(refreshTimer_, &QTimer::timeout, this, &UnityPanel::refreshValues);
     updateControls();
 }
@@ -339,10 +341,11 @@ void UnityPanel::showClassInfo(const mmod::mono::ClassInfo& klass) {
     const auto fields = client_->all_fields(klass);
     auto* statics = new QTreeWidgetItem(tree_, {tr("Static fields")});
     auto* instance = new QTreeWidgetItem(tree_, {tr("Fields")});
-    const QString base = QString::fromStdString(client_->prefix() + klass.full_name);
+    // Paths with stand-ins, not the names shown: saved ones keep working after a rename.
+    const QString base = QString::fromStdString(client_->prefix() + klass.key);
     for (const auto& f : fields) {
         if (f.is_static()) {
-            auto* item = addField(statics, base + "." + QString::fromStdString(f.name), f, !f.is_const() && !f.is_thread_static());
+            auto* item = addField(statics, base + "." + QString::fromStdString(f.key), f, !f.is_const() && !f.is_thread_static());
             if (item && f.key != f.raw_name) {
                 item->setData(NameColumn, kRenameRole, QString::fromStdString(klass.full_name + "." + f.key));
                 item->setToolTip(NameColumn, rawNameTip(f.raw_name));
@@ -464,7 +467,7 @@ void UnityPanel::populate(QTreeWidgetItem* item) {
     }
     for (const auto& f : client_->all_fields(*klass)) {
         if (f.is_static()) continue;
-        addField(item, base + "." + QString::fromStdString(f.name), f, true);
+        addField(item, base + "." + QString::fromStdString(f.key), f, true);
     }
     if (item->childCount() == 0) new QTreeWidgetItem(item, {tr("(no fields)")});
     refreshValues();
@@ -637,7 +640,25 @@ void UnityPanel::addSelectedToList() {
     // Objects found in memory are at fixed addresses: no source to find them by again.
     const std::string path = it->second.path.toStdString();
     const QString source = mmod::mono::is_object_path(path) ? QString() : it->second.path;
-    emit addPath(*it->second.pointer, vt->first, vt->second, QString::fromStdString(mmod::mono::path_body(path)), source);
+    // The saved source uses stand-ins (they never change); the description the names shown now.
+    QStringList parts;  // from the field up to where the path starts
+    for (auto* i = item; i; i = i->parent()) {
+        const auto n = nodes_.find(i);
+        if (n == nodes_.end()) {
+            if (shown_) parts.prepend(QString::fromStdString(shown_->full_name));
+            break;
+        }
+        if (n->second.object) {
+            parts.prepend(QStringLiteral("object:") + hexText(n->second.object));
+            break;
+        }
+        parts.prepend(i->text(NameColumn));
+    }
+    QString description;
+    for (const QString& part : parts) {
+        description += description.isEmpty() || part.startsWith('[') ? part : "." + part;
+    }
+    emit addPath(*it->second.pointer, vt->first, vt->second, description, source);
 }
 
 void UnityPanel::showMenu(const QPoint& at) {
@@ -711,14 +732,18 @@ bool UnityPanel::rename(const QString& target, const QString& name, QString* err
     }
     const auto done = CSharpNames::instance().rename(*client_, target, name, error);
     if (!done) return false;
-    emit logMessage(*done);
-    // Everything shown is named again.
+    emit logMessage(*done);  // (what's shown is named again through CSharpNames::changed)
+    return true;
+}
+
+void UnityPanel::renamesChanged() {
+    if (!client_) return;
+    client_->set_renames(CSharpNames::instance().all());
     const auto showing = shown_;
     searchFor(searchEdit_->text());
     if (showing) {
         if (const auto klass = client_->describe(showing->handle)) showClassInfo(*klass);
     }
-    return true;
 }
 
 std::vector<mmod::mono::NameSuggestion> UnityPanel::suggestions() {
