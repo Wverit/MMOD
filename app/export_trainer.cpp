@@ -306,6 +306,7 @@ std::optional<mmod::trainer::Spec> ExportTrainerDialog::spec(QString* error) con
                 return fail(tr("%1: %2").arg(name, QString::fromUtf8(ex.what())));
             }
             held.path = e.path();
+            held.backups.assign(e.backups.begin(), e.backups.end());
             held.type = e.type;
             held.restore = table_->item(r, RestoreColumn)->checkState() == Qt::Checked;
             held.editable = table_->item(r, EditableColumn)->checkState() == Qt::Checked;

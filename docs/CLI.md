@@ -211,10 +211,11 @@ Lists current scan results (address and current value).
 
 Adds a value to the user's address list with a description, so they can watch, edit and freeze it. Unreal paths are saved as stable pointer chains. Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...), a Mono path in Unity games after mono_connect (mono:Namespace.Class.staticField.field..., mono:object:<hex>.field; il2cpp: works the same), or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
 
-`mmod-cli add_to_address_list <target> <description> [type=…]`
+`mmod-cli add_to_address_list <target> <description> [backups=…] [type=…]`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
+| `backups` | array | no | Optional: more pointer chains to the same value (e.g. from pointer_scan); the address most chains agree on is used, also in trainers |
 | `description` | string | yes | Short label, e.g. Health |
 | `target` | string | yes | What to add |
 | `type` | string: int8, int16, int32, int64, float, double | no | Needed for addresses; Unreal paths know their type |

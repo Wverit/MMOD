@@ -195,7 +195,11 @@ QJsonArray Toolbox::definitions() {
                       "freeze it. Unreal paths are saved as stable pointer chains. " + kTargetHelp,
                       schema({{"target", stringProp("What to add")},
                               {"type", enumProp(kNumberTypes, "Needed for addresses; Unreal paths know their type")},
-                              {"description", stringProp("Short label, e.g. Health")}},
+                              {"description", stringProp("Short label, e.g. Health")},
+                              {"backups", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "string"}}},
+                                                      {"description", "Optional: more pointer chains to the same value "
+                                                                      "(e.g. from pointer_scan); the address most "
+                                                                      "chains agree on is used, also in trainers"}}}},
                              {"target", "description"})));
     tools.append(tool("write_value",
                       "Changes a value in the game. The user is asked to approve it first; read the current value "
@@ -1008,10 +1012,20 @@ ToolResult Toolbox::addToAddressList(const QJsonObject& input) {
     const auto target = resolveTarget(input, &error);
     if (!target) return {error, true};
     const QString description = input.value("description").toString().trimmed();
-    addressList_->addPath(target->path, target->type, target->length, description.isEmpty() ? target->label : description,
-                          target->source);
-    return {QStringLiteral("Added '%1' (%2, now %3) to the address list.")
-                .arg(description, pathText(target->path), readText(*target))};
+    QList<mmod::PointerPath> backups;
+    for (const auto& b : input.value("backups").toArray()) {
+        AddressEntry e;
+        if (!parseAddressText(b.toString(), &e.module, &e.offset, &e.offsets)) {
+            return {QStringLiteral("Backup %1 isn't a pointer chain or address.").arg(b.toString()), true};
+        }
+        backups.append(e.path());
+    }
+    const int row = addressList_->addPath(target->path, target->type, target->length,
+                                          description.isEmpty() ? target->label : description, target->source);
+    if (!backups.isEmpty()) addressList_->setBackups(row, backups);
+    return {QStringLiteral("Added '%1' (%2, now %3) to the address list%4.")
+                .arg(description, pathText(target->path), readText(*target),
+                     backups.isEmpty() ? QString() : QStringLiteral(" with %1 backup chain(s)").arg(backups.size()))};
 }
 
 // ---- Memory, code and watching ----------------------------------------------------------------

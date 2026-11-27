@@ -67,6 +67,34 @@ TEST_CASE("pointer paths resolve step by step") {
     g_root = nullptr;
 }
 
+TEST_CASE("a value with backup chains is where most of its chains agree") {
+    auto process = mmod::Process::open(GetCurrentProcessId());
+    const mmod::ModuleMap modules(process.modules());
+    auto inner = std::make_unique<Inner>();
+    auto other = std::make_unique<Inner>();
+    auto outer = std::make_unique<Outer>();
+    outer->inner = inner.get();
+    g_root = outer.get();
+    const auto exe_base = reinterpret_cast<Address>(GetModuleHandleW(nullptr));
+    const PointerPath good{exe_name(), address_of(&g_root) - exe_base, {0x40, 0x18}};
+    const PointerPath elsewhere{L"", address_of(&other->value), {}};  // leads somewhere else
+    const PointerPath broken{L"not_loaded.dll", 0, {0x10}};
+    const Address value = address_of(&inner->value);
+    int agreeing = 0;
+
+    // Two against one: the majority wins, even over the main chain.
+    CHECK(mmod::resolve_agreed(process, modules, elsewhere, {good, good}, &agreeing) == value);
+    CHECK(agreeing == 2);
+    // A tie: the main chain's address.
+    CHECK(mmod::resolve_agreed(process, modules, elsewhere, {good}) == address_of(&other->value));
+    // Chains that can't be followed don't count; with none left, nothing.
+    CHECK(mmod::resolve_agreed(process, modules, broken, {good}, &agreeing) == value);
+    CHECK(agreeing == 1);
+    CHECK_FALSE(mmod::resolve_agreed(process, modules, broken, {broken}).has_value());
+    CHECK(mmod::resolve_agreed(process, modules, good, {}) == value);
+    g_root = nullptr;
+}
+
 TEST_CASE("pointer scanner finds a static path and rescan keeps it after the value moves") {
     auto process = mmod::Process::open(GetCurrentProcessId());
     const mmod::ModuleMap modules(process.modules());

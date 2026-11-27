@@ -26,6 +26,8 @@ struct HeldValue {
     std::string label;
     // The player may type another value for it in the trainer (numbers only).
     bool editable = false;
+    // More chains to the same value: the address most of them (and `path`) agree on is used.
+    std::vector<PointerPath> backups;
 };
 
 // One of a cheat's settings the player picks from in the trainer (e.g. "2x", "5x"). Value cheats:

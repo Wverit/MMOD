@@ -208,7 +208,9 @@ from disk, 15: standalone trainers).
   show as text, and FString fields can be added to the address list.
 - **Pointers:** address list entries can be pointer chains (`Game.exe+0x7F3E2A0 → 1D8 → 38`).
   Tools > Pointer Scanner finds chains to any address, saves them to a `.mmodptr` file, and
-  rescans them after a restart.
+  rescans them after a restart. Adding several chains at once can make **one entry with backup
+  chains**: the address most of its chains agree on is used (also in exported trainers), so the
+  entry keeps working when one chain breaks. Agents have `pointer_scan` and `pointer_rescan`.
 
 - **Scanner:** exact, bigger/smaller, between and unknown-initial-value first scans, then
   increased/decreased (by), changed/unchanged next scans, for 1/2/4/8-byte integers, floats,

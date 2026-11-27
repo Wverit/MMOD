@@ -40,6 +40,9 @@ struct AddressEntry {
     // The game (PID) the source was last found in; until it's found in the attached game the
     // entry isn't read or written (its address belongs to an earlier run). Not saved.
     std::uint32_t foundIn = 0;
+    // More pointer chains to the same value (from a pointer scan): the address most of the chains
+    // agree on is used, so one that breaks (or leads elsewhere after an update) is outvoted.
+    QList<mmod::PointerPath> backups;
 
     bool isPointer() const { return !offsets.isEmpty(); }
     mmod::PointerPath path() const;
@@ -85,6 +88,7 @@ public:
     // leave the entry as it is). Returns how many were updated.
     int updateSources(const std::function<std::optional<mmod::PointerPath>(const QString& source)>& find);
     const AddressEntry& entry(int row) const { return entries_.at(row); }
+    void setBackups(int row, const QList<mmod::PointerPath>& backups);
     const QList<AddressEntry>& entries() const { return entries_; }
     void setEntries(const QList<AddressEntry>& entries);
     void setType(int row, mmod::ValueType type, int length);
@@ -139,6 +143,8 @@ public:
     // `source`: how to find the address again by name (see AddressEntry::source).
     void addSourcedPath(const mmod::PointerPath& path, mmod::ValueType type, int length, const QString& description,
                         const QString& source);
+    // One entry for several chains to the same value: the first, with the others as backups.
+    void addWithBackups(const QList<mmod::PointerPath>& paths, mmod::ValueType type, int length, const QString& description);
 
 signals:
     // "Pointer scan for this address" chosen in the context menu.

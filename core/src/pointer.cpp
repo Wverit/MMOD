@@ -91,6 +91,31 @@ std::optional<Address> resolve(const Process& process, const ModuleMap& modules,
     return address;
 }
 
+std::optional<Address> resolve_agreed(const Process& process, const ModuleMap& modules, const PointerPath& main,
+                                      const std::vector<PointerPath>& backups, int* agreeing) {
+    std::vector<std::pair<Address, int>> votes;  // address, chains leading there (in order of first seen)
+    auto vote = [&](const PointerPath& path) {
+        const auto at = resolve(process, modules, path);
+        if (!at) return;
+        for (auto& [address, count] : votes) {
+            if (address == *at) {
+                ++count;
+                return;
+            }
+        }
+        votes.emplace_back(*at, 1);
+    };
+    vote(main);
+    for (const auto& b : backups) vote(b);
+    if (votes.empty()) return std::nullopt;
+    std::size_t best = 0;
+    for (std::size_t i = 1; i < votes.size(); ++i) {
+        if (votes[i].second > votes[best].second) best = i;  // strictly more: the main one wins ties
+    }
+    if (agreeing) *agreeing = votes[best].second;
+    return votes[best].first;
+}
+
 PointerScanner::PointerScanner(const Process& process) : process_(&process) {}
 
 PointerScanStats PointerScanner::scan(Address target, const PointerScanOptions& options,

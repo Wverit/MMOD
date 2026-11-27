@@ -102,6 +102,7 @@ private:
     void detach(bool gameClosed);
     void freeze();
     void writeValues(std::size_t index);  // cheat `index`'s values, now (it's on)
+    std::optional<Address> find(const HeldValue& value) const;  // where it is now (its chains' vote)
     bool call(std::size_t index, std::string* error);  // runs Call cheat `index`
     mono::Client* connectMono(std::string* error);     // the game's C# runtime, loading the helper if needed
     void leaveHelper();  // takes MMOD's helper out of the game if the trainer put it there

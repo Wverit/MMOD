@@ -734,6 +734,23 @@ PointerScanDialog* MainWindow::showPointerScanner(quint64 target, mmod::ValueTyp
         connect(pointerDialog_, &PointerScanDialog::logMessage, this, &MainWindow::log);
         connect(pointerDialog_, &PointerScanDialog::addPaths, this,
                 [this](const QList<mmod::PointerPath>& paths, mmod::ValueType t, int len) {
+                    if (paths.size() > 1) {
+                        QMessageBox ask(QMessageBox::Question, tr("Add to address list"),
+                                        tr("Add the %n chains as one entry? The first is used, the others are its "
+                                           "backups: the address most of them agree on is used, so the entry keeps "
+                                           "working if one of them breaks.",
+                                           nullptr, static_cast<int>(paths.size())),
+                                        QMessageBox::NoButton, pointerDialog_);
+                        auto* one = ask.addButton(tr("One entry with backups"), QMessageBox::AcceptRole);
+                        auto* each = ask.addButton(tr("One entry each"), QMessageBox::NoRole);
+                        ask.addButton(QMessageBox::Cancel);
+                        ask.exec();
+                        if (ask.clickedButton() == one) {
+                            addressPanel_->addWithBackups(paths, t, len, tr("Pointer"));
+                            return;
+                        }
+                        if (ask.clickedButton() != each) return;
+                    }
                     for (const auto& path : paths) addressPanel_->addPath(path, t, len, tr("Pointer"));
                 });
     }

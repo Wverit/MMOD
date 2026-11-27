@@ -41,6 +41,7 @@ Spec sampleSpec() {
     value.values = {{{L"Gäme.exe", 0x1A2B0, {0x30, -8}}, mmod::ValueType::Float, {0, 0, 0xC8, 0x42}, false},
                     {{L"Gäme.exe", 0x40, {}}, mmod::ValueType::Int8, {1}, true, "Flag", true}};
     value.choices = {{"Full", {{0, 0, 0xC8, 0x42}, {1}}}, {"Half", {{0, 0, 0x48, 0x42}, {0}}}};
+    value.values[0].backups = {{L"Gäme.exe", 0x1A2C0, {0x30, -8}}, {L"Other.dll", 0x40, {}}};
     Cheat script;
     script.kind = Cheat::Kind::Lua;
     script.name = "Gold";
@@ -101,6 +102,8 @@ TEST_CASE("a trainer's cheat list survives the trip into the EXE and back") {
     CHECK(back->cheats[0].values[1].type == mmod::ValueType::Int8);
     CHECK(back->cheats[0].values[1].restore);
     CHECK(back->cheats[0].values[1].label == "Flag");
+    CHECK(back->cheats[0].values[0].backups == spec.cheats[0].values[0].backups);
+    CHECK(back->cheats[0].values[1].backups.empty());
     CHECK(back->cheats[0].values[1].editable);
     CHECK_FALSE(back->cheats[0].values[0].editable);
     REQUIRE(back->cheats[0].choices.size() == 2);
@@ -564,9 +567,13 @@ TEST_CASE("a trainer cheat keeps several values together and can put them back w
     const float full = 999.5f;
     st.bytes.assign(reinterpret_cast<const std::uint8_t*>(&full), reinterpret_cast<const std::uint8_t*>(&full) + 4);
     both.values = {h, st};
+    // Health's main chain is broken (a DLL that isn't there), but its backups lead to it.
+    both.values[0].backups = {both.values[0].path, both.values[0].path};
+    both.values[0].path = {L"NotLoaded.dll", 0x10, {0}};
     Cheat lost = both;  // one of its values can't be found: nothing is changed
     lost.name = "Lost";
     lost.values.push_back({{L"NotLoaded.dll", 0, {}}, mmod::ValueType::Int32, {1, 0, 0, 0}, true});
+    lost.values[0].backups.clear();  // and here not even Health can be found
     Spec spec;
     spec.title = "Together";
     spec.process = exeName();

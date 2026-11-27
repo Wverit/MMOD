@@ -19,6 +19,11 @@
   Put back, Can change, game functions) is kept in the project, so the next export starts from it.
 - **Lua in trainers reaches Unity games' C# code:** `mono.read`, `mono.write`, `mono.call` and `mono:`
   paths work in exported trainers (through the helper they carry).
+- **Backup pointer chains:** an address list entry can carry several chains to the same value (the
+  Pointer Scanner adds selected chains as one entry); the address most of them agree on is used, in
+  MMOD and in exported trainers, so one chain breaking doesn't break the entry.
+- **Pointer scans for agents:** `pointer_scan` and `pointer_rescan` (with `.mmodptr` files), and
+  `add_to_address_list` takes backup chains.
 - The decompiler names imported functions in functions the compiler split into several pieces.
 
 ## 0.5.1 (2026-11-26)

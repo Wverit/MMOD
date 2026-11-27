@@ -62,6 +62,12 @@ Runtime::~Runtime() {
     lua_.reset();
 }
 
+std::optional<Address> Runtime::find(const HeldValue& v) const {
+    if (!process_) return std::nullopt;
+    if (v.backups.empty()) return mmod::resolve(*process_, modules_, v.path);
+    return mmod::resolve_agreed(*process_, modules_, v.path, v.backups);
+}
+
 void Runtime::leaveHelper() {
     if (!mono_) return;
     if (process_) mono_->helper().unload(*process_, nullptr);
@@ -238,7 +244,7 @@ bool Runtime::set(std::size_t index, bool on, std::string* error) {
             // All of its values are found first, so a cheat is never left half on.
             std::vector<Address> where;
             for (const HeldValue& v : c.values) {
-                const auto at = mmod::resolve(*process_, modules_, v.path);
+                const auto at = find(v);
                 if (!at) return fail(c.name + " can't be found right now (try again once you're in the game).");
                 where.push_back(*at);
             }
@@ -262,7 +268,7 @@ bool Runtime::set(std::size_t index, bool on, std::string* error) {
             for (std::size_t k = 0; k < before.size() && k < c.values.size(); ++k) {
                 if (before[k].empty()) continue;
                 // Wherever the value is now (the game may have rebuilt it since).
-                if (const auto at = mmod::resolve(*process_, modules_, c.values[k].path)) {
+                if (const auto at = find(c.values[k])) {
                     process_->write(*at, before[k].data(), before[k].size());
                 }
             }
@@ -446,7 +452,7 @@ void Runtime::writeValues(std::size_t index) {
     if (!process_) return;
     for (const HeldValue& v : spec_.cheats[index].values) {
         if (v.bytes.empty()) continue;
-        if (const auto at = mmod::resolve(*process_, modules_, v.path)) process_->write(*at, v.bytes.data(), v.bytes.size());
+        if (const auto at = find(v)) process_->write(*at, v.bytes.data(), v.bytes.size());
     }
 }
 
@@ -467,7 +473,7 @@ void Runtime::freeze() {
         if (!on_[i] || c.kind != Cheat::Kind::Value) continue;
         for (const HeldValue& v : c.values) {
             if (v.bytes.empty()) continue;
-            const auto at = mmod::resolve(*process_, modules_, v.path);
+            const auto at = find(v);
             if (!at) continue;  // e.g. between levels: kept until it's there again
             std::vector<std::uint8_t> now(v.bytes.size());
             if (process_->read(*at, now.data(), now.size()) == now.size() && now == v.bytes) continue;

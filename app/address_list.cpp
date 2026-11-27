@@ -178,6 +178,9 @@ QVariant AddressListModel::data(const QModelIndex& index, int role) const {
             if (role == Qt::DisplayRole || role == Qt::EditRole || role == Qt::ToolTipRole) return e.description;
             break;
         case AddressColumn:
+            if (role == Qt::DisplayRole && !e.backups.isEmpty()) {
+                return tr("%1 (+%n backup(s))", nullptr, static_cast<int>(e.backups.size())).arg(addressText(e));
+            }
             if (role == Qt::DisplayRole || role == Qt::EditRole) return addressText(e);
             if (role == Qt::ForegroundRole && !e.module.isEmpty()) {
                 return staticAddressColor(QApplication::palette());
@@ -388,7 +391,18 @@ void AddressListModel::setType(int row, mmod::ValueType type, int length) {
 std::optional<mmod::Address> AddressListModel::resolve(const AddressEntry& entry) const {
     if (!process_) return std::nullopt;
     if (!entry.source.isEmpty() && entry.foundIn != process_->pid()) return std::nullopt;
+    if (!entry.backups.isEmpty()) {
+        return mmod::resolve_agreed(*process_, modules_, entry.path(),
+                                    std::vector<mmod::PointerPath>(entry.backups.begin(), entry.backups.end()));
+    }
     return mmod::resolve(*process_, modules_, entry.path());
+}
+
+void AddressListModel::setBackups(int row, const QList<mmod::PointerPath>& backups) {
+    if (row < 0 || row >= entries_.size()) return;
+    entries_[row].backups = backups;
+    setModified(true);
+    emit dataChanged(index(row, 0), index(row, columnCount() - 1));
 }
 
 void AddressListModel::refresh() {
@@ -435,6 +449,15 @@ QJsonArray AddressListModel::toJson() const {
         o[QStringLiteral("frozen")] = e.frozen;
         if (e.frozen) o[QStringLiteral("frozenValue")] = QString::fromLatin1(e.frozenBytes.toHex(' '));
         if (!e.source.isEmpty()) o[QStringLiteral("source")] = e.source;
+        if (!e.backups.isEmpty()) {
+            QJsonArray backups;
+            for (const auto& p : e.backups) {
+                AddressEntry b;
+                b.setPath(p);
+                backups.append(addressText(b));
+            }
+            o[QStringLiteral("backups")] = backups;
+        }
         array.append(o);
     }
     return array;
@@ -466,6 +489,10 @@ bool AddressListModel::fromJson(const QJsonArray& array, QString* error) {
         e.frozenBytes = QByteArray::fromHex(o.value(QStringLiteral("frozenValue")).toString().toLatin1());
         e.frozen = o.value(QStringLiteral("frozen")).toBool() && e.frozenBytes.size() == e.length;
         e.source = o.value(QStringLiteral("source")).toString();
+        for (const auto& b : o.value(QStringLiteral("backups")).toArray()) {
+            AddressEntry backup;
+            if (parseAddressText(b.toString(), &backup.module, &backup.offset, &backup.offsets)) e.backups.append(backup.path());
+        }
         entries.append(e);
     }
     setEntries(entries);
@@ -640,6 +667,16 @@ void AddressListPanel::addSourcedPath(const mmod::PointerPath& path, mmod::Value
                                       const QString& description, const QString& source) {
     const int row = model_->addPath(path, type, length, description, source);
     emit logMessage(tr("Added %1 to the address list.").arg(addressText(model_->entry(row))));
+    view_->selectRow(row);
+}
+
+void AddressListPanel::addWithBackups(const QList<mmod::PointerPath>& paths, mmod::ValueType type, int length,
+                                      const QString& description) {
+    if (paths.isEmpty()) return;
+    const int row = model_->addPath(paths.front(), type, length, description);
+    model_->setBackups(row, paths.mid(1));
+    emit logMessage(tr("Added %1 to the address list, with %n backup chain(s).", nullptr, static_cast<int>(paths.size() - 1))
+                        .arg(addressText(model_->entry(row))));
     view_->selectRow(row);
 }
 

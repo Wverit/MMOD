@@ -31,6 +31,13 @@ struct PointerPath {
 // pointer along the way can't be read (for example, it is null right now).
 std::optional<Address> resolve(const Process& process, const ModuleMap& modules, const PointerPath& path);
 
+// A value found by several chains (the main one and backups, e.g. from a pointer scan): the address
+// most of those that can be followed agree on, the main one's on a tie. So a chain that breaks, or
+// that leads somewhere else after an update, is outvoted. nullopt if none can be followed.
+// `agreeing` (optional): how many chains led there.
+std::optional<Address> resolve_agreed(const Process& process, const ModuleMap& modules, const PointerPath& main,
+                                      const std::vector<PointerPath>& backups, int* agreeing = nullptr);
+
 struct PointerScanOptions {
     int max_depth = 5;                   // most pointers to follow
     std::uint32_t max_offset = 0x1000;   // largest offset added after each pointer
