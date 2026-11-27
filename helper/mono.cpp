@@ -26,6 +26,7 @@
 #include "main_thread.hpp"
 
 #include <algorithm>
+#include <cctype>
 #include <cstdint>
 #include <cstdio>
 #include <cstdlib>
@@ -593,6 +594,14 @@ void* unityObject(const Call& call, void* klass, const std::string& name, std::s
         if (std::find(names.begin(), names.end(), n) == names.end()) names.push_back(std::move(n));
     }
     std::sort(names.begin(), names.end());
+    // The names with what was typed in them first (the one meant is probably among them).
+    auto lower = [](std::string t) {
+        for (char& c : t) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return t;
+    };
+    const std::string wanted = lower(name);
+    std::stable_partition(names.begin(), names.end(),
+                          [&](const std::string& n) { return !wanted.empty() && lower(n).find(wanted) != std::string::npos; });
     std::string some;
     for (std::size_t i = 0; i < names.size() && i < 60; ++i) some += (i ? ", " : "") + names[i];
     if (names.size() > 60) some += ", ...";

@@ -10,6 +10,12 @@
   lets them type their own value.
 - **Trainers:** a **Setting** dropdown for the selected cheat's choices and **Change value…** for the
   values people may change, both applied at once, also while the cheat is on.
+- **Run a Unity game's own functions** (Mono games): a static C# method, on the game's main thread,
+  with arguments (numbers, text, a Vector3, or a Unity object by name). In Lua (`mono.call`), for
+  agents (`mono_call`, asked for approval like other changes) and in trainers (**Game function…** in
+  Export Trainer, with choices for the Setting dropdown, e.g. Give item: Bandages / Rope). Trainers
+  carry MMOD's helper for this.
+- The decompiler names imported functions in functions the compiler split into several pieces.
 
 ## 0.5.1 (2026-11-26)
 

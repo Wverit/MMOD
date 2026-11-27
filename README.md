@@ -17,9 +17,13 @@ from disk, 15: standalone trainers).
   cheat that switches them together (e.g. "Fly": no gravity and extra jumps; entries with the same
   name are combined), **When off: Put back** restores what a value was before the cheat went on,
   **Choices…** gives a cheat settings people pick from in the trainer's **Setting** dropdown (e.g.
-  Speed: 1.5x, 2x, 5x), and **Player: Can change** lets them type their own value (**Change value…**). Each cheat gets a hotkey (F1, F2, ... to
+  Speed: 1.5x, 2x, 5x), and **Player: Can change** lets them type their own value (**Change value…**).
+  **Game function…** adds a cheat that runs one of a Unity (Mono) game's own static C# functions
+  each time it's switched on, such as a debug command that gives an item, with its arguments or
+  several sets of them to pick from (Give item: Bandages / Rope / ...); **Try it** runs it once in
+  the game. Each cheat gets a hotkey (F1, F2, ... to
   start with; any key names such as `Ctrl+Shift+H` or `Numpad1`). The trainer is a single EXE (a
-  copy of `MMOD-Trainer.exe` with the cheats added, about 5 MB, no other files needed): it waits
+  copy of `MMOD-Trainer.exe` with the cheats added, about 7 MB, no other files needed): it waits
   for the game, attaches by itself, refuses games that run anti-cheat (also anti-cheat that loads
   later: it then switches everything off and leaves), takes in DLLs the game loads later, and
   switches every cheat off when it's closed or the game exits. Hotkeys work while another window
@@ -30,7 +34,9 @@ from disk, 15: standalone trainers).
   The trainer's **Licences** button shows the licences of what's built into it. Export warns when a
   script uses things only MMOD's window has (C# paths, the address list, the speedhack). Entries need an address that survives a restart (a
   `Game.exe+offset` address or a pointer chain); plain addresses and C# (Mono) paths can't go in.
-  A game update can stop a trainer from working, as with any trainer.
+  A trainer only loads MMOD's helper (carried inside it) into the game for game functions, the
+  first time one runs, and takes it out again when it leaves. A game update can stop a trainer from
+  working, as with any trainer.
 
 - **Decompile tab (Ghidra's decompiler):** any function of the game as C. Right-click code in the
   Memory tab for **Decompile this function** (or a C# method in the Unity tab, or type an address,
@@ -67,7 +73,10 @@ from disk, 15: standalone trainers).
   (`mono:Game.GameManager.instance.player.health`), so the entry is found again after the game
   restarts. Paths follow object fields, enter structs, and take `[i]` for arrays and Lists; a
   path can also start at an object found in memory (`mono:object:1F2A3B4C5D0.health`). Mono
-  paths work wherever MMOD takes an address; Auto Assembler scripts can write a method as
+  paths work wherever MMOD takes an address. In Mono games MMOD can also **run a static C#
+  method** of the game on its main thread (`mono.call` in Lua, the `mono_call` tool, game function
+  cheats in trainers): arguments are numbers, text, true/false, `1,2,3` for a Vector3, or a Unity
+  object by name (an item prefab, say). Auto Assembler scripts can write a method as
   `"mono:PlayerHealth:FixedUpdate"`, and the disassembly names C# methods. In Mono games, **C#
   source** (and "Show its C# source" on a method) shows the class's real C# code, decompiled from
   the game's assembly on disk by ILSpy's decompiler (`MMOD-CSharp.exe`, needs the .NET runtime 8 or

@@ -897,6 +897,32 @@ void MainWindowTest::exportTrainer() {
         QVERIFY2(d.spec(&error), qPrintable(error));
         QVERIFY(d.setChoices(0, {}, {}, &error));  // no choices
         QVERIFY(d.spec(&error)->cheats[0].choices.empty());
+
+        // Game functions: one set of arguments just runs; several are choices.
+        const int give = d.setGameFunction({QStringLiteral("Give gold"), QStringLiteral("Game.GameManager:AddGold"),
+                                            {QStringLiteral("Some"), QStringLiteral("Lots")},
+                                            {{QStringLiteral("10")}, {QStringLiteral("1000")}}});
+        QCOMPARE(t->item(give, 1)->text(), QStringLiteral("Game function"));
+        QVERIFY(!t->item(give, 3)->text().isEmpty());  // it gets a hotkey
+        const int greet = d.setGameFunction({QStringLiteral("Greet"), QStringLiteral("Game.GameManager:Greet"), {QString()},
+                                             {{QStringLiteral("Gnome")}}});
+        QCOMPARE(t->item(greet, 2)->text(), QStringLiteral("Greet(Gnome)"));
+        made = d.spec(&error);
+        QVERIFY2(made, qPrintable(error));
+        const auto& giveCheat = made->cheats[made->cheats.size() - 2];
+        QVERIFY(giveCheat.kind == mmod::trainer::Cheat::Kind::Call);
+        QCOMPARE(giveCheat.method, std::string("Game.GameManager:AddGold"));
+        QCOMPARE(giveCheat.arguments, std::vector<std::string>{"10"});
+        QCOMPARE(giveCheat.choices.size(), std::size_t{2});
+        QCOMPARE(giveCheat.choices[1].label, std::string("Lots"));
+        QCOMPARE(giveCheat.choices[1].arguments, std::vector<std::string>{"1000"});
+        QVERIFY(made->cheats.back().choices.empty());
+        // Changed in place.
+        QCOMPARE(d.setGameFunction({QStringLiteral("Greet"), QStringLiteral("Game.GameManager:Greet"), {QString()},
+                                    {{QStringLiteral("Elf")}}},
+                                   greet),
+                 greet);
+        QCOMPARE(t->item(greet, 2)->text(), QStringLiteral("Greet(Elf)"));
     }
 
     // Written as a copy of MMOD-Trainer.exe with the cheats at the end.

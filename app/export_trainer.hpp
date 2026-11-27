@@ -4,6 +4,9 @@
 #include <QList>
 #include <QMap>
 
+#include <cstdint>
+#include <functional>
+
 #include <mmod/core/trainer.hpp>
 
 #include "address_list.hpp"
@@ -52,18 +55,40 @@ public:
     // isn't the first of one).
     QList<int> cheatRows(int row) const;
 
+    // A game function cheat (Unity, Mono games): runs `method` each time it's switched on. With one
+    // set of arguments it just runs; with several (each with a label) people pick one in the
+    // trainer's Setting dropdown. `row` >= 0 replaces that game function row; returns the row.
+    struct GameFunction {
+        QString name;
+        QString method;               // Namespace.Class:Method
+        QStringList labels;           // one per set of arguments (unused with just one)
+        QList<QStringList> arguments; // the sets of arguments, each as long as the others
+    };
+    int setGameFunction(const GameFunction& function, int row = -1);
+    // The game, for "Try it" in the game function editor (0: not attached).
+    void setGame(std::uint32_t pid) { pid_ = pid; }
+
 private:
     void exportClicked();
     void updateButtons();
     void editChoices();
+    void editGameFunction();
     QList<int> selectedRows() const;
 
     struct Row {
-        enum class Kind { Value, AutoAssembler, Lua } kind = Kind::Value;
+        enum class Kind { Value, AutoAssembler, Lua, Call } kind = Kind::Value;
         int entry = -1;  // address list row (Value)
         ScriptsPanel::Script script;
         QString ownName;  // the name it came with (Separate gives it back)
+        GameFunction function;  // Call
     };
+    // Adds a row to the table (and rows_).
+    std::function<void(const Row&, const QString& name, const QString& kind, const QString& value, bool include,
+                       const QString& problem)>
+        addRow_;
+    int nextKey_ = 1;
+    QStringList valueNames_;  // value rows sharing a name become one cheat: only the first gets a hotkey
+    std::uint32_t pid_ = 0;
     struct Choices {
         QList<int> rows;  // the cheat's rows when they were made: they no longer fit if that changes
         QStringList labels;
@@ -73,6 +98,7 @@ private:
     QPushButton* combineButton_ = nullptr;
     QPushButton* separateButton_ = nullptr;
     QPushButton* choicesButton_ = nullptr;
+    QPushButton* functionButton_ = nullptr;
     QList<AddressEntry> entries_;  // copied: the address list may change while the dialog is open
     QList<Row> rows_;
     QLineEdit* title_ = nullptr;

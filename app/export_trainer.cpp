@@ -14,6 +14,7 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSpinBox>
 #include <QStandardPaths>
 #include <QTableWidget>
 #include <QVBoxLayout>
@@ -25,6 +26,7 @@
 #include <mmod/scripting/lua_engine.hpp>
 
 #include "address_list.hpp"
+#include "mono_link.hpp"
 
 namespace mmod::app {
 namespace {
@@ -112,12 +114,10 @@ ExportTrainerDialog::ExportTrainerDialog(const AddressListModel& entries, const 
     table_->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed |
                             QAbstractItemView::SelectedClicked);
 
-    int nextKey = 1;
-    QStringList valueNames;  // value rows sharing a name become one cheat: only the first gets a hotkey
-    auto addRow = [&](const Row& row, const QString& name, const QString& kind, const QString& value, bool include,
-                      const QString& problem) {
-        const bool another = row.kind == Row::Kind::Value && valueNames.contains(name.trimmed(), Qt::CaseInsensitive);
-        if (row.kind == Row::Kind::Value && problem.isEmpty()) valueNames << name.trimmed();
+    addRow_ = [this](const Row& row, const QString& name, const QString& kind, const QString& value, bool include,
+                     const QString& problem) {
+        const bool another = row.kind == Row::Kind::Value && valueNames_.contains(name.trimmed(), Qt::CaseInsensitive);
+        if (row.kind == Row::Kind::Value && problem.isEmpty()) valueNames_ << name.trimmed();
         const int r = table_->rowCount();
         table_->insertRow(r);
         auto* nameItem = new QTableWidgetItem(name);
@@ -128,8 +128,8 @@ ExportTrainerDialog::ExportTrainerDialog(const AddressListModel& entries, const 
         auto* valueItem = new QTableWidgetItem(value);
         valueItem->setFlags(row.kind == Row::Kind::Value ? Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsEditable
                                                          : Qt::ItemIsEnabled | Qt::ItemIsSelectable);
-        auto* keyItem = new QTableWidgetItem(problem.isEmpty() && !another && nextKey <= 12
-                                                 ? QStringLiteral("F%1").arg(nextKey++)
+        auto* keyItem = new QTableWidgetItem(problem.isEmpty() && !another && nextKey_ <= 12
+                                                 ? QStringLiteral("F%1").arg(nextKey_++)
                                                  : QString());
         keyItem->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsEditable);
         keyItem->setToolTip(tr("e.g. F5, Ctrl+Shift+H, Numpad1, Insert, Minus. Leave empty for none."));
@@ -166,6 +166,7 @@ ExportTrainerDialog::ExportTrainerDialog(const AddressListModel& entries, const 
         added.ownName = name;
         rows_.append(added);
     };
+    const auto& addRow = addRow_;
 
     for (int i = 0; i < entries.rowCount(); ++i) {
         const AddressEntry& e = entries.entry(i);
@@ -207,6 +208,12 @@ ExportTrainerDialog::ExportTrainerDialog(const AddressListModel& entries, const 
     tools->addWidget(separateButton_);
     tools->addWidget(choicesButton_);
     tools->addStretch(1);
+    functionButton_ = new QPushButton(tr("Game function…"));
+    functionButton_->setObjectName(QStringLiteral("gameFunctionButton"));
+    functionButton_->setToolTip(tr("A cheat that runs one of the game's own C# functions (Unity games that use Mono), "
+                                   "e.g. a debug command that gives an item. Select one to change it."));
+    tools->addWidget(functionButton_);
+    connect(functionButton_, &QPushButton::clicked, this, &ExportTrainerDialog::editGameFunction);
     layout->addLayout(tools);
     connect(combineButton_, &QPushButton::clicked, this, [this] {
         const QList<int> rows = selectedRows();
@@ -316,6 +323,23 @@ std::optional<mmod::trainer::Spec> ExportTrainerDialog::spec(QString* error) con
             cheat.values.push_back(std::move(held));
             rowsOf[spec.cheats.size()] = {r};
             valueCheats.emplace_back(name, spec.cheats.size());
+        } else if (row.kind == Row::Kind::Call) {
+            cheat.kind = mmod::trainer::Cheat::Kind::Call;
+            const GameFunction& f = row.function;
+            cheat.method = f.method.toStdString();
+            if (f.arguments.isEmpty()) return fail(tr("%1: the game function has no arguments set.").arg(name));
+            for (const QString& a : f.arguments.front()) cheat.arguments.push_back(a.toStdString());
+            if (f.arguments.size() > 1) {
+                for (int k = 0; k < f.arguments.size(); ++k) {
+                    mmod::trainer::Choice choice;
+                    choice.label = f.labels.value(k).toStdString();
+                    for (const QString& a : f.arguments[k]) choice.arguments.push_back(a.toStdString());
+                    if (choice.arguments.size() != cheat.arguments.size()) {
+                        return fail(tr("%1: each choice needs all of the function's arguments.").arg(name));
+                    }
+                    cheat.choices.push_back(std::move(choice));
+                }
+            }
         } else {
             cheat.kind = row.kind == Row::Kind::Lua ? mmod::trainer::Cheat::Kind::Lua : mmod::trainer::Cheat::Kind::AutoAssembler;
             cheat.script = row.script.text.toStdString();
@@ -369,6 +393,148 @@ std::optional<mmod::trainer::Spec> ExportTrainerDialog::spec(QString* error) con
         }
     }
     return spec;
+}
+
+namespace {
+
+QString describeCall(const ExportTrainerDialog::GameFunction& f) {
+    const QString method = f.method.section(QLatin1Char(':'), 1);
+    if (f.arguments.size() > 1) return QObject::tr("%1, %n choice(s)", nullptr, static_cast<int>(f.arguments.size())).arg(method);
+    return QStringLiteral("%1(%2)").arg(method, f.arguments.value(0).join(QStringLiteral(", ")));
+}
+
+}  // namespace
+
+int ExportTrainerDialog::setGameFunction(const GameFunction& function, int row) {
+    if (row >= 0 && row < rows_.size() && rows_[row].kind == Row::Kind::Call) {
+        rows_[row].function = function;
+        table_->item(row, NameColumn)->setText(function.name);
+        table_->item(row, ValueColumn)->setText(describeCall(function));
+        return row;
+    }
+    Row r;
+    r.kind = Row::Kind::Call;
+    r.function = function;
+    addRow_(r, function.name, tr("Game function"), describeCall(function), true, {});
+    return table_->rowCount() - 1;
+}
+
+void ExportTrainerDialog::editGameFunction() {
+    const QList<int> selected = selectedRows();
+    const int editing = selected.size() == 1 && rows_.at(selected.front()).kind == Row::Kind::Call ? selected.front() : -1;
+    GameFunction f = editing >= 0 ? rows_.at(editing).function : GameFunction{};
+
+    QDialog dialog(this);
+    dialog.setWindowTitle(editing >= 0 ? tr("Change game function") : tr("Add game function"));
+    dialog.resize(620, 420);
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* intro = new QLabel(tr("A cheat that runs one of the game's own static C# functions each time it's switched on "
+                                "(Unity games that use Mono), such as a debug command that gives an item. Find them in "
+                                "the Unity tab or with the assistant. Arguments, one per parameter: numbers, true/false, "
+                                "text, null, 1,2,3 for a Vector3, or the name of a Unity object (an item, say). With "
+                                "several rows, people pick one in the trainer's Setting dropdown."));
+    intro->setWordWrap(true);
+    layout->addWidget(intro);
+    auto* form = new QFormLayout;
+    auto* name = new QLineEdit(f.name.isEmpty() ? tr("Give item") : f.name);
+    name->setObjectName(QStringLiteral("functionName"));
+    auto* method = new QLineEdit(f.method);
+    method->setObjectName(QStringLiteral("functionMethod"));
+    method->setPlaceholderText(tr("Namespace.Class:Method, e.g. Game.Shop:Buy(Item,int)"));
+    auto* count = new QSpinBox;
+    count->setRange(0, 8);
+    count->setValue(f.arguments.isEmpty() ? 1 : static_cast<int>(f.arguments.front().size()));
+    form->addRow(tr("Name:"), name);
+    form->addRow(tr("Function:"), method);
+    form->addRow(tr("Arguments:"), count);
+    layout->addLayout(form);
+    auto* grid = new QTableWidget(0, 1, &dialog);
+    grid->setObjectName(QStringLiteral("functionChoices"));
+    grid->horizontalHeader()->setSectionResizeMode(QHeaderView::Stretch);
+    auto setColumns = [grid](int n) {
+        grid->setColumnCount(1 + n);
+        QStringList headers{tr("Choice")};
+        for (int i = 1; i <= n; ++i) headers << tr("Argument %1").arg(i);
+        grid->setHorizontalHeaderLabels(headers);
+    };
+    setColumns(count->value());
+    auto addLine = [grid](const QString& label, const QStringList& args) {
+        const int at = grid->rowCount();
+        grid->insertRow(at);
+        grid->setItem(at, 0, new QTableWidgetItem(label));
+        for (int i = 0; i < args.size() && i + 1 < grid->columnCount(); ++i) grid->setItem(at, i + 1, new QTableWidgetItem(args[i]));
+    };
+    if (f.arguments.isEmpty()) {
+        addLine(QString(), {});
+    } else {
+        for (int k = 0; k < f.arguments.size(); ++k) addLine(f.labels.value(k), f.arguments[k]);
+    }
+    connect(count, &QSpinBox::valueChanged, &dialog, setColumns);
+    layout->addWidget(grid, 1);
+    auto* rowButtons = new QHBoxLayout;
+    auto* add = new QPushButton(tr("Add choice"));
+    auto* remove = new QPushButton(tr("Remove choice"));
+    auto* tryIt = new QPushButton(tr("Try it"));
+    tryIt->setToolTip(tr("Runs the selected row's call in the game now (connect in the Unity tab first)."));
+    tryIt->setEnabled(pid_ != 0);
+    rowButtons->addWidget(add);
+    rowButtons->addWidget(remove);
+    rowButtons->addStretch(1);
+    rowButtons->addWidget(tryIt);
+    layout->addLayout(rowButtons);
+    auto* status = new QLabel;
+    status->setWordWrap(true);
+    layout->addWidget(status);
+    connect(add, &QPushButton::clicked, &dialog, [&] {
+        addLine(tr("Choice %1").arg(grid->rowCount() + 1), {});
+        grid->editItem(grid->item(grid->rowCount() - 1, 0));
+    });
+    connect(remove, &QPushButton::clicked, &dialog, [&] {
+        if (grid->rowCount() > 1 && grid->currentRow() >= 0) grid->removeRow(grid->currentRow());
+    });
+    auto argsOf = [&](int r) {
+        QStringList args;
+        for (int c = 1; c < grid->columnCount(); ++c) args << (grid->item(r, c) ? grid->item(r, c)->text().trimmed() : QString());
+        return args;
+    };
+    connect(tryIt, &QPushButton::clicked, &dialog, [&] {
+        const auto client = MonoLink::instance().client(pid_);
+        if (!client) {
+            status->setText(tr("Not connected to the game's C# code: press Connect in the Unity tab first."));
+            return;
+        }
+        const int r = std::max(0, grid->currentRow());
+        std::vector<std::string> args;
+        for (const QString& a : argsOf(r)) args.push_back(a.toStdString());
+        std::string error;
+        const auto result = client->call(method->text().trimmed().toStdString(), args, &error);
+        status->setText(result ? (result->empty() ? tr("It ran.") : tr("It ran and returned %1.").arg(QString::fromStdString(*result)))
+                               : QString::fromStdString(error));
+    });
+    auto* box = new QDialogButtonBox(QDialogButtonBox::Ok | QDialogButtonBox::Cancel);
+    layout->addWidget(box);
+    connect(box, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    connect(box, &QDialogButtonBox::accepted, &dialog, [&] {
+        GameFunction made;
+        made.name = name->text().trimmed();
+        made.method = method->text().trimmed();
+        if (made.name.isEmpty() || !made.method.contains(QLatin1Char(':'))) {
+            status->setText(tr("Give it a name, and the function as Namespace.Class:Method."));
+            return;
+        }
+        for (int r = 0; r < grid->rowCount(); ++r) {
+            const QString label = grid->item(r, 0) ? grid->item(r, 0)->text().trimmed() : QString();
+            if (grid->rowCount() > 1 && label.isEmpty()) {
+                status->setText(tr("Give each choice a name (it's what people pick in the trainer)."));
+                return;
+            }
+            made.labels << label;
+            made.arguments << argsOf(r);
+        }
+        setGameFunction(made, editing);
+        dialog.accept();
+    });
+    dialog.exec();
 }
 
 QList<int> ExportTrainerDialog::selectedRows() const {

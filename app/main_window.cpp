@@ -944,13 +944,16 @@ bool MainWindow::saveProject(const QString& path, QString* error) {
 
 void MainWindow::exportTrainerAction() {
     const QString processName = process_ ? QString::fromStdWString(process_->name()) : lastProcessName_;
-    if (addressPanel_->model()->rowCount() == 0 && scriptsPanel_->scripts().isEmpty()) {
+    // (Connected to a Unity game, a trainer can be just game functions, added in the dialog.)
+    const bool unity = process_ && MonoLink::instance().client(process_->pid());
+    if (addressPanel_->model()->rowCount() == 0 && scriptsPanel_->scripts().isEmpty() && !unity) {
         QMessageBox::information(this, tr("Export trainer"),
                                  tr("A trainer is made from the address list and the Scripts tab, and both are empty. "
                                     "Find a value first (Scanner tab), or write a script."));
         return;
     }
     ExportTrainerDialog dialog(*addressPanel_->model(), scriptsPanel_->scripts(), processName, this);
+    dialog.setGame(process_ ? process_->pid() : 0);
     dialog.exec();
 }
 
