@@ -132,6 +132,9 @@ QString Change::summary() const {
         case Kind::Mono:
             return QObject::tr("Connect to %1's C# code (loads MMOD's helper into the game; it leaves when MMOD detaches)")
                 .arg(target);
+        case Kind::Call:
+            return QObject::tr("Run the game's C# method %1(%2) on its main thread (undo can't take this back)")
+                .arg(target, arguments.join(QStringLiteral(", ")));
     }
     return {};
 }
@@ -345,7 +348,7 @@ QJsonArray Toolbox::definitions() {
                       "scan.first/next/results, unreal.read(path)/unreal.write(path, value), unreal.object(path) "
                       "(fields by name, e.g. unreal.object('player').PlayerInventory.CurrentHunger = 100), "
                       "unreal.find(name), unreal.setGameSpeed(x), mono.find(class)/mono.read(path)/mono.write(path, value)/"
-                      "mono.instances(class)/mono.method('Class:Method') (Unity Mono games), "
+                      "mono.instances(class)/mono.method('Class:Method')/mono.call('Class:Method', args...) (Unity Mono games; call runs a static C# method on the game's main thread), "
                       "addressList.get/getValue/setValue/setFrozen/add, "
                       "memory(addr):int32(off)/setFloat(off, v)/follow(off), createTimer(ms, fn), "
                       "createHotkey('F5', fn), sleep(ms), print. Addresses can be numbers or text (Game.exe+1A2B0, "
@@ -405,6 +408,22 @@ QJsonArray Toolbox::definitions() {
                       "(Mono compiles it first if it hasn't run yet), for disassemble, watch_access results or "
                       "Auto Assembler scripts (which can also write \"mono:Namespace.Class:Method\" as an address).",
                       schema({{"method", stringProp("Namespace.Class:Method, e.g. PlayerHealth:TakeDamage")}}, {"method"})));
+    tools.append(tool("mono_call",
+                      "Unity games that use Mono, after mono_connect: runs one of the game's static C# methods on its "
+                      "main thread, as the game itself would, e.g. a debug or console command the game has (find them "
+                      "with mono_find_classes, mono_describe and csharp_source). The user is asked to approve it first; "
+                      "undo can't take back what the method did, so read its code with csharp_source before proposing "
+                      "it. Arguments, one per parameter: numbers, true/false, enums as numbers, text for strings (null "
+                      "for none), 1,2,3 for structs of numbers (a Vector3), and for objects null, object:<hex address> "
+                      "(from mono_find_objects), or for Unity objects (assets such as item prefabs, or things in the "
+                      "scene) the name of one; if no object has that name, the error lists the names there are. Static "
+                      "methods only; not IL2CPP games.",
+                      schema({{"method", stringProp("Namespace.Class:Method, with the parameters as mono_describe shows "
+                                                    "them if there are several with that name, e.g. Game.Shop:Buy(Item,int)")},
+                              {"arguments", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "string"}}},
+                                                        {"description", "One text per parameter, in order"}}},
+                              {"reason", stringProp("One sentence for the user explaining the call")}},
+                             {"method", "reason"})));
     tools.append(tool("godot_tree",
                       "Godot 4 games (get_context says so): the scene tree, as node names with their class, from a node "
                       "down (the root's children by default). Nodes with a script show how many variables it has. Use "
@@ -453,7 +472,7 @@ bool Toolbox::needsApproval(const QString& name) {
     return name == QLatin1String("write_value") || name == QLatin1String("freeze_value") || name == QLatin1String("run_script") ||
            name == QLatin1String("set_game_speed") || name == QLatin1String("run_lua") ||
            name == QLatin1String("test_helper") || name == QLatin1String("mono_connect") ||
-           name == QLatin1String("disable_instruction");
+           name == QLatin1String("disable_instruction") || name == QLatin1String("mono_call");
 }
 
 bool Toolbox::runsInBackground(const QString& name) {
@@ -1411,6 +1430,21 @@ std::variant<ToolResult, Change> Toolbox::prepare(const ToolCall& call) {
         change.reason = call.input.value("reason").toString().trimmed();
         return change;
     }
+    if (call.name == "mono_call") {
+        const auto client = MonoLink::instance().client(process_->pid());
+        if (!client) return ToolResult{"Not connected to the game's C# code yet: call mono_connect first.", true};
+        Change change;
+        change.kind = Change::Kind::Call;
+        change.target = call.input.value("method").toString().trimmed();
+        if (change.target.isEmpty()) return ToolResult{"Missing method.", true};
+        const QJsonValue args = call.input.value("arguments");
+        if (!args.isUndefined() && !args.isNull() && !args.isArray()) return ToolResult{"arguments must be a list of texts.", true};
+        for (const auto& a : args.toArray()) {
+            change.arguments << (a.isString() ? a.toString() : a.toVariant().toString());
+        }
+        change.reason = call.input.value("reason").toString().trimmed();
+        return change;
+    }
     if (call.name == "run_lua") {
         if (!lua_) return ToolResult{"Lua scripting isn't available here.", true};
         Change change;
@@ -1566,6 +1600,21 @@ ToolResult Toolbox::apply(const Change& change) {
                                "classes are in Assembly-CSharp; use mono_find_classes next.")
                     .arg(QString::fromStdString(client->runtime()))
                     .arg(assemblies ? static_cast<int>(assemblies->size()) : 0)};
+    }
+    if (change.kind == Change::Kind::Call) {
+        const auto client = MonoLink::instance().client(process_->pid());
+        if (!client) return {"Not connected to the game's C# code any more: call mono_connect again.", true};
+        std::vector<std::string> args;
+        for (const QString& a : change.arguments) args.push_back(a.toStdString());
+        std::string error;
+        const auto result = client->call(change.target.toStdString(), args, &error);
+        if (!result) return {"The call didn't work: " + QString::fromStdString(error), true};
+        return {result->empty()
+                    ? QStringLiteral("Approved and done: %1 ran on the game's main thread (undo can't take it back).")
+                          .arg(change.target)
+                    : QStringLiteral("Approved and done: %1 ran on the game's main thread and returned %2 (undo can't take "
+                                     "it back).")
+                          .arg(change.target, QString::fromStdString(*result))};
     }
     if (change.kind == Change::Kind::Lua) {
         if (!lua_) return {"Lua scripting isn't available here.", true};

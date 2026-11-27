@@ -43,8 +43,9 @@ struct Change {
     // Patch: NOPs; Script: run an Auto Assembler script; Lua: run a Lua script; Helper: load MMOD's
     // in-game helper, check it answers, and remove it again.
     // Clock: the speedhack (the game's clocks through MMOD's helper). Mono: connect to a Unity
-    // game's C# runtime (loads MMOD's helper).
-    enum class Kind { Write, Freeze, Patch, Script, Lua, Helper, Clock, Mono };
+    // game's C# runtime (loads MMOD's helper). Call: run one of the game's static C# methods
+    // (target: the method; arguments: one text each).
+    enum class Kind { Write, Freeze, Patch, Script, Lua, Helper, Clock, Mono, Call };
     double speed = 1.0;     // Clock: the new speed
     Kind kind = Kind::Write;
     mmod::PointerPath path;
@@ -58,6 +59,7 @@ struct Change {
     QString script;         // Script/Lua: the text, its name, and whether to run [ENABLE] (else [DISABLE])
     QString scriptName;
     bool enable = true;
+    QStringList arguments;  // Call
     QString summary() const;
 };
 

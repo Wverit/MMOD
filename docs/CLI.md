@@ -423,7 +423,7 @@ Checks a Lua script's syntax without running it; reports the problem and its lin
 
 ### run_lua
 
-Runs a Lua 5.4 script in MMOD (the user is asked to approve it first). Scripts automate what the other tools do one step at a time: loops, timers, hotkeys. Functions: readInteger/readFloat/readDouble/readQword/readByte/readValue(addr, type) and the matching write functions, readString/writeString, readBytes/writeBytes, getAddress(text), getModule(name), aobScan(pattern[, module]), autoAssemble(script[, disable]), assemble, disassemble, scan.first/next/results, unreal.read(path)/unreal.write(path, value), unreal.object(path) (fields by name, e.g. unreal.object('player').PlayerInventory.CurrentHunger = 100), unreal.find(name), unreal.setGameSpeed(x), mono.find(class)/mono.read(path)/mono.write(path, value)/mono.instances(class)/mono.method('Class:Method') (Unity Mono games), addressList.get/getValue/setValue/setFrozen/add, memory(addr):int32(off)/setFloat(off, v)/follow(off), createTimer(ms, fn), createHotkey('F5', fn), sleep(ms), print. Addresses can be numbers or text (Game.exe+1A2B0, pointer chains, Unreal paths, mono: paths). No file or program access. Returns what it printed. Timers and hotkeys keep running after it returns (it shows in MMOD's Scripts tab); undo stops it and puts back the memory it wrote and the Auto Assembler scripts it enabled. Check it with check_lua first.
+Runs a Lua 5.4 script in MMOD (the user is asked to approve it first). Scripts automate what the other tools do one step at a time: loops, timers, hotkeys. Functions: readInteger/readFloat/readDouble/readQword/readByte/readValue(addr, type) and the matching write functions, readString/writeString, readBytes/writeBytes, getAddress(text), getModule(name), aobScan(pattern[, module]), autoAssemble(script[, disable]), assemble, disassemble, scan.first/next/results, unreal.read(path)/unreal.write(path, value), unreal.object(path) (fields by name, e.g. unreal.object('player').PlayerInventory.CurrentHunger = 100), unreal.find(name), unreal.setGameSpeed(x), mono.find(class)/mono.read(path)/mono.write(path, value)/mono.instances(class)/mono.method('Class:Method')/mono.call('Class:Method', args...) (Unity Mono games; call runs a static C# method on the game's main thread), addressList.get/getValue/setValue/setFrozen/add, memory(addr):int32(off)/setFloat(off, v)/follow(off), createTimer(ms, fn), createHotkey('F5', fn), sleep(ms), print. Addresses can be numbers or text (Game.exe+1A2B0, pointer chains, Unreal paths, mono: paths). No file or program access. Returns what it printed. Timers and hotkeys keep running after it returns (it shows in MMOD's Scripts tab); undo stops it and puts back the memory it wrote and the Auto Assembler scripts it enabled. Check it with check_lua first.
 
 `mmod-cli run_lua <code> <name> <reason>`
 
@@ -509,6 +509,18 @@ Unity games (Mono or IL2CPP), after mono_connect. The address of a C# method's c
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `method` | string | yes | Namespace.Class:Method, e.g. PlayerHealth:TakeDamage |
+
+### mono_call
+
+Unity games that use Mono, after mono_connect: runs one of the game's static C# methods on its main thread, as the game itself would, e.g. a debug or console command the game has (find them with mono_find_classes, mono_describe and csharp_source). The user is asked to approve it first; undo can't take back what the method did, so read its code with csharp_source before proposing it. Arguments, one per parameter: numbers, true/false, enums as numbers, text for strings (null for none), 1,2,3 for structs of numbers (a Vector3), and for objects null, object:<hex address> (from mono_find_objects), or for Unity objects (assets such as item prefabs, or things in the scene) the name of one; if no object has that name, the error lists the names there are. Static methods only; not IL2CPP games.
+
+`mmod-cli mono_call <method> <reason> [arguments=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `arguments` | array | no | One text per parameter, in order |
+| `method` | string | yes | Namespace.Class:Method, with the parameters as mono_describe shows them if there are several with that name, e.g. Game.Shop:Buy(Item,int) |
+| `reason` | string | yes | One sentence for the user explaining the call |
 
 ### godot_tree
 

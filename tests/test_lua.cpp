@@ -550,6 +550,26 @@ TEST_CASE("Lua reads and changes a Unity game's fields (Mono and IL2CPP)") {
     // Undo puts the gold back.
     lua.undo("Mono");
     CHECK(process.read<std::int32_t>(target.address("mono player") + 0x14) == 250);
+
+    // Calling the game's static methods (Mono games only).
+    r = lua.run(R"(
+        print(mono.call('Game.GameManager:Greet', 'Gnome'))
+        print(mono.call('Game.GameManager:AddGold', 5))
+        print(mono.read('Game.GameManager.instance.player.gold'))
+        print(mono.call('Game.GameManager:Fail'))
+    )", "Calls");
+    INFO(r.error);
+    REQUIRE(r.ok);
+    REQUIRE(host.printed.size() == 12);
+    if (runtime == L"--mono") {
+        CHECK(host.printed[8] == "Hello Gnome");
+        CHECK(host.printed[9].empty());
+        CHECK(host.printed[10] == "255");
+        CHECK_THAT(host.printed[11], ContainsSubstring("nil") && ContainsSubstring("InvalidOperationException"));
+    } else {
+        CHECK_THAT(host.printed[8], ContainsSubstring("nil") && ContainsSubstring("IL2CPP"));
+        CHECK(host.printed[10] == "250");
+    }
     client->helper().unload(process, nullptr);
 }
 
