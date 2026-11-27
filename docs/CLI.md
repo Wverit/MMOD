@@ -510,6 +510,31 @@ Unity games (Mono or IL2CPP), after mono_connect. The address of a C# method's c
 |---|---|---|---|
 | `method` | string | yes | Namespace.Class:Method, e.g. PlayerHealth:TakeDamage |
 
+### pointer_scan
+
+Finds pointer chains from the game's files (Module.exe+offset -> offset -> ...) to an address: the way to find a value again after the game restarts when it's in memory that moves, and to make trainer entries that keep working. Then restart the game, find the value again (scan_first), and pointer_rescan with its new address: only chains that lead to it again are kept. Do that two or three times, also checking the value against what the game shows, and confirm a chain over time (across loading screens) before relying on it. Results can be saved to a .mmodptr file (MMOD's Pointer Scanner opens them). Takes seconds to a minute in big games.
+
+`mmod-cli pointer_scan <target> [file=…] [max_depth=…] [max_offset=…] [type=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `file` | string | no | Optional: save the chains to this .mmodptr file |
+| `max_depth` | integer | no | Most pointers in a chain, 1 to 7; default 5 |
+| `max_offset` | integer | no | Largest offset after each pointer, in bytes; default 4096 |
+| `target` | string | yes | The value's address now (hex, Module.exe+offset, a pointer chain, or a mono:/godot: path) |
+| `type` | string | no | The value's type, noted in the file (default int32) |
+
+### pointer_rescan
+
+After the game restarted (or later on, to weed out chains that only worked by chance): keeps the chains from the last pointer_scan (or a .mmodptr file) that lead to the value's address now.
+
+`mmod-cli pointer_rescan <target> [file=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `file` | string | no | Optional: a .mmodptr file to rescan instead of the last results (the kept chains are written back to it) |
+| `target` | string | yes | The value's address now (find it again first) |
+
 ### mono_call
 
 Unity games (Mono or IL2CPP), after mono_connect: runs one of the game's static C# methods on its main thread, as the game itself would, e.g. a debug or console command the game has (find them with mono_find_classes, mono_describe and csharp_source). The user is asked to approve it first; undo can't take back what the method did, so read its code with csharp_source before proposing it. Arguments, one per parameter: numbers, true/false, enums as numbers, text for strings (null for none), 1,2,3 for structs of numbers (a Vector3), and for objects null, object:<hex address> (from mono_find_objects), or for Unity objects (assets such as item prefabs, or things in the scene) the name of one; if no object has that name, the error lists the names there are. Static methods only. Write the parameters as mono_describe shows them (IL2CPP games: System.Int32 and so on).

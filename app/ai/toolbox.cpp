@@ -5,11 +5,13 @@
 #include <cstring>
 
 #include <QCoreApplication>
+#include <QDir>
 #include <QJsonDocument>
 #include <QThread>
 #include <QStringList>
 
 #include <algorithm>
+#include <map>
 #include <set>
 #include <stdexcept>
 #include <vector>
@@ -408,6 +410,28 @@ QJsonArray Toolbox::definitions() {
                       "(Mono compiles it first if it hasn't run yet), for disassemble, watch_access results or "
                       "Auto Assembler scripts (which can also write \"mono:Namespace.Class:Method\" as an address).",
                       schema({{"method", stringProp("Namespace.Class:Method, e.g. PlayerHealth:TakeDamage")}}, {"method"})));
+    tools.append(tool("pointer_scan",
+                      "Finds pointer chains from the game's files (Module.exe+offset -> offset -> ...) to an address: the "
+                      "way to find a value again after the game restarts when it's in memory that moves, and to make "
+                      "trainer entries that keep working. Then restart the game, find the value again (scan_first), and "
+                      "pointer_rescan with its new address: only chains that lead to it again are kept. Do that two or "
+                      "three times, also checking the value against what the game shows, and confirm a chain over time "
+                      "(across loading screens) before relying on it. Results can be saved to a .mmodptr file (MMOD's "
+                      "Pointer Scanner opens them). Takes seconds to a minute in big games.",
+                      schema({{"target", stringProp("The value's address now (hex, Module.exe+offset, a pointer chain, or a "
+                                                    "mono:/godot: path)")},
+                              {"max_depth", intProp("Most pointers in a chain, 1 to 7; default 5")},
+                              {"max_offset", intProp("Largest offset after each pointer, in bytes; default 4096")},
+                              {"file", stringProp("Optional: save the chains to this .mmodptr file")},
+                              {"type", stringProp("The value's type, noted in the file (default int32)")}},
+                             {"target"})));
+    tools.append(tool("pointer_rescan",
+                      "After the game restarted (or later on, to weed out chains that only worked by chance): keeps the "
+                      "chains from the last pointer_scan (or a .mmodptr file) that lead to the value's address now.",
+                      schema({{"target", stringProp("The value's address now (find it again first)")},
+                              {"file", stringProp("Optional: a .mmodptr file to rescan instead of the last results "
+                                                  "(the kept chains are written back to it)")}},
+                             {"target"})));
     tools.append(tool("mono_call",
                       "Unity games (Mono or IL2CPP), after mono_connect: runs one of the game's static C# methods on its "
                       "main thread, as the game itself would, e.g. a debug or console command the game has (find them "
@@ -478,7 +502,8 @@ bool Toolbox::needsApproval(const QString& name) {
 bool Toolbox::runsInBackground(const QString& name) {
     return name == QLatin1String("scan_first") || name == QLatin1String("scan_next") ||
            name == QLatin1String("unreal_find_objects") || name == QLatin1String("watch_access") ||
-           name == QLatin1String("watch_changes");
+           name == QLatin1String("watch_changes") || name == QLatin1String("pointer_scan") ||
+           name == QLatin1String("pointer_rescan");
 }
 
 void Toolbox::setProcess(mmod::Process* process, const mmod::ModuleMap& modules) {
@@ -542,6 +567,8 @@ ToolResult Toolbox::run(const ToolCall& call) {
         if (n == "check_script") return checkScript(call.input);
         if (n == "injection_template") return injectionTemplate(call.input);
         if (n == "watch_changes") return watchChanges(call.input);
+        if (n == "pointer_scan") return pointerScan(call.input, false);
+        if (n == "pointer_rescan") return pointerScan(call.input, true);
     } catch (const std::exception& e) {
         return {QString::fromUtf8(e.what()), true};
     }
@@ -894,6 +921,79 @@ ToolResult Toolbox::scan(const QJsonObject& input, bool first) {
     }
     if (stats.matches > 1000) text += "\nToo many to check one by one: ask the user to change the value in the game, then scan_next.";
     return {text};
+}
+
+ToolResult Toolbox::pointerScan(const QJsonObject& input, bool rescan) {
+    QString error;
+    QJsonObject withType = input;  // only the address matters; the type goes into the file's header
+    if (!withType.contains("type")) withType["type"] = "int32";
+    const auto target = resolveTarget(withType, &error);
+    if (!target) return {error, true};
+    const auto at = mmod::resolve(*process_, modules_, target->path);
+    if (!at) return {input.value("target").toString() + " can't be followed right now.", true};
+    const QString file = input.value("file").toString().trimmed();
+
+    mmod::PointerScanner scanner(*process_);
+    mmod::PointerScanStats stats;
+    std::size_t before = 0;
+    if (rescan) {
+        std::vector<mmod::PointerPath> chains = pointerResults_;
+        if (!file.isEmpty()) {
+            std::string problem;
+            const auto loaded = mmod::load_pointer_file(file.toStdWString(), &problem);
+            if (!loaded) return {QString::fromStdString(problem), true};
+            chains = loaded->paths;
+        }
+        if (chains.empty()) return {"There are no chains to rescan: run pointer_scan first (or give a .mmodptr file).", true};
+        before = chains.size();
+        scanner.set_results(std::move(chains));
+        stats = scanner.rescan(*at);
+    } else {
+        mmod::PointerScanOptions options;
+        options.max_depth = std::clamp(input.value("max_depth").toInt(5), 1, 7);
+        options.max_offset = static_cast<std::uint32_t>(std::clamp(input.value("max_offset").toInt(0x1000), 8, 0x10000));
+        stats = scanner.scan(*at, options);
+    }
+    pointerResults_ = scanner.results();
+
+    QStringList lines;
+    if (rescan) {
+        lines << QStringLiteral("%L1 of %L2 chains still lead to %3 (%4 s).")
+                     .arg(pointerResults_.size()).arg(before).arg(formatAddress(*at)).arg(stats.seconds, 0, 'f', 1);
+    } else {
+        lines << QStringLiteral("Found %L1 chains to %2 in %3 s (%L4 pointers in the game's memory)%5.")
+                     .arg(pointerResults_.size()).arg(formatAddress(*at)).arg(stats.seconds, 0, 'f', 1)
+                     .arg(stats.pointers_indexed)
+                     .arg(stats.truncated ? QStringLiteral("; a limit was reached, so there may be more") : QString());
+    }
+    if (!file.isEmpty()) {
+        std::string problem;
+        mmod::PointerFile out{pointerResults_, *at, std::string(mmod::to_string(target->type))};
+        if (!mmod::save_pointer_file(file.toStdWString(), out, &problem)) {
+            lines << "Couldn't save them: " + QString::fromStdString(problem);
+        } else {
+            lines << "Saved to " + QDir::toNativeSeparators(file) + ".";
+        }
+    }
+    // Which module the chains start in (chains from the game's own files are the likeliest to last).
+    std::map<std::wstring, int> byModule;
+    for (const auto& p : pointerResults_) ++byModule[p.module];
+    QStringList modules;
+    for (const auto& [m, count] : byModule) modules << QStringLiteral("%1 %L2").arg(QString::fromStdWString(m)).arg(count);
+    if (!modules.isEmpty()) lines << "By the file they start in: " + modules.join(", ") + ".";
+    const int shown = std::min<int>(20, static_cast<int>(pointerResults_.size()));
+    if (shown > 0) lines << QStringLiteral("The shortest %1:").arg(shown);
+    for (int i = 0; i < shown; ++i) {
+        AddressEntry e;
+        e.setPath(pointerResults_[static_cast<std::size_t>(i)]);
+        lines << "  " + addressText(e);
+    }
+    if (!pointerResults_.empty()) {
+        lines << (rescan ? "Keep rescanning after restarts until a few remain, then add one with add_to_address_list "
+                           "(target: the chain as written above)."
+                         : "Restart the game, find the value again, then pointer_rescan with its new address.");
+    }
+    return {lines.join('\n')};
 }
 
 ToolResult Toolbox::scanResults(const QJsonObject& input) const {

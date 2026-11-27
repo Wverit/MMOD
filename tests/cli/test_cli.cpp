@@ -55,6 +55,7 @@ private slots:
     void sessionAcrossCommands();
     void stopHungerDraining();
     void usageAndErrors();
+    void pointerChains();
     void unityGame();
     void unityIl2cppGame();
     void mcpServer();
@@ -535,6 +536,30 @@ void CliTest::unityIl2cppGame() {
     QVERIFY(game.state() == QProcess::Running);
     game.kill();
     game.waitForFinished(5000);
+}
+
+// Hunger is on the heap and the EXE points to it (g_survival): pointer_scan finds that chain,
+// pointer_rescan keeps it, and the chain reads the value.
+void CliTest::pointerChains() {
+    cli({"stop"});
+    QVERIFY(cli({"attach", QString::number(pid_)}).exit == 0);
+    QTemporaryDir dir;
+    const QString file = dir.filePath(QStringLiteral("hunger.mmodptr"));
+    const QString hunger = QString::number(hungerAt_, 16);
+    Run r = cli({"pointer_scan", hunger, "max_depth=2", "file=" + file});
+    QVERIFY2(r.exit == 0 && r.out.contains("Found") && r.out.contains("Saved to"), qPrintable(r.out + r.err));
+    const auto chain = QRegularExpression(QStringLiteral(R"((MMOD-TestTarget\.exe\+0x[0-9A-F]+ → 0)\b)")).match(r.out);
+    QVERIFY2(chain.hasMatch(), qPrintable(r.out));
+    QVERIFY(QFileInfo::exists(file));
+    r = cli({"pointer_rescan", hunger, "file=" + file});
+    QVERIFY2(r.exit == 0 && r.out.contains("still lead to") && r.out.contains(chain.captured(1)), qPrintable(r.out + r.err));
+    r = cli({"read_value", chain.captured(1), "type=int32"});
+    QVERIFY2(r.exit == 0 && r.out.contains("(int32)"), qPrintable(r.out + r.err));
+    // Nothing to rescan in a fresh session without a file.
+    cli({"stop"});
+    QVERIFY(cli({"attach", QString::number(pid_)}).exit == 0);
+    r = cli({"pointer_rescan", hunger});
+    QVERIFY2(r.exit == 1 && r.err.contains("pointer_scan first"), qPrintable(r.out + r.err));
 }
 
 void CliTest::usageAndErrors() {

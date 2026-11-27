@@ -133,6 +133,8 @@ private:
     };
 
     std::optional<Target> resolveTarget(const QJsonObject& input, QString* error) const;
+    ToolResult pointerScan(const QJsonObject& input, bool rescan);
+    std::vector<mmod::PointerPath> pointerResults_;  // the last pointer scan's chains (pointer_rescan narrows them)
     // Any address: an Unreal path (object or field of any type) or an address text.
     std::optional<mmod::Address> resolveAddress(const QString& text, QString* error) const;
     QString where(mmod::Address address) const;  // "0x... (Module.exe+0x...)"
