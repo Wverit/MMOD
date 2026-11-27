@@ -45,7 +45,7 @@ QJsonArray Session::sessionToolDefinitions() {
     QJsonArray tools;
     tools.append(tool("attach",
                       "Attaches to a running game by process name (e.g. MyGame-Win64-Shipping.exe, or part of it "
-                      "like MyGame) or PID, and checks whether it's an Unreal Engine 5 game. Replaces any earlier "
+                      "like MyGame) or PID, and checks whether it's an Unreal Engine (4.25+ or 5) or Unity game. Replaces any earlier "
                       "attachment. For single-player or offline play only.",
                       schema({{"target", QJsonObject{{"type", "string"}, {"description", "Process name (or part of it) or PID"}}}},
                              {"target"})));
@@ -288,15 +288,15 @@ ai::ToolResult Session::attach(const QJsonObject& input) {
         if (mmod::mono::supported(modules_)) {
             result.content += QStringLiteral(" A Unity game: mono_connect reads its C# classes.");
         } else if (!reader_) {
-            result.content += QStringLiteral(" Not an Unreal Engine 5 or Unity game (%1); use the memory scanner.")
+            result.content += QStringLiteral(" Not an Unreal Engine or Unity game MMOD knows (%1); use the memory scanner.")
                                   .arg(QString::fromStdString(unrealError));
         }
     }
     if (result.isError) return result;
     if (reader_) {
-        result.content += QStringLiteral(" Unreal Engine 5: %1 objects, world %2; Unreal paths (player..., world...) work.")
-                              .arg(reader_->object_count())
-                              .arg(QString::fromStdString(reader_->object_name(reader_->world())));
+        result.content += QStringLiteral(" %3: %1 objects, world %2; Unreal paths (player..., world...) work.")
+                              .arg(QString::number(reader_->object_count()), QString::fromStdString(reader_->object_name(reader_->world())),
+                                   QString::fromStdString(reader_->engine_name()));
     }
     if (!others.isEmpty()) result.content += QStringLiteral(" Other matches: %1.").arg(others.join(", "));
     return result;

@@ -46,9 +46,10 @@ struct FString {
 constexpr std::size_t kIndex = 0x0C, kClass = 0x10, kName = 0x18, kOuter = 0x20;
 // UStruct offsets
 constexpr std::size_t kSuper = 0x40, kChildProperties = 0x50, kSize = 0x58;
-// FField / FProperty offsets
-constexpr std::size_t kFieldClass = 0x08, kNext = 0x18, kFieldName = 0x20, kArrayDim = 0x30,
-                      kElementSize = 0x34, kOffset = 0x44, kExtra = 0x70;
+// FField / FProperty offsets. Unreal 4.25-4.27 (use_unreal4_layout) has a 16-byte owner where
+// Unreal 5 has 8, so everything after it is 8 bytes further on.
+constexpr std::size_t kFieldClass = 0x08;
+std::size_t kNext = 0x18, kFieldName = 0x20, kArrayDim = 0x30, kElementSize = 0x34, kOffset = 0x44, kExtra = 0x70;
 
 std::uint8_t* allocate(std::size_t size) {
     return static_cast<std::uint8_t*>(std::calloc(1, size));
@@ -126,7 +127,7 @@ std::uint8_t* field_class(const std::string& type) {
 
 std::uint8_t* add_property(std::uint8_t* strukt, const std::string& property_name, const std::string& type,
                            std::int32_t offset, std::int32_t size, void* extra = nullptr) {
-    std::uint8_t* p = allocate(0x90);
+    std::uint8_t* p = allocate(0xA0);
     put<void*>(p, kFieldClass, field_class(type));
     put<std::uint32_t>(p, kFieldName, name(property_name));
     put<std::int32_t>(p, kArrayDim, 1);
@@ -145,6 +146,10 @@ std::uint8_t* add_property(std::uint8_t* strukt, const std::string& property_nam
 }
 
 }  // namespace
+
+void use_unreal4_layout() {
+    for (std::size_t* offset : {&kNext, &kFieldName, &kArrayDim, &kElementSize, &kOffset, &kExtra}) *offset += 8;
+}
 
 const FakeUnreal& build_fake_unreal() {
     if (g_fake.pawn) return g_fake;
@@ -190,7 +195,7 @@ const FakeUnreal& build_fake_unreal() {
     std::uint8_t* level_class = make_class("Level", object_class, 0x400);
     add_property(level_class, "WorldSettings", "ObjectProperty", 0x298, 8, world_settings_class);
     add_property(world_class, "PersistentLevel", "ObjectProperty", 0x30, 8, level_class);
-    std::uint8_t* local_player_prop = allocate(0x90);  // the array's element type
+    std::uint8_t* local_player_prop = allocate(0xA0);  // the array's element type
     put<void*>(local_player_prop, kFieldClass, field_class("ObjectProperty"));
     put<std::uint32_t>(local_player_prop, kFieldName, name("LocalPlayers"));
     put<std::int32_t>(local_player_prop, kElementSize, 8);
@@ -228,7 +233,7 @@ const FakeUnreal& build_fake_unreal() {
     add_property(character, "Stats", "StructProperty", 0x430, 8, stats_struct);
     // TMap<uint8, double> Speeds, laid out like UE 5.4's FMapProperty (as seen in MISERY).
     std::uint8_t* speeds = add_property(character, "Speeds", "MapProperty", 0x440, 0x50);
-    std::uint8_t* speed_key = allocate(0x90);
+    std::uint8_t* speed_key = allocate(0xA0);
     put<void*>(speed_key, kFieldClass, field_class("ByteProperty"));
     put<std::uint32_t>(speed_key, kFieldName, name("Speeds_Key"));
     put<std::int32_t>(speed_key, kElementSize, 1);
@@ -246,7 +251,7 @@ const FakeUnreal& build_fake_unreal() {
     put<std::int32_t>(speed_enum, 0x48, 3);
     put<std::int32_t>(speed_enum, 0x4C, 3);
     put<void*>(speed_key, kExtra, speed_enum);
-    std::uint8_t* speed_value = allocate(0x90);
+    std::uint8_t* speed_value = allocate(0xA0);
     put<void*>(speed_value, kFieldClass, field_class("DoubleProperty"));
     put<std::uint32_t>(speed_value, kFieldName, name("Speeds_Value"));
     put<std::int32_t>(speed_value, kElementSize, 8);

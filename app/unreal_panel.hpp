@@ -23,7 +23,7 @@ class QTreeWidgetItem;
 
 namespace mmod::app {
 
-// Browses a running Unreal Engine 5 game by name: the player, the world, or any object, with
+// Browses a running Unreal Engine game (4.25+ or 5) by name: the player, the world, or any object, with
 // their fields and live values. Fields added to the address list keep the pointer chain they
 // were reached by (from GWorld), so they still work after the game restarts.
 class UnrealPanel final : public QWidget {

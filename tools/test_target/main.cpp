@@ -187,6 +187,7 @@ int main(int argc, char** argv) {
     SetConsoleTitleW(L"MMOD test target");
     if (argc > 1 && std::strcmp(argv[1], "--mono") == 0) start_fake_mono(false);
     if (argc > 1 && std::strcmp(argv[1], "--il2cpp") == 0) start_fake_mono(true);
+    if (argc > 1 && std::strcmp(argv[1], "--ue4") == 0) use_unreal4_layout();  // before anything builds it
     start_hunger_thread();
     start_clock_thread();
     print();

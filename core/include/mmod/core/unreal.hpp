@@ -82,16 +82,20 @@ struct ObjectInfo {
     std::string class_name;
 };
 
-// Reads a running Unreal Engine 5 game's objects, names and reflection data.
+// Reads a running Unreal Engine game (4.25 to 4.27, or 5)'s objects, names and reflection data.
 // Everything is read-only; values are read on demand, so it always shows the live state.
 class Reader {
 public:
     // Finds the name pool, object array and GWorld in the game's main module.
-    // Returns nullptr (and a reason in *error) if this doesn't look like a UE5 game.
+    // Returns nullptr (and a reason in *error) if this doesn't look like one.
     static std::unique_ptr<Reader> attach(const Process& process, const ModuleMap& modules,
                                           std::string* error = nullptr);
 
     const Layout& layout() const noexcept { return layout_; }
+    // Unreal Engine 4 (4.25 to 4.27: the same name pool and object list as Unreal 5, a slightly
+    // bigger FField) rather than 5.
+    bool unreal4() const noexcept { return unreal4_; }
+    std::string engine_name() const { return unreal4_ ? "Unreal Engine 4" : "Unreal Engine 5"; }
     const ModuleInfo& main_module() const noexcept { return main_; }
     Address name_pool() const noexcept { return names_; }
     Address object_array() const noexcept { return objects_; }
@@ -181,6 +185,7 @@ private:
     const Process* process_;
     ModuleInfo main_;
     Layout layout_;
+    bool unreal4_ = false;
     Address names_ = 0;
     Address objects_ = 0;  // FChunkedFixedUObjectArray
     mutable std::atomic<Address> gworld_{0};

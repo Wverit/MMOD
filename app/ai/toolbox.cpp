@@ -610,9 +610,10 @@ ToolResult Toolbox::getContext() const {
                              .arg(QString::fromStdString(reader_->object_name(pawn)),
                                   QString::fromStdString(reader_->class_name(pawn)));
             }
-            out << QStringLiteral("Unreal Engine 5 game: %1 objects, world %2, %3. Unreal paths work.")
+            out << QStringLiteral("%4 game: %1 objects, world %2, %3. Unreal paths work.")
                        .arg(reader_->object_count())
-                       .arg(QString::fromStdString(reader_->object_name(reader_->world())), player);
+                       .arg(QString::fromStdString(reader_->object_name(reader_->world())), player,
+                            QString::fromStdString(reader_->engine_name()));
             if (const auto speed = mmod::unreal::game_speed(*reader_, *process_, modules_)) {
                 out << QStringLiteral("Game speed: %1x (set_game_speed changes it).").arg(*speed);
             }
@@ -632,7 +633,7 @@ ToolResult Toolbox::getContext() const {
                                          "classes; then mono_find_classes, mono_describe and %2 paths work.")
                               .arg(kind, prefix));
         } else if (!reader_) {
-            out << "Not recognised as an Unreal Engine 5 or Unity (Mono) game (or still being checked): use the memory scanner.";
+            out << "Not recognised as an Unreal Engine (4.25 or newer) or Unity game (or still being checked): use the memory scanner.";
         }
         if (clock_) {
             out << (clock_->active()

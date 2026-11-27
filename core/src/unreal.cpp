@@ -94,7 +94,7 @@ bool Reader::find_names(std::string* error) {
             }
         }
     }
-    *error = "Couldn't find Unreal's name table. This may not be an Unreal Engine 5 game.";
+    *error = "Couldn't find Unreal's name table. This may not be an Unreal Engine game, or one older than 4.23.";
     return false;
 }
 
@@ -148,19 +148,31 @@ bool Reader::find_property_extra(std::string* error) {
         *error = "Found Unreal's objects but not the Actor class.";
         return false;
     }
-    Address field = read<Address>(actor + layout_.struct_properties);
-    for (int n = 0; field && n < 500; ++n) {
-        if (name(read<std::uint32_t>(field + layout_.field_name)) == "RootComponent") {
-            for (std::size_t off = 0x60; off <= 0x98; off += 8) {
-                const Address p = read<Address>(field + off);
-                if (p && is_object(p) && class_name(p) == "Class" && object_name(p) == "SceneComponent") {
-                    layout_.property_extra = off;
-                    return true;
+    // FField's owner is 8 bytes in Unreal 5 but 16 in Unreal 4.25-4.27 (FFieldVariant: a pointer
+    // and a flag), which moves everything after it 8 bytes on: try both.
+    for (const std::size_t shift : {std::size_t{0}, std::size_t{8}}) {
+        Layout trial = layout_;
+        trial.field_next = 0x18 + shift;
+        trial.field_name = 0x20 + shift;
+        trial.property_array_dim = 0x30 + shift;
+        trial.property_element_size = 0x34 + shift;
+        trial.property_offset = 0x44 + shift;
+        Address field = read<Address>(actor + trial.struct_properties);
+        for (int n = 0; field && n < 500; ++n) {
+            if (name(read<std::uint32_t>(field + trial.field_name)) == "RootComponent") {
+                for (std::size_t off = 0x60; off <= 0xA0; off += 8) {
+                    const Address p = read<Address>(field + off);
+                    if (p && is_object(p) && class_name(p) == "Class" && object_name(p) == "SceneComponent") {
+                        trial.property_extra = off;
+                        layout_ = trial;
+                        unreal4_ = shift != 0;
+                        return true;
+                    }
                 }
+                break;
             }
-            break;
+            field = read<Address>(field + trial.field_next);
         }
-        field = read<Address>(field + layout_.field_next);
     }
     *error = "Couldn't work out this engine version's property layout.";
     return false;

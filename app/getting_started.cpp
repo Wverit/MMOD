@@ -35,7 +35,7 @@ a value, right-click it in the Address List: <i>Find out what writes to this add
 
 <h3>The tabs</h3>
 <table cellspacing="6">
-<tr><td><b>Unreal</b></td><td>Unreal Engine 5 games: browse the player and the world by name (no scanning needed).</td></tr>
+<tr><td><b>Unreal</b></td><td>Unreal Engine games (4.25 and newer, 5): browse the player and the world by name (no scanning needed).</td></tr>
 <tr><td><b>Unity</b></td><td>Unity games: the game's C# classes, their fields and values, objects and methods; C# source for Mono games.</td></tr>
 <tr><td><b>Memory</b></td><td>Raw memory beside the game's code (disassembly); right-click code to decompile it or write a code change.</td></tr>
 <tr><td><b>Decompile</b></td><td>The game's code as readable C (or a program file from disk), what calls it, and the text it uses.</td></tr>

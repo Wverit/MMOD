@@ -65,7 +65,7 @@ UnrealPanel::UnrealPanel(QWidget* parent) : QWidget(parent) {
     auto* layout = new QVBoxLayout(this);
     layout->setContentsMargins(4, 4, 4, 4);
 
-    statusLabel_ = new QLabel(tr("Attach to an Unreal Engine 5 game to browse its objects."));
+    statusLabel_ = new QLabel(tr("Attach to an Unreal Engine game (4.25 or newer) to browse its objects."));
     statusLabel_->setObjectName(QStringLiteral("unrealStatusLabel"));
     statusLabel_->setWordWrap(true);
     layout->addWidget(statusLabel_);
@@ -223,7 +223,7 @@ void UnrealPanel::setProcess(mmod::Process* process, const mmod::ModuleMap& modu
     modules_ = modules;
 
     if (!process_) {
-        statusLabel_->setText(tr("Attach to an Unreal Engine 5 game to browse its objects."));
+        statusLabel_->setText(tr("Attach to an Unreal Engine game (4.25 or newer) to browse its objects."));
         updateControls();
         return;
     }
@@ -247,16 +247,17 @@ void UnrealPanel::finishAttach() {
     const AttachOutcome outcome = attachWatcher_->result();
     reader_ = outcome.reader;
     if (!reader_) {
-        statusLabel_->setText(tr("Not an Unreal Engine 5 game (%1)").arg(outcome.error));
+        statusLabel_->setText(tr("Not an Unreal Engine game MMOD can read (%1)").arg(outcome.error));
         updateControls();
         emit checkFinished(false);
         return;
     }
     const QString world = QString::fromStdString(reader_->object_name(reader_->world()));
     statusLabel_->setText(
-        tr("Unreal Engine 5: %L1 objects. World: %2.")
+        tr("%3: %L1 objects. World: %2.")
             .arg(reader_->object_count())
-            .arg(world.isEmpty() ? tr("(none found)") : world));
+            .arg(world.isEmpty() ? tr("(none found)") : world)
+            .arg(QString::fromStdString(reader_->engine_name())));
     emit logMessage(tr("Unreal Engine found: names at %1, objects at %2, GWorld at %3.")
                         .arg(formatModuleOffset(QString::fromStdWString(reader_->main_module().name),
                                                 reader_->name_pool() - reader_->main_module().base),

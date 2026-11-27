@@ -436,7 +436,7 @@ void MainWindow::buildDocks() {
     const std::pair<QWidget*, QString> tips[] = {
         {processesWidget, tr("The programs running on this PC: pick your game here")},
         {scanPanel_, tr("Find a value you can see in the game (health, gold) by scanning for it")},
-        {unrealPanel_, tr("Unreal Engine 5 games: the player and the world by name")},
+        {unrealPanel_, tr("Unreal Engine games (4.25+, 5): the player and the world by name")},
         {unityPanel_, tr("Unity games: the game's C# classes, fields, objects and methods")},
         {memoryPanel_, tr("Raw memory and the game's code (disassembly)")},
         {decompilePanel_, tr("The game's code (or a program file) as readable C; C# source for Unity Mono games")},
@@ -797,7 +797,7 @@ ai::ToolResult MainWindow::hostAttach(std::uint32_t pid) {
     if (unityPanel_->isUnityGame()) {
         text += tr(" A Unity game: mono_connect reads its C# classes.");
     } else if (!unrealPanel_->isReady()) {
-        text += tr(" Not an Unreal Engine 5 or Unity game; use the memory scanner.");
+        text += tr(" Not an Unreal Engine or Unity game MMOD knows; use the memory scanner.");
     }
     return {text};
 }
@@ -1225,7 +1225,7 @@ void MainWindow::updateEngineTabs() {
     tabs_->setTabVisible(tabs_->indexOf(unityPanel_), unity);
     if (!process_) return;
     QStringList engines;
-    if (unrealPanel_->isReady()) engines << tr("Unreal Engine 5");
+    if (unrealPanel_->isReady()) engines << QString::fromStdString(unrealPanel_->reader()->engine_name());
     if (unityPanel_->isUnityGame()) {
         engines << (mmod::mono::present(mmod::ModuleMap(process_->modules())) ? tr("Unity (Mono)") : tr("Unity (IL2CPP)"));
     }

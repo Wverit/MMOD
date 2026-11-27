@@ -22,8 +22,8 @@ namespace {
 // Starts MMOD-TestTarget.exe (no window) for the duration of a test.
 class TestTarget {
 public:
-    TestTarget() {
-        std::wstring command = L"\"" + std::wstring(MMOD_TEST_TARGET_PATH_W) + L"\"";
+    explicit TestTarget(const std::wstring& arguments = L"") {
+        std::wstring command = L"\"" + std::wstring(MMOD_TEST_TARGET_PATH_W) + L"\"" + (arguments.empty() ? L"" : L" " + arguments);
         STARTUPINFOW startup{};
         startup.cb = sizeof(startup);
         if (!CreateProcessW(nullptr, command.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW, nullptr,
@@ -85,6 +85,28 @@ TEST_CASE("the Unreal reader finds names, objects, classes and GWorld") {
     const auto found = reader->find_objects("testchar", 10);
     REQUIRE(found.size() == 2);  // the class and the instance
     CHECK(std::any_of(found.begin(), found.end(), [](const auto& o) { return o.name == "BP_TestCharacter_C_0"; }));
+}
+
+TEST_CASE("the Unreal reader also reads Unreal Engine 4 (4.25-4.27) games") {
+    TestTarget target(L"--ue4");
+    auto process = mmod::Process::open(target.pid());
+    mmod::ModuleMap modules;
+    auto reader = attach(process, &modules);
+    CHECK(reader->unreal4());
+    CHECK(reader->engine_name() == "Unreal Engine 4");
+    CHECK(reader->layout().field_name == 0x28);
+    CHECK(reader->layout().property_extra == 0x78);
+    const Address pawn = reader->player_pawn();
+    REQUIRE(pawn != 0);
+    CHECK(reader->object_name(pawn) == "BP_TestCharacter_C_0");
+    std::string error;
+    const auto health = mmod::unreal::resolve_path(*reader, process, modules, "player.Health", &error);
+    INFO(error);
+    REQUIRE(health);
+    CHECK(process.read<float>(*mmod::resolve(process, modules, health->path)) == 87.5f);
+    const auto speeds = mmod::unreal::resolve_path(*reader, process, modules, "player.Speeds[Crawling]", &error);
+    CHECK(speeds);
+    CHECK(mmod::unreal::character_speed(*reader, process, modules) == 1.0f);
 }
 
 TEST_CASE("the Unreal reader follows GWorld to the player and reads its fields") {

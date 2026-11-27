@@ -65,7 +65,7 @@ is attached for the other. Read-only tools are marked with `readOnlyHint`.
 
 ### attach
 
-Attaches to a running game by process name (e.g. MyGame-Win64-Shipping.exe, or part of it like MyGame) or PID, and checks whether it's an Unreal Engine 5 game. Replaces any earlier attachment. For single-player or offline play only.
+Attaches to a running game by process name (e.g. MyGame-Win64-Shipping.exe, or part of it like MyGame) or PID, and checks whether it's an Unreal Engine (4.25+ or 5) or Unity game. Replaces any earlier attachment. For single-player or offline play only.
 
 `mmod-cli attach <target>`
 
