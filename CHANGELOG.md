@@ -1,6 +1,6 @@
 # Changes
 
-## Next
+## 0.5.1 (2026-11-26)
 
 - **Unreal Engine 5.7** games (checked on one): its object list keeps the object 8 bytes into each entry.
 - When MMOD can't read an Unreal game, attaching says why.

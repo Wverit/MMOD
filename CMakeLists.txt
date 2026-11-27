@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(MMOD VERSION 0.5.0 DESCRIPTION "Game modding and runtime-analysis tool" LANGUAGES CXX)
+project(MMOD VERSION 0.5.1 DESCRIPTION "Game modding and runtime-analysis tool" LANGUAGES CXX)
 
 if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
     message(FATAL_ERROR "MMOD builds for Windows x64 only.")
