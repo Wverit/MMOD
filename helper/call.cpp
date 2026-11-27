@@ -1,0 +1,226 @@
+// See call.hpp. Compiled with /EHa: a crash inside the game's code is caught by the caller.
+
+#include "call.hpp"
+
+#include <windows.h>
+
+#include <algorithm>
+#include <cctype>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+
+namespace call {
+namespace {
+
+constexpr int kTypeBool = 0x02, kTypeChar = 0x03, kTypeI1 = 0x04, kTypeU1 = 0x05, kTypeI2 = 0x06, kTypeU2 = 0x07,
+              kTypeI4 = 0x08, kTypeU4 = 0x09, kTypeI8 = 0x0A, kTypeU8 = 0x0B, kTypeR4 = 0x0C, kTypeR8 = 0x0D,
+              kTypeString = 0x0E, kTypeValueType = 0x11, kTypeClass = 0x12, kTypeObject = 0x1C;
+
+std::size_t numberSize(int code) {
+    switch (code) {
+    case kTypeBool: case kTypeI1: case kTypeU1: return 1;
+    case kTypeChar: case kTypeI2: case kTypeU2: return 2;
+    case kTypeI4: case kTypeU4: case kTypeR4: return 4;
+    case kTypeI8: case kTypeU8: case kTypeR8: return 8;
+    }
+    return 0;
+}
+
+bool readNumber(const std::string& t, int code, void* out) {
+    if (t.empty()) return false;
+    char* end = nullptr;
+    if (code == kTypeR4 || code == kTypeR8) {
+        const double v = std::strtod(t.c_str(), &end);
+        if (*end) return false;
+        if (code == kTypeR4) *static_cast<float*>(out) = static_cast<float>(v);
+        else *static_cast<double*>(out) = v;
+        return true;
+    }
+    if (code == kTypeBool) {
+        if (t == "true" || t == "1") *static_cast<std::uint8_t*>(out) = 1;
+        else if (t == "false" || t == "0") *static_cast<std::uint8_t*>(out) = 0;
+        else return false;
+        return true;
+    }
+    const std::uint64_t v = t[0] == '-' ? static_cast<std::uint64_t>(std::strtoll(t.c_str(), &end, 0))
+                                        : std::strtoull(t.c_str(), &end, 0);
+    if (*end) return false;
+    switch (code) {
+    case kTypeI1: case kTypeU1: *static_cast<std::uint8_t*>(out) = static_cast<std::uint8_t>(v); return true;
+    case kTypeI2: case kTypeU2: case kTypeChar: *static_cast<std::uint16_t*>(out) = static_cast<std::uint16_t>(v); return true;
+    case kTypeI4: case kTypeU4: *static_cast<std::uint32_t*>(out) = static_cast<std::uint32_t>(v); return true;
+    case kTypeI8: case kTypeU8: *static_cast<std::uint64_t*>(out) = v; return true;
+    }
+    return false;
+}
+
+bool committed(const void* p, std::size_t size) {
+    MEMORY_BASIC_INFORMATION mbi{};
+    if (!p || !VirtualQuery(p, &mbi, sizeof(mbi)) || mbi.State != MEM_COMMIT) return false;
+    if (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD)) return false;
+    return static_cast<const char*>(p) + size <= static_cast<const char*>(mbi.BaseAddress) + mbi.RegionSize;
+}
+
+// The first line of an exception's text: "System.NullReferenceException: Object reference ...".
+std::string exceptionText(Runtime& r, void* exception) {
+    bool threw = false;
+    std::string t = exception ? r.toText(exception, &threw) : std::string();
+    if (threw) t.clear();
+    if (const auto end = t.find_first_of("\r\n"); end != std::string::npos) t.resize(end);  // before the stack trace
+    return t.empty() ? "an exception" : t;
+}
+
+// A Unity object of class `klass` named `name` (Resources.FindObjectsOfTypeAll + Object.name).
+void* unityObject(Runtime& r, void* klass, const std::string& name, std::string* error) {
+    if (!r.unityObject || !r.findAll || !r.getName || !r.isSubclass(klass, r.unityObject)) {
+        *error = "objects can only be found by name in Unity games (for Unity objects); use object:<address>";
+        return nullptr;
+    }
+    void* params[1] = {r.typeObject(klass)};
+    void* exception = nullptr;
+    void* list = r.invoke(r.findAll, nullptr, params, &exception);  // on this stack: the GC sees it
+    if (exception || !list) {
+        *error = "Unity couldn't list them: " + (exception ? exceptionText(r, exception) : std::string("nothing came back"));
+        return nullptr;
+    }
+    const std::size_t count = r.arrayLength(list);
+    std::vector<std::string> names;  // to say what there is if it isn't found
+    for (std::size_t i = 0; i < count; ++i) {
+        void* object = r.arrayItem(list, i);
+        if (!object) continue;
+        exception = nullptr;
+        void* objectName = r.invoke(r.getName, object, nullptr, &exception);
+        if (exception || !objectName) continue;
+        std::string n = r.stringText(objectName);
+        if (n == name) return object;
+        if (std::find(names.begin(), names.end(), n) == names.end()) names.push_back(std::move(n));
+    }
+    std::sort(names.begin(), names.end());
+    // The names with what was typed in them first (the one meant is probably among them).
+    auto lower = [](std::string t) {
+        for (char& c : t) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+        return t;
+    };
+    const std::string wanted = lower(name);
+    std::stable_partition(names.begin(), names.end(),
+                          [&](const std::string& n) { return !wanted.empty() && lower(n).find(wanted) != std::string::npos; });
+    std::string some;
+    for (std::size_t i = 0; i < names.size() && i < 60; ++i) some += (i ? ", " : "") + names[i];
+    if (names.size() > 60) some += ", ...";
+    *error = "no " + r.className(klass) + " named \"" + name + "\"" +
+             (names.empty() ? std::string(" (none are loaded)") : " (there's " + some + ")");
+    return nullptr;
+}
+
+}  // namespace
+
+void* objectAt(Runtime& runtime, const std::string& text, void* klass, std::string* error) {
+    char* end = nullptr;
+    const std::string hex = text.rfind("object:", 0) == 0 ? text.substr(7) : text;
+    const auto address = static_cast<std::uintptr_t>(std::strtoull(hex.c_str(), &end, 16));
+    if (hex.empty() || *end || !committed(reinterpret_cast<void*>(address), 2 * sizeof(void*))) {
+        *error = "there's no object at " + hex;
+        return nullptr;
+    }
+    auto* object = reinterpret_cast<void*>(address);
+    void* actual = runtime.classOf(object);
+    if (!actual || (klass && !runtime.isSubclass(actual, klass))) {
+        *error = "that object isn't a " + (klass ? runtime.className(klass) : std::string("C# object"));
+        return nullptr;
+    }
+    return object;
+}
+
+bool parse_method(const std::string& text, MethodText* out, std::string* error) {
+    const auto colon = text.find(':');
+    if (colon == std::string::npos || colon == 0) {
+        *error = "write the method as Class:Method (with its namespace, e.g. Game.Shop:Buy)";
+        return false;
+    }
+    const std::string full = text.substr(0, colon);
+    const std::string outer = full.substr(0, full.find('+'));
+    out->ns.clear();
+    out->klass = full;
+    if (const auto dot = outer.rfind('.'); dot != std::string::npos) {
+        out->ns = full.substr(0, dot);
+        out->klass = full.substr(dot + 1);
+    }
+    for (char& c : out->klass) {
+        if (c == '+') c = '/';
+    }
+    out->method = text.substr(colon + 1);
+    out->parameters.clear();
+    if (const auto open = out->method.find('('); open != std::string::npos) {
+        out->parameters = out->method.substr(open);
+        out->method.resize(open);
+    }
+    return true;
+}
+
+std::string run(Runtime& r, void* method, void* self, const std::vector<std::string>& arguments) {
+    // Everything the runtime hands out lives on this stack while the call runs, where its garbage
+    // collector looks for it.
+    alignas(16) std::uint8_t values[kMaxArguments][64] = {};
+    void* params[kMaxArguments] = {};
+    const std::vector<Param> list = r.params(method);
+    if (list.size() > kMaxArguments) return "error the method takes too many arguments";
+    if (list.size() != arguments.size()) {
+        return "error the method takes " + std::to_string(list.size()) + " argument(s), not " + std::to_string(arguments.size());
+    }
+    for (std::size_t i = 0; i < list.size(); ++i) {
+        const Param& p = list[i];
+        const std::string& arg = arguments[i];
+        auto bad = [&](const std::string& why) { return "error argument " + std::to_string(i + 1) + " (" + p.type + "): " + why; };
+        if (numberSize(p.code)) {
+            if (!readNumber(arg, p.code, values[i])) return bad("\"" + arg + "\" isn't a " + p.type);
+            params[i] = values[i];
+        } else if (p.code == kTypeString) {
+            void* s = arg == "null" ? nullptr : r.newString(arg);
+            *reinterpret_cast<void**>(values[i]) = s;  // kept on this stack
+            params[i] = s;
+        } else if (p.code == kTypeValueType && p.klass) {
+            // A struct of numbers: "x,y,z" into its instance fields, in order.
+            std::vector<std::pair<int, std::size_t>> fields;
+            if (!r.structFields(p.klass, &fields) || fields.empty()) return bad("only structs made of numbers can be given");
+            std::size_t at = 0;
+            for (const auto& [code, offset] : fields) {
+                const std::size_t size = numberSize(code);
+                if (!size || offset + size > sizeof(values[i])) return bad("only structs made of numbers can be given");
+                if (at > arg.size()) return bad("\"" + arg + "\" has the wrong number of fields");
+                const auto comma = arg.find(',', at);
+                const std::string part = arg.substr(at, comma == std::string::npos ? std::string::npos : comma - at);
+                if (!readNumber(part, code, values[i] + offset)) return bad("\"" + arg + "\": give its fields as numbers, e.g. 1,2,3");
+                at = comma == std::string::npos ? arg.size() + 1 : comma + 1;
+            }
+            if (at <= arg.size()) return bad("\"" + arg + "\" has the wrong number of fields");
+            params[i] = values[i];
+        } else if (p.code == kTypeClass || p.code == kTypeObject) {
+            void* object = nullptr;
+            std::string why;
+            if (arg == "null") {
+                object = nullptr;
+            } else if (arg.rfind("object:", 0) == 0) {
+                object = objectAt(r, arg, p.klass, &why);
+                if (!object) return bad(why);
+            } else {
+                object = p.klass ? unityObject(r, p.klass, arg, &why) : nullptr;
+                if (!object) return bad(why.empty() ? "can't find \"" + arg + "\"" : why);
+            }
+            *reinterpret_cast<void**>(values[i]) = object;  // kept on this stack
+            params[i] = object;
+        } else {
+            return bad("MMOD can't pass a " + p.type + " yet");
+        }
+    }
+    void* exception = nullptr;
+    void* result = r.invoke(method, self, params, &exception);
+    if (exception) return "error the game's code threw " + exceptionText(r, exception);
+    if (r.returnsVoid(method)) return "ok";
+    if (!result) return "ok null";
+    bool threw = false;
+    const std::string text = r.toText(result, &threw);
+    return threw ? "ok (it returned something that can't be shown as text)" : "ok " + text;
+}
+
+}  // namespace call

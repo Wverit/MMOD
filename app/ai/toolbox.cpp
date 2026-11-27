@@ -409,7 +409,7 @@ QJsonArray Toolbox::definitions() {
                       "Auto Assembler scripts (which can also write \"mono:Namespace.Class:Method\" as an address).",
                       schema({{"method", stringProp("Namespace.Class:Method, e.g. PlayerHealth:TakeDamage")}}, {"method"})));
     tools.append(tool("mono_call",
-                      "Unity games that use Mono, after mono_connect: runs one of the game's static C# methods on its "
+                      "Unity games (Mono or IL2CPP), after mono_connect: runs one of the game's static C# methods on its "
                       "main thread, as the game itself would, e.g. a debug or console command the game has (find them "
                       "with mono_find_classes, mono_describe and csharp_source). The user is asked to approve it first; "
                       "undo can't take back what the method did, so read its code with csharp_source before proposing "
@@ -417,7 +417,7 @@ QJsonArray Toolbox::definitions() {
                       "for none), 1,2,3 for structs of numbers (a Vector3), and for objects null, object:<hex address> "
                       "(from mono_find_objects), or for Unity objects (assets such as item prefabs, or things in the "
                       "scene) the name of one; if no object has that name, the error lists the names there are. Static "
-                      "methods only; not IL2CPP games.",
+                      "methods only. Write the parameters as mono_describe shows them (IL2CPP games: System.Int32 and so on).",
                       schema({{"method", stringProp("Namespace.Class:Method, with the parameters as mono_describe shows "
                                                     "them if there are several with that name, e.g. Game.Shop:Buy(Item,int)")},
                               {"arguments", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "string"}}},

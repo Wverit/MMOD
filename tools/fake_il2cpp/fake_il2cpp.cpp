@@ -3,7 +3,9 @@
 // as tools/fake_mono (Game.PlayerStats, Game.Inventory, Game.GameManager, an enum and a nested
 // class), laid out the way IL2CPP lays it out: an object starts with its class, then its monitor,
 // then its fields; a MethodInfo starts with the method's compiled code.
-// MMOD-TestTarget.exe loads it when started with --il2cpp.
+// MMOD-TestTarget.exe loads it when started with --il2cpp. Game.GameManager also has static methods
+// MMOD can call (il2cpp_runtime_invoke): ThreadId(), AddGold(int), Heal(PlayerStats, float),
+// Greet(string), Fail(); System.Object.ToString gives their results as text.
 
 #include <windows.h>
 
@@ -42,6 +44,8 @@ struct Method {
     std::vector<Type*> params;
     U32 flags;
     std::vector<const char*> names = {};
+    // Methods MMOD may call: what runs (self, params as IL2CPP passes them; *exception to throw).
+    void* (*invoke)(void* self, void** params, void** exception) = nullptr;
 };
 
 struct Class {
@@ -76,7 +80,12 @@ struct StringObject {
     void* klass;
     void* monitor;
     std::int32_t length;
-    wchar_t chars[16];
+    wchar_t chars[128];
+};
+struct BoxObject {  // a boxed int32, what IL2CPP returns for a method returning int
+    void* klass;
+    void* monitor;
+    std::int32_t value;
 };
 struct InventoryObject {
     void* klass;
@@ -134,6 +143,14 @@ __declspec(noinline) void manager_update(ManagerObject* self) {
     g_seen = get_health(self->player);  // a call to code shared by two methods (see get_Weight)
 }
 
+// Methods MMOD can call (see "Calls" below).
+void* callThreadId(void*, void**, void**);
+void* callAddGold(void*, void** params, void**);
+void* callHeal(void*, void** params, void** exception);
+void* callGreet(void*, void** params, void**);
+void* callFail(void*, void**, void** exception);
+void* callToString(void* self, void**, void**);
+
 struct World {
     Image corlib{"mscorlib.dll", "mscorlib.dll"};
     Image game{"Assembly-CSharp.dll", "Assembly-CSharp.dll"};
@@ -147,6 +164,7 @@ struct World {
     Class difficulty{"Game", "Difficulty", &game, 0x02000005, nullptr, nullptr, 0x14, true, nullptr, {}, {}};
     Class settings{"", "Settings", &game, 0x02000006, &object, &manager, 0x18, false, nullptr, {}, {}};
     Class obf{OBF_NS, OBF_CLASS, &game, 0x02000007, &object, nullptr, 0x20, false, nullptr, {}, {}};
+    Class int32_box{"System", "Int32", &corlib, 0x02000004, &object, nullptr, 0x14, true, nullptr, {}, {}};
     Type single{0x0C, "System.Single"};
     Type int32{0x08, "System.Int32"};
     Type float64{0x0D, "System.Double"};
@@ -159,7 +177,7 @@ struct World {
     ObfObject* the_obf = nullptr;
 
     World() {
-        for (Class* c : {&object, &string, &player, &inventory, &manager, &difficulty, &settings, &obf}) {
+        for (Class* c : {&object, &string, &player, &inventory, &manager, &difficulty, &settings, &obf, &int32_box}) {
             c->type = {c->value_type ? 0x11 : 0x12, nullptr, c};
         }
         object.type.name = "System.Object";
@@ -173,7 +191,7 @@ struct World {
         difficulty.enum_base = &int32;
         difficulty.flags = 0x101;
         settings.flags = 0x100002;
-        corlib.classes = {&object, &string};
+        corlib.classes = {&object, &string, &int32_box};
         game.classes = {&player, &inventory, &manager, &difficulty, &settings, &obf};
         for (auto& a : assemblies) assemblyList.push_back(&a);
 
@@ -192,6 +210,16 @@ struct World {
                           {"level", &int32, 0x18, 0x06},
                           {"ghost", &obf.type, 0x10, 0x16}};  // a real name for the obfuscated class: a clue
         manager.methods = {{reinterpret_cast<void*>(&manager_update), "Update", &manager, &nothing, {}, 0x81}};
+        // Static methods to call (flags 0x96: public static). Their "code" is the function that runs.
+        auto callable = [&](const char* n, Type* returns, std::vector<Type*> params, auto* fn, std::vector<const char*> names) {
+            manager.methods.push_back({reinterpret_cast<void*>(fn), n, &manager, returns, std::move(params), 0x96, std::move(names), fn});
+        };
+        callable("ThreadId", &int32, {}, &callThreadId, {});
+        callable("AddGold", &nothing, {&int32}, &callAddGold, {"amount"});
+        callable("Heal", &nothing, {&player.type, &single}, &callHeal, {"player", "amount"});
+        callable("Greet", &string.type, {&string.type}, &callGreet, {"name"});
+        callable("Fail", &nothing, {}, &callFail, {});
+        object.methods = {{reinterpret_cast<void*>(&callToString), "ToString", &object, &string.type, {}, 0x1C6, {}, &callToString}};
         difficulty.fields = {{"value__", &int32, 0x10, 0x606}};
         settings.fields = {{"volume", &single, 0x10, 0x06}};
         obf.fields = {{OBF_INSTANCE, &obf.type, 0x00, 0x16}, {OBF_VALUE, &single, 0x10, 0x06},
@@ -227,6 +255,45 @@ char* copy(const char* s) {
     char* out = static_cast<char*>(std::malloc(n));
     std::memcpy(out, s, n);
     return out;
+}
+
+// ---- Calls (il2cpp_runtime_invoke) ---------------------------------------------------------------
+
+StringObject* newString(const std::wstring& text) {
+    auto* s = new StringObject{&world().string, nullptr, 0, {}};
+    wcsncpy_s(s->chars, text.c_str(), _TRUNCATE);
+    s->length = static_cast<std::int32_t>(std::wcslen(s->chars));
+    return s;
+}
+void* callThreadId(void*, void**, void**) {
+    return new BoxObject{&world().int32_box, nullptr, static_cast<std::int32_t>(GetCurrentThreadId())};
+}
+void* callAddGold(void*, void** params, void**) {
+    world().the_player->gold += *static_cast<std::int32_t*>(params[0]);
+    return nullptr;
+}
+void* callHeal(void*, void** params, void** exception) {
+    auto* player = static_cast<PlayerObject*>(params[0]);
+    if (!player) {
+        *exception = newString(L"System.NullReferenceException: no player");
+        return nullptr;
+    }
+    player->health += *static_cast<float*>(params[1]);
+    return nullptr;
+}
+void* callGreet(void*, void** params, void**) {
+    auto* name = static_cast<StringObject*>(params[0]);
+    return newString(std::wstring(L"Hello ") + (name ? name->chars : L"nobody"));
+}
+void* callFail(void*, void**, void** exception) {
+    *exception = newString(L"System.InvalidOperationException: nope\n  at Game.GameManager.Fail ()");
+    return nullptr;
+}
+void* callToString(void* self, void**, void**) {
+    void* klass = *static_cast<void**>(self);
+    if (klass == &world().string) return self;
+    if (klass == &world().int32_box) return newString(std::to_wstring(static_cast<BoxObject*>(self)->value));
+    return newString(L"Game object");
 }
 
 int g_domain = 0;
@@ -322,6 +389,36 @@ EXPORT U32 il2cpp_method_get_flags(void* method, U32* implementation) {
 }
 EXPORT void* il2cpp_method_get_class(void* method) { return static_cast<Method*>(method)->klass; }
 EXPORT void il2cpp_free(void* p) { std::free(p); }
+
+EXPORT void* il2cpp_runtime_invoke(void* method, void* self, void** params, void** exception) {
+    auto* m = static_cast<Method*>(method);
+    void* ignored = nullptr;
+    void** exc = exception ? exception : &ignored;
+    *exc = nullptr;
+    if (!m->invoke) {
+        *exc = newString(L"System.NotImplementedException: not in the fake game");
+        return nullptr;
+    }
+    return m->invoke(self, params, exc);
+}
+EXPORT void* il2cpp_object_get_virtual_method(void*, void* method) { return method; }
+EXPORT void* il2cpp_string_new(const char* text) {
+    const int n = MultiByteToWideChar(CP_UTF8, 0, text, -1, nullptr, 0);
+    std::wstring wide(static_cast<std::size_t>(n), L'\0');
+    MultiByteToWideChar(CP_UTF8, 0, text, -1, wide.data(), n);
+    wide.resize(wide.size() ? wide.size() - 1 : 0);
+    return newString(wide);
+}
+EXPORT bool il2cpp_class_is_subclass_of(void* klass, void* parent, bool) {
+    for (auto* c = static_cast<Class*>(klass); c; c = c->parent) {
+        if (c == parent) return true;
+    }
+    return false;
+}
+EXPORT void* il2cpp_class_get_type(void* klass) { return &static_cast<Class*>(klass)->type; }
+EXPORT void* il2cpp_type_get_object(void* type) { return type; }
+EXPORT std::uint32_t il2cpp_array_length(void*) { return 0; }
+EXPORT void* il2cpp_object_get_class(void* object) { return *static_cast<void**>(object); }
 
 BOOL APIENTRY DllMain(HMODULE, DWORD, LPVOID) {
     return TRUE;

@@ -42,7 +42,7 @@ struct Cheat {
         Value = 1,          // keeps values at addresses (frozen address list entries)
         AutoAssembler = 2,  // [ENABLE] when switched on, [DISABLE] when switched off
         Lua = 3,            // runs when switched on; stopped (onDisable() called) when switched off
-        Call = 4,           // runs one of the game's static C# methods (Unity, Mono), once each time
+        Call = 4,           // runs one of the game's static C# methods (Unity), once each time
     };
     Kind kind = Kind::Value;
     std::string name;    // e.g. "Infinite health"

@@ -56,7 +56,7 @@ public:
     // isn't the first of one).
     QList<int> cheatRows(int row) const;
 
-    // A game function cheat (Unity, Mono games): runs `method` each time it's switched on. With one
+    // A game function cheat (Unity games): runs `method` each time it's switched on. With one
     // set of arguments it just runs; with several (each with a label) people pick one in the
     // trainer's Setting dropdown. `row` >= 0 replaces that game function row; returns the row.
     struct GameFunction {

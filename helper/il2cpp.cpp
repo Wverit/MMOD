@@ -5,8 +5,9 @@
 //
 //   info                 -> "ok GameAssembly.dll <domain> il2cpp"
 //   assemblies, types <image>, class <image> <token>, find <namespace>\t<name>[\t<image>],
-//   describe <class>, jit <method>, method-at <address>, object-class <object>  (see mono.cpp;
-//   method-at adds "\t<other methods sharing the code>\t<1 once every game method is indexed>")
+//   describe <class>, jit <method>, method-at <address>, object-class <object>, call <method>...
+//   (see mono.cpp; method-at adds "\t<other methods sharing the code>\t<1 once every game method is
+//   indexed>"; in call, parameters are written as MMOD shows them here: "(System.Int32)")
 //
 // In IL2CPP an object starts with its class (not a vtable), so the class description's "vtable"
 // column is the class itself: that's what objects of the class begin with.
@@ -14,6 +15,9 @@
 #include "il2cpp.hpp"
 
 #include <windows.h>
+
+#include "call.hpp"
+#include "main_thread.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -76,6 +80,14 @@ struct Api {
     U32 (*method_get_flags)(void*, U32*) = nullptr;
     void* (*method_get_class)(void*) = nullptr;
     void (*free)(void*) = nullptr;
+    // Calling C# methods (call).
+    void* (*runtime_invoke)(void*, void*, void**, void**) = nullptr;
+    void* (*string_new)(const char*) = nullptr;
+    void* (*object_get_virtual_method)(void*, void*) = nullptr;
+    bool (*class_is_subclass_of)(void*, void*, bool) = nullptr;
+    void* (*class_get_type)(void*) = nullptr;
+    void* (*type_get_object)(void*) = nullptr;
+    std::uint32_t (*array_length)(void*) = nullptr;
 };
 
 constexpr int kTypeValueType = 0x11;
@@ -178,6 +190,13 @@ bool load(std::string* error) {
             look(m, g_api.method_get_flags, "il2cpp_method_get_flags");
             look(m, g_api.method_get_class, "il2cpp_method_get_class");
             look(m, g_api.free, "il2cpp_free");
+            look(m, g_api.runtime_invoke, "il2cpp_runtime_invoke");
+            look(m, g_api.string_new, "il2cpp_string_new");
+            look(m, g_api.object_get_virtual_method, "il2cpp_object_get_virtual_method");
+            look(m, g_api.class_is_subclass_of, "il2cpp_class_is_subclass_of");
+            look(m, g_api.class_get_type, "il2cpp_class_get_type");
+            look(m, g_api.type_get_object, "il2cpp_type_get_object");
+            look(m, g_api.array_length, "il2cpp_array_length");
         }
     }
     if (!g_api.module) {
@@ -466,6 +485,180 @@ void* findMethod(std::uintptr_t address, std::uintptr_t* start, std::uintptr_t* 
     return best;
 }
 
+// ---- call: running a C# method on the game's main thread (see call.hpp) ----------------------
+
+constexpr int kTypeVoid = 0x01;
+constexpr U32 kMethodStatic = 0x10;
+constexpr U32 kFieldStatic = 0x10;
+
+// IL2CPP's functions for call::run (on the main thread: nothing here touches the shared sets).
+class Il2CppCalls final : public call::Runtime {
+public:
+    void* toString = nullptr;  // System.Object:ToString, found beforehand
+
+    std::vector<call::Param> params(void* method) override {
+        std::vector<call::Param> out;
+        const U32 count = g_api.method_get_param_count(method);
+        for (U32 i = 0; i < count; ++i) {
+            void* type = g_api.method_get_param(method, i);
+            call::Param p;
+            p.code = plainTypeCode(type, &p.klass);
+            p.type = typeName(type);
+            out.push_back(std::move(p));
+        }
+        return out;
+    }
+    bool returnsVoid(void* method) override {
+        void* returns = g_api.method_get_return_type(method);
+        return !returns || g_api.type_get_type(returns) == kTypeVoid;
+    }
+    void* invoke(void* method, void* self, void** params, void** exception) override {
+        return g_api.runtime_invoke(method, self, params, exception);
+    }
+    void* newString(const std::string& text) override { return g_api.string_new(text.c_str()); }
+    std::string toText(void* object, bool* threw) override {
+        *threw = true;
+        if (!toString) return {};
+        void* method = g_api.object_get_virtual_method ? g_api.object_get_virtual_method(object, toString) : toString;
+        void* exception = nullptr;
+        void* string = g_api.runtime_invoke(method ? method : toString, object, nullptr, &exception);
+        if (exception || !string) return {};
+        *threw = false;
+        return stringText(string);
+    }
+    std::string stringText(void* string) override {
+        // System.String: {class, monitor, int32 length, UTF-16 characters}.
+        const auto* base = static_cast<const char*>(string);
+        if (!readable(base, 0x14)) return {};
+        const std::int32_t length = *reinterpret_cast<const std::int32_t*>(base + 0x10);
+        if (length <= 0 || length > (1 << 20) || !readable(base + 0x14, static_cast<std::size_t>(length) * 2)) return {};
+        const auto* chars = reinterpret_cast<const wchar_t*>(base + 0x14);
+        const int n = WideCharToMultiByte(CP_UTF8, 0, chars, length, nullptr, 0, nullptr, nullptr);
+        std::string out(static_cast<std::size_t>(n), '\0');
+        WideCharToMultiByte(CP_UTF8, 0, chars, length, out.data(), n, nullptr, nullptr);
+        return out;
+    }
+    void* classOf(void* object) override { return *static_cast<void**>(object); }  // an object starts with its class
+    bool isSubclass(void* klass, void* parent) override { return g_api.class_is_subclass_of(klass, parent, true); }
+    std::string className(void* klass) override { return clean(g_api.class_get_name(klass)); }
+    bool structFields(void* klass, std::vector<std::pair<int, std::size_t>>* fields) override {
+        void* iter = nullptr;
+        while (void* field = g_api.class_get_fields(klass, &iter)) {
+            if (g_api.field_get_flags(field) & kFieldStatic) continue;
+            void* fieldClass = nullptr;
+            const int code = plainTypeCode(g_api.field_get_type(field), &fieldClass);
+            fields->emplace_back(code, g_api.field_get_offset(field) - 2 * sizeof(void*));  // offsets count the object header
+        }
+        return true;
+    }
+    void* typeObject(void* klass) override { return g_api.type_get_object(g_api.class_get_type(klass)); }
+    std::size_t arrayLength(void* array) override { return g_api.array_length(array); }
+    void* arrayItem(void* array, std::size_t index) override {
+        // An array: {class, monitor, bounds, length, items...}.
+        return *reinterpret_cast<void**>(static_cast<char*>(array) + 4 * sizeof(void*) + index * sizeof(void*));
+    }
+
+    // typeCode() without remembering anything.
+    static int plainTypeCode(void* type, void** klassOut) {
+        *klassOut = nullptr;
+        int code = g_api.type_get_type(type);
+        if (code == kTypeVar || code == kTypeMVar) return code;
+        void* klass = g_api.class_from_type(type);
+        if (code == kTypeValueType && klass && g_api.class_is_enum && g_api.class_is_enum(klass) && g_api.class_enum_basetype) {
+            if (void* base = g_api.class_enum_basetype(klass)) code = g_api.type_get_type(base);
+        }
+        *klassOut = klass;
+        return code;
+    }
+};
+
+struct Call {
+    void* method = nullptr;
+    void* self = nullptr;
+    std::vector<std::string> arguments;
+    Il2CppCalls runtime;
+    std::string reply;
+};
+
+void* classNamed(const std::string& ns, const std::string& name) {
+    for (void* image : images()) {
+        if (void* klass = g_api.class_from_name(image, ns.c_str(), name.c_str())) return klass;
+    }
+    return nullptr;
+}
+
+// A method by "Namespace.Class:Method[(parameters)]" taking `arguments` (when its parameters
+// aren't given), with its parameters written as describe() shows them: "(System.Int32,Game.Item)".
+void* methodNamed(const std::string& text, std::size_t arguments, std::string* error) {
+    call::MethodText m;
+    if (!call::parse_method(text, &m, error)) return nullptr;
+    void* klass = classNamed(m.ns, m.klass);
+    if (!klass) {
+        *error = "no class " + text.substr(0, text.find(':'));
+        return nullptr;
+    }
+    std::vector<void*> found;
+    std::string seen;
+    void* iter = nullptr;
+    while (void* method = g_api.class_get_methods(klass, &iter)) {
+        if (clean(g_api.method_get_name(method)) != m.method) continue;
+        const U32 count = g_api.method_get_param_count(method);
+        std::string desc = "(";
+        for (U32 i = 0; i < count; ++i) desc += (i ? "," : "") + typeName(g_api.method_get_param(method, i));
+        desc += ")";
+        seen += (seen.empty() ? "" : ", ") + m.method + desc;
+        if (!m.parameters.empty() ? desc == m.parameters : count == arguments) found.push_back(method);
+    }
+    if (found.size() == 1) return found.front();
+    if (seen.empty()) {
+        *error = "no method " + m.method + " in " + text.substr(0, text.find(':'));
+    } else if (found.empty()) {
+        *error = "no " + m.method + " takes " +
+                 (m.parameters.empty() ? std::to_string(arguments) + " argument(s)" : m.parameters) + " (there's " + seen + ")";
+    } else {
+        *error = "there are several: " + seen + "; add the parameters, e.g. " + m.method + "(...)";
+    }
+    return nullptr;
+}
+
+void callOnMainThread(void* context) {
+    auto* c = static_cast<Call*>(context);
+    c->reply = call::run(c->runtime, c->method, c->self, c->arguments);
+}
+
+// "call <method>\t<argument>...": checked and found here (under the lock), run on the main thread.
+std::string prepare(const std::vector<std::string>& args, Call* c) {
+    if (args.empty() || args[0].empty()) return "error call needs a method";
+    const void* needed[] = {g_api.runtime_invoke, g_api.string_new, g_api.class_is_subclass_of, g_api.class_get_type,
+                            g_api.type_get_object, g_api.array_length, g_api.class_from_name, g_api.class_from_type,
+                            g_api.method_get_param_count, g_api.method_get_param, g_api.method_get_return_type,
+                            g_api.method_get_flags};
+    for (const void* f : needed) {
+        if (!f) return "error GameAssembly.dll can't call methods";
+    }
+    c->arguments.assign(args.begin() + 1, args.end());
+    if (c->arguments.size() > call::kMaxArguments) return "error too many arguments";
+    std::string error;
+    c->method = methodNamed(args[0], c->arguments.size(), &error);
+    if (!c->method) return "error " + error;
+    U32 implementation = 0;
+    if (!(g_api.method_get_flags(c->method, &implementation) & kMethodStatic)) {
+        return "error only static methods can be called (" + args[0] + " needs an object)";
+    }
+    if (!methodCode(c->method)) return "error the game has no compiled code for that method (it was left out of the build)";
+    if (classNamed("System", "Object")) {
+        std::string why;
+        c->runtime.toString = methodNamed("System.Object:ToString", 0, &why);
+    }
+    c->runtime.unityObject = classNamed("UnityEngine", "Object");
+    if (c->runtime.unityObject) {
+        std::string why;
+        c->runtime.findAll = methodNamed("UnityEngine.Resources:FindObjectsOfTypeAll", 1, &why);
+        c->runtime.getName = methodNamed("UnityEngine.Object:get_name", 0, &why);
+    }
+    return "";
+}
+
 std::string answerLocked(const std::string& request) {
     std::string error;
     if (!load(&error)) return "error " + error;
@@ -575,6 +768,25 @@ void stop() {
 }
 
 std::string answer(const std::string& request) {
+    if (request.rfind("call", 0) == 0 && (request.size() == 4 || request[4] == ' ')) {
+        // Checked and found under the lock; run on the game's main thread without it.
+        Call c;
+        {
+            std::lock_guard lock(g_lock);
+            try {
+                std::string error;
+                if (!load(&error)) return "error " + error;
+                const std::vector<std::string> args = request.size() > 5 ? split(request.substr(5)) : std::vector<std::string>{};
+                const std::string problem = prepare(args, &c);
+                if (!problem.empty()) return problem;
+            } catch (...) {
+                return "error IL2CPP failed on that request";
+            }
+        }
+        std::string error;
+        if (!main_thread::run(&callOnMainThread, &c, 2500, &error)) return "error " + error;
+        return c.reply.empty() ? "error the call didn't finish" : c.reply;
+    }
     std::lock_guard lock(g_lock);
     try {
         return answerLocked(request);

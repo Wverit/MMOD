@@ -74,12 +74,7 @@ std::string answer(const std::string& request, bool* unload) {
     }
     // The game's C# runtime: Mono, or IL2CPP for games compiled ahead of time.
     if (request.rfind("mono ", 0) == 0) {
-        if (!mono::present() && il2cpp::present()) {
-            if (request.rfind("mono call", 0) == 0) {
-                return "error calling the game's functions works in Unity games that use Mono; this one uses IL2CPP";
-            }
-            return il2cpp::answer(request.substr(5));
-        }
+        if (!mono::present() && il2cpp::present()) return il2cpp::answer(request.substr(5));
         return mono::answer(request.substr(5));
     }
     std::lock_guard lock(g_speedLock);

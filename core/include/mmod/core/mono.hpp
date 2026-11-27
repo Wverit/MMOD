@@ -214,7 +214,7 @@ public:
     // The address of a method's compiled code (Mono compiles it first if it hasn't run yet).
     std::optional<Address> compile(Address method, std::string* error = nullptr);
 
-    // Runs a static C# method in the game, on its main thread (Mono games; not IL2CPP). `method` is
+    // Runs a static C# method in the game, on its main thread (Mono and IL2CPP). `method` is
     // "Namespace.Class:Method", or with its parameters as MMOD shows them to pick one of several
     // ("Game.Shop:Buy(Item,int)"); nested classes as "Outer+Inner". One text per argument:
     // numbers, "true"/"false", enums as numbers, text for strings ("null" for none), "1,2,3" for

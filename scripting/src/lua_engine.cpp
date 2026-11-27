@@ -1267,7 +1267,7 @@ int l_monoMethod(lua_State* L) {
 }
 
 // mono.call("Namespace.Class:Method", args...) -> what it returned as text ("" for void), or nil
-// and why. Runs one of the game's static C# methods on its main thread (Mono games). Arguments
+// and why. Runs one of the game's static C# methods on its main thread (Unity games). Arguments
 // are passed as text: numbers, booleans, strings; nil for null.
 int l_monoCall(lua_State* L) {
     LuaEngine& e = engine(L);

@@ -212,7 +212,7 @@ ExportTrainerDialog::ExportTrainerDialog(const AddressListModel& entries, const 
     tools->addStretch(1);
     functionButton_ = new QPushButton(tr("Game function…"));
     functionButton_->setObjectName(QStringLiteral("gameFunctionButton"));
-    functionButton_->setToolTip(tr("A cheat that runs one of the game's own C# functions (Unity games that use Mono), "
+    functionButton_->setToolTip(tr("A cheat that runs one of the game's own C# functions (Unity games), "
                                    "e.g. a debug command that gives an item. Select one to change it."));
     tools->addWidget(functionButton_);
     connect(functionButton_, &QPushButton::clicked, this, &ExportTrainerDialog::editGameFunction);
@@ -431,7 +431,7 @@ void ExportTrainerDialog::editGameFunction() {
     dialog.resize(620, 420);
     auto* layout = new QVBoxLayout(&dialog);
     auto* intro = new QLabel(tr("A cheat that runs one of the game's own static C# functions each time it's switched on "
-                                "(Unity games that use Mono), such as a debug command that gives an item. Find them in "
+                                "(Unity games), such as a debug command that gives an item. Find them in "
                                 "the Unity tab or with the assistant. Arguments, one per parameter: numbers, true/false, "
                                 "text, null, 1,2,3 for a Vector3, or the name of a Unity object (an item, say). With "
                                 "several rows, people pick one in the trainer's Setting dropdown."));
