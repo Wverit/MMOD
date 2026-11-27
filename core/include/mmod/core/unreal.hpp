@@ -95,7 +95,9 @@ public:
     // Unreal Engine 4 (4.25 to 4.27: the same name pool and object list as Unreal 5, a slightly
     // bigger FField) rather than 5.
     bool unreal4() const noexcept { return unreal4_; }
-    std::string engine_name() const { return unreal4_ ? "Unreal Engine 4" : "Unreal Engine 5"; }
+    // "Unreal Engine 4.27" from the version the game's EXE carries ("++UE4+Release-4.27"), or
+    // just "Unreal Engine 4" / "Unreal Engine 5" from the layout if it carries none.
+    std::string engine_name() const;
     const ModuleInfo& main_module() const noexcept { return main_; }
     Address name_pool() const noexcept { return names_; }
     Address object_array() const noexcept { return objects_; }
@@ -186,6 +188,8 @@ private:
     ModuleInfo main_;
     Layout layout_;
     bool unreal4_ = false;
+    std::string version_;  // "4.27", "5.4", from the EXE (empty if not found)
+    void find_version(const std::wstring& exe);
     Address names_ = 0;
     Address objects_ = 0;  // FChunkedFixedUObjectArray
     mutable std::atomic<Address> gworld_{0};

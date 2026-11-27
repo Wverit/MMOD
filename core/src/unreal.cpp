@@ -3,7 +3,10 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cctype>
 #include <cstring>
+#include <filesystem>
+#include <fstream>
 #include <cwctype>
 #include <set>
 #include <sstream>
@@ -64,7 +67,51 @@ std::unique_ptr<Reader> Reader::attach(const Process& process, const ModuleMap& 
         return nullptr;
     }
     reader->find_gworld();
+    reader->find_version(process.path());
     return reader;
+}
+
+void Reader::find_version(const std::wstring& exe) {
+    // The engine's build string, "++UE4+Release-4.27" (in ASCII or UTF-16), somewhere in the EXE.
+    std::ifstream in(std::filesystem::path(exe), std::ios::binary);
+    if (!in) return;
+    std::string carry;
+    std::vector<char> chunk(1 << 22);
+    while (in) {
+        in.read(chunk.data(), static_cast<std::streamsize>(chunk.size()));
+        const auto got = static_cast<std::size_t>(in.gcount());
+        if (got == 0) break;
+        std::string data = carry + std::string(chunk.data(), got);
+        // UTF-16: drop the zero bytes of ASCII characters, so both read the same.
+        std::string narrow;
+        for (std::size_t i = 0; i + 1 < data.size(); i += 2) {
+            if (data[i + 1] == 0 && data[i] != 0) narrow += data[i];
+            else narrow += '\x01';
+        }
+        for (const std::string* text : {&data, &narrow}) {
+            for (const char* marker : {"++UE4+Release-", "++UE5+Release-"}) {
+                const auto at = text->find(marker);
+                if (at == std::string::npos) continue;
+                std::string version;
+                for (std::size_t i = at + std::strlen(marker); i < text->size() && version.size() < 8; ++i) {
+                    const char c = (*text)[i];
+                    if (!std::isdigit(static_cast<unsigned char>(c)) && c != '.') break;
+                    version += c;
+                }
+                if (!version.empty()) {
+                    version_ = version;
+                    return;
+                }
+            }
+        }
+        carry = data.substr(data.size() > 64 ? data.size() - 64 : 0);
+        if (carry.size() % 2) carry.erase(0, 1);  // keep UTF-16 aligned
+    }
+}
+
+std::string Reader::engine_name() const {
+    if (!version_.empty()) return "Unreal Engine " + version_;
+    return unreal4_ ? "Unreal Engine 4" : "Unreal Engine 5";
 }
 
 bool Reader::find_names(std::string* error) {
