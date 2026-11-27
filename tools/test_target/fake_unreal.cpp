@@ -89,6 +89,7 @@ struct LegacyObjects {
 LegacyNames* g_fake_legacy_names = nullptr;
 LegacyObjects g_fake_legacy_objects;
 bool g_fake_legacy = false;
+std::size_t g_fake_item_object = 0;  // where FUObjectItem's UObject* is: 0, or 8 in Unreal 5.7
 
 namespace {
 
@@ -133,7 +134,8 @@ std::uint8_t* object(const std::string& object_name, std::uint8_t* cls, std::uin
     } else {
         auto& array = g_fake_object_array;
         index = array.num_elements++;
-        array.objects[0][index].object = o;
+        // The object pointer: first in the item, or 8 bytes in (Unreal 5.7).
+        std::memcpy(reinterpret_cast<std::uint8_t*>(&array.objects[0][index]) + g_fake_item_object, &o, sizeof(o));
     }
     put<std::int32_t>(o, kIndex, index);
     put<void*>(o, kClass, cls);
@@ -199,6 +201,10 @@ std::uint8_t* inner_property(const std::string& type) {
 }
 
 }  // namespace
+
+void use_unreal57_items() {
+    g_fake_item_object = 8;
+}
 
 void use_old_unreal4_layout() {
     g_fake_legacy = true;

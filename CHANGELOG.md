@@ -1,5 +1,10 @@
 # Changes
 
+## Next
+
+- **Unreal Engine 5.7** games (checked on one): its object list keeps the object 8 bytes into each entry.
+- When MMOD can't read an Unreal game, attaching says why.
+
 ## 0.5.0 (2026-11-26)
 
 MMOD is now under the **MIT License** (it was Apache 2.0). For single-player and offline games

@@ -317,20 +317,24 @@ bool Reader::find_objects_array(std::string* error) {
 
             // Check it: object i must say its own index is i.
             const Address chunk0 = read<Address>(chunks);
-            for (const std::size_t item : {std::size_t{24}, std::size_t{16}}) {
+            // FUObjectItem: 24 bytes with the object first (Unreal 4.20 to 5.6), or with it 8
+            // bytes in (Unreal 5.7); 16 bytes in older builds.
+            bool matched = false;
+            for (const auto& [item, at] : {std::pair<std::size_t, std::size_t>{24, 0}, {24, 8}, {16, 0}}) {
                 int checked = 0;
                 int good = 0;
                 for (std::int32_t i = 0; i < std::min(num, 64); ++i) {
-                    const Address obj = read<Address>(chunk0 + i * item);
+                    const Address obj = read<Address>(chunk0 + i * item + at);
                     if (!obj) continue;
                     ++checked;
                     if (read<std::int32_t>(obj + layout_.object_index) == i) ++good;
                 }
-                if (checked >= 8 && good * 10 >= checked * 9) {
+                if (checked >= 8 && good * 10 >= checked * 9 && !matched) {
                     objects_ = region.base + o;
                     layout_.item_size = item;
+                    layout_.item_object = at;
                     best = num;
-                    break;
+                    matched = true;
                 }
             }
         }
@@ -577,7 +581,7 @@ Address Reader::object_at(std::int32_t index) const {
         return o && read<std::int32_t>(o + layout_.object_index) == index ? o : 0;
     }
     const Address chunk = read<Address>(read<Address>(objects_) + (index / kChunkElements) * 8);
-    return chunk ? read<Address>(chunk + (index % kChunkElements) * layout_.item_size) : 0;
+    return chunk ? read<Address>(chunk + (index % kChunkElements) * layout_.item_size + layout_.item_object) : 0;
 }
 
 bool Reader::is_object(Address address) const {

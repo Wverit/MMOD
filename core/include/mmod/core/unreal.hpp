@@ -20,6 +20,7 @@ namespace mmod::unreal {
 // builds), checked against MISERY; attach() verifies them and works out the rest.
 struct Layout {
     std::size_t item_size = 24;  // FUObjectItem
+    std::size_t item_object = 0; // where its UObject* is (8 in Unreal 5.7)
     // UObject
     std::size_t object_index = 0x0C;
     std::size_t object_class = 0x10;

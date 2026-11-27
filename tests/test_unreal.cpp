@@ -109,6 +109,18 @@ TEST_CASE("the Unreal reader also reads Unreal Engine 4 (4.25-4.27) games") {
     CHECK(mmod::unreal::character_speed(*reader, process, modules) == 1.0f);
 }
 
+TEST_CASE("the Unreal reader also reads Unreal Engine 5.7's object list") {
+    TestTarget target(L"--ue57");
+    auto process = mmod::Process::open(target.pid());
+    mmod::ModuleMap modules;
+    auto reader = attach(process, &modules);
+    CHECK(reader->layout().item_object == 8);
+    const Address pawn = reader->player_pawn();
+    REQUIRE(pawn != 0);
+    CHECK(reader->object_name(pawn) == "BP_TestCharacter_C_0");
+    CHECK(reader->object_name(reader->object_at(0)) == "/Script/CoreUObject");
+}
+
 TEST_CASE("the Unreal reader also reads Unreal Engine 4 before 4.23") {
     TestTarget target(L"--ue4old");
     auto process = mmod::Process::open(target.pid());

@@ -21,3 +21,5 @@ const FakeUnreal& build_fake_unreal();
 void use_unreal4_layout();
 // ... or like Unreal 4 before 4.23: TNameEntryArray, the old object chunk table, UProperty objects.
 void use_old_unreal4_layout();
+// ... or with Unreal 5.7's object list entries (the UObject* 8 bytes in).
+void use_unreal57_items();
