@@ -26,7 +26,7 @@
 namespace mmod::app {
 namespace {
 
-enum Column { NameColumn, KindColumn, ValueColumn, HotkeyColumn };
+enum Column { NameColumn, KindColumn, ValueColumn, HotkeyColumn, RestoreColumn };
 
 // Why an address list entry can't go into a trainer ("" if it can).
 QString unusable(const AddressEntry& e) {
@@ -99,9 +99,9 @@ ExportTrainerDialog::ExportTrainerDialog(const AddressListModel& entries, const 
     form->addRow(tr("Game:"), process_);
     layout->addLayout(form);
 
-    table_ = new QTableWidget(0, 4);
+    table_ = new QTableWidget(0, 5);
     table_->setObjectName(QStringLiteral("trainerCheats"));
-    table_->setHorizontalHeaderLabels({tr("Cheat"), tr("Kind"), tr("Value"), tr("Hotkey")});
+    table_->setHorizontalHeaderLabels({tr("Cheat"), tr("Kind"), tr("Value"), tr("Hotkey"), tr("When off")});
     table_->horizontalHeader()->setSectionResizeMode(NameColumn, QHeaderView::Stretch);
     table_->verticalHeader()->hide();
     table_->setSelectionMode(QAbstractItemView::SingleSelection);
@@ -109,8 +109,11 @@ ExportTrainerDialog::ExportTrainerDialog(const AddressListModel& entries, const 
                             QAbstractItemView::SelectedClicked);
 
     int nextKey = 1;
+    QStringList valueNames;  // value rows sharing a name become one cheat: only the first gets a hotkey
     auto addRow = [&](const Row& row, const QString& name, const QString& kind, const QString& value, bool include,
                       const QString& problem) {
+        const bool another = row.kind == Row::Kind::Value && valueNames.contains(name.trimmed(), Qt::CaseInsensitive);
+        if (row.kind == Row::Kind::Value && problem.isEmpty()) valueNames << name.trimmed();
         const int r = table_->rowCount();
         table_->insertRow(r);
         auto* nameItem = new QTableWidgetItem(name);
@@ -121,11 +124,24 @@ ExportTrainerDialog::ExportTrainerDialog(const AddressListModel& entries, const 
         auto* valueItem = new QTableWidgetItem(value);
         valueItem->setFlags(row.kind == Row::Kind::Value ? Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsEditable
                                                          : Qt::ItemIsEnabled | Qt::ItemIsSelectable);
-        auto* keyItem = new QTableWidgetItem(problem.isEmpty() && nextKey <= 12 ? QStringLiteral("F%1").arg(nextKey++) : QString());
+        auto* keyItem = new QTableWidgetItem(problem.isEmpty() && !another && nextKey <= 12
+                                                 ? QStringLiteral("F%1").arg(nextKey++)
+                                                 : QString());
         keyItem->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsEditable);
         keyItem->setToolTip(tr("e.g. F5, Ctrl+Shift+H, Numpad1, Insert, Minus. Leave empty for none."));
+        auto* restoreItem = new QTableWidgetItem;
+        if (row.kind == Row::Kind::Value) {
+            restoreItem->setText(tr("Put back"));
+            restoreItem->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
+            restoreItem->setCheckState(Qt::Unchecked);
+            restoreItem->setToolTip(tr("Ticked: switching the cheat off puts back the value from before (e.g. gravity "
+                                       "for Fly). Unticked: the value is just no longer kept (e.g. health stays where "
+                                       "it is)."));
+        } else {
+            restoreItem->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable);
+        }
         if (!problem.isEmpty()) {
-            for (auto* item : {nameItem, kindItem, valueItem, keyItem}) {
+            for (auto* item : {nameItem, kindItem, valueItem, keyItem, restoreItem}) {
                 item->setFlags(Qt::NoItemFlags);
                 item->setToolTip(problem);
             }
@@ -134,6 +150,7 @@ ExportTrainerDialog::ExportTrainerDialog(const AddressListModel& entries, const 
         table_->setItem(r, KindColumn, kindItem);
         table_->setItem(r, ValueColumn, valueItem);
         table_->setItem(r, HotkeyColumn, keyItem);
+        table_->setItem(r, RestoreColumn, restoreItem);
         rows_.append(row);
     };
 
@@ -163,7 +180,9 @@ ExportTrainerDialog::ExportTrainerDialog(const AddressListModel& entries, const 
     table_->horizontalHeader()->setSectionResizeMode(NameColumn, QHeaderView::Stretch);
     layout->addWidget(table_, 1);
 
-    auto* hint = new QLabel(tr("Double-click a name, value or hotkey to change it. Hotkeys work while the trainer is "
+    auto* hint = new QLabel(tr("Double-click a name, value or hotkey to change it. Values with the same name become "
+                               "one cheat that switches them all together (e.g. \"Fly\": no gravity and extra jumps), "
+                               "with the first one's hotkey. Hotkeys work while the trainer is "
                                "open and the game (or any other window but the trainer's own) is in front, and "
                                "people can change them in the trainer if a key is taken in their game.\n"
                                "Test each cheat in the game: some games only redraw a value on screen (a health "
@@ -191,14 +210,22 @@ std::optional<mmod::trainer::Spec> ExportTrainerDialog::spec(QString* error) con
     if (spec.title.empty()) return fail(tr("Give the trainer a title."));
     if (spec.process.empty()) return fail(tr("Enter the game's program name (e.g. Game.exe)."));
     std::vector<std::pair<std::vector<int>, QString>> keysUsed;  // as keys: "Ctrl+F1" is "F1+Control"
+    std::vector<std::pair<QString, std::size_t>> valueCheats;  // a value cheat's name -> where it is in spec.cheats
     for (int r = 0; r < table_->rowCount(); ++r) {
         if (table_->item(r, NameColumn)->checkState() != Qt::Checked) continue;
         const Row& row = rows_.at(r);
         mmod::trainer::Cheat cheat;
         const QString name = table_->item(r, NameColumn)->text().trimmed();
         cheat.name = name.isEmpty() ? tr("Cheat %1").arg(r + 1).toStdString() : name.toStdString();
+        // A value with the same name as an earlier one joins its cheat.
+        mmod::trainer::Cheat* joins = nullptr;
+        if (row.kind == Row::Kind::Value && !name.isEmpty()) {
+            for (const auto& [other, at] : valueCheats) {
+                if (other.compare(name, Qt::CaseInsensitive) == 0) joins = &spec.cheats[at];
+            }
+        }
         const QString key = table_->item(r, HotkeyColumn)->text().trimmed();
-        if (!key.isEmpty()) {
+        if (!key.isEmpty() && (!joins || joins->hotkey.empty())) {
             std::string problem;
             auto keys = mmod::scripting::parse_hotkey(key.toStdString(), &problem);
             if (keys.empty()) return fail(tr("%1: %2").arg(name, QString::fromStdString(problem)));
@@ -208,23 +235,31 @@ std::optional<mmod::trainer::Spec> ExportTrainerDialog::spec(QString* error) con
                 if (used == keys) return fail(tr("%1: the hotkey %2 is already %3's.").arg(name, key, by));
             }
             keysUsed.emplace_back(keys, name);
-            cheat.hotkey = key.toStdString();
+            (joins ? joins->hotkey : cheat.hotkey) = key.toStdString();
         }
         if (row.kind == Row::Kind::Value) {
             const AddressEntry& e = entries_.at(row.entry);
             const QString value = table_->item(r, ValueColumn)->text().trimmed();
             if (value.isEmpty()) return fail(tr("%1: enter the value to keep.").arg(name));
+            mmod::trainer::HeldValue held;
             try {
                 const auto parsed = mmod::parse_value(e.type, value.toStdString());
-                cheat.bytes.resize(parsed.bytes.size());
-                std::memcpy(cheat.bytes.data(), parsed.bytes.data(), parsed.bytes.size());
+                held.bytes.resize(parsed.bytes.size());
+                std::memcpy(held.bytes.data(), parsed.bytes.data(), parsed.bytes.size());
                 if (parsed.has_wildcards()) return fail(tr("%1: a value to keep can't have ?? in it.").arg(name));
             } catch (const std::exception& ex) {
                 return fail(tr("%1: %2").arg(name, QString::fromUtf8(ex.what())));
             }
+            held.path = e.path();
+            held.type = e.type;
+            held.restore = table_->item(r, RestoreColumn)->checkState() == Qt::Checked;
+            if (joins) {
+                joins->values.push_back(std::move(held));
+                continue;
+            }
             cheat.kind = mmod::trainer::Cheat::Kind::Value;
-            cheat.path = e.path();
-            cheat.type = e.type;
+            cheat.values.push_back(std::move(held));
+            valueCheats.emplace_back(name, spec.cheats.size());
         } else {
             cheat.kind = row.kind == Row::Kind::Lua ? mmod::trainer::Cheat::Kind::Lua : mmod::trainer::Cheat::Kind::AutoAssembler;
             cheat.script = row.script.text.toStdString();

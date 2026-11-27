@@ -41,6 +41,7 @@ bool sameName(const std::wstring& a, const std::wstring& b) {
 
 Runtime::Runtime(Spec spec) : spec_(std::move(spec)) {
     on_.assign(spec_.cheats.size(), false);
+    before_.resize(spec_.cheats.size());
     keyWasDown_.assign(spec_.cheats.size(), true);  // keys already held at start don't count
     for (const Cheat& c : spec_.cheats) {
         keys_.push_back(c.hotkey.empty() ? std::vector<int>{} : scripting::parse_hotkey(c.hotkey));
@@ -159,6 +160,7 @@ void Runtime::detach(bool gameClosed) {
         for (std::size_t i = 0; i < on_.size(); ++i) {
             if (on_[i] && assembler_) assembler_->forget(owner(i));
             on_[i] = false;
+            before_[i].clear();
         }
     }
     lua_->setTarget(nullptr, {}, nullptr, nullptr);  // stops every Lua script (onDisable only if the game is still there)
@@ -217,10 +219,40 @@ bool Runtime::set(std::size_t index, bool on, std::string* error) {
     }
     switch (c.kind) {
     case Cheat::Kind::Value: {
+        auto& before = before_[index];
         if (on) {
-            const auto at = mmod::resolve(*process_, modules_, c.path);
-            if (!at) return fail(c.name + " can't be found right now (try again once you're in the game).");
-            if (!process_->write(*at, c.bytes.data(), c.bytes.size())) return fail(c.name + " couldn't be changed.");
+            // All of its values are found first, so a cheat is never left half on.
+            std::vector<Address> where;
+            for (const HeldValue& v : c.values) {
+                const auto at = mmod::resolve(*process_, modules_, v.path);
+                if (!at) return fail(c.name + " can't be found right now (try again once you're in the game).");
+                where.push_back(*at);
+            }
+            before.assign(c.values.size(), {});
+            for (std::size_t k = 0; k < c.values.size(); ++k) {
+                const HeldValue& v = c.values[k];
+                if (v.restore) {
+                    std::vector<std::uint8_t> old(v.bytes.size());
+                    if (process_->read(where[k], old.data(), old.size()) == old.size()) before[k] = std::move(old);
+                }
+                if (!process_->write(where[k], v.bytes.data(), v.bytes.size())) {
+                    // Put back what this cheat already changed.
+                    for (std::size_t j = 0; j < k; ++j) {
+                        if (!before[j].empty()) process_->write(where[j], before[j].data(), before[j].size());
+                    }
+                    before.clear();
+                    return fail(c.name + " couldn't be changed.");
+                }
+            }
+        } else {
+            for (std::size_t k = 0; k < before.size() && k < c.values.size(); ++k) {
+                if (before[k].empty()) continue;
+                // Wherever the value is now (the game may have rebuilt it since).
+                if (const auto at = mmod::resolve(*process_, modules_, c.values[k].path)) {
+                    process_->write(*at, before[k].data(), before[k].size());
+                }
+            }
+            before.clear();
         }
         break;
     }
@@ -273,12 +305,15 @@ void Runtime::allOff() {
 void Runtime::freeze() {
     for (std::size_t i = 0; i < on_.size(); ++i) {
         const Cheat& c = spec_.cheats[i];
-        if (!on_[i] || c.kind != Cheat::Kind::Value || c.bytes.empty()) continue;
-        const auto at = mmod::resolve(*process_, modules_, c.path);
-        if (!at) continue;  // e.g. between levels: kept until it's there again
-        std::vector<std::uint8_t> now(c.bytes.size());
-        if (process_->read(*at, now.data(), now.size()) == now.size() && now == c.bytes) continue;
-        process_->write(*at, c.bytes.data(), c.bytes.size());
+        if (!on_[i] || c.kind != Cheat::Kind::Value) continue;
+        for (const HeldValue& v : c.values) {
+            if (v.bytes.empty()) continue;
+            const auto at = mmod::resolve(*process_, modules_, v.path);
+            if (!at) continue;  // e.g. between levels: kept until it's there again
+            std::vector<std::uint8_t> now(v.bytes.size());
+            if (process_->read(*at, now.data(), now.size()) == now.size() && now == v.bytes) continue;
+            process_->write(*at, v.bytes.data(), v.bytes.size());
+        }
     }
 }
 

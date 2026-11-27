@@ -1,5 +1,11 @@
 # Changes
 
+## Next
+
+- **Trainers: one cheat, several values.** Address list entries with the same name become one
+  trainer cheat that switches them all together, and each value can be put back to what it was
+  when the cheat is switched off (**When off: Put back**). Trainers made by older versions still work.
+
 ## 0.5.1 (2026-11-26)
 
 - **Unreal Engine 5.7** games (checked on one): its object list keeps the object 8 bytes into each entry.

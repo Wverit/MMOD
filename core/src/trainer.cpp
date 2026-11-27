@@ -12,7 +12,8 @@ namespace {
 
 // The end of a trainer: [spec][spec size: 8 bytes][kMagic: 16 bytes].
 constexpr char kMagic[16] = {'M', 'M', 'O', 'D', '-', 'T', 'R', 'A', 'I', 'N', 'E', 'R', '-', 'v', '1', '\0'};
-constexpr std::uint32_t kFormat = 1;
+// 1: one value per Value cheat. 2: a list of values, each with "restore". Both are read.
+constexpr std::uint32_t kFormat = 2;
 constexpr std::size_t kMaxSpec = std::size_t{64} << 20;
 
 std::string utf8(const std::wstring& text) {
@@ -144,12 +145,16 @@ std::vector<std::uint8_t> write_spec(const Spec& spec) {
         w.u8(static_cast<std::uint8_t>(c.kind));
         w.text(c.name);
         w.text(c.hotkey);
-        w.text(utf8(c.path.module));
-        w.u64(c.path.base);
-        w.u32(static_cast<std::uint32_t>(c.path.offsets.size()));
-        for (const std::int64_t o : c.path.offsets) w.u64(static_cast<std::uint64_t>(o));
-        w.text(std::string(to_string(c.type)));
-        w.bytes(c.bytes);
+        w.u32(static_cast<std::uint32_t>(c.values.size()));
+        for (const HeldValue& v : c.values) {
+            w.text(utf8(v.path.module));
+            w.u64(v.path.base);
+            w.u32(static_cast<std::uint32_t>(v.path.offsets.size()));
+            for (const std::int64_t o : v.path.offsets) w.u64(static_cast<std::uint64_t>(o));
+            w.text(std::string(to_string(v.type)));
+            w.bytes(v.bytes);
+            w.u8(v.restore ? 1 : 0);
+        }
         w.text(c.script);
     }
     return std::move(w.out);
@@ -163,7 +168,7 @@ std::optional<Spec> read_spec(const std::vector<std::uint8_t>& bytes, std::strin
     Reader r(bytes);
     const std::uint32_t format = r.u32();
     if (!r.ok()) return fail("The trainer's cheat list is damaged.");
-    if (format != kFormat) return fail("This trainer was made by a newer version of MMOD.");
+    if (format < 1 || format > kFormat) return fail("This trainer was made by a newer version of MMOD.");
     Spec spec;
     spec.title = r.text();
     spec.process = wide(r.text());
@@ -176,15 +181,40 @@ std::optional<Spec> read_spec(const std::vector<std::uint8_t>& bytes, std::strin
         c.kind = static_cast<Cheat::Kind>(kind);
         c.name = r.text();
         c.hotkey = r.text();
-        c.path.module = wide(r.text());
-        c.path.base = static_cast<Address>(r.u64());
-        const std::uint32_t offsets = r.u32();
-        if (!r.fits(std::size_t{offsets} * 8)) break;
-        for (std::uint32_t k = 0; k < offsets; ++k) c.path.offsets.push_back(static_cast<std::int64_t>(r.u64()));
-        const auto type = value_type_from_string(r.text());
-        if (r.ok() && !type) return fail("The trainer has a value of an unknown type.");
-        c.type = type.value_or(ValueType::Int32);
-        c.bytes = r.bytes();
+        auto readValue = [&](HeldValue& v) {
+            v.path.module = wide(r.text());
+            v.path.base = static_cast<Address>(r.u64());
+            const std::uint32_t offsets = r.u32();
+            if (!r.fits(std::size_t{offsets} * 8)) return false;
+            for (std::uint32_t k = 0; k < offsets; ++k) v.path.offsets.push_back(static_cast<std::int64_t>(r.u64()));
+            const auto type = value_type_from_string(r.text());
+            if (r.ok() && !type) return false;
+            v.type = type.value_or(ValueType::Int32);
+            v.bytes = r.bytes();
+            return true;
+        };
+        if (format == 1) {
+            // One value, written for every cheat (scripts had an empty one).
+            HeldValue v;
+            if (!readValue(v)) {
+                if (!r.ok()) break;
+                return fail("The trainer has a value of an unknown type.");
+            }
+            if (c.kind == Cheat::Kind::Value) c.values.push_back(std::move(v));
+        } else {
+            const std::uint32_t values = r.u32();
+            if (!r.ok()) break;
+            if (values > 10'000) return fail("The trainer's cheat list is damaged.");
+            for (std::uint32_t k = 0; k < values && r.ok(); ++k) {
+                HeldValue v;
+                if (!readValue(v)) {
+                    if (!r.ok()) break;
+                    return fail("The trainer has a value of an unknown type.");
+                }
+                v.restore = r.u8() != 0;
+                c.values.push_back(std::move(v));
+            }
+        }
         c.script = r.text();
         spec.cheats.push_back(std::move(c));
     }

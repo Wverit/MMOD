@@ -90,6 +90,9 @@ private:
 
     Spec spec_;
     std::vector<bool> on_;
+    // For each cheat's values: what was there before it was switched on (put back when switched
+    // off, for values marked "restore"; empty when not read).
+    std::vector<std::vector<std::vector<std::uint8_t>>> before_;
     std::vector<std::vector<int>> keys_;  // each cheat's hotkey (virtual-key codes)
     std::vector<std::string> defaults_;   // the hotkeys the trainer came with
     std::vector<bool> keyWasDown_;

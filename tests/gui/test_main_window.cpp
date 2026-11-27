@@ -787,10 +787,47 @@ void MainWindowTest::exportTrainer() {
     const auto spec = dialog.spec(&error);
     QVERIFY2(spec, qPrintable(error));
     QCOMPARE(spec->cheats.size(), std::size_t{3});
-    QCOMPARE(spec->cheats[0].path.offsets, std::vector<std::int64_t>{0x30});
+    QCOMPARE(spec->cheats[0].values.size(), std::size_t{1});
+    QCOMPARE(spec->cheats[0].values[0].path.offsets, std::vector<std::int64_t>{0x30});
+    QVERIFY(!spec->cheats[0].values[0].restore);
     QCOMPARE(spec->cheats[1].name, std::string("Gold"));
     QCOMPARE(spec->cheats[1].hotkey, std::string("Ctrl+G"));
     QVERIFY(spec->cheats[2].kind == mmod::trainer::Cheat::Kind::Lua);
+
+    // Values with the same name become one cheat (with the first one's hotkey), each one
+    // optionally put back when it's switched off.
+    {
+        mmod::app::AddressListModel flyModel;
+        AddressEntry noFall = health;
+        noFall.description = QStringLiteral("Fly");
+        noFall.offsets = {0x30, 0xBC};
+        flyModel.addEntry(noFall);
+        AddressEntry jumps = noFall;
+        jumps.description = QStringLiteral("fly ");
+        jumps.offsets = {0x30, 0x2A8};
+        flyModel.addEntry(jumps);
+        AddressEntry other = health;
+        other.description = QStringLiteral("Health");
+        flyModel.addEntry(other);
+        mmod::app::ExportTrainerDialog flyDialog(flyModel, {}, QStringLiteral("Game.exe"));
+        auto* flyTable = flyDialog.findChild<QTableWidget*>(QStringLiteral("trainerCheats"));
+        QVERIFY(flyTable);
+        QCOMPARE(flyTable->item(0, 3)->text(), QStringLiteral("F1"));
+        QCOMPARE(flyTable->item(1, 3)->text(), QString());  // joins Fly: no hotkey of its own
+        QCOMPARE(flyTable->item(2, 3)->text(), QStringLiteral("F2"));
+        flyTable->item(0, 4)->setCheckState(Qt::Checked);
+        flyTable->item(1, 3)->setText(QStringLiteral("F9"));  // ignored: Fly has one
+        const auto fly = flyDialog.spec(&error);
+        QVERIFY2(fly, qPrintable(error));
+        QCOMPARE(fly->cheats.size(), std::size_t{2});
+        QCOMPARE(fly->cheats[0].name, std::string("Fly"));
+        QCOMPARE(fly->cheats[0].hotkey, std::string("F1"));
+        QCOMPARE(fly->cheats[0].values.size(), std::size_t{2});
+        QVERIFY(fly->cheats[0].values[0].restore);
+        QVERIFY(!fly->cheats[0].values[1].restore);
+        QCOMPARE(fly->cheats[0].values[1].path.offsets, (std::vector<std::int64_t>{0x30, 0x2A8}));
+        QCOMPARE(fly->cheats[1].name, std::string("Health"));
+    }
 
     // Written as a copy of MMOD-Trainer.exe with the cheats at the end.
     QVERIFY2(QFileInfo::exists(mmod::app::ExportTrainerDialog::runtimePath()), "MMOD-Trainer.exe wasn't built");

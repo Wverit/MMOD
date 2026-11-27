@@ -37,9 +37,8 @@ Spec sampleSpec() {
     value.kind = Cheat::Kind::Value;
     value.name = "Health";
     value.hotkey = "F1";
-    value.path = {L"Gäme.exe", 0x1A2B0, {0x30, -8}};
-    value.type = mmod::ValueType::Float;
-    value.bytes = {0, 0, 0xC8, 0x42};
+    value.values = {{{L"Gäme.exe", 0x1A2B0, {0x30, -8}}, mmod::ValueType::Float, {0, 0, 0xC8, 0x42}, false},
+                    {{L"Gäme.exe", 0x40, {}}, mmod::ValueType::Int8, {1}, true}};
     Cheat script;
     script.kind = Cheat::Kind::Lua;
     script.name = "Gold";
@@ -92,12 +91,60 @@ TEST_CASE("a trainer's cheat list survives the trip into the EXE and back") {
     CHECK(back->title == spec.title);
     CHECK(back->process == spec.process);
     REQUIRE(back->cheats.size() == 2);
-    CHECK(back->cheats[0].path == spec.cheats[0].path);
-    CHECK(back->cheats[0].type == mmod::ValueType::Float);
-    CHECK(back->cheats[0].bytes == spec.cheats[0].bytes);
+    REQUIRE(back->cheats[0].values.size() == 2);
+    CHECK(back->cheats[0].values[0].path == spec.cheats[0].values[0].path);
+    CHECK(back->cheats[0].values[0].type == mmod::ValueType::Float);
+    CHECK(back->cheats[0].values[0].bytes == spec.cheats[0].values[0].bytes);
+    CHECK_FALSE(back->cheats[0].values[0].restore);
+    CHECK(back->cheats[0].values[1].type == mmod::ValueType::Int8);
+    CHECK(back->cheats[0].values[1].restore);
+    CHECK(back->cheats[1].values.empty());
     CHECK(back->cheats[0].hotkey == "F1");
     CHECK(back->cheats[1].kind == Cheat::Kind::Lua);
     CHECK(back->cheats[1].script == "print('hi')");
+
+    // Trainers made before cheats could hold several values (format 1) still load.
+    {
+        std::vector<std::uint8_t> v1;
+        auto u32 = [&](std::uint32_t x) { v1.insert(v1.end(), reinterpret_cast<std::uint8_t*>(&x), reinterpret_cast<std::uint8_t*>(&x) + 4); };
+        auto u64 = [&](std::uint64_t x) { v1.insert(v1.end(), reinterpret_cast<std::uint8_t*>(&x), reinterpret_cast<std::uint8_t*>(&x) + 8); };
+        auto text = [&](const std::string& t) { u32(static_cast<std::uint32_t>(t.size())); v1.insert(v1.end(), t.begin(), t.end()); };
+        u32(1);
+        text("Old");
+        text("Game.exe");
+        u32(2);
+        v1.push_back(1);  // a value
+        text("Health");
+        text("F1");
+        text("Game.exe");
+        u64(0x1A2B0);
+        u32(1);
+        u64(0x30);
+        text("int32");
+        u32(4);
+        v1.insert(v1.end(), {100, 0, 0, 0});
+        text("");
+        v1.push_back(3);  // Lua, with the empty value every cheat had
+        text("Gold");
+        text("");
+        text("");
+        u64(0);
+        u32(0);
+        text("int32");
+        u32(0);
+        text("print(1)");
+        std::string error;
+        const auto old = mmod::trainer::read_spec(v1, &error);
+        INFO(error);
+        REQUIRE(old);
+        REQUIRE(old->cheats.size() == 2);
+        REQUIRE(old->cheats[0].values.size() == 1);
+        CHECK(old->cheats[0].values[0].path == mmod::PointerPath{L"Game.exe", 0x1A2B0, {0x30}});
+        CHECK(old->cheats[0].values[0].bytes == std::vector<std::uint8_t>{100, 0, 0, 0});
+        CHECK_FALSE(old->cheats[0].values[0].restore);
+        CHECK(old->cheats[1].values.empty());
+        CHECK(old->cheats[1].script == "print(1)");
+    }
 
     // Damaged lists are refused with a reason, whatever is cut off.
     auto bytes = mmod::trainer::write_spec(spec);
@@ -177,11 +224,10 @@ TEST_CASE("a trainer freezes values, runs code changes and Lua, and switches the
     keep.kind = Cheat::Kind::Value;
     keep.name = "Full hunger";
     keep.hotkey = "F7";
-    keep.path = {exe.name, slot - exe.base, {0}};
-    keep.type = mmod::ValueType::Int32;
     const std::int32_t value = 777;
-    keep.bytes.resize(4);
-    std::memcpy(keep.bytes.data(), &value, 4);
+    keep.values.push_back({{exe.name, slot - exe.base, {0}}, mmod::ValueType::Int32, {}, false});
+    keep.values[0].bytes.resize(4);
+    std::memcpy(keep.values[0].bytes.data(), &value, 4);
     Cheat aa;
     aa.kind = Cheat::Kind::AutoAssembler;
     aa.name = "Pin hunger";
@@ -374,13 +420,11 @@ TEST_CASE("a trainer takes in DLLs the game loads later, and Ctrl+F1 doesn't als
     inDll.kind = Cheat::Kind::Value;
     inDll.name = "In the DLL";
     inDll.hotkey = "F1";
-    inDll.path = {dllName, 0, {}};
-    inDll.type = mmod::ValueType::Bytes;
-    inDll.bytes = {'M', 'Z'};
+    inDll.values = {{{dllName, 0, {}}, mmod::ValueType::Bytes, {'M', 'Z'}, false}};
     Cheat withCtrl = inDll;
     withCtrl.name = "With Ctrl";
     withCtrl.hotkey = "Ctrl+F1";
-    withCtrl.path = {exeName(), 0, {}};
+    withCtrl.values[0].path = {exeName(), 0, {}};
     spec.cheats = {inDll, withCtrl};
 
     Runtime runtime(spec);
@@ -458,4 +502,65 @@ TEST_CASE("a trainer switches everything off and leaves when anti-cheat loads in
     CHECK(runtime.state() == Runtime::State::AntiCheat);
     CHECK_FALSE(runtime.set(0, true, &error));
     CHECK_THAT(error, ContainsSubstring("anti-cheat"));
+}
+
+TEST_CASE("a trainer cheat keeps several values together and can put them back when switched off") {
+    TestTarget target;
+    const Address health = target.address("health");
+    REQUIRE(health != 0);
+    auto process = mmod::Process::open(target.pid());
+    const mmod::ModuleMap modules(process.modules());
+    // The player is on the heap; the EXE points to it (g_player): health at +0, stamina at +4.
+    const mmod::ModuleInfo& exe = modules.modules().front();
+    std::vector<std::uint8_t> image(exe.size);
+    image.resize(process.read(exe.base, image.data(), image.size()));
+    Address slot = 0;
+    for (std::size_t i = 0; i + 8 <= image.size() && !slot; i += 8) {
+        Address v = 0;
+        std::memcpy(&v, image.data() + i, 8);
+        if (v == health) slot = exe.base + i;
+    }
+    REQUIRE(slot != 0);
+    const std::int32_t healthBefore = process.read<std::int32_t>(health).value_or(0);
+    const float staminaBefore = process.read<float>(health + 4).value_or(0);
+
+    Cheat both;
+    both.kind = Cheat::Kind::Value;
+    both.name = "Both";
+    mmod::trainer::HeldValue h{{exe.name, slot - exe.base, {0}}, mmod::ValueType::Int32, {}, true};  // put back
+    const std::int32_t lots = 5000;
+    h.bytes.assign(reinterpret_cast<const std::uint8_t*>(&lots), reinterpret_cast<const std::uint8_t*>(&lots) + 4);
+    mmod::trainer::HeldValue st{{exe.name, slot - exe.base, {4}}, mmod::ValueType::Float, {}, false};  // left as is
+    const float full = 999.5f;
+    st.bytes.assign(reinterpret_cast<const std::uint8_t*>(&full), reinterpret_cast<const std::uint8_t*>(&full) + 4);
+    both.values = {h, st};
+    Cheat lost = both;  // one of its values can't be found: nothing is changed
+    lost.name = "Lost";
+    lost.values.push_back({{L"NotLoaded.dll", 0, {}}, mmod::ValueType::Int32, {1, 0, 0, 0}, true});
+    Spec spec;
+    spec.title = "Together";
+    spec.process = exeName();
+    spec.cheats = {both, lost};
+
+    Runtime runtime(spec);
+    runtime.setKeysForTests([](int) { return false; });
+    runtime.setPidForTests(target.pid());
+    run(runtime, 50ms);
+    REQUIRE(runtime.state() == Runtime::State::Attached);
+    std::string error;
+
+    CHECK_FALSE(runtime.set(1, true, &error));
+    CHECK(process.read<std::int32_t>(health).value_or(0) == healthBefore);
+    CHECK(process.read<float>(health + 4).value_or(0) == staminaBefore);
+
+    REQUIRE(runtime.set(0, true, &error));
+    process.write(health, std::int32_t{1});  // the game changes it: kept anyway
+    run(runtime, 200ms);
+    CHECK(process.read<std::int32_t>(health).value_or(0) == lots);
+    CHECK(process.read<float>(health + 4).value_or(0) == full);
+
+    REQUIRE(runtime.set(0, false, &error));
+    CHECK(process.read<std::int32_t>(health).value_or(0) == healthBefore);  // put back
+    CHECK(process.read<float>(health + 4).value_or(0) == full);             // just no longer kept
+    process.write(health + 4, staminaBefore);
 }

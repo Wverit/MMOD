@@ -13,7 +13,9 @@ from disk, 15: standalone trainers).
 - **Standalone trainers (File > Export Trainer):** turns the address list and the Scripts tab into
   a small program of its own, for people who don't have MMOD. Tick what goes in: address list
   entries are kept at the value you enter, Auto Assembler scripts are enabled and disabled, Lua
-  scripts run and stop (with their timers and hotkeys). Each cheat gets a hotkey (F1, F2, ... to
+  scripts run and stop (with their timers and hotkeys). Entries with the same name become one
+  cheat that switches them together (e.g. "Fly": no gravity and extra jumps), and **When off: Put
+  back** restores what a value was before the cheat went on. Each cheat gets a hotkey (F1, F2, ... to
   start with; any key names such as `Ctrl+Shift+H` or `Numpad1`). The trainer is a single EXE (a
   copy of `MMOD-Trainer.exe` with the cheats added, about 5 MB, no other files needed): it waits
   for the game, attaches by itself, refuses games that run anti-cheat (also anti-cheat that loads

@@ -210,8 +210,12 @@ struct Window {
             ListView_InsertItem(list, &item);
             std::wstring value;
             if (c.kind == Cheat::Kind::Value) {
-                const auto* b = reinterpret_cast<const std::byte*>(c.bytes.data());
-                value = wide(mmod::format_value(c.type, std::span<const std::byte>(b, c.bytes.size())));
+                // "100", or for several values "99, 0, 0".
+                for (const auto& v : c.values) {
+                    const auto* b = reinterpret_cast<const std::byte*>(v.bytes.data());
+                    if (!value.empty()) value += L", ";
+                    value += wide(mmod::format_value(v.type, std::span<const std::byte>(b, v.bytes.size())));
+                }
             } else {
                 value = c.kind == Cheat::Kind::Lua ? L"(Lua script)" : L"(code change)";
             }
