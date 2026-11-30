@@ -60,3 +60,14 @@ cmake --build --preset release --target update_cli_docs
 - Widgets tests need have an `objectName`.
 - Tests that open MMOD's window set their own `MMOD_PIPE`, so they never touch a running MMOD.
 - Note user-visible changes in `CHANGELOG.md` under **Next**.
+
+## Testing notes
+
+- A read-only check against a real Unreal game runs when `MMOD_LIVE_GAME` is set, e.g.
+  `set MMOD_LIVE_GAME=MyGame-Win64-Shipping.exe` then `build\release\bin\mmod_gui_tests.exe liveGame`.
+- The speed benchmark (1 GB buffer) is skipped by default: `build\release\bin\mmod_core_tests.exe "[benchmark]"`.
+- `MMOD_SCREENSHOTS` / `MMOD_SCREENSHOT_DIR` (a folder) make the GUI tests save pictures of each tab.
+- `tools/ue_probe` (`MMOD-UEProbe.exe <process> [search | class:Name | field:Name]`) is a
+  read-only command-line probe for Unreal games, used while developing the reader.
+- Release zips: `scripts\package.cmd` builds the release preset, runs every test, and writes
+  `build\release\package\MMOD-<version>-win64.zip` (contents: `cmake/package.cmake`).

@@ -2,8 +2,99 @@
 
 # MMOD
 
-A fast, modern game-modding and runtime-analysis tool for Windows (64-bit Windows; 32-bit and 64-bit
-games), for single-player and offline games.
+**Find and change values in your games, understand their code, and make trainers, for single-player
+and offline Windows games.**
+
+MMOD is a memory scanner and game-modding tool. Find your health, money or ammo and change or
+freeze it; follow it through pointer chains that keep working after the game restarts; browse
+Unreal, Unity and Godot games by name instead of scanning; read the game's code as C; and turn what
+you found into a standalone trainer with hotkeys. It works with 64-bit and 32-bit games.
+
+<p align="center"><img src="docs/images/scanner.png" alt="MMOD's scanner and address list" width="800"></p>
+
+## Download
+
+Get the latest zip from **[Releases](../../releases)**, unzip it anywhere and run `MMOD.exe`.
+Windows 10 or 11 (64-bit); nothing to install. Each release lists the zip's SHA-256 checksum, so you
+can check your download (`certutil -hashfile MMOD-<version>-win64.zip SHA256`).
+
+## Quick start (5 minutes)
+
+MMOD comes with a practice program, a tiny "game" with values to find, so you can learn with
+nothing to lose. **Help > Getting started** (shown when MMOD first starts) walks through this too.
+
+1. **Help > Open the practice program.** It shows its health (100), stamina, gold and more.
+2. In MMOD, double-click **MMOD-TestTarget.exe** in the **Processes** tab to attach to it.
+3. In **Scanner**, type `100` and press **First Scan**.
+4. In the practice program, press `d` (health drops by 7). In MMOD, type `93`, press **Next Scan**.
+   Repeat until one result is left.
+5. Double-click it: it's in the **Address List**. Double-click its value to change it, or tick
+   **Freeze** to keep it there (press `d` again: health stays put).
+6. **File > Save Project** keeps your list for next time; **File > Export Trainer** turns it into a
+   small program of its own.
+
+Then try a real single-player game the same way. Not sure of the exact number (a health bar)?
+Scan for an *unknown initial value*, then *decreased* or *increased* as it changes.
+
+## What MMOD can do
+
+- **Scan and change memory:** exact, unknown, increased/decreased scans for numbers, text and byte
+  patterns; an address list to edit and freeze values; projects to keep them.
+- **Pointer chains that last:** the pointer scanner finds chains that lead to a value after the game
+  restarts, with backup chains, and code patterns so they keep working after a game update.
+- **Game engines by name:** Unreal Engine 4.25+ and 5 (the player, the world, Blueprints), Unity
+  (Mono and IL2CPP: C# classes, objects, C# source, running the game's own functions) and Godot 4
+  (the scene tree and script variables).
+- **Understand the code:** a memory viewer and disassembler, "what writes / accesses this
+  address", a data dissector and Ghidra's decompiler (also for programs opened from disk).
+- **Change the code:** Auto Assembler scripts and code injection (Cheat Engine-style), and Lua
+  scripts with hotkeys and timers.
+- **Game speed:** make a game run faster or slower.
+- **Trainers:** export what you made as a standalone trainer with hotkeys, settings and game
+  functions, for people who don't have MMOD.
+- **AI assistant and agents:** ask Claude to find a value or write a script (every change is shown
+  to you first), or drive MMOD from the command line and MCP (`mmod-cli`).
+
+All of it is described in detail [below](#features-in-detail).
+
+<p align="center"><img src="docs/images/unreal-browser.png" alt="Browsing an Unreal Engine game's player by name" width="800"></p>
+
+## Safety and fair play
+
+- **Single-player and offline games only.** Don't use MMOD in online or multiplayer games: it
+  spoils the game for others and can get your account banned. MMOD refuses to load its helper into
+  games that run anti-cheat, and its trainers switch themselves off if anti-cheat starts.
+- **Back up your saves.** Changing a game's memory can crash the game or break a save.
+- **You stay in control.** MMOD only changes a game when you do it, or when an agent asks and you
+  approve (and what agents change can be undone).
+- **Nothing is sent anywhere,** except your questions to Claude when you use the Assistant with
+  your own API key (stored in Windows' Credential Manager).
+
+## Antivirus warnings
+
+Some antivirus programs flag MMOD, and the trainers it exports, as a "hack tool" or "potentially
+unwanted". That's because of what tools like this do: they read and change other programs' memory,
+attach as a debugger and load a helper DLL into games. MMOD's source code is all here, releases are
+built from it on GitHub, and each release lists its checksums. If you'd rather not trust a download,
+you can build MMOD yourself.
+
+Exported trainers are separate programs (each one is different, with your cheats inside), so an
+antivirus may warn about them even when it doesn't about MMOD.
+
+## Getting help
+
+- **Bugs and ideas:** open an [issue](../../issues/new/choose). If MMOD crashed, it saved a report in
+  `%LOCALAPPDATA%\MMOD\Crashes`: attach it.
+- **Security problems:** please report them privately (see [SECURITY.md](SECURITY.md)).
+- **Lua and the command line:** [docs/LUA.md](docs/LUA.md) and [docs/CLI.md](docs/CLI.md).
+
+## Building from source
+
+Visual Studio 2022 (Desktop development with C++), Qt 6.8 for MSVC 2022 x64 and then
+`scripts\build.cmd release`. See [CONTRIBUTING.md](CONTRIBUTING.md) for the details, the layout of
+the source and how to contribute.
+
+## Features in detail
 
 - **Standalone trainers (File > Export Trainer):** turns the address list and the Scripts tab into
   a small program of its own, for people who don't have MMOD. Tick what goes in: address list
@@ -222,90 +313,12 @@ games), for single-player and offline games.
 - **Projects:** save the address list as a `.mmod` file per game (File menu, recent projects).
 - **Themes:** View > Theme: Windows 11, Fusion Dark, Fusion Light, Midnight and Ember.
 
-`tools/ue_probe` (`MMOD-UEProbe.exe <process> [search | class:Name | field:Name]`) is a
-read-only command-line probe for Unreal games, used while developing the reader.
-
-## Download
-
-Releases are zips on the GitHub **Releases** page: unzip anywhere and run `MMOD.exe` (Windows 10/11
-x64; nothing to install: the Qt and Visual C++ runtime DLLs are included). `mmod-cli.exe` is in the
-same folder. Third-party licences are in `THIRD_PARTY_NOTICES.txt` and `licenses/`.
-
-To make a release zip yourself: `scripts\package.cmd` builds the release preset, runs every test,
-and writes `build\release\package\MMOD-<version>-win64.zip` (contents: `cmake/package.cmake`;
-the version is in `CMakeLists.txt`).
-
-## Building
-
-You need:
-
-- Visual Studio 2022 with the **Desktop development with C++** workload (its 32-bit compiler,
-  included in that workload, builds the helper for 32-bit games: `bin\x86\MMOD-Helper32.dll`)
-- CMake 3.25+ and Ninja (Visual Studio includes both)
-- Qt 6.8 for MSVC 2022 x64, installed at `C:\Qt\6.8.3\msvc2022_64`
-
-Then run:
-
-```
-scripts\build.cmd            # debug build + tests
-scripts\build.cmd release    # optimized build + tests
-```
-
-The app is written to `build\<preset>\bin\MMOD.exe`, with the Qt DLLs copied next to it.
-
-If Qt is installed somewhere else, create a `CMakeUserPresets.json` (it's git-ignored) that
-inherits the `debug` preset and sets `CMAKE_PREFIX_PATH` to your Qt folder.
-
-You can also open the folder in Visual Studio (**File > Open > Folder**). It reads
-`CMakePresets.json` automatically.
-
-## Layout
-
-| Folder | What's in it |
-|---|---|
-| `core/` | Process and memory access (no Qt). Used by the UI, Lua and the AI assistant. |
-| `scripting/` | The Lua engine (Lua 5.4, no Qt): MMOD's functions for scripts. |
-| `helper/` | `MMOD-Helper.dll`, MMOD's small helper inside games (loaded only where there's no anti-cheat). |
-| `app/` | The Qt user interface. |
-| `tools/test_target/` | `MMOD-TestTarget.exe`, a tiny console "game" with known values to practise on. |
-| `tests/` | Unit tests (Catch2). |
-
-## Trying it
-
-**Help > Getting started** (shown the first time MMOD starts) walks through this too, and
-**Help > Open the practice program** starts the practice program (`MMOD-TestTarget.exe`, included
-in releases).
-
-1. Start the practice program (Help > Open the practice program, or `MMOD-TestTarget.exe`). It
-   prints its values and their addresses.
-2. In MMOD, type `MMOD-Test` in the search box, and double-click the practice program to attach.
-3. Type `100` in Value and press **First Scan** (value type 4 Bytes).
-4. Press `d` in the test target (health drops by 7), choose **Decreased value**, press
-   **Next Scan**. Repeat until one address is left; it should match the address the target
-   prints for health.
-5. Double-click the result to add it to the address list. There you can name it, double-click
-   the value to change it, or tick Freeze to hold it (press `d` in the target: health stays put).
-6. File > Save Project keeps the list for next time.
-
-The test target also contains a small fake Unreal Engine 5.4 layout: attach, open the Unreal
-panel and press **Player** to browse `BP_TestCharacter_C_0` (press `u` in the target to lower
-its Health).
-
-A read-only check against a real Unreal game runs when `MMOD_LIVE_GAME` is set, e.g.
-`set MMOD_LIVE_GAME=MyGame-Win64-Shipping.exe` then `build\release\bin\mmod_gui_tests.exe liveGame`.
-
-The speed benchmark (1 GB buffer) is skipped by default; run it with
-`build\release\bin\mmod_core_tests.exe "[benchmark]"`.
-
-Some processes can only be opened when MMOD runs as administrator.
-
 ## Disclaimer
 
 MMOD is an independent project. It isn't affiliated with or endorsed by any game developer or
-publisher, Unity Technologies, Epic Games, the Ghidra project or the NSA; their names are used
-only to say what MMOD works with or includes. Use MMOD on single-player and offline games, follow
-each game's terms, and keep backups of your saves: changing a game's memory can crash it or
-break a save.
+publisher, Unity Technologies, Epic Games, the Godot project, the Ghidra project or the NSA; their
+names are used only to say what MMOD works with or includes. Use MMOD on single-player and offline
+games, follow each game's terms, and keep backups of your saves.
 
 ## License
 
