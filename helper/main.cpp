@@ -102,6 +102,10 @@ std::string answer(const std::string& request, bool* unload) {
 // Every connection has its own thread (MMOD's window, an agent and the command line may all be
 // connected at once). Each thread holds a reference to the DLL and drops it as it exits, so the
 // DLL only leaves the game once the last of them is done.
+//
+// The pipes are overlapped, and every wait on them also watches g_stop: unloading sets it, and
+// each thread finishes what it's waiting for and leaves. (Interrupting threads blocked in pipe
+// calls with CancelSynchronousIo instead could hang the unloading thread for good.)
 struct Connection {
     HANDLE pipe = nullptr;
     HANDLE thread = nullptr;
@@ -109,7 +113,8 @@ struct Connection {
 std::mutex g_connectionsLock;
 std::vector<Connection> g_connections;
 std::atomic<bool> g_stopping{false};
-HANDLE g_listener = nullptr;  // the listening thread, for CancelSynchronousIo
+HANDLE g_stop = nullptr;      // manual-reset event: set when the helper is leaving
+HANDLE g_listener = nullptr;  // the listening thread
 wchar_t g_pipeName[64];
 SECURITY_ATTRIBUTES g_security{};
 bool g_secured = false;
@@ -119,33 +124,78 @@ void addReference() {
     GetModuleHandleExW(GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, reinterpret_cast<LPCWSTR>(&addReference), &self);
 }
 
+// Finishes an overlapped pipe call that `started` (its return value) began: waits until it's done
+// or the helper is leaving (then it's cancelled). False if it failed or was cancelled; GetLastError
+// then says why (ERROR_MORE_DATA for a message longer than the buffer, which isn't a failure).
+bool finish(HANDLE pipe, OVERLAPPED* io, BOOL started, DWORD* got) {
+    *got = 0;
+    if (!started) {
+        const DWORD why = GetLastError();
+        if (why == ERROR_MORE_DATA) {  // done at once, with more of the message still to read
+            GetOverlappedResult(pipe, io, got, FALSE);
+            SetLastError(ERROR_MORE_DATA);
+            return false;
+        }
+        if (why != ERROR_IO_PENDING) return false;
+    }
+    const HANDLE events[2] = {io->hEvent, g_stop};
+    if (WaitForMultipleObjects(2, events, FALSE, INFINITE) != WAIT_OBJECT_0) {
+        CancelIoEx(pipe, io);
+        GetOverlappedResult(pipe, io, got, TRUE);  // the call is over before `io` goes away
+        SetLastError(ERROR_OPERATION_ABORTED);
+        return false;
+    }
+    return GetOverlappedResult(pipe, io, got, FALSE) != 0;
+}
+
+struct Io {
+    OVERLAPPED overlapped{};
+    Io() { overlapped.hEvent = CreateEventW(nullptr, TRUE, FALSE, nullptr); }
+    ~Io() {
+        if (overlapped.hEvent) CloseHandle(overlapped.hEvent);
+    }
+    OVERLAPPED* reset() {
+        const HANDLE event = overlapped.hEvent;
+        overlapped = {};
+        overlapped.hEvent = event;
+        ResetEvent(event);
+        return &overlapped;
+    }
+};
+
 // Reads one whole message (it may be longer than the buffer).
-bool readMessage(HANDLE pipe, std::string* message) {
+bool readMessage(HANDLE pipe, Io& io, std::string* message) {
     message->clear();
     char buffer[4096];
     for (;;) {
+        OVERLAPPED* o = io.reset();
         DWORD got = 0;
-        if (ReadFile(pipe, buffer, sizeof(buffer), &got, nullptr)) {
-            message->append(buffer, got);
-            return true;
-        }
-        if (GetLastError() != ERROR_MORE_DATA) return false;
+        const BOOL started = ReadFile(pipe, buffer, sizeof(buffer), nullptr, o);
+        const bool done = finish(pipe, o, started, &got);
         message->append(buffer, got);
+        if (done) return true;
+        if (GetLastError() != ERROR_MORE_DATA) return false;
     }
 }
 
-// Asks the other connections and the listener to finish, and waits (a little) until they have.
-void stopOthers(HANDLE self) {
+bool writeMessage(HANDLE pipe, Io& io, const std::string& message) {
+    OVERLAPPED* o = io.reset();
+    DWORD written = 0;
+    const BOOL started = WriteFile(pipe, message.data(), static_cast<DWORD>(message.size()), nullptr, o);
+    return finish(pipe, o, started, &written);
+}
+
+// Tells the other connections and the listener to finish, and waits (a little) until they have.
+// True when they all have.
+bool stopOthers(HANDLE self) {
     g_stopping = true;
-    for (int attempt = 0; attempt < 200; ++attempt) {
+    SetEvent(g_stop);
+    for (int attempt = 0; attempt < 500; ++attempt) {
         bool others = false;
         {
             std::lock_guard lock(g_connectionsLock);
             for (const auto& c : g_connections) {
-                if (c.thread == self) continue;
-                others = true;
-                CancelSynchronousIo(c.thread);
-                DisconnectNamedPipe(c.pipe);
+                if (c.thread != self) others = true;
             }
         }
         if (g_listener) {
@@ -154,15 +204,12 @@ void stopOthers(HANDLE self) {
                 g_listener = nullptr;
             } else {
                 others = true;
-                CancelSynchronousIo(g_listener);
-                // Wake ConnectNamedPipe by connecting (and closing straight away).
-                HANDLE wake = CreateFileW(g_pipeName, GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_EXISTING, 0, nullptr);
-                if (wake != INVALID_HANDLE_VALUE) CloseHandle(wake);
             }
         }
-        if (!others) return;
+        if (!others) return true;
         Sleep(10);
     }
+    return false;
 }
 
 DWORD WINAPI serveConnection(void* param) {
@@ -175,14 +222,15 @@ DWORD WINAPI serveConnection(void* param) {
     }
     bool unload = false;
     std::string request;
-    while (!unload && !g_stopping && readMessage(pipe, &request)) {
+    Io io;
+    while (!unload && !g_stopping && io.overlapped.hEvent && readMessage(pipe, io, &request)) {
         const std::string reply = answer(request, &unload);
-        DWORD written = 0;
-        WriteFile(pipe, reply.data(), static_cast<DWORD>(reply.size()), &written, nullptr);
+        if (!writeMessage(pipe, io, reply)) break;
     }
+    bool alone = false;
     if (unload) {
         FlushFileBuffers(pipe);
-        stopOthers(self);
+        alone = stopOthers(self);
         il2cpp::stop();
     }
     mono::detach_thread();
@@ -200,7 +248,11 @@ DWORD WINAPI serveConnection(void* param) {
     CloseHandle(pipe);
     CloseHandle(self);
     if (unload) {
-        if (g_secured) LocalFree(g_security.lpSecurityDescriptor);
+        if (alone) {  // (a thread that's somehow still there may still wait on these)
+            if (g_secured) LocalFree(g_security.lpSecurityDescriptor);
+            CloseHandle(g_stop);
+            g_stop = nullptr;
+        }
         FreeLibrary(g_module);  // the reference MMOD's LoadLibrary made
     }
     FreeLibraryAndExitThread(g_module, 0);  // this thread's own reference
@@ -208,12 +260,16 @@ DWORD WINAPI serveConnection(void* param) {
 
 DWORD WINAPI listen(void*) {
     g_secured = currentUserOnly(&g_security);
-    while (!g_stopping) {
-        HANDLE pipe = CreateNamedPipeW(g_pipeName, PIPE_ACCESS_DUPLEX,
+    Io io;
+    while (!g_stopping && io.overlapped.hEvent && g_stop) {
+        HANDLE pipe = CreateNamedPipeW(g_pipeName, PIPE_ACCESS_DUPLEX | FILE_FLAG_OVERLAPPED,
                                        PIPE_TYPE_MESSAGE | PIPE_READMODE_MESSAGE | PIPE_WAIT | PIPE_REJECT_REMOTE_CLIENTS,
                                        PIPE_UNLIMITED_INSTANCES, 64 * 1024, 4096, 0, g_secured ? &g_security : nullptr);
         if (pipe == INVALID_HANDLE_VALUE) break;
-        const bool connected = ConnectNamedPipe(pipe, nullptr) || GetLastError() == ERROR_PIPE_CONNECTED;
+        OVERLAPPED* o = io.reset();
+        DWORD unused = 0;
+        const BOOL started = ConnectNamedPipe(pipe, o);
+        const bool connected = (!started && GetLastError() == ERROR_PIPE_CONNECTED) || finish(pipe, o, started, &unused);
         if (!connected || g_stopping) {
             CloseHandle(pipe);
             continue;
@@ -234,6 +290,7 @@ DWORD WINAPI listen(void*) {
 BOOL APIENTRY DllMain(HMODULE module, DWORD reason, LPVOID) {
     if (reason == DLL_PROCESS_ATTACH) {
         g_module = module;  // (no DisableThreadLibraryCalls: the static C runtime needs thread notifications)
+        g_stop = CreateEventW(nullptr, TRUE, FALSE, nullptr);
         std::swprintf(g_pipeName, 64, L"\\\\.\\pipe\\mmod-helper-%lu", GetCurrentProcessId());
         // The listening thread keeps a reference of its own, so the DLL can't disappear under it.
         addReference();
