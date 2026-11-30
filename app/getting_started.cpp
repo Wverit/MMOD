@@ -17,8 +17,22 @@ QString guide() {
     return GettingStartedDialog::tr(R"(
 <h2>Getting started with MMOD</h2>
 <p>MMOD finds and changes values in a running game (health, money, ammo), and helps you understand
-the game's code. It's for <b>single-player and offline games</b>: it won't load its helper where
-anti-cheat runs. Back up your saves first: changing a game's memory can crash it or break a save.</p>
+the game's code.</p>
+
+<table width="100%" border="1" cellpadding="8" cellspacing="0">
+<tr><td>
+<b>Before you start</b>
+<ul>
+<li><b>Single-player and offline games only.</b> Don't use MMOD in online or multiplayer games: it
+spoils the game for other people, and it can get your account banned. MMOD refuses games that run
+anti-cheat, but it can't tell whether every game is online.</li>
+<li><b>Back up your saves.</b> Changing a game's memory can crash the game or break a save.</li>
+<li><b>Antivirus may warn about MMOD</b> and the trainers it makes: they read and change other
+programs' memory, as every tool like this does. MMOD's source is public, so you can check it (or
+build it yourself).</li>
+</ul>
+</td></tr>
+</table>
 
 <h3>Find and change a value</h3>
 <ol>
@@ -37,6 +51,7 @@ a value, right-click it in the Address List: <i>Find out what writes to this add
 <table cellspacing="6">
 <tr><td><b>Unreal</b></td><td>Unreal Engine games (4.25 and newer, 5): browse the player and the world by name (no scanning needed).</td></tr>
 <tr><td><b>Unity</b></td><td>Unity games: the game's C# classes, their fields and values, objects and methods; C# source for Mono games.</td></tr>
+<tr><td><b>Godot</b></td><td>Godot 4 games: the scene tree, its nodes and their script variables by name.</td></tr>
 <tr><td><b>Memory</b></td><td>Raw memory beside the game's code (disassembly); right-click code to decompile it or write a code change.</td></tr>
 <tr><td><b>Decompile</b></td><td>The game's code as readable C (or a program file from disk), what calls it, and the text it uses.</td></tr>
 <tr><td><b>Dissect</b></td><td>The layout of a structure in memory, to find the values next to one you know.</td></tr>

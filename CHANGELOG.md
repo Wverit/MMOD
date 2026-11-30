@@ -2,6 +2,9 @@
 
 ## Next
 
+- **Getting started** opens with a **Before you start** box: single-player and offline games only (and
+  why), back up your saves, and why antivirus may warn about MMOD and its trainers. The Godot tab is
+  listed too.
 - **Crash reports:** if MMOD crashes, it saves a report (a text file and a small minidump of where
   its threads were) in `%LOCALAPPDATA%\MMOD\Crashes` for a bug report, and says so the next time it
   starts. Nothing is sent anywhere.
