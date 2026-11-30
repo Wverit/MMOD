@@ -76,7 +76,7 @@ const QStringList kScanValueTypes{"int8", "int16", "int32", "int64", "float", "d
 const QString kTargetHelp =
     "Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...), "
     "a Mono path in Unity games after mono_connect (mono:Namespace.Class.staticField.field..., mono:object:<hex>.field; "
-    "il2cpp: works the same), "
+    "il2cpp: works the same), a Godot path in Godot 4 games (godot:main/Player.health), "
     "or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.";
 
 std::optional<mmod::ScanType> scanTypeFrom(const QString& text) {
@@ -1085,6 +1085,13 @@ std::optional<mmod::Address> Toolbox::resolveAddress(const QString& raw, QString
     if (mmod::mono::is_path(text.toStdString())) {
         if (!mono(error)) return std::nullopt;
         return resolveTargetText(text, process_, modules_, nullptr, error);
+    }
+    if (mmod::godot::is_path(text.toStdString())) {  // a Godot script variable (watch it, browse it, ...)
+        const auto target = resolveTarget(QJsonObject{{"target", text}}, error);
+        if (!target) return std::nullopt;
+        const auto at = mmod::resolve(*process_, modules_, target->path);
+        if (!at) *error = text + " can't be followed right now.";
+        return at;
     }
     if (isUnrealPath(text)) {
         if (!reader_) {

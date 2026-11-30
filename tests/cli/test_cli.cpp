@@ -58,6 +58,7 @@ private slots:
     void pointerChains();
     void unityGame();
     void unityIl2cppGame();
+    void godotGame();
     void mcpServer();
     void cleanupTestCase();
 
@@ -368,6 +369,33 @@ void CliTest::sessionAcrossCommands() {
 
 // A Unity (Mono) game: the practice program with its fake Mono runtime. Connect, find classes,
 // follow paths, change a value and undo, compiled methods, and the helper leaves on detach.
+// A Godot 4 game: the practice program's fake one. Its tree, a variable read, changed and put back,
+// and godot: paths where any address goes (watching what writes it).
+void CliTest::godotGame() {
+    QProcess game;
+    game.start(QStringLiteral(MMOD_TEST_TARGET_PATH), {QStringLiteral("--godot")});
+    QVERIFY(game.waitForStarted(5000));
+    QTest::qWait(500);
+    const auto pid = static_cast<std::uint32_t>(game.processId());
+    cli({"stop"});
+    Run r = cli({"attach", QString::number(pid)});
+    QVERIFY2(r.exit == 0, qPrintable(r.out + r.err));
+    r = cli({"godot_tree"});
+    QVERIFY2(r.exit == 0 && r.out.contains("Player"), qPrintable(r.out + r.err));
+    const QString health = QStringLiteral("godot:main/Player.health");
+    r = cli({"read_value", health});
+    QVERIFY2(r.exit == 0 && r.out.contains("= 100"), qPrintable(r.out + r.err));
+    r = cli({"write_value", health, "250", "Testing a Godot write"});
+    QVERIFY2(r.exit == 0 && r.out.contains("changed from 100 to 250"), qPrintable(r.out + r.err));
+    QVERIFY(cli({"undo"}).exit == 0);
+    QVERIFY(cli({"read_value", health}).out.contains("= 100"));
+    r = cli({"watch_access", health, "seconds=1"});
+    QVERIFY2(r.exit == 0 && r.out.contains("Watched"), qPrintable(r.out + r.err));
+    QVERIFY(cli({"detach"}).exit == 0);
+    game.kill();
+    game.waitForFinished(5000);
+}
+
 void CliTest::unityGame() {
     QProcess game;
     game.start(QStringLiteral(MMOD_TEST_TARGET_PATH), {QStringLiteral("--mono")});

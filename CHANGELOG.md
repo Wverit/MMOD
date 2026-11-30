@@ -1,5 +1,10 @@
 # Changes
 
+## Next
+
+- Agents: `godot:` paths work wherever an address does (`watch_access`, `read_memory`, `dissect`, ...),
+  not only in `read_value`, `write_value`, `freeze_value` and `add_to_address_list`.
+
 ## 0.8.0 (2026-11-30)
 
 32-bit games get the rest of MMOD: watching what writes a value, Auto Assembler scripts and the

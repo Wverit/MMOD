@@ -163,7 +163,7 @@ Unreal Engine games only. Lists the fields of whatever an Unreal path leads to, 
 
 ### read_value
 
-Reads a value right now. Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...), a Mono path in Unity games after mono_connect (mono:Namespace.Class.staticField.field..., mono:object:<hex>.field; il2cpp: works the same), or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
+Reads a value right now. Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...), a Mono path in Unity games after mono_connect (mono:Namespace.Class.staticField.field..., mono:object:<hex>.field; il2cpp: works the same), a Godot path in Godot 4 games (godot:main/Player.health), or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
 
 `mmod-cli read_value <target> [type=…]`
 
@@ -209,7 +209,7 @@ Lists current scan results (address and current value).
 
 ### add_to_address_list
 
-Adds a value to the user's address list with a description, so they can watch, edit and freeze it. Unreal paths are saved as stable pointer chains. Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...), a Mono path in Unity games after mono_connect (mono:Namespace.Class.staticField.field..., mono:object:<hex>.field; il2cpp: works the same), or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
+Adds a value to the user's address list with a description, so they can watch, edit and freeze it. Unreal paths are saved as stable pointer chains. Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...), a Mono path in Unity games after mono_connect (mono:Namespace.Class.staticField.field..., mono:object:<hex>.field; il2cpp: works the same), a Godot path in Godot 4 games (godot:main/Player.health), or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
 
 `mmod-cli add_to_address_list <target> <description> [backups=…] [survive_updates=…] [type=…]`
 
@@ -223,7 +223,7 @@ Adds a value to the user's address list with a description, so they can watch, e
 
 ### write_value
 
-Changes a value in the game. The user is asked to approve it first; read the current value before proposing a change. Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...), a Mono path in Unity games after mono_connect (mono:Namespace.Class.staticField.field..., mono:object:<hex>.field; il2cpp: works the same), or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
+Changes a value in the game. The user is asked to approve it first; read the current value before proposing a change. Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...), a Mono path in Unity games after mono_connect (mono:Namespace.Class.staticField.field..., mono:object:<hex>.field; il2cpp: works the same), a Godot path in Godot 4 games (godot:main/Player.health), or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
 
 `mmod-cli write_value <target> <value> <reason> [type=…]`
 
@@ -236,7 +236,7 @@ Changes a value in the game. The user is asked to approve it first; read the cur
 
 ### freeze_value
 
-Adds the value to the address list and freezes it (MMOD keeps writing it back, e.g. infinite health). The user is asked to approve it first. Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...), a Mono path in Unity games after mono_connect (mono:Namespace.Class.staticField.field..., mono:object:<hex>.field; il2cpp: works the same), or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
+Adds the value to the address list and freezes it (MMOD keeps writing it back, e.g. infinite health). The user is asked to approve it first. Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...), a Mono path in Unity games after mono_connect (mono:Namespace.Class.staticField.field..., mono:object:<hex>.field; il2cpp: works the same), a Godot path in Godot 4 games (godot:main/Player.health), or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
 
 `mmod-cli freeze_value <target> <description> <reason> [type=…] [value=…]`
 
@@ -250,7 +250,7 @@ Adds the value to the address list and freezes it (MMOD keeps writing it back, e
 
 ### read_memory
 
-Hex dump of memory at an address or Unreal path (objects and fields of any type), with text. Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...), a Mono path in Unity games after mono_connect (mono:Namespace.Class.staticField.field..., mono:object:<hex>.field; il2cpp: works the same), or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
+Hex dump of memory at an address or Unreal path (objects and fields of any type), with text. Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...), a Mono path in Unity games after mono_connect (mono:Namespace.Class.staticField.field..., mono:object:<hex>.field; il2cpp: works the same), a Godot path in Godot 4 games (godot:main/Player.health), or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
 
 `mmod-cli read_memory <target> [length=…]`
 
@@ -319,7 +319,7 @@ Lists text strings (ASCII or UTF-16) in a module of the game that contain `text`
 
 ### watch_access
 
-Finds the game code that writes (or reads, or runs) a value: watches it with a CPU breakpoint for a few seconds while the game runs and lists each instruction and how often it hit. Ask the user to make the value change in the game during the watch (for hunger, just wait). Only one watch per game at a time. Each instruction comes with where it was called from; when the instruction is shared code (memcpy in a runtime DLL, common in Unreal Blueprint games) the callers are the interesting part, and freeze_value is usually the better fix. In Unreal games each instruction also lists the Blueprint functions that were running (e.g. BP_PlayerInventory_C.UpdateHunger). Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...), a Mono path in Unity games after mono_connect (mono:Namespace.Class.staticField.field..., mono:object:<hex>.field; il2cpp: works the same), or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
+Finds the game code that writes (or reads, or runs) a value: watches it with a CPU breakpoint for a few seconds while the game runs and lists each instruction and how often it hit. Ask the user to make the value change in the game during the watch (for hunger, just wait). Only one watch per game at a time. Each instruction comes with where it was called from; when the instruction is shared code (memcpy in a runtime DLL, common in Unreal Blueprint games) the callers are the interesting part, and freeze_value is usually the better fix. In Unreal games each instruction also lists the Blueprint functions that were running (e.g. BP_PlayerInventory_C.UpdateHunger). Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...), a Mono path in Unity games after mono_connect (mono:Namespace.Class.staticField.field..., mono:object:<hex>.field; il2cpp: works the same), a Godot path in Godot 4 games (godot:main/Player.health), or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
 
 `mmod-cli watch_access <target> [kind=…] [seconds=…] [type=…]`
 
@@ -332,7 +332,7 @@ Finds the game code that writes (or reads, or runs) a value: watches it with a C
 
 ### dissect
 
-Lays out the memory at a target as fields with live values (the data dissector): Unreal objects and structs by their engine fields (names and types), anything else guessed from the memory (pointers, doubles, floats, integers). Use it to understand an unknown structure. Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...), a Mono path in Unity games after mono_connect (mono:Namespace.Class.staticField.field..., mono:object:<hex>.field; il2cpp: works the same), or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
+Lays out the memory at a target as fields with live values (the data dissector): Unreal objects and structs by their engine fields (names and types), anything else guessed from the memory (pointers, doubles, floats, integers). Use it to understand an unknown structure. Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...), a Mono path in Unity games after mono_connect (mono:Namespace.Class.staticField.field..., mono:object:<hex>.field; il2cpp: works the same), a Godot path in Godot 4 games (godot:main/Player.health), or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
 
 `mmod-cli dissect <target> [changed_only=…] [layout=…] [size=…]`
 
@@ -345,7 +345,7 @@ Lays out the memory at a target as fields with live values (the data dissector):
 
 ### watch_changes
 
-Finds which fields of a structure change over a few seconds: snapshots it, waits while the game runs (ask the user to do something, e.g. take damage), snapshots again and lists the fields that differ, before and after. Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...), a Mono path in Unity games after mono_connect (mono:Namespace.Class.staticField.field..., mono:object:<hex>.field; il2cpp: works the same), or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
+Finds which fields of a structure change over a few seconds: snapshots it, waits while the game runs (ask the user to do something, e.g. take damage), snapshots again and lists the fields that differ, before and after. Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...), a Mono path in Unity games after mono_connect (mono:Namespace.Class.staticField.field..., mono:object:<hex>.field; il2cpp: works the same), a Godot path in Godot 4 games (godot:main/Player.health), or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.
 
 `mmod-cli watch_changes <target> [seconds=…] [size=…]`
 
