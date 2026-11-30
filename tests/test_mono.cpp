@@ -96,7 +96,7 @@ TEST_CASE("Unity (Mono and IL2CPP): assemblies, classes, fields and methods") {
     std::vector<std::string> names;
     for (const auto& t : *types) names.push_back(t.full_name);
     CHECK(names == std::vector<std::string>{"Game.PlayerStats", "Game.Inventory", "Game.GameManager", "Game.Difficulty",
-                                            "Game.GameManager+Settings", "Ns_PJCZG692.Class_SDM0EEAA"});
+                                            "Game.GameManager+Settings", "Ns_PJCZG692.Class_SDM0EEAA", "Game.Vec2"});
 
     const auto manager = game.client->find("Game.GameManager", &error);
     INFO(error);
@@ -641,4 +641,27 @@ TEST_CASE("Unity in 32-bit games (Mono and IL2CPP): classes, paths, objects and 
     INFO(error);
     REQUIRE(thread);
     CHECK(std::stoul(*thread) != 0);
+}
+// A struct's methods: on a struct field where it is (changing it there), or on a copy given as numbers.
+TEST_CASE("Unity (Mono and IL2CPP): game functions of structs") {
+    const std::wstring runtime = GENERATE(std::wstring(L"--mono"), std::wstring(L"--il2cpp"));
+    const bool x86 = GENERATE(false, true);
+    MonoGame game(runtime, x86 ? MMOD_TEST_TARGET32_PATH_W : MMOD_TEST_TARGET_PATH_W);
+    std::string error;
+    CHECK(game.read<float>("mono:Game.GameManager.spawn.x") == 3.0f);
+    const auto sum = game.client->call_on(game.process, "mono:Game.GameManager.spawn", "Game.Vec2:Sum", {}, &error);
+    INFO(error);
+    REQUIRE(sum);
+    CHECK(*sum == "7");
+    REQUIRE(game.client->call_on(game.process, "mono:Game.GameManager.spawn", "Game.Vec2:Scale", {"2"}, &error));
+    CHECK(game.read<float>("mono:Game.GameManager.spawn.x") == 6.0f);
+    CHECK(game.read<float>("mono:Game.GameManager.spawn.y") == 8.0f);
+    // A copy, from numbers: the field stays as it is.
+    CHECK(game.client->call_on(game.process, "10,5", "Game.Vec2:Sum", {}, &error) == "15");
+    CHECK(game.read<float>("mono:Game.GameManager.spawn.x") == 6.0f);
+    CHECK_FALSE(game.client->call_on(game.process, "1,2,3", "Game.Vec2:Sum", {}, &error));
+    CHECK_THAT(error, ContainsSubstring("wrong number of fields"));
+    // A field that's neither an object nor a struct.
+    CHECK_FALSE(game.client->call_on(game.process, "mono:Game.GameManager.instance.level", "Game.Vec2:Sum", {}, &error));
+    CHECK_THAT(error, ContainsSubstring("isn't an object or a struct"));
 }

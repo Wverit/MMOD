@@ -113,6 +113,39 @@ void* unityObject(Runtime& r, void* klass, const std::string& name, std::string*
     return nullptr;
 }
 
+// A struct of numbers written as its fields, "x,y,z", into `out` (its instance fields, in order).
+bool readStruct(Runtime& r, void* klass, const std::string& arg, std::uint8_t* out, std::size_t room, std::string* why) {
+    std::vector<std::pair<int, std::size_t>> fields;
+    if (!r.structFields(klass, &fields) || fields.empty()) {
+        *why = "only structs made of numbers can be given";
+        return false;
+    }
+    std::size_t at = 0;
+    for (const auto& [code, offset] : fields) {
+        const std::size_t size = numberSize(code);
+        if (!size || offset + size > room) {
+            *why = "only structs made of numbers can be given";
+            return false;
+        }
+        if (at > arg.size()) {
+            *why = "\"" + arg + "\" has the wrong number of fields";
+            return false;
+        }
+        const auto comma = arg.find(',', at);
+        const std::string part = arg.substr(at, comma == std::string::npos ? std::string::npos : comma - at);
+        if (!readNumber(part, code, out + offset)) {
+            *why = "\"" + arg + "\": give its fields as numbers, e.g. 1,2,3";
+            return false;
+        }
+        at = comma == std::string::npos ? arg.size() + 1 : comma + 1;
+    }
+    if (at <= arg.size()) {
+        *why = "\"" + arg + "\" has the wrong number of fields";
+        return false;
+    }
+    return true;
+}
+
 }  // namespace
 
 void* objectAt(Runtime& runtime, const std::string& text, void* klass, std::string* error) {
@@ -165,7 +198,21 @@ std::string run(Runtime& r, void* method, void* klass, const std::string& selfTe
     alignas(16) std::uint8_t values[kMaxArguments][64] = {};
     void* params[kMaxArguments] = {};
     void* self = nullptr;
-    if (!selfText.empty()) {
+    alignas(16) std::uint8_t structValue[256] = {};  // a struct given as numbers
+    if (!selfText.empty() && klass && r.isValueType(klass)) {
+        // A struct's method runs on the struct's data: where it is, or a copy made from numbers.
+        std::string why;
+        if (selfText.rfind("struct:", 0) == 0) {
+            char* end = nullptr;
+            const auto address = static_cast<std::uintptr_t>(std::strtoull(selfText.c_str() + 7, &end, 16));
+            if (*end || !committed(reinterpret_cast<void*>(address), 1)) return "error the struct to call it on: there's nothing at " + selfText.substr(7);
+            self = reinterpret_cast<void*>(address);
+        } else if (readStruct(r, klass, selfText, structValue, sizeof(structValue), &why)) {
+            self = structValue;
+        } else {
+            return "error the struct to call it on: " + why + " (or a mono: path to a field holding one)";
+        }
+    } else if (!selfText.empty()) {
         std::string why;
         self = selfText.rfind("object:", 0) == 0 ? objectAt(r, selfText, klass, &why)
                                                  : (klass ? unityObject(r, klass, selfText, &why) : nullptr);
@@ -190,19 +237,8 @@ std::string run(Runtime& r, void* method, void* klass, const std::string& selfTe
             params[i] = s;
         } else if (p.code == kTypeValueType && p.klass) {
             // A struct of numbers: "x,y,z" into its instance fields, in order.
-            std::vector<std::pair<int, std::size_t>> fields;
-            if (!r.structFields(p.klass, &fields) || fields.empty()) return bad("only structs made of numbers can be given");
-            std::size_t at = 0;
-            for (const auto& [code, offset] : fields) {
-                const std::size_t size = numberSize(code);
-                if (!size || offset + size > sizeof(values[i])) return bad("only structs made of numbers can be given");
-                if (at > arg.size()) return bad("\"" + arg + "\" has the wrong number of fields");
-                const auto comma = arg.find(',', at);
-                const std::string part = arg.substr(at, comma == std::string::npos ? std::string::npos : comma - at);
-                if (!readNumber(part, code, values[i] + offset)) return bad("\"" + arg + "\": give its fields as numbers, e.g. 1,2,3");
-                at = comma == std::string::npos ? arg.size() + 1 : comma + 1;
-            }
-            if (at <= arg.size()) return bad("\"" + arg + "\" has the wrong number of fields");
+            std::string why;
+            if (!readStruct(r, p.klass, arg, values[i], sizeof(values[i]), &why)) return bad(why);
             params[i] = values[i];
         } else if (p.code == kTypeClass || p.code == kTypeObject) {
             void* object = nullptr;

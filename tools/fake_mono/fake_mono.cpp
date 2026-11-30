@@ -96,6 +96,17 @@ struct Assembly {
     Image* image;
 };
 
+// A struct with methods (Game.Vec2 {float x, y}): called with its data, not a box. GameManager.spawn
+// is one, a static field.
+__declspec(noinline) void vec2_scale(float* v, float factor) {
+    v[0] *= factor;
+    v[1] *= factor;
+}
+void* callVec2Scale(void* self, void** params, void**) {
+    vec2_scale(static_cast<float*>(self), *static_cast<float*>(params[0]));
+    return nullptr;
+}
+void* callVec2Sum(void* self, void**, void**);
 // ---- The made-up game's objects ---------------------------------------------------------------
 
 struct StringObject {
@@ -185,6 +196,7 @@ struct World {
     Class settings{"", "Settings", &game, 0x02000006, &object, &manager, kHeader + 8, false, nullptr, {}, {}};
     Class obf{OBF_NS, OBF_CLASS, &game, 0x02000007, &object, nullptr, sizeof(ObfObject), false, nullptr, {}, {}};
     Class int32_box{"System", "Int32", &corlib, 0x02000004, &object, nullptr, kHeader + 4, true, nullptr, {}, {}};
+    Class vec2{"Game", "Vec2", &game, 0x02000008, nullptr, nullptr, kHeader + 8, true, nullptr, {}, {}};
     Type single{0x0C, "System.Single"};
     Type int32{0x08, "System.Int32"};
     Type float64{0x0D, "System.Double"};
@@ -210,7 +222,7 @@ struct World {
         gameFile = self;
         gameFile = gameFile.substr(0, gameFile.find_last_of('\\') + 1) + "Assembly-CSharp.dll";
         game.file = gameFile.c_str();
-        for (Class* c : {&object, &string, &player, &inventory, &manager, &difficulty, &settings, &obf, &int32_box}) {
+        for (Class* c : {&object, &string, &player, &inventory, &manager, &difficulty, &settings, &obf, &int32_box, &vec2}) {
             c->vtable = {c, c->statics};
             c->type = {c->value_type ? 0x11 : 0x12, nullptr, c};
         }
@@ -226,7 +238,13 @@ struct World {
         settings.flags = 0x100002;  // nested public
         string.type.name = "System.String";
         corlib.classes = {&object, &string, &int32_box};
-        game.classes = {&player, &inventory, &manager, &difficulty, &settings, &obf};
+        game.classes = {&player, &inventory, &manager, &difficulty, &settings, &obf, &vec2};
+        vec2.type.name = "Game.Vec2";
+        vec2.flags = 0x109;  // public sealed sequential
+        vec2.fields = {{"x", &single, kHeader, 0x06}, {"y", &single, kHeader + 4, 0x06}};
+        vec2.methods = {{"Scale", "single", "factor", 0x86, 1, &nothing, &vec2, reinterpret_cast<void*>(&vec2_scale), {&single},
+                         &callVec2Scale},
+                        {"Sum", "", nullptr, 0x86, 0, &int32, &vec2, reinterpret_cast<void*>(&vec2_scale), {}, &callVec2Sum}};
 
         player.fields = {{"health", &single, O(PlayerObject, health), 0x01}, {"gold", &int32, O(PlayerObject, gold), 0x06},
                          {"speed", &float64, O(PlayerObject, speed), 0x01}, {"name", &text, O(PlayerObject, name), 0x06},
@@ -239,7 +257,8 @@ struct World {
         manager.fields = {{"instance", &manager.type, 0x00, 0x16}, {"difficulty", &difficulty.type, O(ManagerStatics, difficulty), 0x16},
                           {"MaxPlayers", &int32, 0x00, 0x56}, {"player", &player.type, O(ManagerObject, player), 0x06},
                           {"level", &int32, O(ManagerObject, level), 0x06},
-                          {"ghost", &obf.type, 0x10, 0x16}};  // a real name for the obfuscated class: a clue
+                          {"ghost", &obf.type, 0x10, 0x16},  // a real name for the obfuscated class: a clue
+                          {"spawn", &vec2.type, 0x20, 0x16}};  // a struct, in the static data itself
         manager.methods = {{"Update", "", nullptr, 0x81, 0, &nothing, &manager, reinterpret_cast<void*>(&manager_update)}};
         // Static methods to call (flags 0x16: public static).
         manager.methods.push_back({"ThreadId", "", nullptr, 0x96, 0, &int32, &manager, nullptr, {}, &callThreadId});
@@ -273,6 +292,8 @@ struct World {
         the_obf->self = the_obf;
         *reinterpret_cast<ObfObject**>(obf.statics) = the_obf;
         *reinterpret_cast<ObfObject**>(manager.statics + 0x10) = the_obf;
+        reinterpret_cast<float*>(manager.statics + 0x20)[0] = 3.0f;  // spawn = (3, 4)
+        reinterpret_cast<float*>(manager.statics + 0x20)[1] = 4.0f;
     }
 };
 
@@ -305,6 +326,10 @@ BoxObject* box(std::int32_t v) {
     return new BoxObject{&world().int32_box.vtable, nullptr, v};
 }
 
+void* callVec2Sum(void* self, void**, void**) {
+    const auto* v = static_cast<const float*>(self);
+    return box(static_cast<std::int32_t>(v[0] + v[1]));
+}
 void* callThreadId(void*, void**, void**) {
     return box(static_cast<std::int32_t>(GetCurrentThreadId()));
 }
@@ -543,7 +568,7 @@ EXPORT void* mono_class_get_type(void* klass) { return &static_cast<Class*>(klas
 EXPORT void* mono_type_get_object(void*, void* type) { return type; }
 EXPORT std::uintptr_t mono_array_length(void*) { return 0; }
 EXPORT char* mono_array_addr_with_size(void* array, int, std::uintptr_t) { return static_cast<char*>(array); }
-EXPORT void* mono_object_unbox(void* object) { return static_cast<char*>(object) + 0x10; }
+EXPORT void* mono_object_unbox(void* object) { return static_cast<char*>(object) + kHeader; }
 
 BOOL APIENTRY DllMain(HMODULE, DWORD, LPVOID) {
     return TRUE;

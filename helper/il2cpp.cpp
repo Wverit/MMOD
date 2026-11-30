@@ -570,6 +570,7 @@ public:
     }
     void* classOf(void* object) override { return *static_cast<void**>(object); }  // an object starts with its class
     bool isSubclass(void* klass, void* parent) override { return g_api.class_is_subclass_of(klass, parent, true); }
+    bool isValueType(void* klass) override { return g_api.class_is_valuetype && g_api.class_is_valuetype(klass); }
     std::string className(void* klass) override { return clean(g_api.class_get_name(klass)); }
     bool structFields(void* klass, std::vector<std::pair<int, std::size_t>>* fields) override {
         void* iter = nullptr;
@@ -687,9 +688,7 @@ std::string prepare(std::vector<std::string> args, Call* c, bool on) {
     if (!on && !isStatic) return "error " + args[0] + " belongs to an object: say which one to call it on";
     if (on && isStatic) return "error " + args[0] + " is static: it isn't called on an object";
     c->klass = g_api.method_get_class ? g_api.method_get_class(c->method) : nullptr;
-    if (on && c->klass && g_api.class_is_valuetype && g_api.class_is_valuetype(c->klass)) {
-        return "error methods of structs can't be called on one yet";
-    }
+
     if (!methodCode(c->method)) return "error the game has no compiled code for that method (it was left out of the build)";
     if (classNamed("System", "Object")) {
         std::string why;

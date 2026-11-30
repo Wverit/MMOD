@@ -44,6 +44,7 @@ public:
     virtual void* classOf(void* object) = 0;
     virtual bool isSubclass(void* klass, void* parent) = 0;
     virtual std::string className(void* klass) = 0;
+    virtual bool isValueType(void* klass) = 0;
     // A struct's instance fields, in order: type code and offset in the struct's value (without
     // an object header). False if it has none MMOD can fill.
     virtual bool structFields(void* klass, std::vector<std::pair<int, std::size_t>>* fields) = 0;
@@ -62,7 +63,9 @@ public:
 
 // Converts the arguments, calls `method` and returns the reply: "ok" (void), "ok <what it
 // returned>", or "error <why>". `self` is "" for a static method; for others, the object of class
-// `klass` to call it on: "object:<hex address>", or a Unity object's name.
+// `klass` to call it on: "object:<hex address>", or a Unity object's name. For a struct's method
+// (`klass` a struct): "struct:<hex address>", the struct where it is in memory (a field: the
+// method changes it there), or its fields as numbers ("3,4": a copy).
 std::string run(Runtime& runtime, void* method, void* klass, const std::string& self,
                 const std::vector<std::string>& arguments);
 

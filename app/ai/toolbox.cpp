@@ -453,14 +453,17 @@ QJsonArray Toolbox::definitions() {
                       "(from mono_find_objects), or for Unity objects (assets such as item prefabs, or things in the "
                       "scene) the name of one; if no object has that name, the error lists the names there are. A "
                       "method that isn't static needs `on`, the object to call it on (virtual methods run that object's "
-                      "own override). Write the parameters as mono_describe shows them (IL2CPP games: System.Int32 and so on).",
+                      "own override); for a struct's method (a Vector3's), `on` is a mono: path to a field holding the struct "
+                      "(the method runs on it there, so it can change it) or its fields as numbers (1,2,3: a copy). "
+                      "Write the parameters as mono_describe shows them (IL2CPP games: System.Int32 and so on).",
                       schema({{"method", stringProp("Namespace.Class:Method, with the parameters as mono_describe shows "
                                                     "them if there are several with that name, e.g. Game.Shop:Buy(Item,int)")},
                               {"arguments", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "string"}}},
                                                         {"description", "One text per parameter, in order"}}},
                               {"on", stringProp("For methods that aren't static: the object, as object:<hex address>, a "
                                                 "mono: path to a field holding it (e.g. "
-                                                "mono:Game.GameManager.instance.player), or a Unity object's name")},
+                                                "mono:Game.GameManager.instance.player), or a Unity object's name; for a "
+                                                "struct's method, a mono: path to the struct field or its fields as numbers")},
                               {"reason", stringProp("One sentence for the user explaining the call")}},
                              {"method", "reason"})));
     tools.append(tool("godot_tree",

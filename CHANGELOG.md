@@ -2,6 +2,9 @@
 
 ## Next
 
+- **Game functions on structs:** a struct's methods (a Vector3's, say) can be called: on a struct
+  field, given by its `mono:` path (the method runs on it there, so it can change it), or on a copy
+  given as numbers (`3,4`). In MMOD, trainers, Lua (`mono.callOn`) and for agents (`mono_call`).
 - **Chains that survive game updates:** an address list entry's **Find it by code too** remembers
   the game code that uses its chain's start (a code signature); when an update moves that start,
   MMOD finds the code again and the chain keeps working. Saved in projects and exported trainers

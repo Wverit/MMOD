@@ -688,7 +688,7 @@ void MemoryPanelTest::unityPanel() {
     QVERIFY(!window.findChild<QPushButton*>(QStringLiteral("unityConnectButton"))->isVisible());
     // The game's own classes are listed.
     auto* classes = window.findChild<QTreeWidget*>(QStringLiteral("unityClassList"));
-    QCOMPARE(classes->topLevelItemCount(), 6);
+    QCOMPARE(classes->topLevelItemCount(), 7);
     // An obfuscated class: listed by its stand-in, the game's own name in the tooltip.
     panel->searchFor(QStringLiteral("Class_SDM0EEAA"));
     QCOMPARE(classes->topLevelItemCount(), 1);

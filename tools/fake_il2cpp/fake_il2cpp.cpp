@@ -154,6 +154,17 @@ void* callAddGold(void*, void** params, void**);
 void* callHeal(void*, void** params, void** exception);
 void* callGreet(void*, void** params, void**);
 void* callFail(void*, void**, void** exception);
+// A struct with methods (Game.Vec2 {float x, y}): called with its data, not a box. GameManager.spawn
+// is one, a static field.
+__declspec(noinline) void vec2_scale(float* v, float factor) {
+    v[0] *= factor;
+    v[1] *= factor;
+}
+void* callVec2Scale(void* self, void** params, void**) {
+    vec2_scale(static_cast<float*>(self), *static_cast<float*>(params[0]));
+    return nullptr;
+}
+void* callVec2Sum(void* self, void**, void**);
 void* callToString(void* self, void**, void**);
 void* callInt32ToString(void* self, void**, void**);
 void* callTakeDamage(void* self, void** params, void**);
@@ -172,6 +183,7 @@ struct World {
     Class settings{"", "Settings", &game, 0x02000006, &object, &manager, kHeader + 8, false, nullptr, {}, {}};
     Class obf{OBF_NS, OBF_CLASS, &game, 0x02000007, &object, nullptr, sizeof(ObfObject), false, nullptr, {}, {}};
     Class int32_box{"System", "Int32", &corlib, 0x02000004, &object, nullptr, kHeader + 4, true, nullptr, {}, {}};
+    Class vec2{"Game", "Vec2", &game, 0x02000008, nullptr, nullptr, kHeader + 8, true, nullptr, {}, {}};
     Type single{0x0C, "System.Single"};
     Type int32{0x08, "System.Int32"};
     Type float64{0x0D, "System.Double"};
@@ -184,7 +196,7 @@ struct World {
     ObfObject* the_obf = nullptr;
 
     World() {
-        for (Class* c : {&object, &string, &player, &inventory, &manager, &difficulty, &settings, &obf, &int32_box}) {
+        for (Class* c : {&object, &string, &player, &inventory, &manager, &difficulty, &settings, &obf, &int32_box, &vec2}) {
             c->type = {c->value_type ? 0x11 : 0x12, nullptr, c};
         }
         object.type.name = "System.Object";
@@ -199,7 +211,12 @@ struct World {
         difficulty.flags = 0x101;
         settings.flags = 0x100002;
         corlib.classes = {&object, &string, &int32_box};
-        game.classes = {&player, &inventory, &manager, &difficulty, &settings, &obf};
+        game.classes = {&player, &inventory, &manager, &difficulty, &settings, &obf, &vec2};
+        vec2.type.name = "Game.Vec2";
+        vec2.flags = 0x109;  // public sealed sequential
+        vec2.fields = {{"x", &single, kHeader, 0x06}, {"y", &single, kHeader + 4, 0x06}};
+        vec2.methods = {{reinterpret_cast<void*>(&vec2_scale), "Scale", &vec2, &nothing, {&single}, 0x86, {"factor"}, &callVec2Scale},
+                        {reinterpret_cast<void*>(&callVec2Sum), "Sum", &vec2, &int32, {}, 0x86, {}, &callVec2Sum}};
         for (auto& a : assemblies) assemblyList.push_back(&a);
 
         player.fields = {{"health", &single, O(PlayerObject, health), 0x01}, {"gold", &int32, O(PlayerObject, gold), 0x06},
@@ -216,7 +233,8 @@ struct World {
         manager.fields = {{"instance", &manager.type, 0x00, 0x16}, {"difficulty", &difficulty.type, O(ManagerStatics, difficulty), 0x16},
                           {"MaxPlayers", &int32, 0x00, 0x56}, {"player", &player.type, O(ManagerObject, player), 0x06},
                           {"level", &int32, O(ManagerObject, level), 0x06},
-                          {"ghost", &obf.type, 0x10, 0x16}};  // a real name for the obfuscated class: a clue
+                          {"ghost", &obf.type, 0x10, 0x16},  // a real name for the obfuscated class: a clue
+                          {"spawn", &vec2.type, 0x20, 0x16}};  // a struct, in the static data itself
         manager.methods = {{reinterpret_cast<void*>(&manager_update), "Update", &manager, &nothing, {}, 0x81}};
         // Static methods to call (flags 0x96: public static). Their "code" is the function that runs.
         auto callable = [&](const char* n, Type* returns, std::vector<Type*> params, auto* fn, std::vector<const char*> names) {
@@ -252,6 +270,8 @@ struct World {
         the_obf->self = the_obf;
         *reinterpret_cast<ObfObject**>(obf.statics) = the_obf;
         *reinterpret_cast<ObfObject**>(manager.statics + 0x10) = the_obf;
+        reinterpret_cast<float*>(manager.statics + 0x20)[0] = 3.0f;  // spawn = (3, 4)
+        reinterpret_cast<float*>(manager.statics + 0x20)[1] = 4.0f;
     }
 };
 
@@ -274,6 +294,10 @@ StringObject* newString(const std::wstring& text) {
     wcsncpy_s(s->chars, text.c_str(), _TRUNCATE);
     s->length = static_cast<std::int32_t>(std::wcslen(s->chars));
     return s;
+}
+void* callVec2Sum(void* self, void**, void**) {
+    const auto* v = static_cast<const float*>(self);
+    return new BoxObject{&world().int32_box, nullptr, static_cast<std::int32_t>(v[0] + v[1])};
 }
 void* callThreadId(void*, void**, void**) {
     return new BoxObject{&world().int32_box, nullptr, static_cast<std::int32_t>(GetCurrentThreadId())};

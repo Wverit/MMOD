@@ -940,14 +940,25 @@ std::optional<std::string> Client::call_on(const Process& process, std::string_v
         std::string why;
         const auto target = resolve_path(*this, process, self, &why);
         if (!target) return fail(why);
-        if (!holds_reference(target->field)) return fail(self + " isn't an object (it's a " + target->field.type_name + ").");
-        const auto at = resolve(process, ModuleMap(process.modules()), target->path);
-        const auto object = at ? process.read_pointer(*at) : std::nullopt;
-        if (!object) return fail(self + " can't be followed right now.");
-        if (*object == 0) return fail(self + " is null right now.");
-        char text[32];
-        std::snprintf(text, sizeof text, "object:%llX", static_cast<unsigned long long>(*object));
-        self = text;
+        auto at = resolve(process, ModuleMap(process.modules()), target->path);
+        if (!holds_reference(target->field)) {
+            // A struct (a Vector3 field): its methods run on it where it is, so they can change it.
+            const bool isStruct = target->field.type_code == type_code::ValueType || target->field.type_code == type_code::GenericInstance;
+            if (!isStruct) return fail(self + " isn't an object or a struct (it's a " + target->field.type_name + ").");
+            if (!at) return fail(self + " can't be followed right now.");
+            char text[32];
+            std::snprintf(text, sizeof text, "struct:%llX", static_cast<unsigned long long>(*at));
+            self = text;
+            at.reset();
+        }
+        const auto object = !at ? std::optional<Address>{} : process.read_pointer(*at);
+        if (!self.starts_with("struct:")) {
+            if (!object) return fail(self + " can't be followed right now.");
+            if (*object == 0) return fail(self + " is null right now.");
+            char text[32];
+            std::snprintf(text, sizeof text, "object:%llX", static_cast<unsigned long long>(*object));
+            self = text;
+        }
     }
     auto plain = [](std::string_view t) { return t.find_first_of("\t\r\n") == std::string_view::npos; };
     if (method.empty() || !plain(method)) return fail("Give the method as Namespace.Class:Method.");
