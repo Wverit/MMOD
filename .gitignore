@@ -1,4 +1,4 @@
-﻿build/
+build/
 out/
 .vs/
 *.user
@@ -9,3 +9,8 @@ tools/csharp/bin/
 tools/csharp/obj/
 tools/csharp_sample/bin/
 tools/csharp_sample/obj/
+
+# Internal notes kept on the development PC only
+CLAUDE.md
+AGENTS.md
+docs/PLAN.md

@@ -1073,7 +1073,7 @@ void MemoryPanelTest::gameClockSpeed() {
 }
 
 // Optional: the same flow on a real Unreal game. Set MMOD_LIVE_GAME to its process name (e.g.
-// MISERY-Win64-Shipping) and MMOD_LIVE_VALUE to an Unreal path that the game keeps changing.
+// MyGame-Win64-Shipping) and MMOD_LIVE_VALUE to an Unreal path that the game keeps changing.
 void MemoryPanelTest::liveGame() {
     const QString game = qEnvironmentVariable("MMOD_LIVE_GAME");
     if (game.isEmpty()) QSKIP("Set MMOD_LIVE_GAME to a running Unreal game's process name");

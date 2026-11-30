@@ -2,13 +2,8 @@
 
 # MMOD
 
-A fast, modern game-modding and runtime-analysis tool for Windows x64, for single-player and
-offline games. See [docs/PLAN.md](docs/PLAN.md) for the full plan and milestones.
-
-**Status:** milestones 1–12 done (6: memory viewer and disassembly, 7: what writes/accesses
-an address, 8: pointer scanner, 9: data dissector, 10: assembler and Auto Assembler scripts,
-11: Lua scripting, 12: speedhack, 13: Unity games, Mono and IL2CPP, 14: decompiler and files
-from disk, 15: standalone trainers).
+A fast, modern game-modding and runtime-analysis tool for Windows (64-bit Windows; 32-bit and 64-bit
+games), for single-player and offline games.
 
 - **Standalone trainers (File > Export Trainer):** turns the address list and the Scripts tab into
   a small program of its own, for people who don't have MMOD. Tick what goes in: address list

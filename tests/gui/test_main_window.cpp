@@ -611,9 +611,9 @@ void MainWindowTest::addressText() {
 
     // Pointer chains: "→" or "->", hex offsets, negative allowed.
     QList<qint64> offsets;
-    QVERIFY(parseAddressText(QStringLiteral("MISERY-Win64-Shipping.exe+0x7F3E2A0 → 1D8 -> 0x38 → 0 → -10"),
+    QVERIFY(parseAddressText(QStringLiteral("MyGame-Win64-Shipping.exe+0x7F3E2A0 → 1D8 -> 0x38 → 0 → -10"),
                              &module, &offset, &offsets));
-    QCOMPARE(module, QStringLiteral("MISERY-Win64-Shipping.exe"));
+    QCOMPARE(module, QStringLiteral("MyGame-Win64-Shipping.exe"));
     QCOMPARE(offset, quint64(0x7F3E2A0));
     QCOMPARE(offsets, (QList<qint64>{0x1D8, 0x38, 0, -0x10}));
     QVERIFY(!parseAddressText(QStringLiteral("Game.exe+10 → 8"), &module, &offset));  // chain needs `offsets`
@@ -632,7 +632,7 @@ void MainWindowTest::addressText() {
     QCOMPARE(mmod::app::addressText(e), QStringLiteral("0x000000000001A2B0"));
 }
 
-// Read-only check against a real Unreal game, e.g. MMOD_LIVE_GAME=MISERY-Win64-Shipping.exe.
+// Read-only check against a real Unreal game, e.g. MMOD_LIVE_GAME=MyGame-Win64-Shipping.exe.
 // Skipped unless that variable is set. Optionally MMOD_LIVE_FIELD names a player field to open.
 // The Godot tab on the practice program's fake Godot game: the tree, script variables, changing
 // one, and adding one to the address list.

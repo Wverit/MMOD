@@ -17,7 +17,7 @@
 namespace mmod::unreal {
 
 // Byte offsets inside Unreal's own structures. The defaults are Unreal Engine 5.4's (shipping
-// builds), checked against MISERY; attach() verifies them and works out the rest.
+// builds), checked against a UE 5.4 game; attach() verifies them and works out the rest.
 struct Layout {
     std::size_t item_size = 24;  // FUObjectItem
     std::size_t item_object = 0; // where its UObject* is (8 in Unreal 5.7)

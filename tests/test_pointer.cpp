@@ -154,7 +154,7 @@ TEST_CASE("pointer scan results save to a file and load back") {
     mmod::PointerFile data;
     data.target = 0x1F2A3B4C5D0;
     data.value_type = "double";
-    data.paths = {{L"MISERY-Win64-Shipping.exe", 0x7F3E2A0, {0x1D8, 0x38, 0, 0x30, 0x338, 0x8E0, 0x9E8}},
+    data.paths = {{L"MyGame-Win64-Shipping.exe", 0x7F3E2A0, {0x1D8, 0x38, 0, 0x30, 0x338, 0x8E0, 0x9E8}},
                   {L"My Game.exe", 0x10, {-0x20, 8}},
                   {L"", 0x7FF600001000, {}}};
     std::string error;

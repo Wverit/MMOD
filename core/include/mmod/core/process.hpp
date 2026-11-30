@@ -15,7 +15,7 @@ using Address = std::uintptr_t;
 // A running process, as listed before attaching.
 struct ProcessInfo {
     std::uint32_t pid = 0;
-    std::wstring name;  // executable file name, e.g. L"MISERY-Win64-Shipping.exe"
+    std::wstring name;  // executable file name, e.g. L"MyGame-Win64-Shipping.exe"
     std::wstring path;  // full path; empty when Windows won't tell us (protected processes)
     bool is64bit = true;
     // A Windows component or background service (session 0, or a program in the Windows

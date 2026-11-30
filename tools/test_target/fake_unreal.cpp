@@ -313,7 +313,7 @@ const FakeUnreal& build_fake_unreal() {
     put<std::uint8_t>(god, kExtra + 3, 2);  // FieldMask
     add_property(character, "PlayerName", "StrProperty", 0x418, 16);
     add_property(character, "Stats", "StructProperty", 0x430, 8, stats_struct);
-    // TMap<uint8, double> Speeds, laid out like UE 5.4's FMapProperty (as seen in MISERY).
+    // TMap<uint8, double> Speeds, laid out like UE 5.4's FMapProperty (as seen in a UE 5.4 game).
     std::uint8_t* speeds = add_property(character, "Speeds", "MapProperty", 0x440, 0x50);
     std::uint8_t* speed_key = inner_property("ByteProperty");
     put<std::uint32_t>(speed_key, kFieldName, name("Speeds_Key"));

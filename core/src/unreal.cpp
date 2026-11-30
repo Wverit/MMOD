@@ -698,7 +698,7 @@ Property Reader::read_property(Address field) const {
         } else if (p.type == "MapProperty") {
             // FMapProperty: { FProperty* KeyProp; FProperty* ValueProp;
             //                 FScriptMapLayout { ValueOffset; FScriptSetLayout { HashNextIdOffset; HashIndexOffset; Size } } }
-            // (verified on MISERY, UE 5.4: value offset 8, entry 0x18 for a byte -> double map)
+            // (verified on a UE 5.4 game: value offset 8, entry 0x18 for a byte -> double map)
             p.map_key = read<Address>(extra);
             p.map_value = read<Address>(extra + 8);
             p.map_value_offset = read<std::int32_t>(extra + 0x10);
@@ -887,7 +887,7 @@ std::optional<std::string> Reader::string_value(Address at) const {
 std::optional<std::string> Reader::text_value(Address at) const {
     // FText (UE 5.4): { TRefCountPtr<ITextData>; uint32 Flags }. The text data object's layout
     // depends on its history type; its display/source string is an FString in the first few
-    // fields (e.g. +0x28 on MISERY). Take the first thing there that is a valid FString.
+    // fields (e.g. +0x28 in a UE 5.4 game). Take the first thing there that is a valid FString.
     const Address data = read<Address>(at);
     if (!data) return std::nullopt;
     for (Address offset = 0x10; offset <= 0x48; offset += 8) {
