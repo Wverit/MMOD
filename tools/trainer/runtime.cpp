@@ -290,7 +290,9 @@ bool Runtime::set(std::size_t index, bool on, std::string* error) {
         if (on) {
             // Unreal paths ("player.Pawn.Health", unreal.object(...)) need the Unreal reader. It's
             // looked for now rather than when the game appeared: by now the engine has started.
-            if (!lua_->reader() && usesUnreal(c.script)) {
+            // (Not in Unity games: words like "player" in a script's text are no sign of Unreal there.)
+            const bool unity = modules_.base_of(L"UnityPlayer.dll").has_value();
+            if (!lua_->reader() && !unity && usesUnreal(c.script)) {
                 std::string why;
                 auto reader = std::shared_ptr<unreal::Reader>(unreal::Reader::attach(*process_, modules_, &why));
                 if (!reader) log("Unreal Engine wasn't found in the game (" + why + "); Unreal paths won't work yet.");

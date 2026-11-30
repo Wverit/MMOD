@@ -4,6 +4,8 @@
 
 - **Processes** keeps up by itself: games started after MMOD appear (and closed ones go) while the
   list is shown and as you search, without pressing Refresh; the selection stays put.
+- Trainers no longer say "Unreal Engine wasn't found" when a Lua cheat in a Unity game happens to
+  contain a word like "player".
 
 ## 0.6.0 (2026-11-27)
 
