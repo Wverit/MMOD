@@ -1,0 +1,41 @@
+name: Bug report
+description: Something in MMOD doesn't work as it should
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Thanks for reporting! MMOD is for single-player and offline games only; problems with
+        online games or games that run anti-cheat aren't bugs.
+        Security problems: please report them privately instead (see SECURITY.md).
+  - type: input
+    id: version
+    attributes:
+      label: MMOD version
+      description: Help > About MMOD, or the zip's name (e.g. 0.8.0)
+    validations:
+      required: true
+  - type: input
+    id: windows
+    attributes:
+      label: Windows version
+      placeholder: e.g. Windows 11 24H2
+  - type: input
+    id: game
+    attributes:
+      label: Game (if it's about a game)
+      description: Its name, engine (Unreal, Unity Mono/IL2CPP, Godot, other) and whether it's 32- or 64-bit, if you know
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead. Messages from MMOD's log help.
+    validations:
+      required: true
+  - type: textarea
+    id: crash
+    attributes:
+      label: Crash report
+      description: |
+        If MMOD crashed, it saved a report in %LOCALAPPDATA%\MMOD\Crashes (a .txt and a .dmp file).
+        Attach both here.

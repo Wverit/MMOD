@@ -1,0 +1,16 @@
+name: Feature request
+description: An idea for MMOD
+labels: [enhancement]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        MMOD is universal (nothing in it is made for one particular game) and for single-player and
+        offline games only: ideas for online play or getting around anti-cheat won't be added.
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would you like MMOD to do?
+      description: What you're trying to do, and how you'd like it to work.
+    validations:
+      required: true
