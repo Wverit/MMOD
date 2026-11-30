@@ -1,0 +1,43 @@
+# Builds MMOD (release preset, with its 32-bit helper and trainer) and runs every test, on each
+# push to main and each pull request.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt 6.8.3
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          arch: 'win64_msvc2022_64'
+          dir: 'C:\'
+          cache: true
+
+      - name: Build and test
+        shell: cmd
+        run: scripts\build.cmd release
+
+      - name: Keep the test log
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-log
+          path: build/release/Testing/Temporary/LastTest.log
+          if-no-files-found: ignore
