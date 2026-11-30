@@ -4,6 +4,9 @@
 
 - **32-bit games:** pointer chains (address list, trainers, Lua, Auto Assembler's `[...]`) and the
   pointer scanner follow 4-byte pointers there; they read 8 bytes before, so chains didn't work.
+- **32-bit games:** MMOD's helper comes in a 32-bit version too (`x86\MMOD-Helper32.dll`, also
+  built into exported trainers), so the speedhack, Unity classes and paths (Mono and IL2CPP) and
+  game functions work in 32-bit games.
 - **Processes** keeps up by itself: games started after MMOD appear (and closed ones go) while the
   list is shown and as you search, without pressing Refresh; the selection stays put.
 - IL2CPP games: a game function that returns a number, true/false or a struct (a Vector3) shows

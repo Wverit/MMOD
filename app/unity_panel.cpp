@@ -447,7 +447,7 @@ void UnityPanel::populate(QTreeWidgetItem* item) {
         const bool list = !array && type.find("List<") != std::string::npos;
         if (array || list) {
             // Elements: [0], [1], ...
-            const auto object = process_->read<mmod::Address>(*at);
+            const auto object = process_->read_pointer(*at);
             if (!object || !*object) return;
             std::int64_t count = 0;
             if (array) {
@@ -465,7 +465,7 @@ void UnityPanel::populate(QTreeWidgetItem* item) {
             return;
         }
         if (client_->holds_reference(f)) {
-            const auto object = process_->read<mmod::Address>(*at);
+            const auto object = process_->read_pointer(*at);
             if (object && *object) klass = client_->object_class(*object);
         }
         if (!klass && f.type_class) klass = client_->describe(f.type_class);
@@ -524,7 +524,7 @@ QString UnityPanel::valueText(const Node& node) const {
         return f.type_code == type_code::ValueType || f.type_code == type_code::GenericInstance ? QStringLiteral("{…}") : QString();
     }
     {
-        const auto object = process_->read<mmod::Address>(*at);
+        const auto object = process_->read_pointer(*at);
         if (!object) return tr("??");
         if (!*object) return QStringLiteral("null");
         if (f.type_code == type_code::String) {

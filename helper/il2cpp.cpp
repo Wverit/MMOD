@@ -558,10 +558,11 @@ public:
     std::string stringText(void* string) override {
         // System.String: {class, monitor, int32 length, UTF-16 characters}.
         const auto* base = static_cast<const char*>(string);
-        if (!readable(base, 0x14)) return {};
-        const std::int32_t length = *reinterpret_cast<const std::int32_t*>(base + 0x10);
-        if (length <= 0 || length > (1 << 20) || !readable(base + 0x14, static_cast<std::size_t>(length) * 2)) return {};
-        const auto* chars = reinterpret_cast<const wchar_t*>(base + 0x14);
+        constexpr std::size_t kLength = 2 * sizeof(void*);  // after the header (0x10; 8 in 32-bit games)
+        if (!readable(base, kLength + 4)) return {};
+        const std::int32_t length = *reinterpret_cast<const std::int32_t*>(base + kLength);
+        if (length <= 0 || length > (1 << 20) || !readable(base + kLength + 4, static_cast<std::size_t>(length) * 2)) return {};
+        const auto* chars = reinterpret_cast<const wchar_t*>(base + kLength + 4);
         const int n = WideCharToMultiByte(CP_UTF8, 0, chars, length, nullptr, 0, nullptr, nullptr);
         std::string out(static_cast<std::size_t>(n), '\0');
         WideCharToMultiByte(CP_UTF8, 0, chars, length, out.data(), n, nullptr, nullptr);

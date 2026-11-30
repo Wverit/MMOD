@@ -39,7 +39,11 @@ inline constexpr int Boolean = 0x02, Char = 0x03, I1 = 0x04, U1 = 0x05, I2 = 0x0
                      SzArray = 0x1D;
 }
 
-inline constexpr std::uint32_t kObjectHeader = 0x10;  // vtable + sync, before an object's fields
+inline constexpr std::uint32_t kObjectHeader = 0x10;  // vtable + sync, before an object's fields (64-bit games)
+// The same in `process`: 8 bytes in 32-bit games.
+inline std::uint32_t object_header(const Process& process) {
+    return static_cast<std::uint32_t>(2 * process.pointer_size());
+}
 inline constexpr std::uint32_t kThreadStatic = 0xFFFFFFFF;
 
 // ---- Readable names ---------------------------------------------------------------------------

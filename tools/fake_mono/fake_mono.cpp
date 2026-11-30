@@ -8,6 +8,7 @@
 
 #include <windows.h>
 
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -143,6 +144,10 @@ struct ManagerStatics {
     ManagerObject* instance;  // 0
     std::int32_t difficulty;  // 8
 };
+// Objects' layouts: offsets and sizes follow the build (the 32-bit one, for 32-bit games' tests,
+// has 4-byte pointers and an 8-byte object header).
+constexpr std::uint32_t kHeader = 2 * sizeof(void*);
+#define O(type, field) static_cast<std::uint32_t>(offsetof(type, field))
 
 // The game's "JIT-compiled" methods: real code, so the address MMOD gets is runnable.
 __declspec(noinline) void take_damage(PlayerObject* self, float amount) {
@@ -171,15 +176,15 @@ struct World {
     Image corlib{"mscorlib", "C:\\FakeGame\\Game_Data\\Managed\\mscorlib.dll"};
     Image game{"Assembly-CSharp", "C:\\FakeGame\\Game_Data\\Managed\\Assembly-CSharp.dll"};
     std::vector<Assembly> assemblies{{&corlib}, {&game}};
-    Class object{"System", "Object", &corlib, 0x02000002, nullptr, nullptr, 0x10, false, nullptr, {}, {}};
-    Class string{"System", "String", &corlib, 0x02000003, &object, nullptr, 0x14, false, nullptr, {}, {}};
-    Class player{"Game", "PlayerStats", &game, 0x02000002, &object, nullptr, 0x38, false, nullptr, {}, {}};
-    Class inventory{"Game", "Inventory", &game, 0x02000003, &object, nullptr, 0x18, false, nullptr, {}, {}};
-    Class manager{"Game", "GameManager", &game, 0x02000004, &object, nullptr, 0x20, false, nullptr, {}, {}};
-    Class difficulty{"Game", "Difficulty", &game, 0x02000005, nullptr, nullptr, 0x14, true, nullptr, {}, {}};
-    Class settings{"", "Settings", &game, 0x02000006, &object, &manager, 0x18, false, nullptr, {}, {}};
-    Class obf{OBF_NS, OBF_CLASS, &game, 0x02000007, &object, nullptr, 0x20, false, nullptr, {}, {}};
-    Class int32_box{"System", "Int32", &corlib, 0x02000004, &object, nullptr, 0x14, true, nullptr, {}, {}};
+    Class object{"System", "Object", &corlib, 0x02000002, nullptr, nullptr, kHeader, false, nullptr, {}, {}};
+    Class string{"System", "String", &corlib, 0x02000003, &object, nullptr, kHeader + 4, false, nullptr, {}, {}};
+    Class player{"Game", "PlayerStats", &game, 0x02000002, &object, nullptr, sizeof(PlayerObject), false, nullptr, {}, {}};
+    Class inventory{"Game", "Inventory", &game, 0x02000003, &object, nullptr, sizeof(InventoryObject), false, nullptr, {}, {}};
+    Class manager{"Game", "GameManager", &game, 0x02000004, &object, nullptr, sizeof(ManagerObject), false, nullptr, {}, {}};
+    Class difficulty{"Game", "Difficulty", &game, 0x02000005, nullptr, nullptr, kHeader + 4, true, nullptr, {}, {}};
+    Class settings{"", "Settings", &game, 0x02000006, &object, &manager, kHeader + 8, false, nullptr, {}, {}};
+    Class obf{OBF_NS, OBF_CLASS, &game, 0x02000007, &object, nullptr, sizeof(ObfObject), false, nullptr, {}, {}};
+    Class int32_box{"System", "Int32", &corlib, 0x02000004, &object, nullptr, kHeader + 4, true, nullptr, {}, {}};
     Type single{0x0C, "System.Single"};
     Type int32{0x08, "System.Int32"};
     Type float64{0x0D, "System.Double"};
@@ -223,17 +228,17 @@ struct World {
         corlib.classes = {&object, &string, &int32_box};
         game.classes = {&player, &inventory, &manager, &difficulty, &settings, &obf};
 
-        player.fields = {{"health", &single, 0x10, 0x01}, {"gold", &int32, 0x14, 0x06},
-                         {"speed", &float64, 0x18, 0x01}, {"name", &text, 0x20, 0x06},
-                         {"inventory", &inventory.type, 0x28, 0x06}, {"alive", &boolean, 0x30, 0x06},
+        player.fields = {{"health", &single, O(PlayerObject, health), 0x01}, {"gold", &int32, O(PlayerObject, gold), 0x06},
+                         {"speed", &float64, O(PlayerObject, speed), 0x01}, {"name", &text, O(PlayerObject, name), 0x06},
+                         {"inventory", &inventory.type, O(PlayerObject, inventory), 0x06}, {"alive", &boolean, O(PlayerObject, alive), 0x06},
                          {"count", &int32, 0x00, 0x16}};
         player.methods = {{"TakeDamage", "single", "amount", 0x86, 1, &nothing, &player, reinterpret_cast<void*>(&take_damage),
                            {&single}, &callTakeDamage},
                           {"get_Health", "", nullptr, 0x886, 0, &single, &player, reinterpret_cast<void*>(&get_health)}};
-        inventory.fields = {{"coins", &int32, 0x10, 0x06}, {"items", &int32, 0x14, 0x06}};
-        manager.fields = {{"instance", &manager.type, 0x00, 0x16}, {"difficulty", &difficulty.type, 0x08, 0x16},
-                          {"MaxPlayers", &int32, 0x00, 0x56}, {"player", &player.type, 0x10, 0x06},
-                          {"level", &int32, 0x18, 0x06},
+        inventory.fields = {{"coins", &int32, O(InventoryObject, coins), 0x06}, {"items", &int32, O(InventoryObject, items), 0x06}};
+        manager.fields = {{"instance", &manager.type, 0x00, 0x16}, {"difficulty", &difficulty.type, O(ManagerStatics, difficulty), 0x16},
+                          {"MaxPlayers", &int32, 0x00, 0x56}, {"player", &player.type, O(ManagerObject, player), 0x06},
+                          {"level", &int32, O(ManagerObject, level), 0x06},
                           {"ghost", &obf.type, 0x10, 0x16}};  // a real name for the obfuscated class: a clue
         manager.methods = {{"Update", "", nullptr, 0x81, 0, &nothing, &manager, reinterpret_cast<void*>(&manager_update)}};
         // Static methods to call (flags 0x16: public static).
@@ -244,10 +249,10 @@ struct World {
         manager.methods.push_back({"Heal", "single", "amount", 0x96, 1, &nothing, &manager, nullptr, {&single}, nullptr});
         manager.methods.push_back({"Greet", "string", "name", 0x96, 1, &text, &manager, nullptr, {&text}, &callGreet});
         manager.methods.push_back({"Fail", "", nullptr, 0x96, 0, &nothing, &manager, nullptr, {}, &callFail});
-        difficulty.fields = {{"value__", &int32, 0x10, 0x606}};
-        settings.fields = {{"volume", &single, 0x10, 0x06}};
-        obf.fields = {{OBF_INSTANCE, &obf.type, 0x00, 0x16}, {OBF_VALUE, &single, 0x10, 0x06},
-                      {"<" OBF_PROP ">k__BackingField", &int32, 0x14, 0x01}, {"self", &obf.type, 0x18, 0x06}};
+        difficulty.fields = {{"value__", &int32, kHeader, 0x606}};
+        settings.fields = {{"volume", &single, kHeader, 0x06}};
+        obf.fields = {{OBF_INSTANCE, &obf.type, 0x00, 0x16}, {OBF_VALUE, &single, O(ObfObject, value), 0x06},
+                      {"<" OBF_PROP ">k__BackingField", &int32, O(ObfObject, prop), 0x01}, {"self", &obf.type, O(ObfObject, self), 0x06}};
         obf.methods = {{OBF_METHOD, "single", OBF_VALUE, 0x86, 1, &single, &obf, reinterpret_cast<void*>(&obf_value)}};
 
         auto* name = new StringObject{&string.vtable};

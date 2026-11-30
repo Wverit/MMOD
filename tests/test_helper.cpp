@@ -241,3 +241,40 @@ TEST_CASE("the practice program's clocks keep pace with real time") {
         CHECK(passed < real * 1.3);
     }
 }
+
+TEST_CASE("32-bit games get the 32-bit helper: it answers, runs the speedhack and leaves cleanly") {
+    TestTarget target(L"", MMOD_TEST_TARGET32_PATH_W);
+    const Address clocks = target.address("clocks");
+    REQUIRE(clocks != 0);
+    auto process = mmod::Process::open(target.pid());
+    REQUIRE(process.pointer_size() == 4);
+    CHECK(mmod::helper32_path(L"C:\\MMOD\\MMOD-Helper.dll") == std::filesystem::path(L"C:\\MMOD\\x86\\MMOD-Helper32.dll"));
+
+    std::string error;
+    auto helper = mmod::HelperConnection::load(process, mmod::ModuleMap(process.modules()), MMOD_HELPER_PATH_W, &error);
+    INFO(error);
+    REQUIRE(helper);
+    CHECK(mmod::helper_loaded(process));
+    const auto pong = helper->ping(&error);
+    REQUIRE(pong);
+    CHECK(*pong == "pong " + std::to_string(mmod::kHelperProtocol) + " " + std::to_string(target.pid()));
+
+    // The speedhack: QueryPerformanceCounter time runs twice as fast.
+    auto counter = [&] { return process.read<double>(clocks).value_or(0); };
+    REQUIRE(helper->set_clock_speed(2.0, &error));
+    const auto status = helper->clock_speed(&error);
+    REQUIRE(status);
+    CHECK(status->hooked);
+    CHECK_THAT(status->functions, ContainsSubstring("QueryPerformanceCounter"));
+    const double before = counter();
+    const auto start = std::chrono::steady_clock::now();
+    std::this_thread::sleep_for(std::chrono::milliseconds(800));
+    const double rate = (counter() - before) / std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+    CHECK(rate > 1.6);
+    CHECK(rate < 2.4);
+    REQUIRE(helper->set_clock_speed(1.0, &error));
+
+    REQUIRE(helper->unload(process, &error));
+    CHECK_FALSE(mmod::helper_loaded(process));
+    CHECK(target.running());
+}

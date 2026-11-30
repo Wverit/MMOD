@@ -29,7 +29,10 @@ namespace {
 // The practice program with a fake C# runtime: "--mono" (mono-2.0-bdwgc.dll) or "--il2cpp"
 // (GameAssembly.dll). Both play the same made-up game.
 struct MonoGame {
-    explicit MonoGame(const std::wstring& runtime = L"--mono") : target(runtime) { connect(); }
+    explicit MonoGame(const std::wstring& runtime = L"--mono", const std::wstring& exe = MMOD_TEST_TARGET_PATH_W)
+        : target(runtime, exe) {
+        connect();
+    }
     TestTarget target;
     mmod::Process process = mmod::Process::open(target.pid());
     mmod::ModuleMap modules{process.modules()};
@@ -589,4 +592,53 @@ TEST_CASE("the helper serves several connections and leaves cleanly with Mono at
     REQUIRE(again);
     REQUIRE(again->find("Game.Inventory", &error));
     CHECK(again->helper().unload(game.process, &error));
+}
+
+// 32-bit Unity games: the 32-bit helper reads their classes, paths follow 4-byte pointers (strings,
+// arrays and structs have smaller headers), objects are found, and game functions run.
+TEST_CASE("Unity in 32-bit games (Mono and IL2CPP): classes, paths, objects and calls") {
+    const std::wstring runtime = GENERATE(std::wstring(L"--mono"), std::wstring(L"--il2cpp"));
+    MonoGame game(runtime, MMOD_TEST_TARGET32_PATH_W);
+    REQUIRE(game.process.pointer_size() == 4);
+    std::string error;
+    const auto manager = game.client->find("Game.GameManager", &error);
+    INFO(error);
+    REQUIRE(manager);
+    const auto player = game.client->find("Game.PlayerStats", &error);
+    REQUIRE(player);
+    const auto health = game.client->field(*player, "health");
+    REQUIRE(health);
+    CHECK(health->offset == 8);  // right after the 8-byte header
+
+    CHECK(game.read<float>("mono:Game.GameManager.instance.player.health") == 100.0f);
+    CHECK(game.read<std::int32_t>("mono:Game.GameManager.instance.player.gold") == 250);
+    CHECK(game.read<double>("mono:Game.GameManager.instance.player.speed") == 1.5);
+    CHECK(game.read<std::int32_t>("mono:Game.GameManager.instance.player.inventory.coins") == 42);
+    CHECK(game.read<std::int32_t>("mono:Game.GameManager.difficulty") == 2);
+
+    // A string field.
+    const auto name = mmod::mono::resolve_path(*game.client, game.process, "mono:Game.GameManager.instance.player.name", &error);
+    REQUIRE(name);
+    const auto at = mmod::resolve(game.process, mmod::ModuleMap(), name->path);
+    REQUIRE(at);
+    const auto object = game.process.read_pointer(*at);
+    REQUIRE(object);
+    CHECK(mmod::mono::read_string(game.process, *object) == "Gnome");
+
+    // Objects of a class, found in memory.
+    const auto fields = game.client->all_fields(*player);
+    const auto players = mmod::mono::find_instances(game.process, *player, 10, &fields);
+    CHECK_FALSE(players.empty());
+
+    // Game functions: a static one with an argument, one on an object, and what they return.
+    const std::int32_t gold = game.read<std::int32_t>("mono:Game.GameManager.instance.player.gold");
+    REQUIRE(game.client->call("Game.GameManager:AddGold", {"5"}, &error));
+    CHECK(game.read<std::int32_t>("mono:Game.GameManager.instance.player.gold") == gold + 5);
+    REQUIRE(game.client->call_on(game.process, "mono:Game.GameManager.instance.player", "Game.PlayerStats:TakeDamage", {"10"},
+                                 &error));
+    CHECK(game.read<float>("mono:Game.GameManager.instance.player.health") == 90.0f);
+    const auto thread = game.client->call("Game.GameManager:ThreadId", {}, &error);
+    INFO(error);
+    REQUIRE(thread);
+    CHECK(std::stoul(*thread) != 0);
 }

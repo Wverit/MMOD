@@ -49,9 +49,15 @@ ${_lua_licence}
         file(TO_CMAKE_PATH "${MMOD_HELPER_DLL}" _helper)
         set(MMOD_HELPER_RESOURCE "HELPER RCDATA \"${_helper}\"")
     endif()
+    # And the 32-bit one, for 32-bit games (when the main build made it).
+    set(MMOD_HELPER32_RESOURCE "")
+    if(MMOD_HELPER32_DLL AND EXISTS "${MMOD_HELPER32_DLL}")
+        file(TO_CMAKE_PATH "${MMOD_HELPER32_DLL}" _helper32)
+        set(MMOD_HELPER32_RESOURCE "HELPER32 RCDATA \"${_helper32}\"")
+    endif()
     configure_file(trainer.rc.in "${CMAKE_CURRENT_BINARY_DIR}/trainer.rc" @ONLY)
     if(MMOD_HELPER_DLL)
-        set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/trainer.rc" PROPERTIES OBJECT_DEPENDS "${MMOD_HELPER_DLL}")
+        set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/trainer.rc" PROPERTIES OBJECT_DEPENDS "${MMOD_HELPER_DLL};${MMOD_HELPER32_DLL}")
     endif()
 
     add_executable(mmod_trainer WIN32 main.cpp "${CMAKE_CURRENT_BINARY_DIR}/trainer.rc")
@@ -93,6 +99,7 @@ ExternalProject_Add(mmod_trainer_build
         -DFETCHCONTENT_SOURCE_DIR_ASMTK=${_deps}/asmtk-src
         -DFETCHCONTENT_SOURCE_DIR_LUA=${_deps}/lua-src
         -DMMOD_HELPER_DLL=${CMAKE_BINARY_DIR}/bin/MMOD-Helper.dll
+        -DMMOD_HELPER32_DLL=${CMAKE_BINARY_DIR}/bin/x86/MMOD-Helper32.dll
     BUILD_COMMAND ${CMAKE_COMMAND} --build <BINARY_DIR> --target mmod_trainer
     INSTALL_COMMAND ""
     BUILD_ALWAYS ON
@@ -103,3 +110,6 @@ ExternalProject_Add(mmod_trainer_build
 # carries inside.
 add_dependencies(mmod mmod_trainer_build)
 add_dependencies(mmod_trainer_build mmod_helper)
+if(TARGET mmod_x86_build)
+    add_dependencies(mmod_trainer_build mmod_x86_build)
+endif()

@@ -1,5 +1,7 @@
 #include "mmod/core/helper.hpp"
 
+#include "mmod/core/pe.hpp"
+
 #include <windows.h>
 
 #include <algorithm>
@@ -145,6 +147,33 @@ std::filesystem::path default_helper_path() {
     return std::filesystem::path(std::wstring(buffer, n)).parent_path() / kHelperDllName;
 }
 
+std::filesystem::path helper32_path(const std::filesystem::path& dll) {
+    std::filesystem::path name = dll.stem();
+    name += L"32";
+    name += dll.extension();
+    return dll.parent_path() / L"x86" / name;
+}
+
+namespace {
+
+// Where LoadLibraryW is in a 32-bit game: its own 32-bit kernel32.dll (not MMOD's), found from
+// the game's module list and the DLL's exports on disk. 0 if it can't be found.
+Address loadLibrary32(const Process& process) {
+    for (const wchar_t* dll : {L"kernel32.dll", L"kernelbase.dll"}) {
+        for (const auto& m : process.modules()) {
+            if (lower(m.name) != dll || m.base > 0xFFFFFFFFull) continue;  // (the 64-bit DLLs WOW64 has too)
+            const auto image = PeImage::from_file(m.path);
+            if (!image) continue;
+            for (const auto& e : image->exports()) {
+                if (e.name == "LoadLibraryW" && e.forward.empty() && e.rva) return m.base + e.rva;
+            }
+        }
+    }
+    return 0;
+}
+
+}  // namespace
+
 bool helper_loaded(const Process& process) {
     // MMOD-Helper.dll, or a copy of it (see staged_helper_path).
     for (const auto& m : process.modules()) {
@@ -224,9 +253,13 @@ std::unique_ptr<HelperConnection> HelperConnection::load(const Process& process,
             return nullptr;
         }
     }
+    // 32-bit games get the 32-bit helper (built next to it, in x86\).
+    const bool is32 = process.pointer_size() == 4;
+    const std::filesystem::path helper = is32 ? helper32_path(dll) : dll;
     std::error_code ec;
-    if (!std::filesystem::exists(dll, ec)) {
-        problem = "MMOD-Helper.dll is missing (expected at " + narrow(dll.wstring()) + ").";
+    if (!std::filesystem::exists(helper, ec)) {
+        problem = std::string(is32 ? "MMOD's 32-bit helper, for 32-bit games, is missing" : "MMOD-Helper.dll is missing") +
+                  " (expected at " + narrow(helper.wstring()) + ").";
         return nullptr;
     }
 
@@ -237,14 +270,18 @@ std::unique_ptr<HelperConnection> HelperConnection::load(const Process& process,
         problem = "Can't open the game to load the helper (" + windowsError(GetLastError()) + ").";
         return nullptr;
     }
-    BOOL wow64 = FALSE;
-    if (IsWow64Process(game.h, &wow64) && wow64) {
-        problem = "The game is a 32-bit program; MMOD's helper is 64-bit.";
-        return nullptr;
-    }
     // LoadLibraryW(path) on a new thread in the game. kernel32.dll is at the same address in
-    // every process of a Windows session, so our LoadLibraryW is the game's too.
-    const auto staged = staged_helper_path(dll, &problem);
+    // every 64-bit process of a Windows session, so our LoadLibraryW is the game's too; a 32-bit
+    // game has its own.
+    Address loadLibraryAt = reinterpret_cast<Address>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "LoadLibraryW"));
+    if (is32) {
+        loadLibraryAt = loadLibrary32(process);
+        if (!loadLibraryAt) {
+            problem = "Can't find LoadLibraryW in the 32-bit game (is it still starting?).";
+            return nullptr;
+        }
+    }
+    const auto staged = staged_helper_path(helper, &problem);
     if (!staged) return nullptr;
     const std::wstring path = std::filesystem::absolute(*staged, ec).wstring();
     const std::size_t bytes = (path.size() + 1) * sizeof(wchar_t);
@@ -256,8 +293,7 @@ std::unique_ptr<HelperConnection> HelperConnection::load(const Process& process,
     DWORD exitCode = 0;
     bool started = false;
     if (WriteProcessMemory(game.h, remote, path.c_str(), bytes, nullptr)) {
-        auto* loadLibrary = reinterpret_cast<LPTHREAD_START_ROUTINE>(
-            reinterpret_cast<void*>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "LoadLibraryW")));
+        auto* loadLibrary = reinterpret_cast<LPTHREAD_START_ROUTINE>(loadLibraryAt);
         Handle thread{CreateRemoteThread(game.h, nullptr, 0, loadLibrary, remote, 0, nullptr)};
         if (thread.h) {
             started = true;

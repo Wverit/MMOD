@@ -942,7 +942,7 @@ std::optional<std::string> Client::call_on(const Process& process, std::string_v
         if (!target) return fail(why);
         if (!holds_reference(target->field)) return fail(self + " isn't an object (it's a " + target->field.type_name + ").");
         const auto at = resolve(process, ModuleMap(process.modules()), target->path);
-        const auto object = at ? process.read<Address>(*at) : std::nullopt;
+        const auto object = at ? process.read_pointer(*at) : std::nullopt;
         if (!object) return fail(self + " can't be followed right now.");
         if (*object == 0) return fail(self + " is null right now.");
         char text[32];
@@ -1157,7 +1157,7 @@ std::vector<std::string> Client::game_object_names(const Process& process, const
     if (!unityObject) return names;
     const auto cached = field(*unityObject, "m_CachedPtr");
     if (!cached) return names;
-    auto native = [&](Address object) { return process.read<Address>(object + cached->offset).value_or(0); };
+    auto native = [&](Address object) { return process.read_pointer(object + cached->offset).value_or(0); };
 
     if (!layoutTried_) {
         layoutTried_ = true;
@@ -1168,9 +1168,10 @@ std::vector<std::string> Client::game_object_names(const Process& process, const
         auto add = [&](Address object, Address kind) {
             const Address n = native(object);
             if (n < 0x10000) return;
-            for (int off = 0x8; off <= 0x40; off += 8) {
-                const Address p = process.read<Address>(n + off).value_or(0);
-                if (p == object || (p > 0x10000 && process.read<Address>(p).value_or(0) == object)) {
+            const int step = static_cast<int>(process.pointer_size());
+            for (int off = step; off <= 0x40; off += step) {
+                const Address p = process.read_pointer(n + off).value_or(0);
+                if (p == object || (p > 0x10000 && process.read_pointer(p).value_or(0) == object)) {
                     samples.emplace_back(n, kind);
                     return;
                 }
@@ -1189,18 +1190,19 @@ std::vector<std::string> Client::game_object_names(const Process& process, const
         // most samples), from at least two kinds of component, with one game object class (they
         // all point to GameObjects). Other text nearby is the same for every object.
         std::size_t bestScore = 1;
-        for (int go = 0x8; go <= 0x60; go += 8) {
-            for (int nm = 0x10; nm <= 0x100; nm += 8) {
+        const int step = static_cast<int>(process.pointer_size());
+        for (int go = step; go <= 0x60; go += step) {
+            for (int nm = 2 * step; nm <= 0x100; nm += step) {
                 std::set<Address> kinds, vtables;
                 std::set<std::string> seen;
                 std::size_t found = 0;
                 for (const auto& [n, kind] : samples) {
                     if (!n) continue;
-                    const Address object = process.read<Address>(n + go).value_or(0);
+                    const Address object = process.read_pointer(n + go).value_or(0);
                     if (object < 0x10000) continue;
-                    const auto text = shortText(process, process.read<Address>(object + nm).value_or(0));
+                    const auto text = shortText(process, process.read_pointer(object + nm).value_or(0));
                     if (!text) continue;
-                    vtables.insert(process.read<Address>(object).value_or(0));
+                    vtables.insert(process.read_pointer(object).value_or(0));
                     kinds.insert(kind);
                     seen.insert(*text);
                     ++found;
@@ -1218,9 +1220,9 @@ std::vector<std::string> Client::game_object_names(const Process& process, const
     for (std::size_t i = 0; i < objects.size(); ++i) {
         const Address n = native(objects[i]);
         if (!n) continue;
-        const Address object = process.read<Address>(n + gameObjectAt_).value_or(0);
+        const Address object = process.read_pointer(n + gameObjectAt_).value_or(0);
         if (object < 0x10000) continue;
-        if (const auto text = shortText(process, process.read<Address>(object + nameAt_).value_or(0))) names[i] = *text;
+        if (const auto text = shortText(process, process.read_pointer(object + nameAt_).value_or(0))) names[i] = *text;
     }
     return names;
 }
@@ -1418,7 +1420,7 @@ std::optional<PathTarget> resolve_path(Client& client, const Process& process, s
             e.name = from.name;
             e.type_name = element;
             e.type_code = type_code::Class;
-            int size = 8;
+            int size = static_cast<int>(process.pointer_size());
             if (const auto p = primitive(element)) {
                 e.type_code = p->first;
                 size = p->second;
@@ -1429,7 +1431,7 @@ std::optional<PathTarget> resolve_path(Client& client, const Process& process, s
                     e.type_class = c->handle;
                     if (c->value_type) {
                         e.type_code = type_code::ValueType;
-                        size = static_cast<int>(c->instance_size - kObjectHeader);
+                        size = static_cast<int>(c->instance_size - object_header(process));
                         // An enum: its number (the value__ field's type).
                         if (const auto value = client.field(*c, "value__")) {
                             if (const auto vt = value_type_of(*value)) {
@@ -1440,8 +1442,8 @@ std::optional<PathTarget> resolve_path(Client& client, const Process& process, s
                     }
                 }
             }
-            // A MonoArray: {vtable, sync, bounds, length, elements...}.
-            target.path.offsets.push_back(0x20 + index * size);
+            // A MonoArray: {vtable, sync, bounds, length, elements...}, each pointer-sized.
+            target.path.offsets.push_back(static_cast<std::int64_t>(4 * process.pointer_size()) + index * size);
             target.field = e;
             target.description += "[" + std::to_string(index) + "]";
         }
@@ -1548,7 +1550,7 @@ std::optional<PathTarget> resolve_path(Client& client, const Process& process, s
         if (!f && reference) {
             // Not in the declared class: look at the object's real class (a subclass).
             const auto at = resolve(process, noModules, target.path);
-            const auto object = at ? process.read<Address>(*at) : std::nullopt;
+            const auto object = at ? process.read_pointer(*at) : std::nullopt;
             if (object && *object) {
                 if (const auto actual = client.object_class(*object, nullptr)) f = client.field(*actual, step->name, &owner);
             }
@@ -1560,7 +1562,7 @@ std::optional<PathTarget> resolve_path(Client& client, const Process& process, s
         if (reference) {
             target.path.offsets.push_back(f->offset);
         } else {
-            addOffset(target.path, static_cast<std::int64_t>(f->offset) - kObjectHeader);  // a struct has no header
+            addOffset(target.path, static_cast<std::int64_t>(f->offset) - object_header(process));  // a struct has no header
         }
         target.field = *f;
         target.owner = owner.full_name;
@@ -1600,11 +1602,13 @@ std::optional<std::pair<ValueType, int>> value_type_of(const Field& field) {
 
 std::optional<std::string> read_string(const Process& process, Address object, std::size_t max) {
     if (!object) return std::nullopt;
-    const auto length = process.read<std::int32_t>(object + 0x10);
+    // A string: {vtable, sync, int32 length, UTF-16 characters}.
+    const Address header = object_header(process);
+    const auto length = process.read<std::int32_t>(object + header);
     if (!length || *length < 0 || static_cast<std::size_t>(*length) > 1'000'000) return std::nullopt;
     const std::size_t count = std::min<std::size_t>(static_cast<std::size_t>(*length), max);
     std::wstring chars(count, L'\0');
-    if (count && process.read(object + 0x14, chars.data(), count * 2) != count * 2) return std::nullopt;
+    if (count && process.read(object + header + 4, chars.data(), count * 2) != count * 2) return std::nullopt;
     if (chars.empty()) return std::string();
     const int bytes = WideCharToMultiByte(CP_UTF8, 0, chars.data(), static_cast<int>(chars.size()), nullptr, 0, nullptr, nullptr);
     std::string out(static_cast<std::size_t>(bytes), '\0');
@@ -1618,27 +1622,31 @@ namespace {
 // object: {vtable -> {class, ...}, ...} in Mono, {class -> {image, ...}, ...} in IL2CPP.
 bool plausibleReference(const Process& process, Address value) {
     if (value == 0) return true;
-    if ((value & 7) != 0 || value < 0x10000 || value >= 0x800000000000) return false;
-    const auto vtable = process.read<Address>(value);
-    if (!vtable || (*vtable & 7) != 0 || *vtable < 0x10000 || *vtable >= 0x800000000000) return false;
+    // Pointers in 64-bit games are 8-aligned and below 0x800000000000; in 32-bit ones, 4-aligned.
+    const Address align = process.pointer_size() - 1;
+    const Address top = process.pointer_size() == 4 ? 0x100000000ull : 0x800000000000ull;
+    if ((value & align) != 0 || value < 0x10000 || value >= top) return false;
+    const auto vtable = process.read_pointer(value);
+    if (!vtable || (*vtable & align) != 0 || *vtable < 0x10000 || *vtable >= top) return false;
     // Mono: vtable -> class; IL2CPP: class -> its first field (the image). Either way a pointer.
-    const auto next = process.read<Address>(*vtable);
-    return next && *next >= 0x10000 && *next < 0x800000000000;
+    const auto next = process.read_pointer(*vtable);
+    return next && *next >= 0x10000 && *next < top;
 }
 
 bool plausibleObject(const Process& process, Address object, const ClassInfo& klass, const std::vector<Field>& fields) {
-    const std::size_t size = std::clamp<std::size_t>(klass.instance_size, kObjectHeader, 0x10000);
+    const std::size_t pointer = process.pointer_size();
+    const std::size_t size = std::clamp<std::size_t>(klass.instance_size, object_header(process), 0x10000);
     std::vector<std::uint8_t> bytes(size);
     if (process.read(object, bytes.data(), size) != size) return false;
     // IL2CPP: objects start with their class, which IL2CPP's own data points at all over the
     // place. An object's monitor (lock) is almost always empty; in that data the next field isn't.
     if (klass.vtable == klass.handle) {
         Address monitor = 0;
-        std::memcpy(&monitor, bytes.data() + 8, 8);
+        std::memcpy(&monitor, bytes.data() + pointer, pointer);
         if (monitor != 0) return false;
     }
     for (const auto& f : fields) {
-        if (f.is_static() || f.offset + 8 > size) continue;
+        if (f.is_static() || f.offset + pointer > size) continue;
         if (f.type_code == type_code::Boolean && bytes[f.offset] > 1) return false;
         // Certain references only (a generic field may be a struct, e.g. Nullable<int>).
         const bool reference = f.type_code == type_code::Class || f.type_code == type_code::String ||
@@ -1646,7 +1654,7 @@ bool plausibleObject(const Process& process, Address object, const ClassInfo& kl
                                f.type_code == type_code::Array;
         if (reference) {
             Address value = 0;
-            std::memcpy(&value, bytes.data() + f.offset, 8);
+            std::memcpy(&value, bytes.data() + f.offset, pointer);
             if (!plausibleReference(process, value)) return false;
         }
     }
@@ -1660,20 +1668,28 @@ std::vector<Address> find_instances(const Process& process, const ClassInfo& kla
     std::vector<Address> found;
     if (!klass.vtable) return found;
     constexpr std::size_t kChunk = 1 << 20;
-    std::vector<std::uint64_t> buffer(kChunk / 8);
-    for (const auto& region : process.regions()) {
-        if (!region.readable() || !region.writable() || region.type != MEM_PRIVATE) continue;
-        for (std::size_t at = 0; at < region.size; at += kChunk) {
-            const std::size_t size = std::min(kChunk, region.size - at);
-            const std::size_t got = process.read(region.base + at, buffer.data(), size);
-            for (std::size_t i = 0; i < got / 8; ++i) {
-                if (buffer[i] != klass.vtable) continue;
-                const Address object = region.base + at + i * 8;
-                if (fields && !plausibleObject(process, object, klass, *fields)) continue;
-                found.push_back(object);
-                if (found.size() >= max) return found;
+    // Objects start with their vtable (Mono) or class (IL2CPP), a pointer as big as the game's.
+    auto search = [&]<class Word>(Word) {
+        std::vector<Word> buffer(kChunk / sizeof(Word));
+        for (const auto& region : process.regions()) {
+            if (!region.readable() || !region.writable() || region.type != MEM_PRIVATE) continue;
+            for (std::size_t at = 0; at < region.size; at += kChunk) {
+                const std::size_t size = std::min(kChunk, region.size - at);
+                const std::size_t got = process.read(region.base + at, buffer.data(), size);
+                for (std::size_t i = 0; i < got / sizeof(Word); ++i) {
+                    if (buffer[i] != klass.vtable) continue;
+                    const Address object = region.base + at + i * sizeof(Word);
+                    if (fields && !plausibleObject(process, object, klass, *fields)) continue;
+                    found.push_back(object);
+                    if (found.size() >= max) return;
+                }
             }
         }
+    };
+    if (process.pointer_size() == 4) {
+        search(std::uint32_t{});
+    } else {
+        search(std::uint64_t{});
     }
     return found;
 }

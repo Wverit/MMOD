@@ -1,5 +1,6 @@
 # What goes into a release (scripts\package.cmd makes the zip with CPack):
 #   MMOD.exe, mmod-cli.exe, MMOD-Helper.dll       the program, its command line, its in-game helper
+#   x86\MMOD-Helper32.dll                        the helper for 32-bit games
 #   MMOD-TestTarget.exe                            the practice program
 #   MMOD-Trainer.exe                               what exported trainers are made from
 #   ghidra/x86/                                    the decompiler's x86-64 language files
@@ -8,6 +9,8 @@
 # Tests, the test programs, the SLEIGH compiler and debug files are left out.
 
 install(TARGETS mmod mmod_cli mmod_helper RUNTIME DESTINATION . COMPONENT mmod LIBRARY DESTINATION . COMPONENT mmod)
+# The helper for 32-bit games (see cmake/x86.cmake), where MMOD looks for it: x86\MMOD-Helper32.dll.
+install(FILES ${CMAKE_BINARY_DIR}/bin/x86/MMOD-Helper32.dll DESTINATION x86 COMPONENT mmod OPTIONAL)
 # The practice program (Help > Open the practice program, and the Getting started guide).
 install(TARGETS mmod_test_target RUNTIME DESTINATION . COMPONENT mmod)
 # The standalone trainer program that File > Export trainer copies (built by tools/trainer).

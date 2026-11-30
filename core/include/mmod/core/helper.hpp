@@ -60,6 +60,9 @@ inline constexpr double kMaxClockSpeed = 20.0;
 
 // Where MMOD-Helper.dll is: next to the running program.
 std::filesystem::path default_helper_path();
+// The 32-bit helper that goes with `dll` (for 32-bit games): x86\<name>32.dll next to it, e.g.
+// x86\MMOD-Helper32.dll. HelperConnection::load() uses it by itself for 32-bit games.
+std::filesystem::path helper32_path(const std::filesystem::path& dll);
 
 class HelperConnection {
 public:

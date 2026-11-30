@@ -866,3 +866,57 @@ TEST_CASE("a trainer leaves MMOD's helper in the game, and finds it again if it 
     CHECK(mmodClient->helper().ping(&error));
     mmodClient->helper().unload(process, nullptr);
 }
+
+// 32-bit games: a trainer follows their 4-byte pointers and runs their functions with the 32-bit helper.
+TEST_CASE("a trainer works in 32-bit games: chains and game functions") {
+    TestTarget target(L"--il2cpp", MMOD_TEST_TARGET32_PATH_W);
+    auto process = mmod::Process::open(target.pid());
+    REQUIRE(process.pointer_size() == 4);
+    const Address player = target.address("mono player");
+    REQUIRE(player != 0);
+    const Address gold = player + 0xC;  // after the 8-byte header and the float health
+
+    // A value cheat through a chain: the static instance -> player -> gold.
+    std::string error;
+    auto client = mmod::mono::Client::attach(process, mmod::ModuleMap(process.modules()), MMOD_HELPER_PATH_W, &error);
+    INFO(error);
+    REQUIRE(client);
+    const auto path = mmod::mono::resolve_path(*client, process, "il2cpp:Game.GameManager.instance.player.gold", &error);
+    REQUIRE(path);
+    REQUIRE(mmod::resolve(process, mmod::ModuleMap(), path->path) == gold);
+    client->helper().unload(process, nullptr);
+    client.reset();
+
+    Cheat rich;
+    rich.name = "Rich";
+    mmod::trainer::HeldValue v;
+    v.path = path->path;
+    v.type = mmod::ValueType::Int32;
+    v.bytes = {0x39, 0x05, 0, 0};  // 1337
+    rich.values = {v};
+    Cheat give;
+    give.kind = Cheat::Kind::Call;
+    give.name = "Give gold";
+    give.method = "Game.GameManager:AddGold";
+    give.arguments = {"3"};
+    Spec spec;
+    spec.title = "32-bit";
+    spec.process = exeName();
+    spec.cheats = {rich, give};
+    {
+        Runtime runtime(spec);
+        runtime.setPidForTests(target.pid());
+        runtime.setHelperPath(MMOD_HELPER_PATH_W);
+        run(runtime, 50ms);
+        REQUIRE(runtime.state() == Runtime::State::Attached);
+        REQUIRE(runtime.set(0, true, &error));
+        run(runtime, 50ms);
+        CHECK(process.read<std::int32_t>(gold) == 1337);
+        REQUIRE(runtime.set(0, false, &error));
+        INFO(error);
+        REQUIRE(runtime.set(1, true, &error));
+        CHECK(process.read<std::int32_t>(gold) == 1340);
+    }
+    CHECK_FALSE(mmod::helper_loaded(process));
+    CHECK(target.running());
+}

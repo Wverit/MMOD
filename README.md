@@ -240,7 +240,8 @@ the version is in `CMakeLists.txt`).
 
 You need:
 
-- Visual Studio 2022 with the **Desktop development with C++** workload
+- Visual Studio 2022 with the **Desktop development with C++** workload (its 32-bit compiler,
+  included in that workload, builds the helper for 32-bit games: `bin\x86\MMOD-Helper32.dll`)
 - CMake 3.25+ and Ninja (Visual Studio includes both)
 - Qt 6.8 for MSVC 2022 x64, installed at `C:\Qt\6.8.3\msvc2022_64`
 

@@ -48,7 +48,7 @@ std::vector<mmod::CodeReference> findReferencesInGame(const mmod::Process& proce
     std::vector<mmod::Address> pointerSlots;
     for (const auto& imp : image->imports()) {
         const mmod::Address slot = m->base + imp.slot_rva;
-        if (const auto value = process.read<mmod::Address>(slot); value && *value == target) pointerSlots.push_back(slot);
+        if (const auto value = process.read_pointer(slot); value && *value == target) pointerSlots.push_back(slot);
     }
     if (searched) *searched = QString::fromStdWString(m->name);
     return mmod::find_references(mmod::process_reader(process), mmod::code_ranges(*image, m->base), target, max, pointerSlots);

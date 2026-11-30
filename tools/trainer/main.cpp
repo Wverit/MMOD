@@ -16,6 +16,7 @@
 #include <string_view>
 #include <vector>
 
+#include <mmod/core/helper.hpp>
 #include <mmod/core/trainer.hpp>
 #include <mmod/core/value.hpp>
 
@@ -105,9 +106,33 @@ void showLicences(HWND owner, HINSTANCE instance) {
     MoveWindow(edit, 0, 0, r.right, r.bottom, TRUE);
 }
 
+// Writes a resource built into the trainer to `file` (once: kept if it's already there).
+bool extract(const wchar_t* resource, const std::filesystem::path& file) {
+    HRSRC found = FindResourceW(nullptr, resource, MAKEINTRESOURCEW(10));  // RT_RCDATA
+    HGLOBAL loaded = found ? LoadResource(nullptr, found) : nullptr;
+    const auto* bytes = loaded ? static_cast<const std::uint8_t*>(LockResource(loaded)) : nullptr;
+    const DWORD size = found ? SizeofResource(nullptr, found) : 0;
+    if (!bytes || size < 2) return false;
+    std::error_code ec;
+    if (std::filesystem::exists(file, ec) && std::filesystem::file_size(file, ec) == size) return true;
+    std::filesystem::create_directories(file.parent_path(), ec);
+    const auto partial = std::filesystem::path(file.wstring() + L".partial");
+    HANDLE out = CreateFileW(partial.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+    if (out == INVALID_HANDLE_VALUE) return std::filesystem::exists(file, ec);
+    DWORD written = 0;
+    const bool ok = WriteFile(out, bytes, size, &written, nullptr) && written == size;
+    CloseHandle(out);
+    if (!ok || !MoveFileExW(partial.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING)) {
+        DeleteFileW(partial.c_str());
+        return std::filesystem::exists(file, ec);  // (in use by a game: the one there is this one)
+    }
+    return true;
+}
+
 // MMOD's helper, built into the trainer (for cheats that run the game's functions): written to
-// %TEMP%\MMOD\Trainer\ once (named after its size and contents) and loaded from there. Empty if
-// this trainer has none.
+// %TEMP%\MMOD\Trainer\ once (named after its size and contents) and loaded from there, with the
+// 32-bit one for 32-bit games in x86\ next to it (see mmod::helper32_path). Empty if this trainer
+// has none.
 std::filesystem::path helperFile() {
     HRSRC found = FindResourceW(nullptr, L"HELPER", MAKEINTRESOURCEW(10));  // RT_RCDATA
     HGLOBAL loaded = found ? LoadResource(nullptr, found) : nullptr;
@@ -121,24 +146,11 @@ std::filesystem::path helperFile() {
     if (length == 0 || length > MAX_PATH) return {};
     wchar_t name[64];
     swprintf_s(name, L"MMOD-Helper-%lu-%016llx.dll", size, static_cast<unsigned long long>(hash));
-    const auto folder = std::filesystem::path(temp) / L"MMOD" / L"Trainer";
-    const auto file = folder / name;
-    std::error_code ec;
-    if (std::filesystem::exists(file, ec) && std::filesystem::file_size(file, ec) == size) return file;
-    std::filesystem::create_directories(folder, ec);
-    const auto partial = std::filesystem::path(file.wstring() + L".partial");
-    HANDLE out = CreateFileW(partial.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
-    if (out == INVALID_HANDLE_VALUE) return {};
-    DWORD written = 0;
-    const bool ok = WriteFile(out, bytes, size, &written, nullptr) && written == size;
-    CloseHandle(out);
-    if (!ok || !MoveFileExW(partial.c_str(), file.c_str(), MOVEFILE_REPLACE_EXISTING)) {
-        DeleteFileW(partial.c_str());
-        return std::filesystem::exists(file, ec) ? file : std::filesystem::path();
-    }
+    const auto file = std::filesystem::path(temp) / L"MMOD" / L"Trainer" / name;
+    if (!extract(L"HELPER", file)) return {};
+    extract(L"HELPER32", mmod::helper32_path(file));  // (a trainer may have only the 64-bit one)
     return file;
 }
-
 // Where the hotkeys people change are kept: %APPDATA%\MMOD\Trainers\<title> (<game>).txt, so a
 // trainer keeps them when it's moved or replaced by a newer copy of itself.
 std::filesystem::path hotkeyFile(const mmod::trainer::Spec& spec) {

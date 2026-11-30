@@ -1899,7 +1899,7 @@ QString monoValueText(mmod::mono::Client& client, const mmod::Process& process, 
     }
     if (!client.holds_reference(f)) return f.type_code == type_code::ValueType || f.type_code == type_code::GenericInstance ? "(struct)" : "";
     {
-        const auto object = process.read<mmod::Address>(at);
+        const auto object = process.read_pointer(at);
         if (!object) return "??";
         if (!*object) return "null";
         if (f.type_code == type_code::String) {
@@ -1957,7 +1957,7 @@ ToolResult Toolbox::monoDescribe(const QJsonObject& input) const {
                 base = *at;
                 if (f.type_class) klass = client->describe(f.type_class);
             } else if (reference && f.type_code != mmod::mono::type_code::String) {
-                const auto object = process_->read<mmod::Address>(*at);
+                const auto object = process_->read_pointer(*at);
                 if (!object || !*object) return {target + " is null right now (no object there).", false};
                 base = *object;
                 klass = client->object_class(*object);
@@ -1977,7 +1977,7 @@ ToolResult Toolbox::monoDescribe(const QJsonObject& input) const {
                 ++skipped;
                 continue;
             }
-            const mmod::Address at = *base + f.offset - (inlineStruct ? mmod::mono::kObjectHeader : 0);
+            const mmod::Address at = *base + f.offset - (inlineStruct ? mmod::mono::object_header(*process_) : 0);
             lines << QStringLiteral("  %1: %2 = %3   (%4.%1)")
                          .arg(QString::fromStdString(f.name), QString::fromStdString(f.type_name),
                               monoValueText(*client, *process_, at, f), prefix);
