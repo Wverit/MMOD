@@ -919,6 +919,12 @@ ScriptResult ScriptRunner::run(std::string_view script, ScriptSection section) {
 AutoAssembler::AutoAssembler(Process& process) : process_(process), modules_(process.modules()) {}
 
 ScriptResult AutoAssembler::run(std::string_view script, ScriptSection section, const std::string& owner, bool dry_run) {
+    // The assembler makes 64-bit code: in a 32-bit game it would crash it.
+    if (process_.pointer_size() == 4) {
+        ScriptResult refused;
+        refused.error = "Auto Assembler scripts make 64-bit code, and this is a 32-bit game: they don't work in 32-bit games yet.";
+        return refused;
+    }
     ScriptRunner runner(*this, owner, dry_run);
     return runner.run(script, section);
 }
@@ -949,6 +955,7 @@ std::optional<std::string> injection_template(const Process& process, const Modu
         if (error) *error = message;
         return std::nullopt;
     };
+    if (process.pointer_size() == 4) return fail("Code injection makes 64-bit code; it doesn't work in 32-bit games yet.");
     // Enough whole instructions to make room for a 5-byte jump.
     const auto code = disassemble(process, address, 8);
     std::vector<Instruction> taken;

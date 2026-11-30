@@ -305,6 +305,7 @@ private:
     std::unique_ptr<HelperConnection> helper_;
     std::string runtime_;
     bool il2cpp_ = false;
+    std::size_t pointerSize_ = 8;  // the game's (IntPtr fields are this big)
     std::optional<std::vector<Assembly>> assemblies_;
     std::map<Address, std::vector<TypeEntry>> types_;
     std::map<Address, ClassInfo> classes_;

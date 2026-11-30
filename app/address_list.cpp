@@ -268,6 +268,8 @@ bool AddressListModel::setData(const QModelIndex& index, const QVariant& value, 
                                       .arg(value.toString()));
                 return false;
             }
+            // A different start: its code signature (if any) was for the old one.
+            if (module != e.module || offset != e.offset) e.signature.clear();
             e.module = module;
             e.offset = offset;
             e.offsets = offsets;

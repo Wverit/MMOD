@@ -9,8 +9,9 @@
   the game code that uses its chain's start (a code signature); when an update moves that start,
   MMOD finds the code again and the chain keeps working. Saved in projects and exported trainers
   (trainer format 7); agents: `add_to_address_list` with `survive_updates`.
-- **32-bit games:** pointer chains (address list, trainers, Lua, Auto Assembler's `[...]`) and the
-  pointer scanner follow 4-byte pointers there; they read 8 bytes before, so chains didn't work.
+- **32-bit games:** pointer chains (address list, trainers, Lua) and the pointer scanner follow
+  4-byte pointers there; they read 8 bytes before, so chains didn't work. (Auto Assembler scripts and
+  code injection make 64-bit code, so they now refuse 32-bit games instead of crashing them.)
 - **32-bit games:** MMOD's helper comes in a 32-bit version too (`x86\MMOD-Helper32.dll`, also
   built into exported trainers), so the speedhack, Unity classes and paths (Mono and IL2CPP) and
   game functions work in 32-bit games.

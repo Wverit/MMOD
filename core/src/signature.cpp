@@ -8,6 +8,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <chrono>
 #include <cstdio>
 #include <cstring>
 #include <map>
@@ -253,10 +254,14 @@ std::optional<std::string> make_signature(const Process& process, const ModuleMa
     if (!module) return fail("It isn't inside one of the game's modules, so there's no code to find it by.");
     const auto code = readCode(process, *module);
     if (code.empty()) return fail("Can't read the code of the module it's in.");
+    // Big games have a lot of code to search: a few seconds at most.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(8);
+    auto late = [&] { return std::chrono::steady_clock::now() > deadline; };
     if (process.pointer_size() == 8) {
         Ranges ranges;
         for (const auto& s : code) ranges.emplace_back(s.address, s.bytes.size());
-        for (const auto& ref : find_references(process_reader(process), ranges, slot, 64)) {
+        for (const auto& ref : find_references(process_reader(process), ranges, slot, 16)) {
+            if (late()) break;
             if (ref.kind == ReferenceKind::Call || ref.kind == ReferenceKind::Jump) continue;
             if (auto p = fromReference64(process, code, ref.from, slot)) return format(*p);
         }
@@ -264,8 +269,9 @@ std::optional<std::string> make_signature(const Process& process, const ModuleMa
         const auto value = static_cast<std::uint32_t>(slot);
         int tried = 0;
         for (const auto& s : code) {
-            for (std::size_t i = 0; i + 4 <= s.bytes.size() && tried < 64; ++i) {
+            for (std::size_t i = 0; i + 4 <= s.bytes.size() && tried < 16; ++i) {
                 if (std::memcmp(s.bytes.data() + i, &value, 4) != 0) continue;
+                if (late()) break;
                 ++tried;
                 if (auto p = fromReference32(code, *module, s.address + i)) return format(*p);
             }

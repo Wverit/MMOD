@@ -290,6 +290,7 @@ std::unique_ptr<Client> Client::attach(const Process& process, const ModuleMap& 
     if (!info) return nullptr;
     client->runtime_ = info->substr(0, info->find(' '));
     client->il2cpp_ = info->ends_with(" il2cpp");
+    client->pointerSize_ = process.pointer_size();
     // Obfuscated into ASCII gibberish? Judged from the game's own classes before anything is named.
     if (const auto all = client->assemblies(nullptr)) {
         std::vector<std::string> names;
@@ -677,6 +678,9 @@ std::optional<ClassInfo> Client::parseClass(const std::string& reply, std::strin
             f.type_name = showType(cols[2]);
             f.key = stand_in(f.raw_name, NameKind::Field, readable_type(cols[2], rules_), rules_);  // named below
             f.type_code = static_cast<int>(hexNumber(cols[3]));
+            // IntPtr/UIntPtr are 4 bytes in 32-bit games: read and written as such.
+            if (pointerSize_ == 4 && f.type_code == type_code::IntPtr) f.type_code = type_code::I4;
+            if (pointerSize_ == 4 && f.type_code == type_code::UIntPtr) f.type_code = type_code::U4;
             f.offset = static_cast<std::uint32_t>(hexNumber(cols[4]));
             f.flags = static_cast<std::uint32_t>(hexNumber(cols[5]));
             f.type_class = hexNumber(cols[6]);
@@ -1435,6 +1439,10 @@ std::optional<PathTarget> resolve_path(Client& client, const Process& process, s
             if (const auto p = primitive(element)) {
                 e.type_code = p->first;
                 size = p->second;
+                if (process.pointer_size() == 4 && (e.type_code == type_code::IntPtr || e.type_code == type_code::UIntPtr)) {
+                    e.type_code = e.type_code == type_code::IntPtr ? type_code::I4 : type_code::U4;
+                    size = 4;
+                }
             } else if (element == "System.String") {
                 e.type_code = type_code::String;
             } else if (element != "System.Object") {

@@ -57,7 +57,11 @@ ${_lua_licence}
     endif()
     configure_file(trainer.rc.in "${CMAKE_CURRENT_BINARY_DIR}/trainer.rc" @ONLY)
     if(MMOD_HELPER_DLL)
-        set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/trainer.rc" PROPERTIES OBJECT_DEPENDS "${MMOD_HELPER_DLL};${MMOD_HELPER32_DLL}")
+        set(_rc_depends "${MMOD_HELPER_DLL}")
+        if(MMOD_HELPER32_RESOURCE)
+            list(APPEND _rc_depends "${MMOD_HELPER32_DLL}")
+        endif()
+        set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/trainer.rc" PROPERTIES OBJECT_DEPENDS "${_rc_depends}")
     endif()
 
     add_executable(mmod_trainer WIN32 main.cpp "${CMAKE_CURRENT_BINARY_DIR}/trainer.rc")

@@ -35,7 +35,7 @@
 
 namespace {
 
-constexpr int kProtocolVersion = 6;
+constexpr int kProtocolVersion = 7;  // 7: struct: objects for call-on (and 0.6.0's fixes)
 
 HMODULE g_module = nullptr;
 
