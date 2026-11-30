@@ -150,6 +150,7 @@ void* callHeal(void*, void** params, void** exception);
 void* callGreet(void*, void** params, void**);
 void* callFail(void*, void**, void** exception);
 void* callToString(void* self, void**, void**);
+void* callInt32ToString(void* self, void**, void**);
 void* callTakeDamage(void* self, void** params, void**);
 
 struct World {
@@ -222,6 +223,8 @@ struct World {
         callable("Greet", &string.type, {&string.type}, &callGreet, {"name"});
         callable("Fail", &nothing, {}, &callFail, {});
         object.methods = {{reinterpret_cast<void*>(&callToString), "ToString", &object, &string.type, {}, 0x1C6, {}, &callToString}};
+        // A struct's own override: like IL2CPP's, it's called with the struct's data (unboxed), not the box.
+        int32_box.methods = {{reinterpret_cast<void*>(&callInt32ToString), "ToString", &int32_box, &string.type, {}, 0x1C6, {}, &callInt32ToString}};
         difficulty.fields = {{"value__", &int32, 0x10, 0x606}};
         settings.fields = {{"volume", &single, 0x10, 0x06}};
         obf.fields = {{OBF_INSTANCE, &obf.type, 0x00, 0x16}, {OBF_VALUE, &single, 0x10, 0x06},
@@ -298,8 +301,11 @@ void* callTakeDamage(void* self, void** params, void**) {
 void* callToString(void* self, void**, void**) {
     void* klass = *static_cast<void**>(self);
     if (klass == &world().string) return self;
-    if (klass == &world().int32_box) return newString(std::to_wstring(static_cast<BoxObject*>(self)->value));
     return newString(L"Game object");
+}
+
+void* callInt32ToString(void* self, void**, void**) {
+    return newString(std::to_wstring(*static_cast<std::int32_t*>(self)));
 }
 
 int g_domain = 0;
@@ -407,7 +413,11 @@ EXPORT void* il2cpp_runtime_invoke(void* method, void* self, void** params, void
     }
     return m->invoke(self, params, exc);
 }
-EXPORT void* il2cpp_object_get_virtual_method(void*, void* method) { return method; }
+EXPORT void* il2cpp_object_get_virtual_method(void* object, void* method) {
+    auto& w = world();
+    if (*static_cast<void**>(object) == &w.int32_box && method == &w.object.methods[0]) return &w.int32_box.methods[0];
+    return method;
+}
 EXPORT void* il2cpp_string_new(const char* text) {
     const int n = MultiByteToWideChar(CP_UTF8, 0, text, -1, nullptr, 0);
     std::wstring wide(static_cast<std::size_t>(n), L'\0');

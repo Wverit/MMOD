@@ -4,6 +4,8 @@
 
 - **Processes** keeps up by itself: games started after MMOD appear (and closed ones go) while the
   list is shown and as you search, without pressing Refresh; the selection stays put.
+- IL2CPP games: a game function that returns a number, true/false or a struct (a Vector3) shows
+  what it returned; it showed nonsense (e.g. 6E-10 for 1) in real games.
 - MMOD's helper no longer sometimes stays in the game after saying it's leaving (it could
   get stuck stopping its connections; now each one watches for a stop signal).
 - Trainers no longer say "Unreal Engine wasn't found" when a Lua cheat in a Unity game happens to

@@ -520,8 +520,17 @@ public:
         *threw = true;
         if (!toString) return {};
         void* method = g_api.object_get_virtual_method ? g_api.object_get_virtual_method(object, toString) : toString;
+        // A boxed struct (an int, a float, a Vector3 a method returned): IL2CPP calls a struct's own
+        // methods with its data, which comes after the box's header (class, monitor), not the box.
+        // (Methods it inherits, from System.ValueType or System.Object, take the box.)
+        if (!method) method = toString;
+        void* owner = g_api.method_get_class ? g_api.method_get_class(method) : nullptr;
+        void* self = object;
+        if (owner && g_api.class_is_valuetype && g_api.class_is_valuetype(owner)) {
+            self = static_cast<char*>(object) + 2 * sizeof(void*);
+        }
         void* exception = nullptr;
-        void* string = g_api.runtime_invoke(method ? method : toString, object, nullptr, &exception);
+        void* string = g_api.runtime_invoke(method ? method : toString, self, nullptr, &exception);
         if (exception || !string) return {};
         *threw = false;
         return stringText(string);
