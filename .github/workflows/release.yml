@@ -1,0 +1,54 @@
+# Pushing a version tag (v1.0.0) builds the release zip on GitHub (every test must pass), writes its
+# SHA-256 checksum, and makes a draft release with the CHANGELOG's section for that version. Check
+# the draft, then publish it.
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: windows-2022
+    timeout-minutes: 150
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install Qt 6.8.3
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.3'
+          arch: 'win64_msvc2022_64'
+          dir: 'C:\'
+          cache: true
+
+      - name: Build, test and package
+        shell: cmd
+        run: scripts\package.cmd
+
+      - name: Checksum and release notes
+        shell: pwsh
+        run: |
+          $version = '${{ github.ref_name }}'.TrimStart('v')
+          $zip = Get-Item "build/release/package/MMOD-$version-win64.zip" -ErrorAction Stop
+          $hash = (Get-FileHash $zip.FullName -Algorithm SHA256).Hash.ToLower()
+          "$hash  $($zip.Name)" | Set-Content -Encoding ascii "build/release/package/SHA256SUMS.txt"
+          # The CHANGELOG's section for this version (from its heading to the next one).
+          $text = Get-Content CHANGELOG.md -Raw
+          $m = [regex]::Match($text, "(?ms)^## $([regex]::Escape($version))\b[^\n]*\n(.*?)(?=^## |\z)")
+          if (-not $m.Success) { throw "CHANGELOG.md has no '## $version' section." }
+          $notes = $m.Groups[1].Value.Trim() + "`n`n**SHA-256** ``$hash``  $($zip.Name)"
+          Set-Content -Encoding utf8 build/release/package/notes.md $notes
+          "ZIP=$($zip.FullName)" >> $env:GITHUB_ENV
+
+      - name: Draft release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $title = 'MMOD ' + '${{ github.ref_name }}'.TrimStart('v')
+          gh release create '${{ github.ref_name }}' --draft --title $title `
+            --notes-file build/release/package/notes.md $env:ZIP build/release/package/SHA256SUMS.txt
