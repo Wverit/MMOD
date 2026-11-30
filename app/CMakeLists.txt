@@ -4,6 +4,8 @@ qt_add_library(mmod_app STATIC
     address_list.hpp
     agent_activity.cpp
     analysis.cpp
+    crash_report.cpp
+    crash_report.hpp
     analysis.hpp
     agent_activity.hpp
     ai/assistant.cpp
@@ -69,7 +71,7 @@ qt_add_library(mmod_app STATIC
     unreal_panel.hpp
 )
 target_include_directories(mmod_app PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
-target_link_libraries(mmod_app PUBLIC mmod::core mmod::scripting mmod::decompiler Qt6::Widgets Qt6::Concurrent Qt6::Network advapi32)
+target_link_libraries(mmod_app PUBLIC mmod::core mmod::scripting mmod::decompiler Qt6::Widgets Qt6::Concurrent Qt6::Network advapi32 dbghelp)
 
 qt_add_executable(mmod WIN32
     main.cpp

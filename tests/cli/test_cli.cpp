@@ -59,6 +59,7 @@ private slots:
     void unityGame();
     void unityIl2cppGame();
     void godotGame();
+    void crashReport();
     void mcpServer();
     void cleanupTestCase();
 
@@ -371,6 +372,33 @@ void CliTest::sessionAcrossCommands() {
 // follow paths, change a value and undo, compiled methods, and the helper leaves on detach.
 // A Godot 4 game: the practice program's fake one. Its tree, a variable read, changed and put back,
 // and godot: paths where any address goes (watching what writes it).
+// When MMOD crashes it leaves a crash report (a text file and a minidump) for a bug report.
+void CliTest::crashReport() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    QProcess app;
+    QProcessEnvironment env = QProcessEnvironment::systemEnvironment();
+    env.insert(QStringLiteral("MMOD_CRASH_DIR"), dir.path());
+    env.insert(QStringLiteral("MMOD_TEST_CRASH"), QStringLiteral("1"));
+    env.insert(QStringLiteral("MMOD_PIPE"), QStringLiteral("mmod-crash-test"));  // never the user's MMOD
+    app.setProcessEnvironment(env);
+    app.start(QStringLiteral(MMOD_APP_PATH), {});
+    QVERIFY(app.waitForStarted(10000));
+    QVERIFY(app.waitForFinished(30000));
+    QVERIFY(app.exitCode() != 0);
+    const auto texts = QDir(dir.path()).entryInfoList({QStringLiteral("MMOD-*.txt")}, QDir::Files);
+    const auto dumps = QDir(dir.path()).entryInfoList({QStringLiteral("MMOD-*.dmp")}, QDir::Files);
+    QCOMPARE(texts.size(), 1);
+    QCOMPARE(dumps.size(), 1);
+    QVERIFY(dumps.front().size() > 1000);
+    QFile text(texts.front().absoluteFilePath());
+    QVERIFY(text.open(QIODevice::ReadOnly));
+    const QString report = QString::fromUtf8(text.readAll());
+    QVERIFY2(report.contains(QStringLiteral("MMOD " MMOD_VERSION " crashed")) && report.contains(QStringLiteral("0xC0000005")) &&
+                 report.contains(QStringLiteral("MMOD.exe+0x")),
+             qPrintable(report));
+}
+
 void CliTest::godotGame() {
     QProcess game;
     game.start(QStringLiteral(MMOD_TEST_TARGET_PATH), {QStringLiteral("--godot")});

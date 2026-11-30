@@ -4,6 +4,7 @@
 
 #include <mmod/core/process.hpp>
 
+#include "crash_report.hpp"
 #include "getting_started.hpp"
 #include "main_window.hpp"
 #include "theme.hpp"
@@ -13,6 +14,7 @@ int main(int argc, char* argv[]) {
     QApplication::setOrganizationName(QStringLiteral("MMOD"));
     QApplication::setApplicationName(QStringLiteral("MMOD"));
     QApplication::setApplicationVersion(QStringLiteral(MMOD_VERSION));
+    mmod::app::crash_report::install();
     QApplication::setWindowIcon(QIcon(QStringLiteral(":/mmod-icon.png")));
     mmod::app::applyTheme(QSettings().value("ui/theme", mmod::app::defaultThemeId()).toString());
 
@@ -23,6 +25,11 @@ int main(int argc, char* argv[]) {
                    ? QObject::tr("Running as administrator: can attach to most processes.")
                    : QObject::tr("Not running as administrator: some processes can't be opened."));
     window.show();
+    // An earlier run crashed: say where its report is, for a bug report.
+    if (const QStringList crashed = mmod::app::crash_report::newReports(); !crashed.isEmpty()) {
+        window.log(QObject::tr("MMOD closed unexpectedly last time. A crash report was saved in %1 (attach the .txt and .dmp "
+                               "files to a bug report; nothing was sent anywhere).").arg(mmod::app::crash_report::folder()));
+    }
     if (mmod::app::GettingStartedDialog::showAtStartup()) window.showGettingStarted();
 
     // A project passed on the command line (e.g. double-clicking a .mmod file).

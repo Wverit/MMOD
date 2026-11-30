@@ -78,8 +78,9 @@ qt_add_executable(mmod_cli_tests cli/test_cli.cpp)
 target_link_libraries(mmod_cli_tests PRIVATE mmod_app Qt6::Test)
 target_compile_definitions(mmod_cli_tests PRIVATE
     MMOD_TEST_TARGET_PATH="$<TARGET_FILE:mmod_test_target>"
-    MMOD_CLI_PATH="$<TARGET_FILE:mmod_cli>")
-add_dependencies(mmod_cli_tests mmod_test_target mmod_cli)
+    MMOD_CLI_PATH="$<TARGET_FILE:mmod_cli>"
+    MMOD_APP_PATH="$<TARGET_FILE:mmod>")
+add_dependencies(mmod_cli_tests mmod_test_target mmod_cli mmod)
 
 # Agents driving MMOD's window through mmod-cli.
 qt_add_executable(mmod_agent_window_tests gui/test_agent_window.cpp)

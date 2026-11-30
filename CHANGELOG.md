@@ -2,6 +2,9 @@
 
 ## Next
 
+- **Crash reports:** if MMOD crashes, it saves a report (a text file and a small minidump of where
+  its threads were) in `%LOCALAPPDATA%\MMOD\Crashes` for a bug report, and says so the next time it
+  starts. Nothing is sent anywhere.
 - Agents: `godot:` paths work wherever an address does (`watch_access`, `read_memory`, `dissect`, ...),
   not only in `read_value`, `write_value`, `freeze_value` and `add_to_address_list`.
 
