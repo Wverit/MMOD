@@ -13,6 +13,7 @@ class QComboBox;
 class QLabel;
 class QLineEdit;
 class QProgressBar;
+class QCheckBox;
 class QPushButton;
 class QSpinBox;
 class QTableWidget;
@@ -38,6 +39,8 @@ public:
     bool loadResults(const QString& path, QString* error = nullptr);
     std::size_t resultCount() const { return scanner_ ? scanner_->results().size() : kept_.size(); }
     static constexpr int kMaxShown = 5000;
+    // Whether added chains should also be found by the game's code (survive game updates).
+    bool surviveUpdates() const;
 
 signals:
     void addPaths(const QList<mmod::PointerPath>& paths, mmod::ValueType type, int length);
@@ -73,6 +76,7 @@ private:
     QPushButton* rescanButton_ = nullptr;
     QPushButton* cancelButton_ = nullptr;
     QPushButton* addButton_ = nullptr;
+    QCheckBox* surviveCheck_ = nullptr;
     QPushButton* saveButton_ = nullptr;
     QPushButton* loadButton_ = nullptr;
     QProgressBar* progressBar_ = nullptr;

@@ -41,6 +41,7 @@
 #include <QMenu>
 #include <QMenuBar>
 #include <QMessageBox>
+#include <QScopeGuard>
 #include <QPlainTextEdit>
 #include <QSaveFile>
 #include <QSettings>
@@ -744,6 +745,19 @@ PointerScanDialog* MainWindow::showPointerScanner(quint64 target, mmod::ValueTyp
         connect(pointerDialog_, &PointerScanDialog::logMessage, this, &MainWindow::log);
         connect(pointerDialog_, &PointerScanDialog::addPaths, this,
                 [this](const QList<mmod::PointerPath>& paths, mmod::ValueType t, int len) {
+                    auto* model = addressPanel_->model();
+                    const int first = model->rowCount();
+                    // The new entries: found by the game's code too, if the scanner says so.
+                    const auto survive = qScopeGuard([this, model, first] {
+                        if (!pointerDialog_->surviveUpdates()) return;
+                        int made = 0;
+                        QString why;
+                        for (int row = first; row < model->rowCount(); ++row) made += model->addSignatures(row, &why) > 0 ? 1 : 0;
+                        const int added = model->rowCount() - first;
+                        if (added == 0) return;
+                        log(made == added ? tr("The new entries survive game updates too (found by the game's code).")
+                                          : tr("%1 of %2 new entries survive game updates; the others: %3").arg(made).arg(added).arg(why));
+                    });
                     if (paths.size() > 1) {
                         QMessageBox ask(QMessageBox::Question, tr("Add to address list"),
                                         tr("Add the %n chains as one entry? The first is used, the others are its "

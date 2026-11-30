@@ -2,6 +2,8 @@
 
 ## Next
 
+- **Pointer Scanner: Survive game updates** (on by default): chains added from it are also found by the
+  game's code, as with **Find it by code too**.
 - **32-bit games:** "Find out what writes/accesses this address" (and what runs some code) works in
   32-bit games, and the memory viewer and disassembly read their code as 32-bit code.
 

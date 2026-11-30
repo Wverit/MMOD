@@ -1,5 +1,6 @@
 #include "pointer_scan_dialog.hpp"
 
+#include <QCheckBox>
 #include <QComboBox>
 #include <QFormLayout>
 #include <QHBoxLayout>
@@ -11,6 +12,7 @@
 #include <QFileDialog>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QSettings>
 #include <QSpinBox>
 #include <QTableWidget>
 #include <QTimer>
@@ -115,6 +117,14 @@ PointerScanDialog::PointerScanDialog(QWidget* parent) : QDialog(parent) {
     bottom->addWidget(saveButton_);
     bottom->addWidget(loadButton_);
     bottom->addStretch();
+    surviveCheck_ = new QCheckBox(tr("Survive game updates"));
+    surviveCheck_->setObjectName(QStringLiteral("pointerSurviveCheck"));
+    surviveCheck_->setToolTip(tr("Also remember the game code that uses each chain's start, so the chain keeps working "
+                                 "after an update moves it (Find it by code too)"));
+    surviveCheck_->setChecked(QSettings().value(QStringLiteral("pointerScan/surviveUpdates"), true).toBool());
+    connect(surviveCheck_, &QCheckBox::toggled, this,
+            [](bool on) { QSettings().setValue(QStringLiteral("pointerScan/surviveUpdates"), on); });
+    bottom->addWidget(surviveCheck_);
     bottom->addWidget(addButton_);
     layout->addLayout(bottom);
 
@@ -344,6 +354,10 @@ void PointerScanDialog::updateControls() {
     addButton_->setEnabled(!results_->selectionModel()->selectedRows().isEmpty());
     saveButton_->setEnabled(!scanning_ && !all.empty());
     loadButton_->setEnabled(!scanning_);
+}
+
+bool PointerScanDialog::surviveUpdates() const {
+    return surviveCheck_ && surviveCheck_->isChecked();
 }
 
 }  // namespace mmod::app

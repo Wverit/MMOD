@@ -518,10 +518,16 @@ void MainWindowTest::attachScanAndDetectExit() {
     }
     QVERIFY2(simple >= 0, "expected the chain MMOD-TestTarget.exe+X -> 0");
     screenshot(dialog, QStringLiteral("7-pointer-scanner"));
+    // Added to survive game updates: found by the game's code too.
+    auto* survive = dialog->findChild<QCheckBox*>(QStringLiteral("pointerSurviveCheck"));
+    QVERIFY(survive);
+    survive->setChecked(true);
     pointerResults->selectRow(simple);
     pointerAdd->click();
     const int pointerRow = addresses->rowCount() - 1;
     QCOMPARE(cellText(pointerRow, Model::DescriptionColumn), QStringLiteral("Pointer"));
+    QVERIFY(!addresses->entry(pointerRow).signature.isEmpty());
+    QVERIFY(cellText(pointerRow, Model::AddressColumn).contains(QStringLiteral("survives updates")));
     QTRY_COMPARE_WITH_TIMEOUT(cellText(pointerRow, Model::ValueColumn), QStringLiteral("12"), 2000);
     rescanPointers->click();
     QTRY_VERIFY_WITH_TIMEOUT(rescanPointers->isEnabled(), 30000);
