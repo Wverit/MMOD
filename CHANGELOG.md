@@ -1,6 +1,9 @@
 # Changes
 
-## Next
+## 0.8.0 (2026-11-30)
+
+32-bit games get the rest of MMOD: watching what writes a value, Auto Assembler scripts and the
+decompiler. And the Pointer Scanner makes chains that survive game updates by itself.
 
 - **32-bit decompiler:** 32-bit games' code (and 32-bit programs and DLLs opened from disk) is
   decompiled as 32-bit x86, with Unity C# classes laid out with 4-byte pointers.
@@ -11,6 +14,11 @@
   game's code, as with **Find it by code too**.
 - **32-bit games:** "Find out what writes/accesses this address" (and what runs some code) works in
   32-bit games, and the memory viewer and disassembly read their code as 32-bit code.
+
+Checked on one real 32-bit Unity (IL2CPP) game: the speedhack (the game's clock ran at exactly 2x),
+watching what writes a value (the instruction and its callers) and decompiling that function with
+its C# names. Auto Assembler scripts and code injection in 32-bit games are tested on MMOD's practice
+program only so far.
 
 ## 0.7.0 (2026-11-30)
 
