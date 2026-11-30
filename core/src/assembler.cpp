@@ -17,14 +17,14 @@ public:
 
 }  // namespace
 
-std::optional<std::vector<std::uint8_t>> assemble(std::string_view text, Address address, std::string* error) {
+std::optional<std::vector<std::uint8_t>> assemble(std::string_view text, Address address, std::string* error, bool x86) {
     using namespace asmjit;
     auto fail = [&](const std::string& message) -> std::optional<std::vector<std::uint8_t>> {
         if (error) *error = message;
         return std::nullopt;
     };
     CodeHolder code;
-    if (const Error err = code.init(Environment(Arch::kX64), address); err != Error::kOk) {
+    if (const Error err = code.init(Environment(x86 ? Arch::kX86 : Arch::kX64), address); err != Error::kOk) {
         return fail(DebugUtils::error_as_string(err));
     }
     ErrorCollector errors;

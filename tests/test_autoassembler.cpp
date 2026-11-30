@@ -224,3 +224,52 @@ TEST_CASE("script mistakes are reported with their line, and change nothing") {
     CHECK(after == before);
     CHECK(target.running());
 }
+
+// 32-bit games: 32-bit code (eax, absolute addresses), the same injections.
+TEST_CASE("32-bit games: assembling and a code injection") {
+    std::string error;
+    const auto bytes = mmod::assemble("mov eax, dword ptr [0x401000]", 0x400000, &error, true);
+    INFO(error);
+    REQUIRE(bytes);
+    CHECK(*bytes == std::vector<std::uint8_t>{0xA1, 0x00, 0x10, 0x40, 0x00});
+    CHECK_FALSE(mmod::assemble("mov rax, 1", 0x400000, &error, true));
+
+    TestTarget target(L"", MMOD_TEST_TARGET32_PATH_W);
+    const Address hunger = target.address("hunger");
+    const Address code = target.address("hunger", true);
+    REQUIRE(hunger != 0);
+    auto process = mmod::Process::open(target.pid());
+    REQUIRE(process.pointer_size() == 4);
+    const mmod::ModuleMap modules(process.modules());
+    mmod::AutoAssembler aa(process);
+    auto script = mmod::injection_template(process, modules, code, false, &error);
+    INFO(error);
+    REQUIRE(script);
+    INFO(*script);
+    // drain_hunger(Survival*): the argument is on the stack (32-bit), just above the return address.
+    *script = replace(*script, "// Your code here: it runs before the original code.",
+                      "push eax\n  mov eax, dword ptr [esp+8]\n  mov dword ptr [eax], #123456\n  pop eax");
+    std::vector<std::uint8_t> original(16);
+    REQUIRE(process.read(code, original.data(), original.size()) == original.size());
+
+    auto run = aa.run(*script, ScriptSection::Enable, "pin hunger 32");
+    INFO(run.error << " (line " << run.line << ")");
+    REQUIRE(run.ok);
+    const Address newmem = aa.allocations("pin hunger 32").at("newmem");
+    CHECK(newmem < 0x100000000ull);
+    const auto patched = mmod::disassemble(process, code, 1);
+    REQUIRE(patched.size() == 1);
+    CHECK(patched[0].text.rfind("jmp", 0) == 0);
+    CHECK(patched[0].target == newmem);
+    std::this_thread::sleep_for(150ms);
+    CHECK(process.read<std::int32_t>(hunger).value_or(0) == 123455);
+    CHECK(target.running());
+
+    run = aa.run(*script, ScriptSection::Disable, "pin hunger 32");
+    REQUIRE(run.ok);
+    std::vector<std::uint8_t> restored(16);
+    REQUIRE(process.read(code, restored.data(), restored.size()) == restored.size());
+    CHECK(restored == original);
+    CHECK(drains(process, hunger));
+    CHECK(target.running());
+}

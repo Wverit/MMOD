@@ -2,6 +2,9 @@
 
 ## Next
 
+- **32-bit games: Auto Assembler scripts and code injection** make 32-bit code there (`eax`,
+  absolute addresses), as do Lua's `assemble` and the agents' `assemble` and `injection_template`;
+  they refused 32-bit games in 0.7.0.
 - **Pointer Scanner: Survive game updates** (on by default): chains added from it are also found by the
   game's code, as with **Find it by code too**.
 - **32-bit games:** "Find out what writes/accesses this address" (and what runs some code) works in

@@ -641,7 +641,7 @@ std::vector<std::uint8_t> ScriptRunner::encode(const Statement& s, Address at) c
         case Kind::Instruction: {
             std::string error;
             const std::string code = substitute(s.text, s.line);
-            auto bytes = assemble(code, at, &error);
+            auto bytes = assemble(code, at, &error, aa_.process_.pointer_size() == 4);
             if (!bytes) throw ScriptError(s.line, "Can't assemble '" + s.text + "': " + error);
             return *bytes;
         }
@@ -680,6 +680,8 @@ void ScriptRunner::directive(const std::string& name, const std::vector<std::str
         if (dry_) {
             // A stand-in address near where it would go (sizes of jumps come out the same).
             a.address = (nearby ? nearby : 0x10000000) - 0x10000000 - 0x100000 * (newAllocs_.size() + 1);
+            // (32-bit games: above it instead, staying below 4 GB.)
+            if (aa_.process_.pointer_size() == 4) a.address = (nearby ? nearby : 0x400000) + 0x10000000 + 0x100000 * (newAllocs_.size() + 1);
         } else {
             const auto p = aa_.process_.allocate(a.size, nearby);
             if (!p) throw ScriptError(line, "Couldn't allocate " + hex(a.size) + " bytes" + (nearby ? " near " + hex(nearby) : "") + ".");
@@ -919,12 +921,7 @@ ScriptResult ScriptRunner::run(std::string_view script, ScriptSection section) {
 AutoAssembler::AutoAssembler(Process& process) : process_(process), modules_(process.modules()) {}
 
 ScriptResult AutoAssembler::run(std::string_view script, ScriptSection section, const std::string& owner, bool dry_run) {
-    // The assembler makes 64-bit code: in a 32-bit game it would crash it.
-    if (process_.pointer_size() == 4) {
-        ScriptResult refused;
-        refused.error = "Auto Assembler scripts make 64-bit code, and this is a 32-bit game: they don't work in 32-bit games yet.";
-        return refused;
-    }
+
     ScriptRunner runner(*this, owner, dry_run);
     return runner.run(script, section);
 }
@@ -955,7 +952,6 @@ std::optional<std::string> injection_template(const Process& process, const Modu
         if (error) *error = message;
         return std::nullopt;
     };
-    if (process.pointer_size() == 4) return fail("Code injection makes 64-bit code; it doesn't work in 32-bit games yet.");
     // Enough whole instructions to make room for a 5-byte jump.
     const auto code = disassemble(process, address, 8);
     std::vector<Instruction> taken;

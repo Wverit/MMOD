@@ -652,7 +652,9 @@ int l_assemble(lua_State* L) {
     const char* text = luaL_checkstring(L, 1);
     const Address at = lua_isnoneornil(L, 2) ? 0 : addressArg(L, 2);
     std::string error;
-    const auto bytes = assemble(text, at, &error);
+    // 32-bit code when a 32-bit game is attached.
+    const bool x86 = engine(L).process() && engine(L).process()->pointer_size() == 4;
+    const auto bytes = assemble(text, at, &error, x86);
     if (!bytes) {
         lua_pushnil(L);
         lua_pushlstring(L, error.data(), error.size());
