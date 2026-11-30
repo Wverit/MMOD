@@ -16,6 +16,9 @@ constexpr DWORD kResumeFlag = 0x10000;         // EFLAGS.RF: don't re-trigger an
 #ifndef STATUS_WX86_SINGLE_STEP
 constexpr DWORD STATUS_WX86_SINGLE_STEP = 0x4000001E;
 #endif
+#ifndef STATUS_WX86_BREAKPOINT
+constexpr DWORD STATUS_WX86_BREAKPOINT = 0x4000001F;
+#endif
 
 DWORD64 dr7_bits(WatchKind kind, std::size_t size) {
     DWORD64 rw = 0;   // 00 execute
@@ -36,6 +39,44 @@ DWORD64 dr7_bits(WatchKind kind, std::size_t size) {
 std::string message_for(DWORD error) {
     return std::system_category().message(static_cast<int>(error));
 }
+
+// A thread's registers, the 64-bit ones or (32-bit games) the 32-bit ones, through the same calls.
+struct Context {
+    bool wow64 = false;
+    alignas(16) CONTEXT native{};
+    WOW64_CONTEXT x86{};
+
+    bool get(HANDLE thread, bool full) {
+        if (wow64) {
+            x86.ContextFlags = WOW64_CONTEXT_DEBUG_REGISTERS | (full ? WOW64_CONTEXT_FULL : WOW64_CONTEXT_CONTROL);
+            return Wow64GetThreadContext(thread, &x86) != 0;
+        }
+        native.ContextFlags = CONTEXT_DEBUG_REGISTERS | (full ? CONTEXT_FULL : CONTEXT_CONTROL);
+        return GetThreadContext(thread, &native) != 0;
+    }
+    bool set(HANDLE thread) {
+        if (wow64) {
+            x86.ContextFlags = WOW64_CONTEXT_DEBUG_REGISTERS | WOW64_CONTEXT_CONTROL;
+            return Wow64SetThreadContext(thread, &x86) != 0;
+        }
+        native.ContextFlags = CONTEXT_DEBUG_REGISTERS | CONTEXT_CONTROL;
+        return SetThreadContext(thread, &native) != 0;
+    }
+    DWORD64 dr6() const { return wow64 ? x86.Dr6 : native.Dr6; }
+    DWORD64 dr7() const { return wow64 ? x86.Dr7 : native.Dr7; }
+    void setDr0(DWORD64 v) { wow64 ? void(x86.Dr0 = static_cast<DWORD>(v)) : void(native.Dr0 = v); }
+    void setDr6(DWORD64 v) { wow64 ? void(x86.Dr6 = static_cast<DWORD>(v)) : void(native.Dr6 = v); }
+    void setDr7(DWORD64 v) { wow64 ? void(x86.Dr7 = static_cast<DWORD>(v)) : void(native.Dr7 = v); }
+    void resumeFlag() { wow64 ? void(x86.EFlags |= kResumeFlag) : void(native.EFlags |= kResumeFlag); }
+    Address ip() const { return wow64 ? x86.Eip : native.Rip; }
+    Address sp() const { return wow64 ? x86.Esp : native.Rsp; }
+    Registers registers() const {
+        if (wow64) return {x86.Eax, x86.Ebx, x86.Ecx, x86.Edx, x86.Esi, x86.Edi, x86.Ebp, x86.Esp,
+                           0, 0, 0, 0, 0, 0, 0, 0, x86.Eip};
+        return {native.Rax, native.Rbx, native.Rcx, native.Rdx, native.Rsi, native.Rdi, native.Rbp, native.Rsp,
+                native.R8, native.R9, native.R10, native.R11, native.R12, native.R13, native.R14, native.R15, native.Rip};
+    }
+};
 
 }  // namespace
 
@@ -63,10 +104,7 @@ std::unique_ptr<AccessWatcher> AccessWatcher::start(std::uint32_t pid, Address a
         USHORT native = 0;
         const bool wow64 = h && IsWow64Process2(h, &machine, &native) && machine != IMAGE_FILE_MACHINE_UNKNOWN;
         if (h) CloseHandle(h);
-        if (wow64) {
-            *error = "Watching 32-bit games isn't supported yet.";
-            return nullptr;
-        }
+        w->wow64_ = wow64;
     }
     if (size != 1 && size != 2 && size != 4 && size != 8) size = 4;
     if (kind == WatchKind::Executes || address % size != 0) size = 1;  // hardware needs aligned ranges
@@ -136,48 +174,45 @@ std::vector<AccessHit> AccessWatcher::hits() const {
 }
 
 void AccessWatcher::arm(void* thread) const {
-    alignas(16) CONTEXT context{};
-    context.ContextFlags = CONTEXT_DEBUG_REGISTERS;
-    if (!GetThreadContext(thread, &context)) return;
-    context.Dr0 = address_;
-    context.Dr7 = (context.Dr7 & ~kDr7Slot0Mask) | dr7_bits(kind_, size_);
-    SetThreadContext(thread, &context);
+    Context context{wow64_};
+    if (!context.get(thread, false)) return;
+    context.setDr0(address_);
+    context.setDr7((context.dr7() & ~kDr7Slot0Mask) | dr7_bits(kind_, size_));
+    context.set(thread);
 }
 
 void AccessWatcher::disarm(void* thread) const {
-    alignas(16) CONTEXT context{};
-    context.ContextFlags = CONTEXT_DEBUG_REGISTERS;
-    if (!GetThreadContext(thread, &context)) return;
-    context.Dr0 = 0;
-    context.Dr7 &= ~kDr7Slot0Mask;
-    context.Dr6 = 0;
-    SetThreadContext(thread, &context);
+    Context context{wow64_};
+    if (!context.get(thread, false)) return;
+    context.setDr0(0);
+    context.setDr7(context.dr7() & ~kDr7Slot0Mask);
+    context.setDr6(0);
+    context.set(thread);
 }
 
 void AccessWatcher::record(void* thread) {
-    alignas(16) CONTEXT context{};
-    context.ContextFlags = CONTEXT_FULL | CONTEXT_DEBUG_REGISTERS;
-    if (!GetThreadContext(thread, &context)) return;
-    if (!(context.Dr6 & 1)) return;  // not our breakpoint
+    Context context{wow64_};
+    if (!context.get(thread, true)) return;
+    if (!(context.dr6() & 1)) return;  // not our breakpoint
 
     // Data breakpoints stop after the instruction ran (RIP is the next one); execute breakpoints
     // stop before it runs.
     std::optional<Instruction> instruction;
     if (kind_ == WatchKind::Executes) {
-        auto decoded = disassemble(process_, context.Rip, 1);
+        auto decoded = disassemble(process_, context.ip(), 1);
         if (!decoded.empty()) instruction = decoded.front();
     } else {
-        instruction = instruction_before(process_, context.Rip);
+        instruction = instruction_before(process_, context.ip());
     }
-    const Address at = instruction ? instruction->address : context.Rip;
+    const Address at = instruction ? instruction->address : context.ip();
     // Where it was called from (read while the thread is paused, so the stack is stable).
     bool first = false;
     {
         std::lock_guard lock(mutex_);
         first = !hits_.contains(at);
     }
-    const auto stack = probable_callers(process_, modules_, context.Rsp, first ? 8 : 1, first ? 4096 : 1024);
-    const std::string note = annotate_ ? annotate_(process_, context.Rsp) : std::string();
+    const auto stack = probable_callers(process_, modules_, context.sp(), first ? 8 : 1, first ? 4096 : 1024);
+    const std::string note = annotate_ ? annotate_(process_, context.sp()) : std::string();
     {
         std::lock_guard lock(mutex_);
         auto [it, added] = hits_.try_emplace(at);
@@ -185,9 +220,8 @@ void AccessWatcher::record(void* thread) {
         if (added) {
             hit.instruction = at;
             hit.text = instruction ? instruction->text : "(couldn't decode)";
-            hit.registers = {context.Rax, context.Rbx, context.Rcx, context.Rdx, context.Rsi, context.Rdi,
-                             context.Rbp, context.Rsp, context.R8,  context.R9,  context.R10, context.R11,
-                             context.R12, context.R13, context.R14, context.R15, context.Rip};
+            hit.registers = context.registers();
+
             hit.stack = stack;
         }
         ++hit.count;
@@ -224,10 +258,9 @@ void AccessWatcher::record(void* thread) {
                    " times a second, and watching it was slowing the game down. The results so far are kept.";
     }
 
-    context.ContextFlags = CONTEXT_DEBUG_REGISTERS | CONTEXT_CONTROL;
-    context.Dr6 = 0;
-    if (kind_ == WatchKind::Executes) context.EFlags |= kResumeFlag;
-    SetThreadContext(thread, &context);
+    context.setDr6(0);
+    if (kind_ == WatchKind::Executes) context.resumeFlag();
+    context.set(thread);
 }
 
 void AccessWatcher::loop(std::uint32_t pid) {
@@ -264,13 +297,12 @@ void AccessWatcher::loop(std::uint32_t pid) {
             }
             case EXCEPTION_DEBUG_EVENT: {
                 const DWORD code = event.u.Exception.ExceptionRecord.ExceptionCode;
-                if (code == EXCEPTION_BREAKPOINT && !attach_breakpoint_seen) {
+                if ((code == EXCEPTION_BREAKPOINT || code == STATUS_WX86_BREAKPOINT) && !attach_breakpoint_seen) {
                     attach_breakpoint_seen = true;  // Windows' own breakpoint when a debugger attaches
                 } else if (code == EXCEPTION_SINGLE_STEP || code == STATUS_WX86_SINGLE_STEP) {
                     auto it = threads_.find(event.dwThreadId);
-                    alignas(16) CONTEXT context{};
-                    context.ContextFlags = CONTEXT_DEBUG_REGISTERS;
-                    if (it != threads_.end() && GetThreadContext(it->second, &context) && (context.Dr6 & 1)) {
+                    Context context{wow64_};
+                    if (it != threads_.end() && context.get(it->second, false) && (context.dr6() & 1)) {
                         record(it->second);
                     } else {
                         status = DBG_EXCEPTION_NOT_HANDLED;  // the game's own single-step
@@ -311,11 +343,10 @@ void AccessWatcher::loop(std::uint32_t pid) {
                     status = DBG_CONTINUE;
                     if (kind_ == WatchKind::Executes) {
                         auto it = threads_.find(event.dwThreadId);
-                        alignas(16) CONTEXT context{};
-                        context.ContextFlags = CONTEXT_CONTROL;
-                        if (it != threads_.end() && GetThreadContext(it->second, &context)) {
-                            context.EFlags |= kResumeFlag;
-                            SetThreadContext(it->second, &context);
+                        Context context{wow64_};
+                        if (it != threads_.end() && context.get(it->second, false)) {
+                            context.resumeFlag();
+                            context.set(it->second);
                         }
                     }
                 } else if (code != EXCEPTION_BREAKPOINT || attach_breakpoint_seen) {

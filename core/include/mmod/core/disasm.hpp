@@ -32,9 +32,10 @@ struct Instruction {
 
 // Decodes one instruction from `code`, as if it were at `address` (so relative targets and
 // RIP-relative operands come out as absolute addresses). nullopt if it isn't valid code.
-std::optional<Instruction> decode(std::span<const std::uint8_t> code, Address address);
+// `x86`: 32-bit code (32-bit games); memory_target is then an absolute address in the instruction.
+std::optional<Instruction> decode(std::span<const std::uint8_t> code, Address address, bool x86 = false);
 
-// Decodes up to `count` instructions starting at `address` in the process. Stops early at
+// Decodes up to `count` instructions starting at `address` in the process (32-bit code in 32-bit games). Stops early at
 // unreadable memory or invalid code.
 std::vector<Instruction> disassemble(const Process& process, Address address, std::size_t count);
 

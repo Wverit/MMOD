@@ -88,6 +88,7 @@ private:
     Address address_ = 0;
     std::size_t size_ = 1;
     WatchKind kind_ = WatchKind::Writes;
+    bool wow64_ = false;  // a 32-bit game: its threads' 32-bit registers
     std::thread thread_;
     std::atomic<bool> stop_{false};
     std::atomic<bool> running_{false};

@@ -10,9 +10,11 @@ namespace {
 
 struct Zydis {
     ZydisDecoder decoder;
+    ZydisDecoder decoder32;  // 32-bit games' code
     ZydisFormatter formatter;
     Zydis() {
         ZydisDecoderInit(&decoder, ZYDIS_MACHINE_MODE_LONG_64, ZYDIS_STACK_WIDTH_64);
+        ZydisDecoderInit(&decoder32, ZYDIS_MACHINE_MODE_LONG_COMPAT_32, ZYDIS_STACK_WIDTH_32);
         ZydisFormatterInit(&formatter, ZYDIS_FORMATTER_STYLE_INTEL);
         ZydisFormatterSetProperty(&formatter, ZYDIS_FORMATTER_PROP_FORCE_SIZE, ZYAN_TRUE);
         ZydisFormatterSetProperty(&formatter, ZYDIS_FORMATTER_PROP_HEX_UPPERCASE, ZYAN_TRUE);
@@ -28,11 +30,11 @@ const Zydis& zydis() {
 
 }  // namespace
 
-std::optional<Instruction> decode(std::span<const std::uint8_t> code, Address address) {
+std::optional<Instruction> decode(std::span<const std::uint8_t> code, Address address, bool x86) {
     if (code.empty()) return std::nullopt;
     ZydisDecodedInstruction raw;
     ZydisDecodedOperand operands[ZYDIS_MAX_OPERAND_COUNT];
-    if (!ZYAN_SUCCESS(ZydisDecoderDecodeFull(&zydis().decoder, code.data(), code.size(), &raw, operands))) {
+    if (!ZYAN_SUCCESS(ZydisDecoderDecodeFull(x86 ? &zydis().decoder32 : &zydis().decoder, code.data(), code.size(), &raw, operands))) {
         return std::nullopt;
     }
 
@@ -62,6 +64,13 @@ std::optional<Instruction> decode(std::span<const std::uint8_t> code, Address ad
                 out.takes_address = op.mem.type == ZYDIS_MEMOP_TYPE_AGEN;
             }
         }
+        // 32-bit code: [absolute address] (globals there are written into the instruction).
+        if (x86 && op.type == ZYDIS_OPERAND_TYPE_MEMORY && op.mem.base == ZYDIS_REGISTER_NONE &&
+            op.mem.index == ZYDIS_REGISTER_NONE && op.mem.disp.has_displacement &&
+            (op.mem.type == ZYDIS_MEMOP_TYPE_MEM || op.mem.type == ZYDIS_MEMOP_TYPE_AGEN)) {
+            out.memory_target = static_cast<Address>(static_cast<std::uint32_t>(op.mem.disp.value));
+            out.takes_address = op.mem.type == ZYDIS_MEMOP_TYPE_AGEN;
+        }
         if (out.is_branch && !out.target && (op.type == ZYDIS_OPERAND_TYPE_IMMEDIATE && op.imm.is_relative)) {
             ZyanU64 target = 0;
             if (ZYAN_SUCCESS(ZydisCalcAbsoluteAddress(&raw, &op, address, &target))) out.target = target;
@@ -81,7 +90,7 @@ std::vector<Instruction> disassemble(const Process& process, Address address, st
     }
     std::size_t offset = 0;
     while (out.size() < count && offset < got) {
-        auto instruction = decode({buffer.data() + offset, got - offset}, address + offset);
+        auto instruction = decode({buffer.data() + offset, got - offset}, address + offset, process.pointer_size() == 4);
         if (!instruction) break;
         offset += instruction->length;
         out.push_back(std::move(*instruction));
@@ -102,7 +111,7 @@ std::optional<Instruction> instruction_before(const Process& process, Address ad
         std::size_t offset = start;
         std::optional<Instruction> last;
         while (offset < kLookBack) {
-            auto instruction = decode({buffer + offset, kLookBack - offset}, address - kLookBack + offset);
+            auto instruction = decode({buffer + offset, kLookBack - offset}, address - kLookBack + offset, process.pointer_size() == 4);
             if (!instruction) break;
             offset += instruction->length;
             last = std::move(instruction);
@@ -129,7 +138,7 @@ bool follows_call(const Process& process, Address address) {
     }
     // call rel32 (5), call [rip+x] (6), call reg / [reg] / [reg+x] (2-7 with prefixes)
     for (const std::size_t length : {5, 6, 2, 3, 4, 7}) {
-        const auto instruction = decode({buffer + sizeof(buffer) - length, length}, address - length);
+        const auto instruction = decode({buffer + sizeof(buffer) - length, length}, address - length, process.pointer_size() == 4);
         if (instruction && instruction->length == length && instruction->text.rfind("call", 0) == 0) return true;
     }
     return false;
@@ -140,10 +149,13 @@ bool follows_call(const Process& process, Address address) {
 std::vector<Address> probable_callers(const Process& process, const ModuleMap& modules, Address stack_pointer,
                                       std::size_t max_callers, std::size_t stack_bytes) {
     std::vector<Address> out;
-    std::vector<std::uint64_t> stack(stack_bytes / 8);
-    const std::size_t got = process.read(stack_pointer, stack.data(), stack.size() * 8) / 8;
+    // Stack slots are pointer-sized: 4 bytes in 32-bit games.
+    const std::size_t slot = process.pointer_size();
+    std::vector<std::uint8_t> stack(stack_bytes);
+    const std::size_t got = process.read(stack_pointer, stack.data(), stack.size()) / slot;
     for (std::size_t i = 0; i < got && out.size() < max_callers; ++i) {
-        const Address value = stack[i];
+        Address value = 0;
+        std::memcpy(&value, stack.data() + i * slot, slot);
         if (!modules.find(value)) continue;
         if (follows_call(process, value)) out.push_back(value);
     }

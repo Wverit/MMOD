@@ -1,5 +1,10 @@
 # Changes
 
+## Next
+
+- **32-bit games:** "Find out what writes/accesses this address" (and what runs some code) works in
+  32-bit games, and the memory viewer and disassembly read their code as 32-bit code.
+
 ## 0.7.0 (2026-11-30)
 
 32-bit games, pointer chains that survive game updates, and game functions on structs.

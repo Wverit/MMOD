@@ -268,3 +268,51 @@ TEST_CASE("watching a value changed by Blueprint script names the Blueprint func
     REQUIRE_FALSE(watcher->hits().empty());
     CHECK(watcher->hits()[0].notes.empty());
 }
+
+// 32-bit games: the watch uses the threads' 32-bit registers, and the instruction is decoded as
+// 32-bit code.
+TEST_CASE("watching writes works in 32-bit games") {
+    TestTarget target(L"", MMOD_TEST_TARGET32_PATH_W);
+    const Address hunger = target.address("hunger");
+    REQUIRE(hunger != 0);
+    std::string error;
+    auto watcher = mmod::AccessWatcher::start(target.pid(), hunger, 4, mmod::WatchKind::Writes, &error);
+    INFO(error);
+    REQUIRE(watcher);
+    const auto deadline = std::chrono::steady_clock::now() + 5s;
+    while (watcher->total() < 5 && std::chrono::steady_clock::now() < deadline) std::this_thread::sleep_for(20ms);
+    REQUIRE(watcher->total() >= 5);
+    const auto hits = watcher->hits();
+    REQUIRE(hits.size() == 1);
+    INFO(hits[0].text);
+    CHECK(hits[0].text.find("dword ptr") != std::string::npos);
+    CHECK(hits[0].instruction < 0x100000000ull);
+    CHECK(hits[0].registers.rip > hits[0].instruction);  // (EIP: just after it)
+    auto process = mmod::Process::open(target.pid());
+    const mmod::ModuleMap modules(process.modules());
+    REQUIRE(modules.find(hits[0].instruction));
+    CHECK(modules.find(hits[0].instruction)->name == L"MMOD-TestTarget.exe");
+    const auto again = mmod::disassemble(process, hits[0].instruction, 1);
+    REQUIRE(again.size() == 1);
+    CHECK(again[0].writes_memory);
+    REQUIRE_FALSE(hits[0].callers.empty());
+    const auto call = mmod::instruction_before(process, hits[0].callers[0].first);
+    REQUIRE(call);
+    CHECK(call->text.rfind("call", 0) == 0);
+    watcher->stop();
+
+    // And code being run: the function that drains hunger.
+    const Address code = target.address("hunger", true);
+    REQUIRE(code != 0);
+    auto runs = mmod::AccessWatcher::start(target.pid(), code, 1, mmod::WatchKind::Executes, &error);
+    REQUIRE(runs);
+    const auto until = std::chrono::steady_clock::now() + 5s;
+    while (runs->total() < 5 && std::chrono::steady_clock::now() < until) std::this_thread::sleep_for(20ms);
+    CHECK(runs->total() >= 5);
+    runs->stop();
+    // Let go cleanly: the game keeps running and hunger keeps draining.
+    const auto a = process.read<std::int32_t>(hunger).value_or(0);
+    std::this_thread::sleep_for(200ms);
+    CHECK(target.running());
+    CHECK(process.read<std::int32_t>(hunger).value_or(0) < a);
+}
