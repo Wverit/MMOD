@@ -70,4 +70,5 @@ cmake --build --preset release --target update_cli_docs
 - `tools/ue_probe` (`MMOD-UEProbe.exe <process> [search | class:Name | field:Name]`) is a
   read-only command-line probe for Unreal games, used while developing the reader.
 - Release zips: `scripts\package.cmd` builds the release preset, runs every test, and writes
-  `build\release\package\MMOD-<version>-win64.zip` (contents: `cmake/package.cmake`).
+  `build\release\package\MMOD-<version>-win64.zip` (contents: `cmake/package.cmake`).- `scripts\sandbox.cmd` opens Windows Sandbox (a clean, throwaway Windows) with the newest release zip
+  unpacked on its desktop, to check a release runs on a PC with nothing installed.
