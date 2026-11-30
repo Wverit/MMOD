@@ -56,8 +56,9 @@ public:
 // An x86-64 Windows program whose bytes come from a SourceImage.
 class SourceArchitecture final : public ghidra::SleighArchitecture {
 public:
-    SourceArchitecture(CodeSource source, std::ostream* errors)
-        : ghidra::SleighArchitecture("mmod", "x86:LE:64:default:windows", errors), source_(std::move(source)) {}
+    SourceArchitecture(CodeSource source, std::ostream* errors, bool x86)
+        : ghidra::SleighArchitecture("mmod", x86 ? "x86:LE:32:default:windows" : "x86:LE:64:default:windows", errors),
+          source_(std::move(source)) {}
 
     void nameFunction(const ghidra::Address& addr, std::string& name) const override {
         const std::string known = source_.name ? source_.name(addr.getOffset()) : std::string();
@@ -142,13 +143,14 @@ Decompiler::~Decompiler() {
 }
 
 std::unique_ptr<Decompiler> Decompiler::create(CodeSource source, const std::filesystem::path& language_dir,
-                                               std::string* error) {
+                                               std::string* error, bool x86) {
     std::string ignored;
     std::string& problem = error ? *error : ignored;
-    const auto sla = language_dir / "x86" / "x86-64.sla";
+    const auto sla = language_dir / "x86" / (x86 ? "x86.sla" : "x86-64.sla");
     std::error_code ec;
     if (!std::filesystem::exists(sla, ec)) {
-        problem = "The decompiler's x86-64 language file is missing (expected at " + sla.string() + ").";
+        problem = std::string("The decompiler's ") + (x86 ? "32-bit x86" : "x86-64") + " language file is missing (expected at " +
+                  sla.string() + ").";
         return nullptr;
     }
     std::lock_guard lock(g_lock);
@@ -161,7 +163,7 @@ std::unique_ptr<Decompiler> Decompiler::create(CodeSource source, const std::fil
             ghidra::SleighArchitecture::specpaths.addDir2Path((language_dir / "x86").string());
         });
         auto impl = std::make_unique<Impl>();
-        impl->arch = std::make_unique<SourceArchitecture>(std::move(source), &impl->errors);
+        impl->arch = std::make_unique<SourceArchitecture>(std::move(source), &impl->errors, x86);
         ghidra::DocumentStorage store;
         impl->arch->init(store);
         impl->arch->print->setMaxLineSize(110);
@@ -181,11 +183,12 @@ void Decompiler::name_code_pointer(Address slot, const std::string& name) {
     try {
         const ghidra::Address addr(arch.getDefaultCodeSpace(), slot);
         ghidra::Scope* scope = arch.symboltab->getGlobalScope();
-        if (scope->findContainer(addr, 8, ghidra::Address())) return;
+        const auto pointer = static_cast<ghidra::int4>(arch.getDefaultCodeSpace()->getAddrSize());  // 8, or 4 (32-bit)
+        if (scope->findContainer(addr, pointer, ghidra::Address())) return;
         // "KERNEL32.dll!Sleep" -> "Sleep": the function's own name reads best in code.
         const auto bang = name.find('!');
         const std::string label = identifier(bang == std::string::npos ? name : name.substr(bang + 1));
-        ghidra::Datatype* type = arch.types->getTypePointer(8, arch.types->getTypeCode(),
+        ghidra::Datatype* type = arch.types->getTypePointer(pointer, arch.types->getTypeCode(),
                                                             arch.getDefaultCodeSpace()->getWordSize());
         scope->addSymbol(label, type, addr, ghidra::Address());
     } catch (const ghidra::LowlevelError& e) {
@@ -245,8 +248,9 @@ ghidra::Funcdata* renameFunction(ghidra::Architecture& arch, ghidra::Funcdata* f
 ghidra::Datatype* typeFrom(ghidra::Architecture& arch, const std::string& text) {
     auto& types = *arch.types;
     const ghidra::uint4 word = arch.getDefaultCodeSpace()->getWordSize();
-    if (text.rfind("ptr:", 0) == 0) return types.getTypePointer(8, structNamed(arch, identifier(text.substr(4))), word);
-    if (text == "ptr") return types.getTypePointer(8, types.getBase(1, ghidra::TYPE_UNKNOWN), word);
+    const auto pointer = static_cast<ghidra::int4>(arch.getDefaultCodeSpace()->getAddrSize());  // 8, or 4 (32-bit)
+    if (text.rfind("ptr:", 0) == 0) return types.getTypePointer(pointer, structNamed(arch, identifier(text.substr(4))), word);
+    if (text == "ptr") return types.getTypePointer(pointer, types.getBase(1, ghidra::TYPE_UNKNOWN), word);
     if (text.rfind("struct:", 0) == 0) {
         ghidra::TypeStruct* s = structNamed(arch, identifier(text.substr(7)));
         if (!s->isIncomplete() && s->getSize() > 0) return s;

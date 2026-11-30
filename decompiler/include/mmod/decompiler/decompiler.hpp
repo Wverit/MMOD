@@ -57,8 +57,9 @@ class Decompiler {
 public:
     // Loads the x86-64 language from `language_dir` (the folder holding x86/x86-64.sla). Null with
     // *error if it can't.
+    // With `x86`: 32-bit x86 (x86/x86.sla), for 32-bit games and programs.
     static std::unique_ptr<Decompiler> create(CodeSource source, const std::filesystem::path& language_dir,
-                                              std::string* error);
+                                              std::string* error, bool x86 = false);
     ~Decompiler();
     Decompiler(const Decompiler&) = delete;
     Decompiler& operator=(const Decompiler&) = delete;

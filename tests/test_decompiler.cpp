@@ -4,11 +4,14 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <mmod/core/disasm.hpp>
 #include <mmod/decompiler/decompiler.hpp>
 
 #include <windows.h>
 
 #include <filesystem>
+
+#include "test_target_process.hpp"
 
 using Catch::Matchers::ContainsSubstring;
 
@@ -105,4 +108,28 @@ TEST_CASE("the decompiler says what's missing") {
     std::string error;
     CHECK_FALSE(mmod::decompiler::Decompiler::create({}, "C:\nowhere", &error));
     CHECK_THAT(error, ContainsSubstring("x86-64 language file is missing"));
+}
+
+// 32-bit games: their code is decompiled as 32-bit x86 (the 32-bit practice program's hunger code).
+TEST_CASE("the decompiler reads 32-bit code") {
+    TestTarget target(L"", MMOD_TEST_TARGET32_PATH_W);
+    mmod::Address code = target.address("hunger", true);
+    REQUIRE(code != 0);
+    auto process = mmod::Process::open(target.pid());
+    const mmod::ModuleMap modules(process.modules());
+    // (An incremental-link thunk first: jmp to the function itself.)
+    const auto first = mmod::disassemble(process, code, 1);
+    REQUIRE(first.size() == 1);
+    if (first[0].text.rfind("jmp", 0) == 0 && first[0].target) code = *first[0].target;
+    std::string error;
+    auto decompiler = mmod::decompiler::Decompiler::create(mmod::decompiler::process_source(process, modules), languages(), &error, true);
+    INFO(error);
+    REQUIRE(decompiler);
+    const auto r = decompiler->decompile(code, "drain_hunger");
+    INFO(r.error);
+    REQUIRE(r.ok);
+    INFO(r.code);
+    CHECK_THAT(r.code, ContainsSubstring("drain_hunger("));
+    CHECK_THAT(r.code, ContainsSubstring("param_1"));
+    CHECK((r.code.find("+ -1") != std::string::npos || r.code.find("- 1") != std::string::npos));
 }

@@ -3,7 +3,7 @@
 #   x86\MMOD-Helper32.dll                        the helper for 32-bit games
 #   MMOD-TestTarget.exe                            the practice program
 #   MMOD-Trainer.exe                               what exported trainers are made from
-#   ghidra/x86/                                    the decompiler's x86-64 language files
+#   ghidra/x86/                                    the decompiler's x86-64 and x86 language files
 #   Qt DLLs and plugins (windeployqt), the Visual C++ runtime DLLs (app-local)
 #   README.md, CHANGELOG.md, LICENSE, docs/CLI.md, docs/LUA.md, THIRD_PARTY_NOTICES.txt
 # Tests, the test programs, the SLEIGH compiler and debug files are left out.
@@ -26,7 +26,7 @@ endif()
 set(_lang ${CMAKE_BINARY_DIR}/bin/ghidra/x86)
 install(CODE "
     file(GLOB _specs \"${_lang}/*.ldefs\" \"${_lang}/*.pspec\" \"${_lang}/*.cspec\")
-    file(INSTALL \${_specs} \"${_lang}/x86-64.sla\" DESTINATION \"\${CMAKE_INSTALL_PREFIX}/ghidra/x86\")
+    file(INSTALL \${_specs} \"${_lang}/x86-64.sla\" \"${_lang}/x86.sla\" DESTINATION \"\${CMAKE_INSTALL_PREFIX}/ghidra/x86\")
 " COMPONENT mmod)
 
 install(FILES README.md CHANGELOG.md LICENSE THIRD_PARTY_NOTICES.txt DESTINATION . COMPONENT mmod)

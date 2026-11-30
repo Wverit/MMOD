@@ -131,7 +131,8 @@ std::string nameInGame(const mmod::Process& process, const mmod::ModuleMap& modu
 class CSharpTypes {
 public:
     CSharpTypes(mmod::decompiler::Decompiler& decompiler, mmod::mono::Client& client)
-        : d_(decompiler), c_(client), il2cpp_(client.il2cpp()) {}
+        : d_(decompiler), c_(client), il2cpp_(client.il2cpp()), pointer_(static_cast<std::uint32_t>(client.pointer_size())),
+          kHeader(2 * pointer_) {}
 
     // The signature of the C# method `m` (its code at `code`), with its class's layout.
     void describeMethod(const mmod::mono::MethodAt& at, int depth) {
@@ -237,8 +238,10 @@ private:
             case type_code::U2: return "ushort";
             case type_code::I4: return "int";
             case type_code::U4: return "uint";
-            case type_code::I8: case type_code::IntPtr: return "longlong";
-            case type_code::U8: case type_code::UIntPtr: return "ulonglong";
+            case type_code::I8: return "longlong";
+            case type_code::U8: return "ulonglong";
+            case type_code::IntPtr: return pointer_ == 4 ? "int" : "longlong";
+            case type_code::UIntPtr: return pointer_ == 4 ? "uint" : "ulonglong";
             case type_code::R4: return "float";
             case type_code::R8: return "double";
             case type_code::String: return stringType();
@@ -252,7 +255,7 @@ private:
                 if (d_.has_struct(structName(*k))) return "struct:" + structName(*k);
                 return "bytes:" + std::to_string(k->instance_size - kHeader);
             }
-            return "undefined8";
+            return pointer_ == 4 ? "undefined4" : "undefined8";
         }
         if (!k || f.type_code == type_code::SzArray || f.type_code == type_code::Array) return "ptr";
         if (depth > 0) defineClass(*k, depth - 1);
@@ -265,7 +268,8 @@ private:
     }
     std::string stringType() {
         if (!d_.has_struct("System.String")) {
-            d_.define_struct("System.String", 0x18, {{header0(), 0, "ptr"}, {header1(), 8, "ptr"}, {"length", 0x10, "int"}, {"chars", 0x14, "wchar_t"}});
+            d_.define_struct("System.String", kHeader + 8,
+                             {{header0(), 0, "ptr"}, {header1(), pointer_, "ptr"}, {"length", kHeader, "int"}, {"chars", kHeader + 4, "wchar_t"}});
         }
         return "ptr:System.String";
     }
@@ -276,7 +280,7 @@ private:
         const std::string name = structName(k);
         if (d_.has_struct(name) || budget_ <= 0 || k.instance_size < kHeader) return;
         --budget_;
-        std::vector<mmod::decompiler::StructField> fields{{header0(), 0, "ptr"}, {header1(), 8, "ptr"}};
+        std::vector<mmod::decompiler::StructField> fields{{header0(), 0, "ptr"}, {header1(), pointer_, "ptr"}};
         for (const auto& f : c_.all_fields(k)) {
             if (f.is_static()) continue;
             fields.push_back({fieldName(f), f.offset, typeOfField(f, depth)});
@@ -296,10 +300,11 @@ private:
         d_.define_struct(name, k.instance_size - kHeader, fields);
     }
 
-    static constexpr std::uint32_t kHeader = mmod::mono::kObjectHeader;
     mmod::decompiler::Decompiler& d_;
     mmod::mono::Client& c_;
     bool il2cpp_ = false;
+    std::uint32_t pointer_ = 8;  // the game's pointer size (4 in 32-bit games)
+    std::uint32_t kHeader = mmod::mono::kObjectHeader;  // an object's header: two pointers
     int budget_ = 60;  // structs per decompile at most (big games have huge class graphs)
 };
 
@@ -317,7 +322,8 @@ Decompiled decompileInGame(const mmod::Process& process, const mmod::ModuleMap& 
         source.read = [&process](mmod::Address at, void* out, std::size_t size) { return process.read(at, out, size); };
         source.name = [&process, mods = entry.modules](mmod::Address at) { return nameInGame(process, *mods, at); };
         std::string error;
-        entry.decompiler = mmod::decompiler::Decompiler::create(source, mmod::decompiler::default_language_dir(), &error);
+        entry.decompiler = mmod::decompiler::Decompiler::create(source, mmod::decompiler::default_language_dir(), &error,
+                                                                process.pointer_size() == 4);
         if (!entry.decompiler) {
             d.error = QString::fromStdString(error);
             games().erase(process.pid());
@@ -661,10 +667,7 @@ bool DecompilePanel::openFile(const QString& path, QString* error) {
         if (error) *error = QString::fromStdString(why);
         return false;
     }
-    if (!image->is_64bit()) {
-        if (error) *error = tr("%1 is a 32-bit program; MMOD's decompiler reads 64-bit code.").arg(QFileInfo(path).fileName());
-        return false;
-    }
+
     file_ = std::move(image);
     fileName_ = QFileInfo(path).fileName();
     std::string problem;
@@ -696,7 +699,8 @@ bool DecompilePanel::makeFileDecompiler(std::string* error) {
         if (at < img->image_base()) return {};
         return img->name_at(static_cast<std::uint32_t>(at - img->image_base()));
     };
-    fileDecompiler_ = mmod::decompiler::Decompiler::create(source, mmod::decompiler::default_language_dir(), error);
+    fileDecompiler_ = mmod::decompiler::Decompiler::create(source, mmod::decompiler::default_language_dir(), error,
+                                                           !img->is_64bit());
     if (!fileDecompiler_) return false;
     for (const auto& imp : file_->imports()) {
         fileDecompiler_->name_code_pointer(file_->image_base() + imp.slot_rva, imp.dll + "!" + imp.name);

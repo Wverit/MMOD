@@ -186,6 +186,8 @@ public:
     explicit Client(std::unique_ptr<HelperConnection> helper) : helper_(std::move(helper)) {}
 
     const std::string& runtime() const { return runtime_; }  // e.g. "mono-2.0-bdwgc.dll", "GameAssembly.dll"
+    // The game's pointer size: 8, or 4 in 32-bit games.
+    std::size_t pointer_size() const { return pointerSize_; }
     bool il2cpp() const { return il2cpp_; }
     // How paths are written for this game: "mono:" or "il2cpp:".
     std::string prefix() const { return il2cpp_ ? "il2cpp:" : "mono:"; }

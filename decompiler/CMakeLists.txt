@@ -94,7 +94,16 @@ add_custom_command(
     COMMENT "Compiling the x86-64 language for the decompiler"
     VERBATIM
 )
-add_custom_target(mmod_ghidra_languages DEPENDS ${GHIDRA_LANG_DIR}/x86-64.sla)
+# And 32-bit x86, for 32-bit games.
+add_custom_command(
+    OUTPUT ${GHIDRA_LANG_DIR}/x86.sla
+    COMMAND ${CMAKE_COMMAND} -E make_directory ${GHIDRA_LANG_DIR}
+    COMMAND $<TARGET_FILE:mmod_sleigh> ${GHIDRA_X86}/x86.slaspec ${GHIDRA_LANG_DIR}/x86.sla
+    DEPENDS mmod_sleigh ${x86_sources} ${GHIDRA_LANG_DIR}/x86-64.sla
+    COMMENT "Compiling the 32-bit x86 language for the decompiler"
+    VERBATIM
+)
+add_custom_target(mmod_ghidra_languages DEPENDS ${GHIDRA_LANG_DIR}/x86-64.sla ${GHIDRA_LANG_DIR}/x86.sla)
 
 # MMOD's side: decompile functions from a running game (or any memory) to C.
 add_library(mmod_decompiler STATIC src/decompiler.cpp include/mmod/decompiler/decompiler.hpp)

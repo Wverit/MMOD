@@ -2,6 +2,8 @@
 
 ## Next
 
+- **32-bit decompiler:** 32-bit games' code (and 32-bit programs and DLLs opened from disk) is
+  decompiled as 32-bit x86, with Unity C# classes laid out with 4-byte pointers.
 - **32-bit games: Auto Assembler scripts and code injection** make 32-bit code there (`eax`,
   absolute addresses), as do Lua's `assemble` and the agents' `assemble` and `injection_template`;
   they refused 32-bit games in 0.7.0.
