@@ -1,6 +1,8 @@
 # Changes
 
-## Next
+## 0.7.0 (2026-11-30)
+
+32-bit games, pointer chains that survive game updates, and game functions on structs.
 
 - **Game functions on structs:** a struct's methods (a Vector3's, say) can be called: on a struct
   field, given by its `mono:` path (the method runs on it there, so it can change it), or on a copy
@@ -23,6 +25,11 @@
   get stuck stopping its connections; now each one watches for a stop signal).
 - Trainers no longer say "Unreal Engine wasn't found" when a Lua cheat in a Unity game happens to
   contain a word like "player".
+
+Checked on real games: a 32-bit IL2CPP game (helper, game functions on objects and structs, strings,
+lists, object search and a code pattern), a 64-bit IL2CPP game (game functions and their return
+values, struct calls, a code pattern with its offset deliberately broken) and a Mono game (struct
+calls on a copy and on a field). The speedhack in 32-bit games is tested on the practice program only.
 
 ## 0.6.0 (2026-11-27)
 
