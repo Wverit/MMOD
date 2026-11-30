@@ -233,6 +233,23 @@ std::optional<Pattern> fromReference32(const std::vector<Section>& code, const M
                     for (int b = 0; b < 4; ++b) p.fixed[static_cast<std::size_t>(k + b)] = false;
                 }
             }
+            // A call or jump cut off at the start: the end of its distance is in, and changes too.
+            for (int k = 1; k <= 4; ++k) {
+                bool readable = true;
+                const auto b = byteAt(code, start - static_cast<Address>(k), &readable);
+                if (readable && (b == 0xE8 || b == 0xE9)) {
+                    for (int j = 0; j < 4 - k + 1 && j < before; ++j) p.fixed[static_cast<std::size_t>(j)] = false;
+                    break;
+                }
+            }
+            // A call or jump cut off by the end: its distance (whatever of it is in) changes too.
+            for (int k = std::max(0, length - 4); k < length; ++k) {
+                const auto b = p.bytes[static_cast<std::size_t>(k)];
+                if (k > before + 3 && (b == 0xE8 || b == 0xE9) && p.fixed[static_cast<std::size_t>(k)]) {
+                    for (int j = k + 1; j < length; ++j) p.fixed[static_cast<std::size_t>(j)] = false;
+                    break;
+                }
+            }
             if (matches(code, p, 2).size() == 1) return p;
         }
     }
