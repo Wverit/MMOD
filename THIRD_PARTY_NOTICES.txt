@@ -15,7 +15,9 @@ Ghidra decompiler (from radareorg/ghidra-native 0.7.3, Ghidra commit 84782699)
   Agency (https://www.nsa.gov). Portions of this product were created by the U.S. Government and
   not subject to U.S. copyright protections under 17 U.S.C." MMOD changes one line when building
   it: the SLEIGH scanner reads numbers with std::stoull instead of std::stoul (64-bit constants
-  on Windows).
+  on Windows). The ghidra/x86 folder holds Ghidra's x86 processor descriptions
+  (.ldefs, .pspec, .cspec) and the x86-64 and 32-bit x86 language files compiled from them
+  (x86-64.sla, x86.sla), under the same licence.
 
 zlib 1.3.1  -  Copyright (C) 1995-2024 Jean-loup Gailly and Mark Adler
   zlib License (licenses/zlib-LICENSE.txt)
