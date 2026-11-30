@@ -60,6 +60,7 @@ mmod::PointerPath AddressEntry::path() const {
     p.module = module.toStdWString();
     p.base = static_cast<mmod::Address>(offset);
     p.offsets.assign(offsets.begin(), offsets.end());
+    p.signature = signature.toStdString();
     return p;
 }
 
@@ -67,6 +68,7 @@ void AddressEntry::setPath(const mmod::PointerPath& p) {
     module = QString::fromStdWString(p.module);
     offset = p.base;
     offsets = QList<qint64>(p.offsets.begin(), p.offsets.end());
+    signature = QString::fromStdString(p.signature);
 }
 
 QString addressText(const AddressEntry& entry) {
@@ -178,8 +180,11 @@ QVariant AddressListModel::data(const QModelIndex& index, int role) const {
             if (role == Qt::DisplayRole || role == Qt::EditRole || role == Qt::ToolTipRole) return e.description;
             break;
         case AddressColumn:
-            if (role == Qt::DisplayRole && !e.backups.isEmpty()) {
-                return tr("%1 (+%n backup(s))", nullptr, static_cast<int>(e.backups.size())).arg(addressText(e));
+            if (role == Qt::DisplayRole && (!e.backups.isEmpty() || !e.signature.isEmpty())) {
+                QString text = addressText(e);
+                if (!e.backups.isEmpty()) text = tr("%1 (+%n backup(s))", nullptr, static_cast<int>(e.backups.size())).arg(text);
+                if (!e.signature.isEmpty()) text += tr(" (survives updates)");
+                return text;
             }
             if (role == Qt::DisplayRole || role == Qt::EditRole) return addressText(e);
             if (role == Qt::ForegroundRole && !e.module.isEmpty()) {
@@ -405,6 +410,35 @@ void AddressListModel::setBackups(int row, const QList<mmod::PointerPath>& backu
     emit dataChanged(index(row, 0), index(row, columnCount() - 1));
 }
 
+int AddressListModel::addSignatures(int row, QString* error) {
+    if (row < 0 || row >= entries_.size() || !process_) return 0;
+    AddressEntry& e = entries_[row];
+    int made = 0;
+    std::string why;
+    auto sign = [&](mmod::PointerPath& path) {
+        if (path.module.empty() || !path.signature.empty()) return;
+        const auto base = modules_.base_of(path.module);
+        if (!base) return;
+        if (const auto signature = mmod::make_signature(*process_, modules_, *base + path.base, &why)) {
+            path.signature = *signature;
+            ++made;
+        }
+    };
+    mmod::PointerPath main = e.path();
+    sign(main);
+    e.setPath(main);
+    for (auto& b : e.backups) sign(b);
+    if (made == 0 && error) {
+        *error = e.module.isEmpty() ? tr("Only chains that start in one of the game's modules (Game.exe+…) can be found by code.")
+                                    : QString::fromStdString(why);
+    }
+    if (made) {
+        setModified(true);
+        emit dataChanged(index(row, 0), index(row, columnCount() - 1));
+    }
+    return made;
+}
+
 void AddressListModel::refresh() {
     for (int row = 0; row < entries_.size(); ++row) {
         const AddressEntry& e = entries_.at(row);
@@ -449,12 +483,17 @@ QJsonArray AddressListModel::toJson() const {
         o[QStringLiteral("frozen")] = e.frozen;
         if (e.frozen) o[QStringLiteral("frozenValue")] = QString::fromLatin1(e.frozenBytes.toHex(' '));
         if (!e.source.isEmpty()) o[QStringLiteral("source")] = e.source;
+        if (!e.signature.isEmpty()) o[QStringLiteral("signature")] = e.signature;
         if (!e.backups.isEmpty()) {
             QJsonArray backups;
             for (const auto& p : e.backups) {
                 AddressEntry b;
                 b.setPath(p);
-                backups.append(addressText(b));
+                if (b.signature.isEmpty()) {
+                    backups.append(addressText(b));
+                } else {  // with its signature: {"address", "signature"}
+                    backups.append(QJsonObject{{QStringLiteral("address"), addressText(b)}, {QStringLiteral("signature"), b.signature}});
+                }
             }
             o[QStringLiteral("backups")] = backups;
         }
@@ -489,9 +528,12 @@ bool AddressListModel::fromJson(const QJsonArray& array, QString* error) {
         e.frozenBytes = QByteArray::fromHex(o.value(QStringLiteral("frozenValue")).toString().toLatin1());
         e.frozen = o.value(QStringLiteral("frozen")).toBool() && e.frozenBytes.size() == e.length;
         e.source = o.value(QStringLiteral("source")).toString();
+        e.signature = o.value(QStringLiteral("signature")).toString();
         for (const auto& b : o.value(QStringLiteral("backups")).toArray()) {
             AddressEntry backup;
-            if (parseAddressText(b.toString(), &backup.module, &backup.offset, &backup.offsets)) e.backups.append(backup.path());
+            const QString text = b.isObject() ? b.toObject().value(QStringLiteral("address")).toString() : b.toString();
+            if (b.isObject()) backup.signature = b.toObject().value(QStringLiteral("signature")).toString();
+            if (parseAddressText(text, &backup.module, &backup.offset, &backup.offsets)) e.backups.append(backup.path());
         }
         entries.append(e);
     }
@@ -737,6 +779,15 @@ void AddressListPanel::showContextMenu(const QPoint& position) {
             if (const auto at = model_->resolve(entry)) emit pointerScanRequested(*at, entry.type, entry.length);
         });
         pointerScan->setEnabled(model_->resolve(e).has_value());
+        auto* survive = menu.addAction(tr("Find it by code too (survives game updates)"), this, [this, row] {
+            QString why;
+            const int made = model_->addSignatures(row, &why);
+            emit logMessage(made ? tr("%1: found by the game's code from now on too (%n chain(s)), so it still works after "
+                                      "an update moves things around.", nullptr, made)
+                                       .arg(model_->entry(row).description)
+                                 : tr("Couldn't make it survive updates: %1").arg(why));
+        });
+        survive->setEnabled(!e.module.isEmpty() && e.signature.isEmpty() && model_->resolve(e).has_value());
         const auto at = model_->resolve(e);
         const int size = std::clamp(e.length, 1, 8);
         auto* browse = menu.addAction(tr("Browse memory here"), this, [this, at] { emit browseMemoryRequested(*at); });

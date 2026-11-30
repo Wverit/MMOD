@@ -22,6 +22,9 @@ struct PointerPath {
     std::wstring module;            // empty: `base` is an absolute address
     Address base = 0;               // offset from the module's base, or the absolute address
     std::vector<std::int64_t> offsets;
+    // Optional: a code signature (make_signature) that finds the start in `module` again after the
+    // game is updated and module+base no longer leads there. Used first when it's found.
+    std::string signature;
 
     bool is_pointer() const noexcept { return !offsets.empty(); }
     bool operator==(const PointerPath&) const = default;
@@ -30,6 +33,19 @@ struct PointerPath {
 // Follows the chain in the attached process. Returns nullopt if the module isn't loaded or a
 // pointer along the way can't be read (for example, it is null right now).
 std::optional<Address> resolve(const Process& process, const ModuleMap& modules, const PointerPath& path);
+
+// A code signature for a static address in a module (where a chain starts): the bytes of an
+// instruction in the game's code that uses it, with what an update changes left out, e.g.
+// "48 8B 05 ** ** ** ** | 48 85 C0 74 ?? 8B 40 10". `**` is the instruction's operand (where the
+// address is, relative to the end of the instruction, marked `|`, in 64-bit code; the address
+// itself in 32-bit code), `??` any byte. Made from code that refers to it; nullopt (and *error)
+// if none can be recognised again.
+std::optional<std::string> make_signature(const Process& process, const ModuleMap& modules, Address slot,
+                                          std::string* error = nullptr);
+// Where a signature from make_signature() leads in `module` now: nullopt if it isn't found there
+// exactly once. Remembered per game and module.
+std::optional<Address> find_signature(const Process& process, const ModuleMap& modules, const std::wstring& module,
+                                      const std::string& signature);
 
 // A value found by several chains (the main one and backups, e.g. from a pointer scan): the address
 // most of those that can be followed agree on, the main one's on a tie. So a chain that breaks, or

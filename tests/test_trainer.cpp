@@ -43,6 +43,9 @@ Spec sampleSpec() {
                     {{L"Gäme.exe", 0x40, {}}, mmod::ValueType::Int8, {1}, true, "Flag", true}};
     value.choices = {{"Full", {{0, 0, 0xC8, 0x42}, {1}}}, {"Half", {{0, 0, 0x48, 0x42}, {0}}}};
     value.values[0].backups = {{L"Gäme.exe", 0x1A2C0, {0x30, -8}}, {L"Other.dll", 0x40, {}}};
+    // Code signatures (chains that survive game updates) on the main chain and a backup.
+    value.values[0].path.signature = "48 8B 05 ** ** ** ** | 48 85 C0";
+    value.values[0].backups[1].signature = "8B 0D ** ** ** ** 85 C9";
     Cheat script;
     script.kind = Cheat::Kind::Lua;
     script.name = "Gold";
@@ -104,6 +107,8 @@ TEST_CASE("a trainer's cheat list survives the trip into the EXE and back") {
     CHECK(back->cheats[0].values[1].restore);
     CHECK(back->cheats[0].values[1].label == "Flag");
     CHECK(back->cheats[0].values[0].backups == spec.cheats[0].values[0].backups);
+    CHECK(back->cheats[0].values[0].path.signature == "48 8B 05 ** ** ** ** | 48 85 C0");
+    CHECK(back->cheats[0].values[0].backups[1].signature == "8B 0D ** ** ** ** 85 C9");
     CHECK(back->cheats[0].values[1].backups.empty());
     CHECK(back->cheats[0].values[1].editable);
     CHECK_FALSE(back->cheats[0].values[0].editable);

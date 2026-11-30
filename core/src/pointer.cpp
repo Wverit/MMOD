@@ -81,7 +81,10 @@ std::optional<Address> resolve(const Process& process, const ModuleMap& modules,
     if (!path.module.empty()) {
         const auto base = modules.base_of(path.module);
         if (!base) return std::nullopt;
-        address += *base;
+        // Found by its code signature (after an update module+base may lead elsewhere), else
+        // module+base.
+        const auto found = path.signature.empty() ? std::nullopt : find_signature(process, modules, path.module, path.signature);
+        address = found ? *found : address + *base;
     }
     for (const auto offset : path.offsets) {
         const auto next = process.read_pointer(address);

@@ -47,6 +47,7 @@ add_library(mmod_core STATIC
     src/pointer.cpp
     src/process.cpp
     src/scanner.cpp
+    src/signature.cpp
     src/trainer.cpp
     src/godot.cpp
     src/unreal.cpp

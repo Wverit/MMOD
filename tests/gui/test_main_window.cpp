@@ -1009,12 +1009,13 @@ void MainWindowTest::exportTrainer() {
         // Backup chains: kept in the project and passed on to the trainer.
         mmod::app::AddressListModel withBackups;
         withBackups.addEntry(m.entry(2));
-        const QList<mmod::PointerPath> backups{{L"Game.exe", 0x1A2C0, {0x30, 0x7C}}, {L"Other.dll", 0x88, {0x10, -8}}};
+        const QList<mmod::PointerPath> backups{{L"Game.exe", 0x1A2C0, {0x30, 0x7C}}, {L"Other.dll", 0x88, {0x10, -8}, "8B 0D ** ** ** ** 85 C9"}};
         withBackups.setBackups(0, backups);
         mmod::app::AddressListModel loaded;
         QString problem;
         QVERIFY2(loaded.fromJson(withBackups.toJson(), &problem), qPrintable(problem));
-        QCOMPARE(loaded.entry(0).backups, backups);
+        QCOMPARE(loaded.entry(0).backups, backups);  // signatures too
+        QCOMPARE(loaded.entry(0).backups[1].signature, std::string("8B 0D ** ** ** ** 85 C9"));
         mmod::app::ExportTrainerDialog fourth(loaded, {}, QStringLiteral("Game.exe"));
         const auto carried = fourth.spec(&error);
         QVERIFY2(carried, qPrintable(error));

@@ -14,8 +14,9 @@ namespace {
 constexpr char kMagic[16] = {'M', 'M', 'O', 'D', '-', 'T', 'R', 'A', 'I', 'N', 'E', 'R', '-', 'v', '1', '\0'};
 // 1: one value per Value cheat. 2: a list of values, each with "restore". 3: values have a label and
 // "editable", and cheats have choices. 4: Call cheats (a method and arguments; choices with
-// arguments). 5: values have backup chains. 6: Call cheats have the object to call on. All are read.
-constexpr std::uint32_t kFormat = 6;
+// arguments). 5: values have backup chains. 6: Call cheats have the object to call on. 7: chains
+// have code signatures (they survive game updates). All are read.
+constexpr std::uint32_t kFormat = 7;
 constexpr std::size_t kMaxSpec = std::size_t{64} << 20;
 
 std::string utf8(const std::wstring& text) {
@@ -164,7 +165,9 @@ std::vector<std::uint8_t> write_spec(const Spec& spec) {
                 w.u64(b.base);
                 w.u32(static_cast<std::uint32_t>(b.offsets.size()));
                 for (const std::int64_t o : b.offsets) w.u64(static_cast<std::uint64_t>(o));
+                w.text(b.signature);
             }
+            w.text(v.path.signature);
         }
         w.u32(static_cast<std::uint32_t>(c.choices.size()));
         for (const Choice& choice : c.choices) {
@@ -250,9 +253,11 @@ std::optional<Spec> read_spec(const std::vector<std::uint8_t>& bytes, std::strin
                         const std::uint32_t offsets = r.u32();
                         if (!r.fits(std::size_t{offsets} * 8)) break;
                         for (std::uint32_t k = 0; k < offsets; ++k) b.offsets.push_back(static_cast<std::int64_t>(r.u64()));
+                        if (format >= 7) b.signature = r.text();
                         v.backups.push_back(std::move(b));
                     }
                 }
+                if (format >= 7) v.path.signature = r.text();
                 c.values.push_back(std::move(v));
             }
         }

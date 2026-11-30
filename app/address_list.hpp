@@ -43,7 +43,9 @@ struct AddressEntry {
     // More pointer chains to the same value (from a pointer scan): the address most of the chains
     // agree on is used, so one that breaks (or leads elsewhere after an update) is outvoted.
     QList<mmod::PointerPath> backups;
-
+    // A code signature that finds the chain's start again after a game update (see
+    // mmod::make_signature); empty: none. Backups carry their own.
+    QString signature;
     bool isPointer() const { return !offsets.isEmpty(); }
     mmod::PointerPath path() const;
     void setPath(const mmod::PointerPath& path);
@@ -89,6 +91,9 @@ public:
     int updateSources(const std::function<std::optional<mmod::PointerPath>(const QString& source)>& find);
     const AddressEntry& entry(int row) const { return entries_.at(row); }
     void setBackups(int row, const QList<mmod::PointerPath>& backups);
+    // Gives the entry's chains (and its backups) code signatures, so they survive game updates.
+    // How many chains got one; *error says why when none could.
+    int addSignatures(int row, QString* error);
     const QList<AddressEntry>& entries() const { return entries_; }
     void setEntries(const QList<AddressEntry>& entries);
     void setType(int row, mmod::ValueType type, int length);

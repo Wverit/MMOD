@@ -1,6 +1,7 @@
 // Pointer paths and the pointer scanner, tested on a pointer chain inside the test runner itself.
 
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 
 #include <mmod/core/pointer.hpp>
 
@@ -203,4 +204,46 @@ TEST_CASE("pointer chains and the pointer scanner work in 32-bit programs") {
     }
     CHECK(fromExe);
     CHECK(process.read<std::int32_t>(health) == 100);
+}
+// A chain's start found again by the code that uses it, after an "update" moved it (here: its
+// module offset made wrong on purpose). 64-bit and 32-bit games.
+TEST_CASE("a chain with a code signature finds its start again after the game changes") {
+    const bool x86 = GENERATE(false, true);
+    TestTarget target(L"", x86 ? MMOD_TEST_TARGET32_PATH_W : MMOD_TEST_TARGET_PATH_W);
+    const Address health = target.address("health  \\(int32\\)");
+    REQUIRE(health != 0);
+    auto process = mmod::Process::open(target.pid());
+    const mmod::ModuleMap modules(process.modules());
+
+    // The practice program's global player pointer, from a pointer scan.
+    mmod::PointerScanner scanner(process);
+    mmod::PointerScanOptions options;
+    options.max_depth = 1;
+    options.max_offset = 0x10;
+    scanner.scan(health, options);
+    PointerPath chain;
+    for (const auto& path : scanner.results()) {
+        if (path.module == L"MMOD-TestTarget.exe") chain = path;
+    }
+    REQUIRE_FALSE(chain.module.empty());
+    const Address slot = *modules.base_of(chain.module) + chain.base;
+
+    std::string error;
+    const auto signature = mmod::make_signature(process, modules, slot, &error);
+    INFO(error);
+    REQUIRE(signature);
+    INFO(*signature);
+    CHECK(signature->find("** ** ** **") != std::string::npos);
+    CHECK(mmod::find_signature(process, modules, chain.module, *signature) == slot);
+
+    // "Updated": the offset no longer leads there, the signature still does.
+    PointerPath moved = chain;
+    moved.base += 0x40;
+    CHECK(mmod::resolve(process, modules, moved) != health);
+    moved.signature = *signature;
+    CHECK(mmod::resolve(process, modules, moved) == health);
+    // A signature that isn't there: module+base, as before.
+    PointerPath missing = chain;
+    missing.signature = "DE AD BE EF ** ** ** ** | 90";
+    CHECK(mmod::resolve(process, modules, missing) == health);
 }

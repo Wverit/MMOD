@@ -203,7 +203,10 @@ QJsonArray Toolbox::definitions() {
                               {"backups", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "string"}}},
                                                       {"description", "Optional: more pointer chains to the same value "
                                                                       "(e.g. from pointer_scan); the address most "
-                                                                      "chains agree on is used, also in trainers"}}}},
+                                                                      "chains agree on is used, also in trainers"}}},
+                              {"survive_updates", boolProp("Chains starting in a module (Game.exe+...): also find their start "
+                                                           "by the game's code that uses it, so they keep working after a "
+                                                           "game update moves it (also in trainers)")}},
                              {"target", "description"})));
     tools.append(tool("write_value",
                       "Changes a value in the game. The user is asked to approve it first; read the current value "
@@ -1035,9 +1038,16 @@ ToolResult Toolbox::addToAddressList(const QJsonObject& input) {
     const int row = addressList_->addPath(target->path, target->type, target->length,
                                           description.isEmpty() ? target->label : description, target->source);
     if (!backups.isEmpty()) addressList_->setBackups(row, backups);
-    return {QStringLiteral("Added '%1' (%2, now %3) to the address list%4.")
+    QString survive;
+    if (input.value("survive_updates").toBool()) {
+        QString why;
+        const int made = addressList_->addSignatures(row, &why);
+        survive = made ? QStringLiteral(" It's also found by the game's code (%1 chain(s)), so it survives updates.").arg(made)
+                       : QStringLiteral(" It couldn't be made to survive updates: %1").arg(why);
+    }
+    return {QStringLiteral("Added '%1' (%2, now %3) to the address list%4.%5")
                 .arg(description, pathText(target->path), readText(*target),
-                     backups.isEmpty() ? QString() : QStringLiteral(" with %1 backup chain(s)").arg(backups.size()))};
+                     backups.isEmpty() ? QString() : QStringLiteral(" with %1 backup chain(s)").arg(backups.size()), survive)};
 }
 
 // ---- Memory, code and watching ----------------------------------------------------------------
