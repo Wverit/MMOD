@@ -10,3 +10,7 @@ set_target_properties(mmod_helper PROPERTIES
     MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
 )
 target_link_libraries(mmod_helper PRIVATE advapi32 winmm)
+# The 32-bit build (cmake/x86.cmake) makes the copy MMOD loads into 32-bit games.
+if(CMAKE_SIZEOF_VOID_P EQUAL 4)
+    set_target_properties(mmod_helper PROPERTIES OUTPUT_NAME MMOD-Helper32)
+endif()

@@ -424,7 +424,7 @@ std::int64_t ScriptRunner::eval(const std::string& input, int line) const {
             if (i >= text.size() || text[i] != close) throw ScriptError(line, std::string("Missing '") + close + "' in '" + input + "'.");
             ++i;
             if (c == '[') {
-                const auto p = aa_.process_.read<std::uint64_t>(static_cast<Address>(v));
+                const auto p = aa_.process_.read_pointer(static_cast<Address>(v));
                 if (!p) throw ScriptError(line, "Can't read the pointer at " + hex(static_cast<std::uint64_t>(v)) + ".");
                 return static_cast<std::int64_t>(*p);
             }

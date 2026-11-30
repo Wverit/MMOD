@@ -2,6 +2,8 @@
 
 ## Next
 
+- **32-bit games:** pointer chains (address list, trainers, Lua, Auto Assembler's `[...]`) and the
+  pointer scanner follow 4-byte pointers there; they read 8 bytes before, so chains didn't work.
 - **Processes** keeps up by itself: games started after MMOD appear (and closed ones go) while the
   list is shown and as you search, without pressing Refresh; the selection stays put.
 - IL2CPP games: a game function that returns a number, true/false or a struct (a Vector3) shows

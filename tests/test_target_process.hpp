@@ -15,8 +15,8 @@
 
 class TestTarget {
 public:
-    // `arguments`: e.g. L"--mono" for the fake Unity game.
-    explicit TestTarget(const std::wstring& arguments = L"") {
+    // `arguments`: e.g. L"--mono" for the fake Unity game. `exe`: another build of it (the 32-bit one).
+    explicit TestTarget(const std::wstring& arguments = L"", const std::wstring& exe = MMOD_TEST_TARGET_PATH_W) {
         SECURITY_ATTRIBUTES inherit{sizeof(inherit), nullptr, TRUE};
         HANDLE read = nullptr;
         HANDLE write = nullptr;
@@ -27,7 +27,7 @@ public:
         startup.dwFlags = STARTF_USESTDHANDLES;
         startup.hStdOutput = write;
         startup.hStdError = write;
-        std::wstring command = L"\"" + std::wstring(MMOD_TEST_TARGET_PATH_W) + L"\"";
+        std::wstring command = L"\"" + exe + L"\"";
         if (!arguments.empty()) command += L" " + arguments;
         if (!CreateProcessW(nullptr, command.data(), nullptr, nullptr, TRUE, CREATE_NO_WINDOW, nullptr, nullptr,
                             &startup, &info_)) {

@@ -3,6 +3,6 @@
 add_library(mmod_fake_il2cpp SHARED fake_il2cpp.cpp)
 set_target_properties(mmod_fake_il2cpp PROPERTIES
     OUTPUT_NAME GameAssembly
-    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin/fake_il2cpp
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/fake_il2cpp
     MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
 )

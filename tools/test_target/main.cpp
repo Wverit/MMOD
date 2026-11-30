@@ -14,8 +14,13 @@
 #include <cstring>
 #include <string>
 
+// The fake Unreal and Godot games are 64-bit only (as those engines' games are); the 32-bit build
+// (for 32-bit games' tests) leaves them out.
+#ifdef _WIN64
+#define MMOD_FAKE_ENGINES 1
 #include "fake_godot.hpp"
 #include "fake_unreal.hpp"
+#endif
 
 namespace {
 
@@ -71,6 +76,7 @@ __declspec(noinline) void run_script_function(FakeFrame* frame, volatile double*
     if (frame->node) script_write_double(thirst, *thirst - 0.25);
 }
 
+#ifdef MMOD_FAKE_ENGINES
 void start_blueprint_thread() {
     CreateThread(nullptr, 0, [](void*) -> DWORD {
         const FakeUnreal& ue = build_fake_unreal();
@@ -81,6 +87,7 @@ void start_blueprint_thread() {
         }
     }, nullptr, 0, nullptr);
 }
+#endif
 
 // Game time as measured by each Windows clock games use, in seconds since the program started,
 // updated 100 times a second: the speedhack's practice values. At normal speed they all keep
@@ -183,20 +190,24 @@ void print() {
     std::printf("  gold    (double)  %-14.2f  at 0x%p\n", p.gold, static_cast<const void*>(&p.gold));
     std::printf("  xp      (int64)   %-14lld  at 0x%p\n", p.xp, static_cast<const void*>(&p.xp));
     std::printf("  name    (text)    %-14s  at 0x%p\n", p.name, static_cast<const void*>(p.name));
+#ifdef MMOD_FAKE_ENGINES
     const FakeUnreal& ue = build_fake_unreal();
     std::printf("  unreal health (float) %-10.2f  at 0x%p  (BP_TestCharacter_C_0.Health)\n", *ue.health,
                 static_cast<const void*>(ue.health));
+#endif
     std::printf("  hunger  (int32)   %-14d  at 0x%p  (drained 50x/s by code at 0x%p)\n",
                 static_cast<int>(g_survival->hunger), static_cast<const void*>(const_cast<std::int32_t*>(&g_survival->hunger)),
                 reinterpret_cast<const void*>(&drain_hunger));
+#ifdef MMOD_FAKE_ENGINES
     std::printf("  thirst  (double)  %-14.2f  at 0x%p  (changed by Blueprint BP_Survival_C.UpdateThirst)\n",
                 *ue.thirst, static_cast<const void*>(ue.thirst));
+#endif
     std::printf("  clocks  (4 doubles) at 0x%p  (QPC %.1f s, GetTickCount64 %.1f s, timeGetTime %.1f s, system %.1f s)\n",
                 static_cast<const void*>(g_clocks), g_clocks->performance_counter, g_clocks->tick_count,
                 g_clocks->time_get_time, g_clocks->system_time);
     if (g_monoPlayer) {
         std::printf("  mono player (Game.PlayerStats)  at 0x%p  health %.1f\n", g_monoPlayer,
-                    static_cast<double>(*reinterpret_cast<float*>(static_cast<char*>(g_monoPlayer) + 0x10)));
+                    static_cast<double>(*reinterpret_cast<float*>(static_cast<char*>(g_monoPlayer) + 2 * sizeof(void*))));
         std::printf("  mono manager (Game.GameManager) at 0x%p\n", g_monoManager);
     }
     std::printf("  ------------------------------------------------------------\n");
@@ -213,14 +224,18 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--mono") == 0) start_fake_mono(false);
     if (argc > 1 && std::strcmp(argv[1], "--il2cpp") == 0) start_fake_mono(true);
     if (unity) open_game_window();
+#ifdef MMOD_FAKE_ENGINES
     if (argc > 1 && std::strcmp(argv[1], "--ue4") == 0) use_unreal4_layout();  // before anything builds it
     if (argc > 1 && std::strcmp(argv[1], "--ue4old") == 0) use_old_unreal4_layout();
     if (argc > 1 && std::strcmp(argv[1], "--ue57") == 0) use_unreal57_items();
     if (argc > 1 && std::strcmp(argv[1], "--godot") == 0) build_fake_godot();
+#endif
     start_hunger_thread();
     start_clock_thread();
     print();
+#ifdef MMOD_FAKE_ENGINES
     start_blueprint_thread();
+#endif
     for (;;) {
         // Poll instead of blocking, so it idles quietly when started without a console.
         if (!_kbhit()) {
@@ -234,7 +249,9 @@ int main(int argc, char** argv) {
             case 's': p.stamina -= 2.25f; break;
             case 'g': p.gold += 100.0; break;
             case 'x': p.xp += 1; break;
+#ifdef MMOD_FAKE_ENGINES
             case 'u': *build_fake_unreal().health -= 10.0f; break;
+#endif
             case 'r': break;
             case 'q': return 0;
             default: continue;

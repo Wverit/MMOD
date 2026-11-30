@@ -182,6 +182,7 @@ Process Process::open(std::uint32_t pid) {
     process.handle_ = handle;
     process.pid_ = pid;
     process.path_ = image_path(handle);
+    process.pointer_size_ = is_64bit(handle) ? 8 : 4;
     process.name_ = process.path_.empty() ? L"PID " + std::to_wstring(pid) : file_name(process.path_);
     return process;
 }
@@ -249,7 +250,8 @@ Process::Process(Process&& other) noexcept
     : handle_(std::exchange(other.handle_, nullptr)),
       pid_(std::exchange(other.pid_, 0)),
       name_(std::move(other.name_)),
-      path_(std::move(other.path_)) {}
+      path_(std::move(other.path_)),
+      pointer_size_(other.pointer_size_) {}
 
 Process& Process::operator=(Process&& other) noexcept {
     if (this != &other) {
@@ -258,6 +260,7 @@ Process& Process::operator=(Process&& other) noexcept {
         pid_ = std::exchange(other.pid_, 0);
         name_ = std::move(other.name_);
         path_ = std::move(other.path_);
+        pointer_size_ = other.pointer_size_;
     }
     return *this;
 }
@@ -271,6 +274,15 @@ void Process::close() noexcept {
 
 bool Process::is_running() const noexcept {
     return handle_ != nullptr && WaitForSingleObject(handle_, 0) == WAIT_TIMEOUT;
+}
+
+std::optional<Address> Process::read_pointer(Address address) const {
+    if (pointer_size_ == 4) {
+        const auto p = read<std::uint32_t>(address);
+        if (!p) return std::nullopt;
+        return static_cast<Address>(*p);
+    }
+    return read<Address>(address);
 }
 
 std::size_t Process::read(Address address, void* out, std::size_t size) const {

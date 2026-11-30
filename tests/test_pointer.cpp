@@ -12,6 +12,8 @@
 #include <fstream>
 #include <memory>
 
+#include "test_target_process.hpp"
+
 using mmod::Address;
 using mmod::PointerPath;
 
@@ -175,4 +177,30 @@ TEST_CASE("pointer scan results save to a file and load back") {
     CHECK_FALSE(mmod::load_pointer_file(file, &error));
     CHECK(error.find("Line 2") != std::string::npos);
     std::filesystem::remove(file);
+}
+
+// 32-bit games keep 4-byte pointers: chains follow them, and the scanner finds chains through them.
+TEST_CASE("pointer chains and the pointer scanner work in 32-bit programs") {
+    TestTarget target(L"", MMOD_TEST_TARGET32_PATH_W);
+    const Address health = target.address("health  \\(int32\\)");
+    REQUIRE(health != 0);
+    auto process = mmod::Process::open(target.pid());
+    CHECK(process.pointer_size() == 4);
+    const mmod::ModuleMap modules(process.modules());
+
+    mmod::PointerScanner scanner(process);
+    mmod::PointerScanOptions options;
+    options.max_depth = 2;
+    options.max_offset = 0x100;
+    const auto stats = scanner.scan(health, options);
+    INFO("pointers indexed: " << stats.pointers_indexed << ", results: " << stats.results);
+    REQUIRE(stats.results >= 1);
+    // The practice program's player is on the heap, reached from a global pointer in the EXE.
+    bool fromExe = false;
+    for (const auto& path : scanner.results()) {
+        CHECK(mmod::resolve(process, modules, path) == health);
+        if (path.module == L"MMOD-TestTarget.exe" && path.offsets == std::vector<std::int64_t>{0}) fromExe = true;
+    }
+    CHECK(fromExe);
+    CHECK(process.read<std::int32_t>(health) == 100);
 }

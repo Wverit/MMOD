@@ -1065,7 +1065,7 @@ int l_findReferences(lua_State* L) {
     std::vector<Address> slots;
     for (const auto& imp : image->imports()) {
         const Address slot = m->base + imp.slot_rva;
-        if (const auto value = p.read<Address>(slot); value && *value == target) slots.push_back(slot);
+        if (const auto value = p.read_pointer(slot); value && *value == target) slots.push_back(slot);
     }
     const auto began = std::chrono::steady_clock::now();
     const auto refs = find_references(process_reader(p), code_ranges(*image, m->base), target, max, slots);
@@ -1202,7 +1202,7 @@ int l_monoRead(lua_State* L) {
         lua_pushinteger(L, static_cast<lua_Integer>(*at));  // a struct: where it is
         return 1;
     }
-    const auto object = p.read<Address>(*at);
+    const auto object = p.read_pointer(*at);
     if (!object || !*object) {
         lua_pushnil(L);
     } else if (t.field.type_code == mono::type_code::String) {

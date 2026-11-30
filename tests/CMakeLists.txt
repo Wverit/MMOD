@@ -29,8 +29,12 @@ target_link_libraries(mmod_core_tests PRIVATE mmod::core mmod::scripting mmod::d
 target_compile_definitions(mmod_core_tests PRIVATE
     MMOD_TEST_TARGET_PATH_W=L"$<TARGET_FILE:mmod_test_target>"
     MMOD_HELPER_PATH_W=L"$<TARGET_FILE:mmod_helper>"
+    MMOD_TEST_TARGET32_PATH_W=L"${CMAKE_BINARY_DIR}/bin/x86/MMOD-TestTarget.exe"
     MMOD_GHIDRA_DIR_W=L"${CMAKE_BINARY_DIR}/bin/ghidra")
 add_dependencies(mmod_core_tests mmod_test_target mmod_helper)
+if(TARGET mmod_x86_build)  # the 32-bit practice program, for 32-bit games' tests
+    add_dependencies(mmod_core_tests mmod_x86_build)
+endif()
 # With _UNICODE defined (see the top-level CMakeLists), Catch2's main is wmain().
 target_link_options(mmod_core_tests PRIVATE /ENTRY:wmainCRTStartup)
 

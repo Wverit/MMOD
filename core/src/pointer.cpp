@@ -84,7 +84,7 @@ std::optional<Address> resolve(const Process& process, const ModuleMap& modules,
         address += *base;
     }
     for (const auto offset : path.offsets) {
-        const auto next = process.read<Address>(address);
+        const auto next = process.read_pointer(address);
         if (!next || *next == 0) return std::nullopt;
         address = *next + static_cast<Address>(offset);
     }
@@ -163,14 +163,22 @@ PointerScanStats PointerScanner::scan(Address target, const PointerScanOptions& 
     parallel_for(chunks.size(), options.threads, [&](std::size_t i) {
         if (progress && progress->cancel) return;
         const Chunk& c = chunks[i];
-        std::vector<Address> words(c.size / sizeof(Address));
-        const std::size_t got = process_->read(c.base, words.data(), words.size() * sizeof(Address));
-        const std::size_t n = got / sizeof(Address);
         auto& out = found[i];
-        for (std::size_t k = 0; k < n; ++k) {
-            const Address v = words[k];
-            if (v < lowest || v >= highest || !contains(writable, v)) continue;
-            out.push_back({v, c.base + k * sizeof(Address)});
+        // Pointers are as big as the game's own (4 bytes in 32-bit games), aligned to their size.
+        auto index = [&]<class Word>(Word) {
+            std::vector<Word> words(c.size / sizeof(Word));
+            const std::size_t got = process_->read(c.base, words.data(), words.size() * sizeof(Word));
+            const std::size_t n = got / sizeof(Word);
+            for (std::size_t k = 0; k < n; ++k) {
+                const Address v = words[k];
+                if (v < lowest || v >= highest || !contains(writable, v)) continue;
+                out.push_back({v, c.base + k * sizeof(Word)});
+            }
+        };
+        if (process_->pointer_size() == 4) {
+            index(std::uint32_t{});
+        } else {
+            index(Address{});
         }
         if (progress) progress->done += c.size;
     });

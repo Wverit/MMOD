@@ -2,7 +2,10 @@ cmake_minimum_required(VERSION 3.25)
 
 project(MMOD VERSION 0.6.0 DESCRIPTION "Game modding and runtime-analysis tool" LANGUAGES CXX)
 
-if(NOT WIN32 OR NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+# Only the parts of MMOD that go into 32-bit games, built 32-bit (cmake/x86.cmake builds them this
+# way, as a separate build). No Qt.
+option(MMOD_X86_ONLY "Build only the 32-bit helper and the 32-bit practice program" OFF)
+if(NOT WIN32 OR (NOT CMAKE_SIZEOF_VOID_P EQUAL 8 AND NOT MMOD_X86_ONLY))
     message(FATAL_ERROR "MMOD builds for Windows x64 only.")
 endif()
 
@@ -25,6 +28,16 @@ option(MMOD_BUILD_TESTS "Build the MMOD unit tests" ON)
 # Only MMOD-Trainer.exe, with the C runtime linked in (tools/trainer builds it this way, as a
 # separate build, so exported trainers are a single file). No Qt.
 option(MMOD_TRAINER_ONLY "Build only the standalone trainer program" OFF)
+if(MMOD_X86_ONLY)
+    if(NOT CMAKE_SIZEOF_VOID_P EQUAL 4)
+        message(FATAL_ERROR "MMOD_X86_ONLY needs the 32-bit compiler.")
+    endif()
+    add_subdirectory(helper)
+    add_subdirectory(tools/fake_mono)
+    add_subdirectory(tools/fake_il2cpp)
+    add_subdirectory(tools/test_target)
+    return()
+endif()
 if(MMOD_TRAINER_ONLY)
     add_subdirectory(core)
     add_subdirectory(scripting)
@@ -52,6 +65,7 @@ add_subdirectory(tools/test_target)
 add_subdirectory(tools/trainer)
 add_subdirectory(tools/ue_probe)
 add_subdirectory(tools/cli)
+include(cmake/x86.cmake)
 
 if(MMOD_BUILD_TESTS)
     enable_testing()

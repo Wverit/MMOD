@@ -102,7 +102,7 @@ bool g_looked = false;
 // Pointers the helper keeps are stored masked. An IL2CPP object starts with its class pointer, so
 // a plain copy of one in the helper's own memory could pass for an object when MMOD searches the
 // game's memory for objects of that class.
-constexpr std::uintptr_t kMask = 0x5A5A5A5A5A5A5A5Aull;
+constexpr std::uintptr_t kMask = static_cast<std::uintptr_t>(0x5A5A5A5A5A5A5A5Aull);
 inline std::uintptr_t masked(std::uintptr_t p) {
     return p ^ kMask;
 }
@@ -450,6 +450,10 @@ void startIndexingGameCode() {
 // The function `address` is in, from the module's unwind tables (exact, and instant): its start
 // and size. {0, 0} for code without an entry (small leaf functions).
 std::pair<std::uintptr_t, std::uintptr_t> functionAt(std::uintptr_t address) {
+#ifndef _WIN64
+    (void)address;  // 32-bit code has no unwind tables
+    return {0, 0};
+#else
     DWORD64 base = 0;
     PRUNTIME_FUNCTION f = RtlLookupFunctionEntry(address, &base, nullptr);
     if (!f) return {0, 0};
@@ -461,6 +465,7 @@ std::pair<std::uintptr_t, std::uintptr_t> functionAt(std::uintptr_t address) {
         f = reinterpret_cast<PRUNTIME_FUNCTION>(const_cast<BYTE*>(info) + 4 + ((codes + 1) & ~1) * 2);
     }
     return {base + f->BeginAddress, f->EndAddress - f->BeginAddress};
+#endif
 }
 
 // The known method whose code contains `address`, with its start and size.
@@ -473,15 +478,30 @@ void* findMethod(std::uintptr_t address, std::uintptr_t* start, std::uintptr_t* 
         *size = length;
         return it->second;
     }
-    // No unwind entry: a small leaf function, so its start is close by.
+    // No unwind entry: a small leaf function, so its start is close by. (32-bit games have no
+    // unwind tables at all: the nearest method start before it, and up to the next one.)
+#ifdef _WIN64
+    constexpr std::uintptr_t kReach = 0x80;
+#else
+    constexpr std::uintptr_t kReach = 0x100000;
+#endif
     void* best = nullptr;
     for (const auto& [code, method] : g_starts) {
-        if (code <= address && address - code < 0x80 && (!best || code > *start)) {
+        if (code <= address && address - code < kReach && (!best || code > *start)) {
             best = method;
             *start = code;
         }
     }
     *size = best ? address - *start + 1 : 0;
+#ifndef _WIN64
+    if (best) {
+        std::uintptr_t next = 0;
+        for (const auto& entry : g_starts) {
+            if (entry.first > *start && (!next || entry.first < next)) next = entry.first;
+        }
+        if (next) *size = next - *start;
+    }
+#endif
     return best;
 }
 

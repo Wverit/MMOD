@@ -106,7 +106,11 @@ DWORD WINAPI hookTimeGetTime() {
     return g_time0 + static_cast<DWORD>(static_cast<ULONGLONG>(fakeSeconds() * 1000.0));
 }
 
+#ifdef _WIN64
 constexpr std::size_t kPatchSize = 12;  // mov rax, imm64 (10) + jmp rax (2)
+#else
+constexpr std::size_t kPatchSize = 5;  // jmp rel32 (32-bit games: everything is within reach)
+#endif
 
 struct Patch {
     std::string name;  // e.g. "kernel32!GetTickCount"
@@ -122,6 +126,14 @@ bool g_installed = false;
 // Follows the jump stubs exports often are (jmp [rip+x], jmp rel32) to the real function.
 BYTE* follow(BYTE* code) {
     for (int hops = 0; code && hops < 4; ++hops) {
+#ifndef _WIN64
+        if (code[0] == 0xFF && code[1] == 0x25) {  // jmp [abs32]
+            BYTE** slot = nullptr;
+            std::memcpy(&slot, code + 2, 4);
+            code = *slot;
+            continue;
+        }
+#endif
         if (code[0] == 0x48 && code[1] == 0xFF && code[2] == 0x25) {
             std::int32_t disp;
             std::memcpy(&disp, code + 3, 4);
@@ -143,11 +155,13 @@ BYTE* follow(BYTE* code) {
 
 // Whether the function at `code` is at least kPatchSize bytes long (so the patch stays inside it).
 bool longEnough(BYTE* code) {
+#ifdef _WIN64
     DWORD64 base = 0;
     if (const auto* entry = RtlLookupFunctionEntry(reinterpret_cast<DWORD64>(code), &base, nullptr)) {
         return base + entry->BeginAddress == reinterpret_cast<DWORD64>(code) &&
                entry->EndAddress - entry->BeginAddress >= kPatchSize;
     }
+#endif
     // A leaf function (no unwind data, like GetTickCount): no return in the first kPatchSize
     // bytes, and one soon after.
     for (std::size_t i = 0; i < kPatchSize; ++i) {
@@ -155,6 +169,9 @@ bool longEnough(BYTE* code) {
     }
     for (std::size_t i = kPatchSize; i < 64; ++i) {
         if (code[i] == 0xC3) return true;
+#ifndef _WIN64
+        if (code[i] == 0xC2) return true;  // ret n: 32-bit Windows functions take their arguments off the stack
+#endif
     }
     return false;
 }
@@ -214,7 +231,12 @@ bool whilePaused(const std::vector<std::pair<std::uintptr_t, std::size_t>>& rang
             context.ContextFlags = CONTEXT_CONTROL;
             if (!GetThreadContext(t.handle, &context)) continue;  // finishes the suspension too
             for (const auto& [start, size] : ranges) {
-                if (context.Rip >= start && context.Rip < start + size) clear = false;
+#ifdef _WIN64
+                const std::uintptr_t at = context.Rip;
+#else
+                const std::uintptr_t at = context.Eip;
+#endif
+                if (at >= start && at < start + size) clear = false;
             }
         }
         if (clear && noneInFlight && g_inFlight.load(std::memory_order_acquire) != 0) clear = false;
@@ -281,12 +303,19 @@ bool install(std::string* error) {
 
     std::vector<std::array<BYTE, kPatchSize>> code(g_patches.size());
     for (std::size_t i = 0; i < g_patches.size(); ++i) {
+#ifdef _WIN64
         code[i][0] = 0x48;  // mov rax, imm64
         code[i][1] = 0xB8;
         const auto hook = reinterpret_cast<std::uint64_t>(g_patches[i].hook);
         std::memcpy(&code[i][2], &hook, 8);
         code[i][10] = 0xFF;  // jmp rax
         code[i][11] = 0xE0;
+#else
+        code[i][0] = 0xE9;  // jmp rel32
+        const auto distance = static_cast<std::int32_t>(reinterpret_cast<std::uintptr_t>(g_patches[i].hook) -
+                                                        (reinterpret_cast<std::uintptr_t>(g_patches[i].target) + 5));
+        std::memcpy(&code[i][1], &distance, 4);
+#endif
     }
     const bool done = whilePaused(patchRanges(), false, [&] {
         for (std::size_t i = 0; i < g_patches.size(); ++i) write(g_patches[i].target, code[i].data());

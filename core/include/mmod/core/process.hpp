@@ -95,10 +95,15 @@ public:
     std::uint32_t pid() const noexcept { return pid_; }
     const std::wstring& name() const noexcept { return name_; }
     const std::wstring& path() const noexcept { return path_; }
+    // 8 for a 64-bit program, 4 for a 32-bit one: how big the pointers in its memory are.
+    std::size_t pointer_size() const noexcept { return pointer_size_; }
 
     // Copies up to `size` bytes from the process. Returns how many bytes were read
     // (0 if the address is not readable).
     std::size_t read(Address address, void* out, std::size_t size) const;
+
+    // A pointer stored at `address` (pointer_size() bytes), or nullopt if it can't be read.
+    std::optional<Address> read_pointer(Address address) const;
 
     // Writes `size` bytes into the process. Read-only pages are made writable for the
     // duration of the write and then restored. Returns true only if every byte was written.
@@ -138,6 +143,7 @@ private:
     std::uint32_t pid_ = 0;
     std::wstring name_;
     std::wstring path_;
+    std::size_t pointer_size_ = 8;
 };
 
 }  // namespace mmod
