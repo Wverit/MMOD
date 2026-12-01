@@ -10,7 +10,7 @@ freeze it; follow it through pointer chains that keep working after the game res
 Unreal, Unity and Godot games by name instead of scanning; read the game's code as C; and turn what
 you found into a standalone trainer with hotkeys. It works with 64-bit and 32-bit games.
 
-https://github.com/user-attachments/assets/37f4f0cb-3e87-4c6e-9f4f-3c1a5931d34f
+https://github.com/user-attachments/assets/20d11a11-7271-4299-b721-b3b49a516878
 
 <p align="center"><b>Made with maiTerm: <a href="https://maiterm.dev">maiterm.dev</a></b></p>
 
