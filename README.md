@@ -12,7 +12,7 @@ you found into a standalone trainer with hotkeys. It works with 64-bit and 32-bi
 
 https://github.com/user-attachments/assets/37f4f0cb-3e87-4c6e-9f4f-3c1a5931d34f
 
-<p align="center"><b>Made with <a href="https://github.com/Flexmark-Intl/maiterm">maiTerm</a></b></p>
+<p align="center"><b>Made with maiTerm: <a href="https://maiterm.dev">maiterm.dev</a></b></p>
 
 ## Download
 
