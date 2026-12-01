@@ -1,6 +1,6 @@
 # Changes
 
-## Next
+## 1.0.1 (2026-12-01)
 
 - Agents: the **Godot** tab follows them too (Tools > Follow agents in the tabs): `godot_describe`,
   `godot_tree` and `godot:` reads, writes and freezes show the node there.
