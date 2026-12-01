@@ -10,7 +10,8 @@ freeze it; follow it through pointer chains that keep working after the game res
 Unreal, Unity and Godot games by name instead of scanning; read the game's code as C; and turn what
 you found into a standalone trainer with hotkeys. It works with 64-bit and 32-bit games.
 
-<p align="center"><img src="docs/images/scanner.png" alt="MMOD's scanner and address list" width="800"></p>
+<p align="center"><a href="docs/media/MMOD-demo.mp4"><img src="docs/images/demo-poster.jpg" alt="Demo video: MMOD finding and changing the player's health in a Godot game by name" width="800"></a><br>
+<sub><a href="docs/media/MMOD-demo.mp4">Watch the 40-second demo</a>: MMOD reads a Godot game's health by name and changes it, driven from the command line as an AI agent would.</sub></p>
 
 ## Download
 
@@ -35,6 +36,8 @@ nothing to lose. **Help > Getting started** (shown when MMOD first starts) walks
 
 Then try a real single-player game the same way. Not sure of the exact number (a health bar)?
 Scan for an *unknown initial value*, then *decreased* or *increased* as it changes.
+
+<p align="center"><img src="docs/images/scanner.png" alt="MMOD's scanner and address list" width="800"></p>
 
 ## What MMOD can do
 
