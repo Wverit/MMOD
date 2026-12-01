@@ -185,9 +185,10 @@ TEST_CASE("the speedhack speeds up and slows down the game's clocks, smoothly, a
     CHECK(about(rate[0], 2.0));  // QueryPerformanceCounter
     CHECK(about(rate[1], 2.0));  // GetTickCount64
     CHECK(about(rate[2], 2.0));  // timeGetTime
-    // The wall clock is left alone: not sped up (only roughly 1x: virtual machines' clocks wobble).
-    CHECK(rate[3] > 0.6);
-    CHECK(rate[3] < 1.5);
+    // The wall clock (GetSystemTimePreciseAsFileTime) isn't hooked, but on some Windows versions
+    // (Windows Server 2022, so probably Windows 10) it's built on the performance counter and
+    // follows the game's speed; on Windows 11 it stays at real time.
+    CHECK((about(rate[3], 1.0) || about(rate[3], 2.0)));
     CHECK(helper->clock_speed()->ahead_ms > 300);
 
     REQUIRE(helper->set_clock_speed(0.5, &error));
@@ -195,8 +196,7 @@ TEST_CASE("the speedhack speeds up and slows down the game's clocks, smoothly, a
     CHECK(about(rate[0], 0.5));
     CHECK(about(rate[1], 0.5));
     CHECK(about(rate[2], 0.5));
-    CHECK(rate[3] > 0.75);  // not slowed down
-    CHECK(rate[3] < 1.6);
+    CHECK((about(rate[3], 1.0) || about(rate[3], 0.5)));
 
     // Out-of-range speeds are clamped; 1 is normal again (the clocks stay where they got to).
     REQUIRE(helper->set_clock_speed(500, &error));

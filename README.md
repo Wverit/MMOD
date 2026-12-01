@@ -200,7 +200,8 @@ the source and how to contribute.
   clocks run faster or slower (0.01x to 20x). MMOD's in-game helper replaces the Windows
   functions games read time from (QueryPerformanceCounter, GetTickCount, GetTickCount64,
   timeGetTime); speed changes carry on smoothly from the current moment, so time never jumps or
-  runs backwards, and the wall clock (file and save times) is left alone. In Unreal games the box
+  runs backwards. The wall clock (file and save times) is left alone on Windows 11; on older Windows
+  versions it's built on the same counter and follows the game's speed too. In Unreal games the box
   offers both **World time** (Unreal's time dilation) and **Game clock** (the speedhack). Detaching
   puts the clocks back to normal and removes the helper, unless the clocks are ahead of real
   time (after running fast): then the helper stays in at normal speed until the game closes,
