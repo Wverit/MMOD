@@ -185,7 +185,9 @@ TEST_CASE("the speedhack speeds up and slows down the game's clocks, smoothly, a
     CHECK(about(rate[0], 2.0));  // QueryPerformanceCounter
     CHECK(about(rate[1], 2.0));  // GetTickCount64
     CHECK(about(rate[2], 2.0));  // timeGetTime
-    CHECK(about(rate[3], 1.0));  // the wall clock is left alone
+    // The wall clock is left alone: not sped up (only roughly 1x: virtual machines' clocks wobble).
+    CHECK(rate[3] > 0.6);
+    CHECK(rate[3] < 1.5);
     CHECK(helper->clock_speed()->ahead_ms > 300);
 
     REQUIRE(helper->set_clock_speed(0.5, &error));
@@ -193,7 +195,8 @@ TEST_CASE("the speedhack speeds up and slows down the game's clocks, smoothly, a
     CHECK(about(rate[0], 0.5));
     CHECK(about(rate[1], 0.5));
     CHECK(about(rate[2], 0.5));
-    CHECK(about(rate[3], 1.0));
+    CHECK(rate[3] > 0.75);  // not slowed down
+    CHECK(rate[3] < 1.6);
 
     // Out-of-range speeds are clamped; 1 is normal again (the clocks stay where they got to).
     REQUIRE(helper->set_clock_speed(500, &error));
