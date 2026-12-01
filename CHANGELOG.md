@@ -1,6 +1,11 @@
 # Changes
 
-## Next
+## 1.0.0 (2026-11-30)
+
+MMOD's first public release. Everything from the 0.x versions (the scanner and address list,
+pointer chains that survive restarts and game updates, Unreal, Unity and Godot games by name, the
+memory viewer, decompiler, Auto Assembler and Lua scripts, the speedhack, standalone trainers, the
+assistant and the command line, for 64-bit and 32-bit games), plus:
 
 - **Getting started** opens with a **Before you start** box: single-player and offline games only (and
   why), back up your saves, and why antivirus may warn about MMOD and its trainers. The Godot tab is
@@ -10,6 +15,12 @@
   starts. Nothing is sent anywhere.
 - Agents: `godot:` paths work wherever an address does (`watch_access`, `read_memory`, `dissect`, ...),
   not only in `read_value`, `write_value`, `freeze_value` and `add_to_address_list`.
+- Releases are built and tested on GitHub, with a SHA-256 checksum for each zip.
+- On older Windows versions the speedhack also speeds up the game's wall clock (Windows builds it
+  on the same counter); on Windows 11 the wall clock stays at real time.
+
+Checked on a clean Windows 11 (Windows Sandbox, offline) and on real games of each kind:
+32-bit and 64-bit Unity (Mono and IL2CPP), Unreal Engine 5 and Godot 4.
 
 ## 0.8.0 (2026-11-30)
 
