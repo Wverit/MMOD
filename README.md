@@ -57,6 +57,26 @@ Scan for an *unknown initial value*, then *decreased* or *increased* as it chang
 
 All of it is described in detail [below](#features-in-detail).
 
+## Use it from AI agents (MCP)
+
+`mmod-cli.exe` (in the zip, next to `MMOD.exe`) is an MCP server, so Claude Code, Claude Desktop
+and other MCP agents can attach to a game, find values by name or by scanning, read the game's code
+and change values. Everything they do shows up in MMOD's window as they do it (**Agent Activity**),
+`mmod-cli undo` reverts a change, and Tools > Let agents control MMOD turns them off.
+
+```
+claude mcp add mmod -- "C:\path\to\MMOD\mmod-cli.exe" mcp
+```
+
+Claude Desktop (`claude_desktop_config.json`):
+
+```json
+{ "mcpServers": { "mmod": { "command": "C:\\path\\to\\MMOD\\mmod-cli.exe", "args": ["mcp"] } } }
+```
+
+Then ask, for example: *"Attach to the practice program and find its health."* All tools are listed
+in [docs/CLI.md](docs/CLI.md).
+
 <p align="center"><img src="docs/images/unreal-browser.png" alt="Browsing an Unreal Engine game's player by name" width="800"></p>
 
 ## Safety and fair play
