@@ -1,5 +1,10 @@
 # Changes
 
+## Next
+
+- Agents: the **Godot** tab follows them too (Tools > Follow agents in the tabs): `godot_describe`,
+  `godot_tree` and `godot:` reads, writes and freezes show the node there.
+
 ## 1.0.0 (2026-11-30)
 
 MMOD's first public release. Everything from the 0.x versions (the scanner and address list,

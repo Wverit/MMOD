@@ -300,7 +300,7 @@ the source and how to contribute.
   terminals and AI agents (`mmod-cli attach MyGame`, `mmod-cli describe player filter=health`,
   or `mmod-cli mcp` as an MCP server). Agent commands run inside MMOD's window (opening it if
   needed), so you can watch them: the **Agent Activity** panel lists every command and result,
-  with changes to the game highlighted, and the Scanner, Unreal and Memory tabs follow along (an
+  with changes to the game highlighted, and the Scanner, Unreal, Godot and Memory tabs follow along (an
   agent's scan lands in the Scanner tab, where you can continue it; Tools > Follow agents in the
   tabs turns the tab switching off). See [docs/CLI.md](docs/CLI.md), which is generated from
   the tool definitions and checked by a test, so it stays current.

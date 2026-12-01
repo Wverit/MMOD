@@ -55,6 +55,7 @@ private slots:
     void windowTakesOverFromHiddenService();
     void agentCommandsShowInTheWindow();
     void tabsFollowAgents();
+    void godotTabFollowsAgents();
     void accessCanBeSwitchedOff();
     void cleanupTestCase();
 
@@ -296,6 +297,35 @@ void AgentWindowTest::tabsFollowAgents() {
     QCOMPARE(tabs->currentIndex(), 0);
     follow->setChecked(true);
     QCOMPARE(cli({"detach"}).exit, 0);
+}
+
+// godot_describe and godot: reads show the node in the Godot tab.
+void AgentWindowTest::godotTabFollowsAgents() {
+    auto* tabs = window_->findChild<QTabWidget*>(QStringLiteral("mainTabs"));
+    auto* tree = window_->findChild<QTreeWidget*>(QStringLiteral("godotTree"));
+    QVERIFY(tabs && tree);
+    QProcess game;
+    game.start(QStringLiteral(MMOD_TEST_TARGET_PATH), {QStringLiteral("--godot")});
+    QVERIFY(game.waitForStarted(5000));
+    QTest::qWait(500);
+    Run r = cli({"attach", QString::number(game.processId())});
+    QVERIFY2(r.exit == 0, qPrintable(r.out + r.err));
+    tabs->setCurrentIndex(0);
+    r = cli({"godot_describe", "main/Player"});
+    QVERIFY2(r.exit == 0, qPrintable(r.out + r.err));
+    QCOMPARE(tabs->currentWidget()->objectName(), QStringLiteral("godotPanel"));
+    QCOMPARE(tree->topLevelItemCount(), 1);
+    QVERIFY2(tree->topLevelItem(0)->text(0).contains(QStringLiteral("Player")), qPrintable(tree->topLevelItem(0)->text(0)));
+
+    tabs->setCurrentIndex(0);
+    r = cli({"read_value", "godot:main/Player.health"});
+    QVERIFY2(r.exit == 0, qPrintable(r.out + r.err));
+    QCOMPARE(tabs->currentWidget()->objectName(), QStringLiteral("godotPanel"));
+    QVERIFY(tree->currentItem());
+    QCOMPARE(tree->currentItem()->text(0), QStringLiteral("health"));
+    QCOMPARE(cli({"detach"}).exit, 0);
+    game.kill();
+    game.waitForFinished(5000);
 }
 
 void AgentWindowTest::accessCanBeSwitchedOff() {

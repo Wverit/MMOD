@@ -585,7 +585,7 @@ void MainWindow::buildMenus() {
     });
     followAgentsAction_ = tools->addAction(tr("&Follow agents in the tabs"));
     followAgentsAction_->setObjectName(QStringLiteral("followAgentsAction"));
-    followAgentsAction_->setToolTip(tr("Switch to the Scanner, Unreal or Memory tab to show what an agent is doing"));
+    followAgentsAction_->setToolTip(tr("Switch to the Scanner, Unreal, Godot or Memory tab to show what an agent is doing"));
     followAgentsAction_->setCheckable(true);
     followAgentsAction_->setChecked(QSettings().value("agents/follow", true).toBool());
     connect(followAgentsAction_, &QAction::toggled, this, [](bool on) { QSettings().setValue("agents/follow", on); });
@@ -1451,7 +1451,7 @@ AccessWatchDialog* MainWindow::startAccessWatch(quint64 address, int size, mmod:
 namespace mmod::app {
 
 // Shows in the tabs what an agent just did: its scans in Scanner, the objects it browsed in
-// Unreal, the memory and code it read in Memory. Tools > Follow Agents in the Tabs turns the tab
+// Unreal or Godot, the memory and code it read in Memory. Tools > Follow Agents in the Tabs turns the tab
 // switching off (scan results still land in the Scanner tab, which shares the agent's scanner).
 void MainWindow::followAgent(const service::Activity& activity) {
     const QString& tool = activity.tool;
@@ -1468,6 +1468,12 @@ void MainWindow::followAgent(const service::Activity& activity) {
     } else if (tool == QLatin1String("unreal_find_objects")) {
         unrealPanel_->searchFor(activity.input.value("query").toString());
         tabs_->setCurrentWidget(unrealPanel_);
+    } else if (tool == QLatin1String("godot_describe") || tool == QLatin1String("godot_tree")) {
+        const QString path = activity.input.value("path").toString();
+        if (!path.trimmed().isEmpty() && godotPanel_->showPath(path)) tabs_->setCurrentWidget(godotPanel_);
+    } else if ((tool == QLatin1String("read_value") || tool == QLatin1String("write_value") || tool == QLatin1String("freeze_value")) &&
+               activity.input.value("target").toString().trimmed().startsWith(QLatin1String("godot:"))) {
+        if (godotPanel_->showPath(activity.input.value("target").toString())) tabs_->setCurrentWidget(godotPanel_);
     } else if (tool == QLatin1String("read_memory") || tool == QLatin1String("disassemble")) {
         if (memoryPanel_->goTo(activity.input.value("target").toString())) tabs_->setCurrentWidget(memoryPanel_);
     } else if (tool == QLatin1String("dissect") || tool == QLatin1String("watch_changes")) {
