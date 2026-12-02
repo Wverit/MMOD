@@ -127,6 +127,32 @@ int wmain(int argc, wchar_t** argv) {
         }
         return 0;
     }
+    if (argc >= 3 && std::wstring(argv[2]).rfind(L"name:", 0) == 0) {
+        // The FName with this index, e.g. name:0xDDD
+        const auto index = static_cast<std::uint32_t>(std::wcstoul(argv[2] + 5, nullptr, 0));
+        std::printf("name 0x%X = %s\n", index, reader->name(index).c_str());
+        return 0;
+    }
+    if (argc >= 3 && std::wstring(argv[2]).rfind(L"obj:", 0) == 0) {
+        // Every field of one object (Default__ objects too), e.g. obj:Default__InputSettings
+        // [filter]: obj:Default__InputSettings/Console
+        std::string spec;
+        for (wchar_t* c = argv[2] + 4; *c; ++c) spec += static_cast<char>(*c);
+        const auto slash = spec.find('/');
+        const std::string name = spec.substr(0, slash);
+        const std::string filter = slash == std::string::npos ? std::string() : spec.substr(slash + 1);
+        for (const auto& o : reader->find_objects(name, 5, true)) {
+            if (o.name != name) continue;
+            std::printf("%s (%s) at %llX\n", reader->path_name(o.address).c_str(), o.class_name.c_str(),
+                        static_cast<unsigned long long>(o.address));
+            for (const auto& q : reader->properties(reader->class_of(o.address))) {
+                if (!filter.empty() && q.name.find(filter) == std::string::npos) continue;
+                std::printf("    0x%04X %-40s %-20s %s\n", q.offset, q.name.c_str(), q.type.c_str(),
+                            reader->format_value(o.address, q).substr(0, 80).c_str());
+            }
+        }
+        return 0;
+    }
     if (argc >= 3) {
         std::string wanted;
         for (wchar_t* c = argv[2]; *c; ++c) wanted += static_cast<char>(*c);
