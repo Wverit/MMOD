@@ -1,11 +1,12 @@
 # Changes
 
-## Next
+## 1.2.0 (2026-12-02)
 
 - **Live game view** (Unreal tab > Map… > Game view): in games drawing with Direct3D 11 the map's
-  picture is live, about 30 pictures a second, copied off the graphics card without the game
-  waiting for it (no stutter). Dragging and zooming move the camera as you go. Other games keep
-  the saved pictures as before.
+  picture is live, about 30 pictures a second, copied off the graphics card as the game finishes
+  each frame, without the game waiting for it. Dragging and zooming move the camera as you go, and
+  **Follow** tracks you smoothly. Other games keep the saved pictures as before.
+- Game view: fixed a crash when turning it on, black flicker, and the map jumping back after a move.
 
 ## 1.1.0 (2026-12-02)
 
