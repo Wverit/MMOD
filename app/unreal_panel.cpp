@@ -163,8 +163,7 @@ UnrealPanel::UnrealPanel(QWidget* parent) : QWidget(parent) {
             this, tr("In-game console"),
             tr("This game left its console out. MMOD can make it, the way the engine itself does (its helper calls "
                "GameplayStatics.SpawnObject in the game and gives the console to the game's viewport).\n\n"
-               "This has been tested on games that have a console, not yet on one that left it out, so save your game "
-               "first. Only for single-player games.\n\nMake the console?"));
+               "It changes the running game, so save first. Only for single-player games.\n\nMake the console?"));
         if (answer != QMessageBox::Yes) return;
         QString error;
         const QString done = unlockConsole(&error);
