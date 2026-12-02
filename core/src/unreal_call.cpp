@@ -113,13 +113,18 @@ std::string toHex(const std::vector<std::uint8_t>& bytes) {
 }
 
 // One call through the helper; the parameters after it (hex) and the reply's tail.
+std::string callLine(const ProcessEventInfo& pe, const Function& f, const std::vector<std::uint8_t>& params,
+                     const std::vector<std::string>& extras) {
+    std::string line = "call\t" + hex(static_cast<std::uint64_t>(pe.slot)) + "\t" + hex(f.self) + "\t" + hex(f.function) + "\t" +
+                       toHex(params);
+    for (const auto& e : extras) line += "\t" + e;
+    return line;
+}
+
 std::optional<std::string> call(HelperConnection& helper, const ProcessEventInfo& pe, const Function& f,
                                 const std::vector<std::uint8_t>& params, const std::vector<std::string>& extras,
                                 std::string* error) {
-    std::string request = "ue call\t" + hex(static_cast<std::uint64_t>(pe.slot)) + "\t" + hex(f.self) + "\t" + hex(f.function) +
-                          "\t" + toHex(params);
-    for (const auto& e : extras) request += "\t" + e;
-    const auto reply = helper.request(request, error, std::chrono::seconds(10));
+    const auto reply = helper.request("ue " + callLine(pe, f, params, extras), error, std::chrono::seconds(10));
     if (!reply) return std::nullopt;
     if (reply->rfind("error ", 0) == 0) {
         std::string text = reply->substr(6);
@@ -470,11 +475,17 @@ std::optional<UFunctionInfo> function_named(const Reader& reader, const Process&
     return std::move(found.front());
 }
 
-std::optional<std::vector<std::uint8_t>> call_function_raw(const Reader& reader, const Process& process,
-                                                           HelperConnection& helper, const ProcessEventInfo& pe,
-                                                           Address object, const UFunctionInfo& function,
-                                                           const std::vector<std::string>& arguments, std::string* error) {
-    (void)process;
+namespace {
+
+// A call made ready: what it's called on and its parameter bytes.
+struct PreparedCall {
+    Function f;
+    std::vector<std::uint8_t> params;
+    std::vector<std::string> extras;
+};
+
+std::optional<PreparedCall> prepareCall(const Reader& reader, Address object, const UFunctionInfo& function,
+                                        const std::vector<std::string>& arguments, std::string* error) {
     if (function.parms_size < 0 || function.parms_size > 4096) {
         *error = "That function's parameters are too big for MMOD to pass.";
         return std::nullopt;
@@ -576,16 +587,68 @@ std::optional<std::vector<std::uint8_t>> call_function_raw(const Reader& reader,
             return bad("MMOD can't pass this type yet");
         }
     }
-    const auto reply = call(helper, pe, f, params, extras, error);
-    if (!reply) return std::nullopt;
-    // What came back: the parameters after the call.
+    return PreparedCall{f, std::move(params), std::move(extras)};
+}
+
+// The parameters after a call, from the helper's "ok <hex>" (without "ok ").
+std::vector<std::uint8_t> afterCall(const std::string& reply, const std::vector<std::uint8_t>& before) {
     std::vector<std::uint8_t> after;
-    const std::string bytes = reply->substr(0, reply->find(' '));
+    const std::string bytes = reply.substr(0, reply.find(' '));
     for (std::size_t i = 0; i + 1 < bytes.size(); i += 2) {
         after.push_back(static_cast<std::uint8_t>(std::strtoul(bytes.substr(i, 2).c_str(), nullptr, 16)));
     }
-    if (after.size() != params.size()) after = params;
+    if (after.size() != before.size()) after = before;
     return after;
+}
+
+}  // namespace
+
+std::optional<std::vector<std::uint8_t>> call_function_raw(const Reader& reader, const Process& process,
+                                                           HelperConnection& helper, const ProcessEventInfo& pe,
+                                                           Address object, const UFunctionInfo& function,
+                                                           const std::vector<std::string>& arguments, std::string* error) {
+    (void)process;
+    const auto prepared = prepareCall(reader, object, function, arguments, error);
+    if (!prepared) return std::nullopt;
+    const auto reply = call(helper, pe, prepared->f, prepared->params, prepared->extras, error);
+    if (!reply) return std::nullopt;
+    return afterCall(*reply, prepared->params);
+}
+
+std::optional<std::vector<std::vector<std::uint8_t>>> call_functions_together(
+    const Reader& reader, HelperConnection& helper, const ProcessEventInfo& pe, const std::vector<BatchCall>& calls,
+    std::string* error) {
+    if (calls.empty() || calls.size() > 64) {
+        *error = "A batch holds 1 to 64 calls.";
+        return std::nullopt;
+    }
+    std::vector<PreparedCall> prepared;
+    std::string request = "ue batch";
+    for (const auto& c : calls) {
+        auto p = prepareCall(reader, c.object, c.function, c.arguments, error);
+        if (!p) return std::nullopt;
+        request += "\n" + callLine(pe, p->f, p->params, p->extras);
+        prepared.push_back(std::move(*p));
+    }
+    const auto reply = helper.request(request, error, std::chrono::seconds(10));
+    if (!reply) return std::nullopt;
+    std::vector<std::vector<std::uint8_t>> out;
+    std::size_t at = 0;
+    for (std::size_t i = 0; i < prepared.size(); ++i) {
+        const auto end = reply->find('\n', at);
+        const std::string line = reply->substr(at, end == std::string::npos ? std::string::npos : end - at);
+        at = end == std::string::npos ? reply->size() : end + 1;
+        if (line.rfind("error ", 0) == 0) {
+            *error = calls[i].function.name + ": " + line.substr(6) + ".";
+            return std::nullopt;
+        }
+        if (line.rfind("ok", 0) != 0) {
+            *error = "Unexpected answer from the helper.";
+            return std::nullopt;
+        }
+        out.push_back(afterCall(line.size() > 3 ? line.substr(3) : std::string(), prepared[i].params));
+    }
+    return out;
 }
 
 std::optional<std::string> call_function(const Reader& reader, const Process& process, HelperConnection& helper,
@@ -880,9 +943,8 @@ Address returnedObject(const UFunctionInfo& f, const std::vector<std::uint8_t>& 
 }
 
 // Calls a function with its inputs given by name (the rest: zero, false, null, empty).
-std::optional<std::vector<std::uint8_t>> callNamed(const Reader& reader, const Process& process, HelperConnection& helper,
-                                                   const ProcessEventInfo& pe, Address object, const UFunctionInfo& f,
-                                                   const std::map<std::string, std::string>& given, std::string* error) {
+// A function's arguments with its inputs given by name (the rest: zero, false, null, empty).
+std::vector<std::string> namedArgs(const UFunctionInfo& f, const std::map<std::string, std::string>& given) {
     std::vector<std::string> args;
     for (const auto& p : f.params) {
         if (!p.input) continue;
@@ -894,7 +956,13 @@ std::optional<std::vector<std::uint8_t>> callNamed(const Reader& reader, const P
         else if (p.type == "StructProperty") args.push_back(hexBytes(std::vector<std::uint8_t>(static_cast<std::size_t>(p.size), 0)));
         else args.push_back("0");
     }
-    return call_function_raw(reader, process, helper, pe, object, f, args, error);
+    return args;
+}
+
+std::optional<std::vector<std::uint8_t>> callNamed(const Reader& reader, const Process& process, HelperConnection& helper,
+                                                   const ProcessEventInfo& pe, Address object, const UFunctionInfo& f,
+                                                   const std::map<std::string, std::string>& given, std::string* error) {
+    return call_function_raw(reader, process, helper, pe, object, f, namedArgs(f, given), error);
 }
 
 std::string rotatorDown() {
@@ -1006,6 +1074,10 @@ std::optional<OverheadCamera> start_overhead(const Reader& reader, Process& proc
     writeBool(reader, process, cam.component, "bAlwaysPersistRenderingState", true);
     cam.width = width;
     cam.height = height;
+    // The functions each picture needs, found once (looking them up again each time is slow).
+    cam.rendering = rendering;
+    cam.capture = function_named(reader, process, pe, cam.component, "CaptureScene");
+    cam.save = function_named(reader, process, pe, rendering, "ExportRenderTarget");
     if (!move_overhead(reader, process, helper, pe, cam, at, error)) return fail("");
     return cam;
 }
@@ -1025,21 +1097,114 @@ bool set_overhead_exposure(const Reader& reader, Process& process, const Overhea
     return process.write(flagAt, byte) && process.write(base + static_cast<Address>(value->offset), v);
 }
 
-bool capture_overhead(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
-                      const OverheadCamera& cam, const std::string& folder, const std::string& file, std::string* error) {
-    const auto capture = function_named(reader, process, pe, cam.component, "CaptureScene");
-    const Address rendering = reader.find_class("KismetRenderingLibrary");
-    const auto save = rendering ? function_named(reader, process, pe, rendering, "ExportRenderTarget") : std::nullopt;
-    if (!capture || !save) {
-        *error = "The camera's picture can't be taken (no CaptureScene or ExportRenderTarget).";
+OverheadEffects find_overhead_effects(const Reader& reader, const Process& process, const ProcessEventInfo& pe) {
+    OverheadEffects out;
+    const std::int32_t count = reader.object_count();
+    std::unordered_map<Address, int> kind;  // by class: 0 neither, 1 fog, 2 effects
+    for (std::int32_t i = 0; i < count; ++i) {
+        const Address o = reader.object_at(i);
+        if (!o) continue;
+        const Address cls = reader.class_of(o);
+        auto known = kind.find(cls);
+        if (known == kind.end()) {
+            int k = 0;
+            for (Address c = cls; c && !k; c = reader.super_of(c)) {
+                const std::string n = reader.object_name(c);
+                if (n == "ExponentialHeightFogComponent" || n == "LocalFogVolumeComponent" || n == "VolumetricCloudComponent") k = 1;
+                else if (n == "NiagaraComponent" || n == "ParticleSystemComponent") k = 2;
+                else if (n == "ActorComponent" || n == "Object") break;
+            }
+            known = kind.emplace(cls, k).first;
+        }
+        if (!known->second) continue;
+        // A component of an actor placed in a level (not a class's template).
+        const Address owner = reader.outer_of(o);
+        if (!owner || reader.class_name(reader.outer_of(owner)) != "Level") continue;
+        (known->second == 1 ? out.fog : out.effects).push_back(o);
+    }
+    if (!out.fog.empty()) out.set_visibility = function_named(reader, process, pe, out.fog.front(), "SetVisibility");
+    return out;
+}
+
+bool overhead_draw(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
+                   const OverheadCamera& cam, std::string* error, const OverheadEffects* hideFog) {
+    if (!cam.capture) {
+        *error = "The camera's picture can't be taken (no CaptureScene).";
         return false;
     }
-    if (!callNamed(reader, process, helper, pe, cam.component, *capture, {}, error)) return false;
-    return callNamed(reader, process, helper, pe, rendering, *save,
+    if (!hideFog || hideFog->fog.empty() || !hideFog->set_visibility) {
+        return callNamed(reader, process, helper, pe, cam.component, *cam.capture, {}, error).has_value();
+    }
+    // The fog hidden, the picture drawn, the fog shown again, together: the game draws nothing in
+    // between, so only the picture is without fog.
+    std::vector<Address> shown;
+    const auto visible = reader.find_property(reader.class_of(hideFog->fog.front()), "bVisible");
+    for (const Address f : hideFog->fog) {
+        if (!reader.is_object(f)) continue;
+        if (visible) {
+            const std::uint8_t byte = process.read<std::uint8_t>(f + static_cast<Address>(visible->offset) + visible->bool_byte_offset).value_or(0);
+            if (!(byte & (visible->bool_mask ? visible->bool_mask : 0xFF))) continue;  // already hidden: left alone
+        }
+        shown.push_back(f);
+        if (shown.size() >= 31) break;  // the batch's room: 31 off, the picture, 31 on
+    }
+    if (shown.empty()) return callNamed(reader, process, helper, pe, cam.component, *cam.capture, {}, error).has_value();
+    std::vector<BatchCall> calls;
+    for (const Address f : shown) {
+        calls.push_back({f, *hideFog->set_visibility, namedArgs(*hideFog->set_visibility, {{"bNewVisibility", "false"}})});
+    }
+    calls.push_back({cam.component, *cam.capture, {}});
+    for (const Address f : shown) {
+        calls.push_back({f, *hideFog->set_visibility, namedArgs(*hideFog->set_visibility, {{"bNewVisibility", "true"}})});
+    }
+    return call_functions_together(reader, helper, pe, calls, error).has_value();
+}
+
+bool overhead_show_effects(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
+                           const OverheadCamera& cam, const OverheadEffects& effects, bool show, std::string* error) {
+    // The capture's own list of components it leaves out (the player's view isn't affected).
+    if (show) {
+        const auto clear = function_named(reader, process, pe, cam.component, "ClearHiddenComponents");
+        if (!clear) {
+            *error = "The camera can't show hidden things again (no ClearHiddenComponents).";
+            return false;
+        }
+        return callNamed(reader, process, helper, pe, cam.component, *clear, {}, error).has_value();
+    }
+    const auto hide = function_named(reader, process, pe, cam.component, "HideComponent");
+    if (!hide) {
+        *error = "The camera can't leave things out (no HideComponent).";
+        return false;
+    }
+    std::vector<BatchCall> calls;
+    for (const Address e : effects.effects) {
+        if (!reader.is_object(e)) continue;
+        calls.push_back({cam.component, *hide, namedArgs(*hide, {{"InComponent", hex(e)}})});
+        if (calls.size() == 64) {
+            if (!call_functions_together(reader, helper, pe, calls, error)) return false;
+            calls.clear();
+        }
+    }
+    return calls.empty() || call_functions_together(reader, helper, pe, calls, error).has_value();
+}
+
+bool overhead_save(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
+                   const OverheadCamera& cam, const std::string& folder, const std::string& file, std::string* error) {
+    if (!cam.save) {
+        *error = "The camera's picture can't be saved (no ExportRenderTarget).";
+        return false;
+    }
+    return callNamed(reader, process, helper, pe, cam.rendering, *cam.save,
                      {{"WorldContextObject", hex(reader.world())}, {"TextureRenderTarget", hex(cam.target)},
                       {"FilePath", folder}, {"Filename", file}},
                      error)
         .has_value();
+}
+
+bool capture_overhead(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
+                      const OverheadCamera& cam, const std::string& folder, const std::string& file, std::string* error) {
+    return overhead_draw(reader, process, helper, pe, cam, error) &&
+           overhead_save(reader, process, helper, pe, cam, folder, file, error);
 }
 
 bool move_overhead(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,

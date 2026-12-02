@@ -956,12 +956,15 @@ MapDialog* UnrealPanel::openMap(QString* error) {
         overhead_.reset();
         QFile::remove(QDir(QDir::tempPath()).filePath(QStringLiteral("MMOD/map-%1.png").arg(process_->pid())));
     };
-    hooks.pick = [this](double u, double v, double aspect, QString* why) -> std::optional<mmod::unreal::Position> {
+    hooks.pick = [this](double u, double v, double aspect, const mmod::unreal::Position& from,
+                        QString* why) -> std::optional<mmod::unreal::Position> {
         if (!overhead_ || !prepareCalls(why)) return std::nullopt;
         const auto trace = groundTrace(why);
         if (!trace) return std::nullopt;
         std::string e;
-        const auto hit = mmod::unreal::pick_overhead(*reader_, *process_, *helper_, *processEvent_, *trace, *overhead_, u, v, aspect, &e);
+        mmod::unreal::OverheadCamera camera = *overhead_;
+        camera.at = from;  // where it was for that picture
+        const auto hit = mmod::unreal::pick_overhead(*reader_, *process_, *helper_, *processEvent_, *trace, camera, u, v, aspect, &e);
         if (!hit) *why = QString::fromStdString(e);
         return hit;
     };
@@ -970,7 +973,7 @@ MapDialog* UnrealPanel::openMap(QString* error) {
     QDir().mkpath(QDir(QDir::tempPath()).filePath(QStringLiteral("MMOD")));
     hooks.frame = [reader = reader_, process = process_, pe = *processEvent_, shots = shots_,
                    folder = QDir::toNativeSeparators(QDir(QDir::tempPath()).filePath(QStringLiteral("MMOD"))).toStdString(),
-                   file = QStringLiteral("map-%1.png").arg(process_->pid()).toStdString()]() -> QImage {
+                   file = QStringLiteral("map-%1.png").arg(process_->pid()).toStdString()](MapDialog::Look look) -> QImage {
         std::optional<mmod::unreal::OverheadCamera> camera;
         {
             std::lock_guard hold(shots->lock);
@@ -982,8 +985,19 @@ MapDialog* UnrealPanel::openMap(QString* error) {
             shots->helper = mmod::HelperConnection::load(*process, mmod::ModuleMap(process->modules()), mmod::default_helper_path(), &e);
             if (!shots->helper) return {};
         }
+        if (!shots->effects && (!look.fog || !look.effects)) {
+            shots->effects = mmod::unreal::find_overhead_effects(*reader, *process, pe);  // once (slow)
+        }
+        if (shots->effects && look.effects != shots->effectsShown &&
+            mmod::unreal::overhead_show_effects(*reader, *process, *shots->helper, pe, *camera, *shots->effects, look.effects, &e)) {
+            shots->effectsShown = look.effects;
+        }
         mmod::unreal::set_overhead_exposure(*reader, *process, *camera, shots->exposure);
-        if (!mmod::unreal::capture_overhead(*reader, *process, *shots->helper, pe, *camera, folder, file, &e)) return {};
+        if (!mmod::unreal::overhead_draw(*reader, *process, *shots->helper, pe, *camera, &e,
+                                         look.fog || !shots->effects ? nullptr : &*shots->effects) ||
+            !mmod::unreal::overhead_save(*reader, *process, *shots->helper, pe, *camera, folder, file, &e)) {
+            return {};
+        }
         QImage image(QString::fromStdString(folder + "\\" + file));
         if (image.isNull()) return {};
         image = image.convertToFormat(QImage::Format_RGB32);

@@ -36,7 +36,7 @@
 
 namespace {
 
-constexpr int kProtocolVersion = 11;  // 11: scene components (the Unity inspector)
+constexpr int kProtocolVersion = 12;  // 12: Unreal calls in batches (ue batch)
 
 HMODULE g_module = nullptr;
 

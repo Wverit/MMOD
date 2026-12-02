@@ -115,17 +115,9 @@ void run(void* context) {
     }
 }
 
-}  // namespace
-
-std::string answer(const std::string& request) {
-#if !defined(_WIN64)
-    (void)request;
-    return "error Unreal functions can only be called in 64-bit games";
-#else
-    if (g_faulted) return "error an earlier Unreal call crashed inside the game; restart the game to call again";
-    const auto args = split(request);
+// One "call" request read into a job (the caller holds g_lock); "" or what's wrong with it.
+std::string prepare(const std::vector<std::string>& args, Job& job) {
     if (args.size() < 5 || args[0] != "call") return "error usage: ue call <slot> <object> <function> <params>";
-    Job job;
     std::uintptr_t object = 0;
     std::uintptr_t function = 0;
     if (!hexNumber(args[1], &job.slot) || job.slot > 0x400) return "error bad vtable slot";
@@ -138,7 +130,6 @@ std::string answer(const std::string& request) {
     for (std::size_t i = 0; i < hex.size(); i += 2) {
         job.params.push_back(static_cast<std::uint8_t>(std::strtoul(hex.substr(i, 2).c_str(), nullptr, 16)));
     }
-    std::lock_guard lock(g_lock);
     for (std::size_t i = 5; i < args.size(); ++i) {
         const std::string& extra = args[i];
         const auto equals = extra.find('=');
@@ -165,7 +156,53 @@ std::string answer(const std::string& request) {
             return "error bad extra: " + extra;
         }
     }
+    return {};
+}
+
+// Several calls in one go on the game's thread, one after another within the same moment (so the
+// game draws nothing in between): stops at the first that fails.
+void runAll(void* context) {
+    auto* jobs = static_cast<std::vector<Job>*>(context);
+    for (auto& job : *jobs) {
+        run(&job);
+        if (job.reply.rfind("ok", 0) != 0) break;
+    }
+}
+
+}  // namespace
+
+std::string answer(const std::string& request) {
+#if !defined(_WIN64)
+    (void)request;
+    return "error Unreal functions can only be called in 64-bit games";
+#else
+    if (g_faulted) return "error an earlier Unreal call crashed inside the game; restart the game to call again";
+    std::lock_guard lock(g_lock);
     std::string error;
+    if (request.rfind("batch\n", 0) == 0) {
+        // "batch", then one "call ..." per line; the answer: one line per call.
+        std::vector<Job> jobs;
+        std::size_t at = 6;
+        while (at < request.size()) {
+            const auto end = request.find('\n', at);
+            const std::string line = request.substr(at, end == std::string::npos ? std::string::npos : end - at);
+            at = end == std::string::npos ? request.size() : end + 1;
+            if (line.empty()) continue;
+            jobs.emplace_back();
+            const std::string problem = prepare(split(line), jobs.back());
+            if (!problem.empty()) return problem;
+        }
+        if (jobs.empty() || jobs.size() > 64) return "error a batch holds 1 to 64 calls";
+        if (!main_thread::run(&runAll, &jobs, 2500, &error)) return "error " + error;
+        std::string out;
+        for (const auto& job : jobs) {
+            out += (out.empty() ? "" : "\n") + (job.reply.empty() ? std::string("error not run") : job.reply);
+        }
+        return out;
+    }
+    Job job;
+    const std::string problem = prepare(split(request), job);
+    if (!problem.empty()) return problem;
     if (!main_thread::run(&run, &job, 2500, &error)) return "error " + error;
     return job.reply.empty() ? "error the call didn't finish" : job.reply;
 #endif

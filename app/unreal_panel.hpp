@@ -134,6 +134,8 @@ private:
         std::optional<mmod::unreal::OverheadCamera> camera;
         std::unique_ptr<mmod::HelperConnection> helper;
         double exposure = 2;  // stops: set again from each picture's brightness
+        std::optional<mmod::unreal::OverheadEffects> effects;  // the world's fog and effects, found once
+        bool effectsShown = true;
     };
     std::shared_ptr<OverheadShots> shots_ = std::make_shared<OverheadShots>();
     // Fly: Space goes up and Ctrl down while the game is in front (for games whose flying only

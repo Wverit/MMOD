@@ -335,11 +335,15 @@ the source and how to contribute.
   ground is there (its own line trace, `LineTraceSingle`) and puts you on it; **Shift+double-click**
   keeps your height. Indoors or underground you land on the floor at your level, not on the roof.
   **Game view** shows the game itself from above: MMOD puts a camera in the world over you, looking
-  straight down, and the game draws its picture off screen (a scene capture) and saves it for MMOD
-  a few times a second; your own view in the game doesn't change. MMOD sets the picture's exposure
-  from its brightness. Double-click a spot in the picture to go onto whatever is there; drag to move
-  the camera, and the wheel or **+**/**−** raise and lower it. Turning it off (or closing the map)
-  removes the camera. **+** and **−** zoom the flat
+  straight down, and the game draws its picture off screen (a scene capture) and saves it for MMOD;
+  your own view in the game doesn't change. A new picture comes right after the camera moves and
+  otherwise once a second (each one holds the game up for a few hundredths of a second). MMOD sets
+  the picture's exposure from its brightness. Untick **Fog** to leave the game's fog and clouds out
+  of the pictures (they're hidden only while each picture is drawn, so your view keeps them; fog
+  that's an effect on the player's own camera is never in the pictures), and **Effects** to leave
+  out particles and smoke. Double-click a spot in the picture to go onto whatever is there; drag to
+  move the camera, and the wheel or **+**/**−** raise and lower it (the picture moves at once, the
+  camera follows when you let go). Turning it off (or closing the map) removes the camera. **+** and **−** zoom the flat
   map too. The actors are read from memory; only the trace and the move run in the game, and a
   double-click takes a few milliseconds.
 - **Call Unreal functions:** in the Unreal tab, right-click an object (or a field holding one) >

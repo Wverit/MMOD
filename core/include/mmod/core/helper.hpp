@@ -57,7 +57,7 @@ std::optional<RemoteLoad> load_library_in(const Process& process, const std::fil
 inline constexpr std::wstring_view kHelperDllName = L"MMOD-Helper.dll";
 // The helper's protocol version (its "pong"). An older helper found in a game is swapped for
 // the current one.
-inline constexpr int kHelperProtocol = 11;
+inline constexpr int kHelperProtocol = 12;
 
 // The speedhack's state in the game.
 struct ClockSpeed {

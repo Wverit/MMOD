@@ -223,7 +223,7 @@ int wmain(int argc, wchar_t** argv) {
         if (argc >= 4 && std::wstring(argv[3]) == L"overhead") {
             // The map's Game view: a camera 30 m above the player for a few seconds, what's under the
             // middle of its picture, then the player's own view back.
-            auto cam = mmod::unreal::start_overhead(*reader, process, *helper, *pe, {at->x, at->y, at->z + 3000}, 960, 540, &why);
+            auto cam = mmod::unreal::start_overhead(*reader, process, *helper, *pe, {at->x, at->y, at->z + 3000}, argc >= 5 ? _wtoi(argv[4]) : 960, (argc >= 5 ? _wtoi(argv[4]) : 960) * 9 / 16, &why);
             if (!cam) {
                 std::printf("overhead: %s\n", why.c_str());
                 return 1;
@@ -239,13 +239,23 @@ int wmain(int argc, wchar_t** argv) {
             }
             char folder[MAX_PATH] = {};
             GetTempPathA(MAX_PATH, folder);
-            for (int i = 0; i < 10; ++i) {
-                std::printf("exposure %d: %s\n", i, mmod::unreal::set_overhead_exposure(*reader, process, *cam, i) ? "set" : "no");
+            mmod::unreal::set_overhead_exposure(*reader, process, *cam, 3);
+            auto t0 = std::chrono::steady_clock::now();
+            const auto effects = mmod::unreal::find_overhead_effects(*reader, process, *pe);
+            std::printf("fog components %zu, effects %zu, SetVisibility %s (%.0f ms)\n", effects.fog.size(), effects.effects.size(),
+                        effects.set_visibility ? "found" : "missing", ms(t0));
+            for (const auto f : effects.fog) std::printf("  fog: %s in %s\n", reader->object_name(f).c_str(), reader->object_name(reader->outer_of(f)).c_str());
+            for (int i = 0; i < 6; ++i) {
                 Sleep(150);
-                const auto t = std::chrono::steady_clock::now();
-                const bool ok = mmod::unreal::capture_overhead(*reader, process, *helper, *pe, *cam, folder,
+                if (i == 3) std::printf("effects hidden: %s\n", mmod::unreal::overhead_show_effects(*reader, process, *helper, *pe, *cam, effects, false, &why) ? "ok" : why.c_str());
+                auto t = std::chrono::steady_clock::now();
+                const bool drawn = mmod::unreal::overhead_draw(*reader, process, *helper, *pe, *cam, &why, i % 2 ? &effects : nullptr);
+                const double drawMs = ms(t);
+                Sleep(60);  // a few frames: the GPU has drawn it
+                t = std::chrono::steady_clock::now();
+                const bool saved = mmod::unreal::overhead_save(*reader, process, *helper, *pe, *cam, folder,
                                                                "mmod-probe-overhead-" + std::to_string(i) + ".png", &why);
-                std::printf("capture: %s (%.1f ms) -> %smmod-probe-overhead.png\n", ok ? "ok" : why.c_str(), ms(t), folder);
+                std::printf("draw %s %.1f ms, save %s %.1f ms\n", drawn ? "ok" : why.c_str(), drawMs, saved ? "ok" : why.c_str(), ms(t));
             }
             std::printf("stop: %s\n", mmod::unreal::stop_overhead(*reader, process, *helper, *pe, *cam, &why) ? "ok" : why.c_str());
         }
@@ -394,6 +404,17 @@ int wmain(int argc, wchar_t** argv) {
             }
             if (count >= 2) std::printf("  [%d] 0x%X: %llX  %s\n", i, i * 8, static_cast<unsigned long long>(fn), tests.c_str());
             if (i == 0x11F) std::printf("(scanned %d entries)\n", i + 1);
+        }
+        return 0;
+    }
+    if (argc >= 3 && std::wstring(argv[2]).rfind(L"find:", 0) == 0) {
+        // Objects whose name has this text, with their class and outers, e.g. find:Fog
+        std::string text;
+        for (wchar_t* c = argv[2] + 5; *c; ++c) text += static_cast<char>(*c);
+        for (const auto& o : reader->find_objects(text, 60)) {
+            std::printf("%-50s %-36s in %s / %s\n", o.name.c_str(), o.class_name.c_str(),
+                        reader->object_name(reader->outer_of(o.address)).c_str(),
+                        reader->class_name(reader->outer_of(reader->outer_of(o.address))).c_str());
         }
         return 0;
     }

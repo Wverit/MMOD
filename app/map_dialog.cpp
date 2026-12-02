@@ -1,6 +1,8 @@
 #include "map_dialog.hpp"
 
+#include <QCheckBox>
 #include <QCloseEvent>
+#include <QDateTime>
 #include <QFutureWatcher>
 #include <QHBoxLayout>
 #include <QLabel>
@@ -231,11 +233,24 @@ void GameView::setPlayerAt(std::optional<QPointF> where) {
     update();
 }
 
+void GameView::setPreview(QPointF shift, double zoom) {
+    shift_ = shift;
+    zoom_ = zoom;
+    update();
+}
+
 QRectF GameView::pictureRect() const {
     if (frame_.isNull()) return rect();
     QSizeF size = frame_.size();
     size.scale(QSizeF(width(), height()), Qt::KeepAspectRatio);
     return {(width() - size.width()) / 2, (height() - size.height()) / 2, size.width(), size.height()};
+}
+
+QPointF GameView::toPicture(QPointF w) const {
+    const QRectF r = pictureRect();
+    const QPointF c = r.center();
+    const QPointF in = c + (w - c - shift_) / zoom_;  // the preview undone
+    return {(in.x() - r.left()) / r.width(), (in.y() - r.top()) / r.height()};
 }
 
 void GameView::paintEvent(QPaintEvent*) {
@@ -248,15 +263,19 @@ void GameView::paintEvent(QPaintEvent*) {
     }
     p.setRenderHint(QPainter::SmoothPixmapTransform);
     const QRectF r = pictureRect();
+    const QPointF c = r.center();
+    p.translate(c + shift_);
+    p.scale(zoom_, zoom_);
+    p.translate(-c);
     p.drawImage(r, frame_);
     if (player_) {
         p.setRenderHint(QPainter::Antialiasing);
         const QPointF at(r.left() + player_->x() * r.width(), r.top() + player_->y() * r.height());
         p.setBrush(Qt::NoBrush);
-        p.setPen(QPen(QColor(235, 60, 60), 3));
-        p.drawEllipse(at, 9, 9);
-        p.setPen(QPen(Qt::white, 1));
-        p.drawEllipse(at, 11, 11);
+        p.setPen(QPen(QColor(235, 60, 60), 3 / zoom_));
+        p.drawEllipse(at, 9 / zoom_, 9 / zoom_);
+        p.setPen(QPen(Qt::white, 1 / zoom_));
+        p.drawEllipse(at, 11 / zoom_, 11 / zoom_);
     }
 }
 
@@ -265,27 +284,35 @@ void GameView::wheelEvent(QWheelEvent* event) {
 }
 
 void GameView::mousePressEvent(QMouseEvent* event) {
-    if (event->button() == Qt::LeftButton) dragFrom_ = event->position();
+    if (event->button() != Qt::LeftButton) return;
+    dragFrom_ = event->position();
+    dragStartShift_ = shift_;
+    dragging_ = false;
 }
 
 void GameView::mouseMoveEvent(QMouseEvent* event) {
     if (!dragFrom_ || !(event->buttons() & Qt::LeftButton)) return;
-    const QRectF r = pictureRect();
     const QPointF d = event->position() - *dragFrom_;
-    if (std::abs(d.x()) + std::abs(d.y()) < 6) return;  // not yet a drag (and not part of a double-click)
-    dragFrom_ = event->position();
-    emit dragged(d.x() / r.width(), d.y() / r.height());
+    if (!dragging_ && std::abs(d.x()) + std::abs(d.y()) < 6) return;  // not yet a drag (and not part of a double-click)
+    dragging_ = true;
+    setPreview(dragStartShift_ + d, zoom_);  // the picture follows the mouse at once
 }
 
-void GameView::mouseReleaseEvent(QMouseEvent*) {
+void GameView::mouseReleaseEvent(QMouseEvent* event) {
+    if (dragFrom_ && dragging_) {
+        const QRectF r = pictureRect();
+        const QPointF d = event->position() - *dragFrom_;
+        emit dragFinished(d.x() / (r.width() * zoom_), d.y() / (r.height() * zoom_));
+    }
     dragFrom_.reset();
+    dragging_ = false;
 }
 
 void GameView::mouseDoubleClickEvent(QMouseEvent* event) {
     if (event->button() != Qt::LeftButton) return;
-    const QRectF r = pictureRect();
-    if (!r.contains(event->position())) return;
-    emit picked((event->position().x() - r.left()) / r.width(), (event->position().y() - r.top()) / r.height());
+    const QPointF at = toPicture(event->position());
+    if (at.x() < 0 || at.x() > 1 || at.y() < 0 || at.y() > 1) return;
+    emit picked(at.x(), at.y());
 }
 
 // ---- MapDialog ----
@@ -306,6 +333,18 @@ MapDialog::MapDialog(Hooks hooks, QWidget* parent) : QDialog(parent), hooks_(std
     gameButton_->setToolTip(tr("The game's own picture from above: MMOD puts a camera over you looking down, and the "
                                "game draws its picture for MMOD (your own view doesn't change). Double-click to go there."));
     gameButton_->setEnabled(hooks_.cameraOn && hooks_.frame && hooks_.pick);
+    fogBox_ = new QCheckBox(tr("Fog"));
+    fogBox_->setObjectName(QStringLiteral("mapFog"));
+    fogBox_->setChecked(true);
+    fogBox_->setToolTip(tr("The game's fog and clouds in the game view's pictures (hidden only while each picture is "
+                           "taken; your own view keeps them). Fog that's part of the game's camera isn't in the "
+                           "pictures either way."));
+    effectsBox_ = new QCheckBox(tr("Effects"));
+    effectsBox_->setObjectName(QStringLiteral("mapEffects"));
+    effectsBox_->setChecked(true);
+    effectsBox_->setToolTip(tr("Particles and smoke in the game view's pictures (left out of the pictures only)."));
+    fogBox_->setVisible(false);
+    effectsBox_->setVisible(false);
     auto* zoomIn = new QPushButton(tr("+"));
     zoomIn->setObjectName(QStringLiteral("mapZoomIn"));
     zoomIn->setToolTip(tr("Zoom in (the game view: the camera lower)"));
@@ -321,6 +360,8 @@ MapDialog::MapDialog(Hooks hooks, QWidget* parent) : QDialog(parent), hooks_(std
     refresh->setToolTip(tr("Read the world's actors again (after loading another area)"));
     top->addWidget(find_, 1);
     top->addWidget(gameButton_);
+    top->addWidget(fogBox_);
+    top->addWidget(effectsBox_);
     top->addWidget(zoomIn);
     top->addWidget(zoomOut);
     top->addWidget(me);
@@ -350,6 +391,9 @@ MapDialog::MapDialog(Hooks hooks, QWidget* parent) : QDialog(parent), hooks_(std
         QString error;
         if (!setGameView(on, &error)) status_->setText(error);
     });
+    for (auto* box : {fogBox_, effectsBox_}) {
+        connect(box, &QCheckBox::toggled, this, [this] { setLook({fogBox_->isChecked(), effectsBox_->isChecked()}); });
+    }
     connect(zoomIn, &QPushButton::clicked, this, [this] { zoomBy(1.5); });
     connect(zoomOut, &QPushButton::clicked, this, [this] { zoomBy(1 / 1.5); });
     connect(me, &QPushButton::clicked, this, [this] {
@@ -371,14 +415,21 @@ MapDialog::MapDialog(Hooks hooks, QWidget* parent) : QDialog(parent), hooks_(std
         if (!goToPicked(u, v, &error)) status_->setText(error);
     });
     connect(game_, &GameView::wheeled, this, &MapDialog::zoomBy);
-    connect(game_, &GameView::dragged, this, [this](double du, double dv) {
-        if (!camera_ || !player_) return;
-        // 90° across: the picture is twice the camera's height above the player wide there.
-        const double across = 2 * std::max(camera_->z - player_->z, 100.0);
+    connect(game_, &GameView::dragFinished, this, [this](double du, double dv) {
+        if (!camera_) return;
+        // 90° across: the picture is twice the camera's height above the ground (the player's level) wide.
+        const double ground = player_ ? player_->z : camera_->z - kStartHeight;
+        const double across = 2 * std::max(camera_->z - ground, 100.0);
         const double aspect = game_->frame().isNull() ? 16.0 / 9 : double(game_->frame().width()) / game_->frame().height();
         QString error;
-        moveCamera({camera_->x - du * across, camera_->y - dv * across / aspect, camera_->z}, &error);
+        if (!moveCamera({camera_->x - du * across, camera_->y - dv * across / aspect, camera_->z}, &error)) {
+            status_->setText(error);
+        }
     });
+    zoomDelay_ = new QTimer(this);
+    zoomDelay_->setSingleShot(true);
+    zoomDelay_->setInterval(200);  // the wheel's turns, sent together when it stops
+    connect(zoomDelay_, &QTimer::timeout, this, &MapDialog::applyZoom);
 
     loader_ = new QFutureWatcher<std::vector<mmod::unreal::MapActor>>(this);
     connect(loader_, &QFutureWatcher<std::vector<mmod::unreal::MapActor>>::finished, this, [this] {
@@ -397,16 +448,26 @@ MapDialog::MapDialog(Hooks hooks, QWidget* parent) : QDialog(parent), hooks_(std
     connect(grabber_, &QFutureWatcher<QImage>::finished, this, [this] {
         if (!camera_) return;
         const QImage frame = grabber_->result();
-        if (!frame.isNull()) game_->setFrame(frame);
+        if (frame.isNull()) return;
+        game_->setFrame(frame);
+        frameCamera_ = grabCamera_;
+        // The picture is from where the camera is now: no preview needed any more.
+        if (frameCamera_ && camera_ && frameCamera_->x == camera_->x && frameCamera_->y == camera_->y &&
+            frameCamera_->z == camera_->z && pendingZoom_ == 1) {
+            game_->setPreview({}, 1);
+        }
         showPlayerInPicture();
     });
+    // New pictures: soon after the camera moves or the look changes, otherwise once a second (each
+    // one holds the game up for a moment while it saves the picture).
     frames_ = new QTimer(this);
-    frames_->setInterval(250);  // four pictures a second (each one stops the game for a moment)
-    connect(frames_, &QTimer::timeout, this, &MapDialog::grabFrame);
+    frames_->setInterval(100);
+    connect(frames_, &QTimer::timeout, this, [this] { grabFrame(); });
     follow_ = new QTimer(this);
     connect(follow_, &QTimer::timeout, this, [this] {
         player_ = hooks_.player();
         view_->setPlayer(player_);
+        showPlayerInPicture();
     });
     follow_->start(100);
     player_ = hooks_.player();
@@ -437,14 +498,30 @@ void MapDialog::reload() {
     loader_->setFuture(QtConcurrent::run(hooks_.actors));
 }
 
+void MapDialog::setLook(Look look) {
+    look_ = look;
+    fogBox_->setChecked(look.fog);
+    effectsBox_->setChecked(look.effects);
+    stale_ = true;
+}
+
 void MapDialog::zoomBy(double factor) {
     if (!camera_) {
         view_->zoomBy(factor);
         return;
     }
+    // The picture scales at once; the camera follows when the wheel stops.
+    pendingZoom_ *= factor;
+    game_->setPreview(game_->previewShift(), game_->previewZoom() * factor);
+    zoomDelay_->start();
+}
+
+void MapDialog::applyZoom() {
+    if (!camera_ || pendingZoom_ == 1) return;
     // The camera nearer to the player or further away (between 3 m and 2 km above them).
     const double ground = player_ ? player_->z : camera_->z - kStartHeight;
-    const double above = std::clamp((camera_->z - ground) / factor, 300.0, 200000.0);
+    const double above = std::clamp((camera_->z - ground) / pendingZoom_, 300.0, 200000.0);
+    pendingZoom_ = 1;
     QString error;
     if (!moveCamera({camera_->x, camera_->y, ground + above}, &error)) status_->setText(error);
 }
@@ -452,7 +529,8 @@ void MapDialog::zoomBy(double factor) {
 bool MapDialog::moveCamera(const mmod::unreal::Position& to, QString* error) {
     if (!hooks_.cameraOn(to, {}, error)) return false;
     camera_ = to;
-    showPlayerInPicture();
+    stale_ = true;
+    grabFrame(true);
     return true;
 }
 
@@ -461,10 +539,13 @@ bool MapDialog::setGameView(bool on, QString* error) {
         if (camera_) {
             camera_.reset();
             frames_->stop();
+            zoomDelay_->stop();
             grabber_->waitForFinished();  // no picture being taken while the camera goes
             if (hooks_.cameraOff) hooks_.cameraOff();
         }
         gameButton_->setChecked(false);
+        fogBox_->setVisible(false);
+        effectsBox_->setVisible(false);
         pages_->setCurrentWidget(view_);
         return true;
     }
@@ -481,9 +562,9 @@ bool MapDialog::setGameView(bool on, QString* error) {
     }
     QString why;
     const mmod::unreal::Position at{player_->x, player_->y, player_->z + kStartHeight};
-    // Pictures in the view's proportions, at most 1024 across.
+    // Pictures in the view's proportions, at most 800 across (bigger ones hold the game up longer).
     const QSize area = pages_->size().isEmpty() ? QSize(16, 9) : pages_->size();
-    const int across = std::min(1024, std::max(320, area.width()));
+    const int across = std::min(800, std::max(320, area.width()));
     const QSize picture(across, std::max(180, across * area.height() / std::max(area.width(), 1)));
     if (!hooks_.cameraOn(at, picture, &why)) {
         if (error) *error = tr("No game view: %1").arg(why);
@@ -491,46 +572,59 @@ bool MapDialog::setGameView(bool on, QString* error) {
         return false;
     }
     camera_ = at;
+    frameCamera_.reset();
+    pendingZoom_ = 1;
     gameButton_->setChecked(true);
+    fogBox_->setVisible(true);
+    effectsBox_->setVisible(true);
     pages_->setCurrentWidget(game_);
-    frames_->start();
-    grabFrame();
     game_->setFrame({});
+    game_->setPreview({}, 1);
+    stale_ = true;
+    frames_->start();
+    grabFrame(true);
     status_->setText(tr("The game's picture from a camera above you (your own view doesn't change). Double-click to go "
                         "there; drag to move the camera, the wheel or +/− to raise and lower it."));
     return true;
 }
 
-void MapDialog::grabFrame() {
-    if (!camera_ || grabber_->isRunning()) return;
-    grabber_->setFuture(QtConcurrent::run(hooks_.frame));
+void MapDialog::grabFrame(bool now) {
+    if (!camera_ || grabber_->isRunning() || game_->dragging()) return;
+    const qint64 time = QDateTime::currentMSecsSinceEpoch();
+    if (!now && !stale_ && time - lastPicture_ < 1000) return;
+    stale_ = false;
+    lastPicture_ = time;
+    grabCamera_ = camera_;
+    ++pictures_;
+    grabber_->setFuture(QtConcurrent::run(hooks_.frame, look_));
 }
 
 void MapDialog::showPlayerInPicture() {
-    if (!camera_ || !player_ || game_->frame().isNull()) {
+    const auto& from = frameCamera_;
+    if (!from || !player_ || game_->frame().isNull()) {
         game_->setPlayerAt(std::nullopt);
         return;
     }
-    // Where the player is in the camera's picture (90° across, +X right, +Y down).
-    const double above = camera_->z - player_->z;
+    // Where the player is in the picture shown (90° across, +X right, +Y down).
+    const double above = from->z - player_->z;
     if (above <= 1) {
         game_->setPlayerAt(std::nullopt);
         return;
     }
     const double aspect = double(game_->frame().width()) / game_->frame().height();
-    const double u = 0.5 + (player_->x - camera_->x) / (2 * above);
-    const double v = 0.5 + (player_->y - camera_->y) * aspect / (2 * above);
+    const double u = 0.5 + (player_->x - from->x) / (2 * above);
+    const double v = 0.5 + (player_->y - from->y) * aspect / (2 * above);
     game_->setPlayerAt(u >= 0 && u <= 1 && v >= 0 && v <= 1 ? std::optional<QPointF>(QPointF(u, v)) : std::nullopt);
 }
 
 bool MapDialog::goToPicked(double u, double v, QString* error) {
-    if (!camera_) {
-        if (error) *error = tr("The game view is off.");
+    if (!camera_ || !frameCamera_) {
+        if (error) *error = tr("There's no picture to go by yet.");
         return false;
     }
     const double aspect = game_->frame().isNull() ? 16.0 / 9 : double(game_->frame().width()) / game_->frame().height();
     QString why;
-    const auto hit = hooks_.pick(u, v, aspect, &why);
+    const auto hit = hooks_.pick(u, v, aspect, *frameCamera_, &why);
     if (!hit) {
         if (error) *error = tr("Didn't go: %1").arg(why);
         return false;

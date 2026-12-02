@@ -1,6 +1,7 @@
 // GUI test: drives a real MMOD main window the way a person would, against MMOD-TestTarget.exe.
 // Set MMOD_SCREENSHOT_DIR to save screenshots of each step.
 
+#include <atomic>
 #include <QJsonObject>
 #include <QAbstractItemModel>
 #include <QAction>
@@ -1233,18 +1234,26 @@ void MainWindowTest::overheadMap() {
     std::optional<mmod::unreal::Position> camera;
     int cameraOffs = 0;
     std::vector<QPointF> picks;
-    hooks.cameraOn = [&camera](const mmod::unreal::Position& at, QSize, QString*) {
+    int cameraMoves = 0;
+    std::atomic<int> frames{0};
+    std::atomic<bool> lastFog{true}, lastEffects{true};
+    hooks.cameraOn = [&camera, &cameraMoves](const mmod::unreal::Position& at, QSize, QString*) {
         camera = at;
+        ++cameraMoves;
         return true;
     };
     hooks.cameraOff = [&cameraOffs] { ++cameraOffs; };
-    hooks.pick = [&picks](double u, double v, double, QString*) -> std::optional<mmod::unreal::Position> {
+    hooks.pick = [&picks](double u, double v, double, const mmod::unreal::Position&, QString*)
+        -> std::optional<mmod::unreal::Position> {
         picks.emplace_back(u, v);
         return mmod::unreal::Position{u * 8000 - 2000, v * 1000, 70};
     };
-    hooks.frame = [] {
+    hooks.frame = [&frames, &lastFog, &lastEffects](mmod::app::MapDialog::Look look) {
+        ++frames;
+        lastFog = look.fog;
+        lastEffects = look.effects;
         QImage image(320, 180, QImage::Format_RGB32);
-        image.fill(QColor(60, 90, 50));
+        image.fill(look.fog ? QColor(60, 90, 50) : QColor(90, 120, 80));
         return image;
     };
     mmod::app::MapDialog dialog(hooks);
@@ -1311,9 +1320,43 @@ void MainWindowTest::overheadMap() {
     QVERIFY(std::abs(picks[0].x() - 0.75) < 0.01 && std::abs(picks[0].y() - 0.5) < 0.01);
     QVERIFY(std::abs(player.x - 4000) < 30);  // the fake picture: x = 4000 at three quarters across
     QCOMPARE(player.z, 70.0 + 120);
+    // Zoom: the picture scales at once, the camera follows once the wheel stops (one move).
     const double before = camera->z;
+    int moves = cameraMoves;
     dialog.findChild<QPushButton*>(QStringLiteral("mapZoomIn"))->click();
+    dialog.findChild<QPushButton*>(QStringLiteral("mapZoomIn"))->click();
+    QVERIFY(dialog.gameView()->previewZoom() > 2.2);
+    QCOMPARE(cameraMoves, moves);
+    QTRY_COMPARE(cameraMoves, moves + 1);
     QVERIFY(camera->z < before);  // lower: closer
+    QTRY_COMPARE(dialog.gameView()->previewZoom(), 1.0);  // the new picture replaces the preview
+    // Drag: the picture follows the mouse; the camera moves once, when the mouse is let go.
+    moves = cameraMoves;
+    const double cameraX = camera->x;
+    auto* gv = dialog.gameView();
+    const QPoint from = gv->rect().center();
+    QTest::mousePress(gv, Qt::LeftButton, Qt::NoModifier, from);
+    for (int step = 1; step <= 5; ++step) {
+        QMouseEvent move(QEvent::MouseMove, QPointF(from + QPoint(step * 20, 0)), gv->mapToGlobal(QPointF(from + QPoint(step * 20, 0))),
+                         Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
+        QApplication::sendEvent(gv, &move);
+    }
+    QCOMPARE(gv->previewShift().x(), 100.0);
+    QCOMPARE(cameraMoves, moves);
+    QTest::mouseRelease(gv, Qt::LeftButton, Qt::NoModifier, from + QPoint(100, 0));
+    QCOMPARE(cameraMoves, moves + 1);
+    QVERIFY(camera->x < cameraX);  // dragged right: the camera went left
+    // Fog and effects: the pictures are taken without them when unticked.
+    QVERIFY(dialog.findChild<QCheckBox*>(QStringLiteral("mapFog"))->isVisible());
+    dialog.findChild<QCheckBox*>(QStringLiteral("mapFog"))->setChecked(false);
+    QTRY_VERIFY(!lastFog);
+    QVERIFY(lastEffects);
+    dialog.findChild<QCheckBox*>(QStringLiteral("mapEffects"))->setChecked(false);
+    QTRY_VERIFY(!lastEffects);
+    // Otherwise a new picture about once a second, not more.
+    const int count = frames;
+    QTest::qWait(1500);
+    QVERIFY2(frames - count <= 3, qPrintable(QString::number(frames - count)));
     dialog.findChild<QPushButton*>(QStringLiteral("mapGameViewButton"))->click();
     QVERIFY(!dialog.gameViewOn());
     QCOMPARE(cameraOffs, 1);

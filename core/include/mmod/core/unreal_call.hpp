@@ -92,6 +92,16 @@ std::optional<std::vector<std::uint8_t>> call_function_raw(const Reader& reader,
                                                            HelperConnection& helper, const ProcessEventInfo& pe,
                                                            Address object, const UFunctionInfo& function,
                                                            const std::vector<std::string>& arguments, std::string* error);
+// Several calls run together on the game's thread, with nothing drawn in between (e.g. hide the
+// fog, take a picture, show the fog again). The parameters after each; stops at the first failure.
+struct BatchCall {
+    Address object = 0;
+    UFunctionInfo function;
+    std::vector<std::string> arguments;
+};
+std::optional<std::vector<std::vector<std::uint8_t>>> call_functions_together(
+    const Reader& reader, HelperConnection& helper, const ProcessEventInfo& pe, const std::vector<BatchCall>& calls,
+    std::string* error);
 
 // ---- Positions (teleport) ----
 
@@ -152,6 +162,8 @@ struct OverheadCamera {
     Address target = 0;     // the render target it draws into
     int width = 0, height = 0;
     Position at;            // where the camera is
+    Address rendering = 0;  // KismetRenderingLibrary
+    std::optional<UFunctionInfo> capture, save;  // CaptureScene, ExportRenderTarget
 };
 std::optional<OverheadCamera> start_overhead(const Reader& reader, Process& process, HelperConnection& helper,
                                              const ProcessEventInfo& pe, const Position& at, int width, int height,
@@ -160,7 +172,26 @@ bool move_overhead(const Reader& reader, const Process& process, HelperConnectio
                    OverheadCamera& camera, const Position& at, std::string* error);
 // Brighter or darker pictures: the capture's exposure bias (in stops, e.g. 2 = four times as bright).
 bool set_overhead_exposure(const Reader& reader, Process& process, const OverheadCamera& camera, double bias);
-// Takes a picture now and has the game save it as folder/file (a PNG).
+// The world's fog (height fog, local fog volumes, volumetric clouds) and effects (particles,
+// smoke), found once (it means looking through every object).
+struct OverheadEffects {
+    std::vector<Address> fog;      // their components
+    std::vector<Address> effects;
+    std::optional<UFunctionInfo> set_visibility;  // SceneComponent.SetVisibility
+};
+OverheadEffects find_overhead_effects(const Reader& reader, const Process& process, const ProcessEventInfo& pe);
+// Draws a picture into the camera's render target (the GPU does it over the next frame or so).
+// With hideFog, the fog is hidden for the picture only: hidden, drawn and shown again together.
+bool overhead_draw(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
+                   const OverheadCamera& camera, std::string* error, const OverheadEffects* hideFog = nullptr);
+// The effects in the camera's pictures or left out of them (the player's view isn't affected).
+bool overhead_show_effects(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
+                           const OverheadCamera& camera, const OverheadEffects& effects, bool show, std::string* error);
+// Has the game save the render target as folder/file (a PNG). Done a frame or more after
+// overhead_draw, the game doesn't wait for the GPU.
+bool overhead_save(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
+                   const OverheadCamera& camera, const std::string& folder, const std::string& file, std::string* error);
+// Both at once: takes a picture now and has the game save it as folder/file (a PNG).
 bool capture_overhead(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
                       const OverheadCamera& camera, const std::string& folder, const std::string& file, std::string* error);
 bool stop_overhead(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,

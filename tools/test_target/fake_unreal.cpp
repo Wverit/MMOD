@@ -176,6 +176,10 @@ std::uint8_t* g_release_target = nullptr; // KismetRenderingLibrary.ReleaseRende
 std::uint8_t* g_camera_class = nullptr;   // SceneCapture2D
 std::uint8_t* g_camera_component_class = nullptr;
 std::uint8_t* g_target_class = nullptr;
+std::uint8_t* g_set_visibility = nullptr;  // SceneComponent.SetVisibility (bVisible: +0x150, bit 1)
+std::uint8_t* g_hide_component = nullptr;  // SceneCaptureComponent.HideComponent (counted at +0x208)
+std::uint8_t* g_clear_hidden = nullptr;    // SceneCaptureComponent.ClearHiddenComponents
+std::uint8_t* g_fog = nullptr;             // the level's height fog component
 int g_targets = 0;
 std::uint8_t* g_scene_component_class = nullptr;
 std::uint8_t* g_level = nullptr;
@@ -250,6 +254,16 @@ void fake_process_event(void* self_object, void* function, void* params) {
     } else if (function == g_capture_scene) {
         auto* self = static_cast<std::uint8_t*>(self_object);
         put<std::int32_t>(self, 0x200, get<std::int32_t>(self, 0x200) + 1);
+        put<std::uint8_t>(self, 0x204, g_fog ? (get<std::uint8_t>(g_fog, 0x150) & 1) : 0);  // was the fog there?
+    } else if (function == g_set_visibility) {
+        auto* self = static_cast<std::uint8_t*>(self_object);
+        const std::uint8_t byte = get<std::uint8_t>(self, 0x150);
+        put<std::uint8_t>(self, 0x150, get<std::uint8_t>(p, 0x00) ? (byte | 1) : (byte & ~1));
+    } else if (function == g_hide_component) {
+        auto* self = static_cast<std::uint8_t*>(self_object);
+        put<std::int32_t>(self, 0x208, get<std::int32_t>(self, 0x208) + 1);
+    } else if (function == g_clear_hidden) {
+        put<std::int32_t>(static_cast<std::uint8_t*>(self_object), 0x208, 0);
     } else if (function == g_create_target) {
         std::uint8_t* t = object("TextureRenderTarget2D_" + std::to_string(g_targets++), g_target_class, g_package, 0x200);
         put<std::int32_t>(t, 0x100, get<std::int32_t>(p, 0x08));
@@ -833,6 +847,25 @@ const FakeUnreal& build_fake_unreal() {
         put<void*>(g_set_loc_rot, 0x28, g_destroy);
         g_capture_scene = fn("CaptureScene", g_camera_component_class, 0x04020400, 0, 0xFFFF);
         put<void*>(g_camera_component_class, kChildProperties - 8, g_capture_scene);
+        g_hide_component = fn("HideComponent", g_camera_component_class, 0x04020400, 8, 0xFFFF);
+        param(g_hide_component, "InComponent", "ObjectProperty", 0x00, 8, 0x80, scene_component);
+        g_clear_hidden = fn("ClearHiddenComponents", g_camera_component_class, 0x04020400, 0, 0xFFFF);
+        put<void*>(g_capture_scene, 0x28, g_hide_component);
+        put<void*>(g_hide_component, 0x28, g_clear_hidden);
+        // Fog and a smoke effect in the level, and SceneComponent.SetVisibility.
+        boolField(scene_component, "bVisible", 0x150, 1);
+        g_set_visibility = fn("SetVisibility", scene_component, 0x04020400, 2, 0xFFFF);
+        boolParam(g_set_visibility, "bNewVisibility", 0x00, 0x80);
+        boolParam(g_set_visibility, "bPropagateToChildren", 0x01, 0x80);
+        put<void*>(scene_component, kChildProperties - 8, g_set_visibility);
+        std::uint8_t* fog_class = make_class("ExponentialHeightFogComponent", scene_component, 0x200);
+        std::uint8_t* fog_actor = object("ExponentialHeightFog_1", make_class("ExponentialHeightFog", actor, 0x2A0), level, 0x2A0);
+        g_fog = object("HeightFogComponent0", fog_class, fog_actor, 0x200);
+        put<void*>(g_fog, 0, fake_vtable());
+        put<std::uint8_t>(g_fog, 0x150, 1);
+        std::uint8_t* niagara_class = make_class("NiagaraComponent", scene_component, 0x200);
+        std::uint8_t* smoke_actor = object("Smoke_1", make_class("NiagaraActor", actor, 0x2A0), level, 0x2A0);
+        put<void*>(object("NiagaraComponent0", niagara_class, smoke_actor, 0x200), 0, fake_vtable());
         std::uint8_t* rendering = make_class("KismetRenderingLibrary", object_class, 0x28);
         put<void*>(object("Default__KismetRenderingLibrary", rendering, g_package, 0x40), 0, fake_vtable());
         g_create_target = fn("CreateRenderTarget2D", rendering, 0x04422401, 0x30, 0x28);
