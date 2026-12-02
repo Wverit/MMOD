@@ -1,6 +1,6 @@
 # Changes
 
-## Next
+## 1.2.1 (2026-12-02)
 
 - **Trainers from the command line:** `mmod-cli export_trainer` (and the agent tool of the same name)
   writes a standalone trainer from `.lua` files (named and given hotkeys by `-- name:` and
