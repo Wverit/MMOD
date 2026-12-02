@@ -1011,10 +1011,8 @@ MapDialog* UnrealPanel::openMap(QString* error) {
             shots->helper = mmod::HelperConnection::load(*process, mmod::ModuleMap(process->modules()), mmod::default_helper_path(), &e);
             if (!shots->helper) return {};
         }
-        // Effects off: the raw map (the surfaces' own colours), without the particles either.
+        // Effects off: the raw map (the surfaces' own colours: no lighting, fog or particles).
         if (look.effects != shots->effectsShown) {
-            if (!shots->effects) shots->effects = mmod::unreal::find_overhead_effects(*reader, *process);  // once (slow)
-            mmod::unreal::overhead_show_effects(*reader, *process, *shots->helper, pe, *camera, *shots->effects, look.effects, &e);
             mmod::unreal::set_overhead_raw(*reader, *process, *camera, !look.effects);
             shots->effectsShown = look.effects;
         }

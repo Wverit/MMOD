@@ -338,13 +338,9 @@ int wmain(int argc, wchar_t** argv) {
             char folder[MAX_PATH] = {};
             GetTempPathA(MAX_PATH, folder);
             mmod::unreal::set_overhead_exposure(*reader, process, *cam, 3);
-            auto t0 = std::chrono::steady_clock::now();
-            const auto effects = mmod::unreal::find_overhead_effects(*reader, process);
-            std::printf("effects %zu (%.0f ms)\n", effects.effects.size(), ms(t0));
             for (int i = 0; i < 6; ++i) {
                 Sleep(150);
                 if (i == 4) std::printf("raw: %s\n", mmod::unreal::set_overhead_raw(*reader, process, *cam, true) ? "set" : "no");
-                if (i == 3) std::printf("effects hidden: %s\n", mmod::unreal::overhead_show_effects(*reader, process, *helper, *pe, *cam, effects, false, &why) ? "ok" : why.c_str());
                 auto t = std::chrono::steady_clock::now();
                 const bool drawn = mmod::unreal::overhead_draw(*reader, process, *helper, *pe, *cam, &why);
                 const double drawMs = ms(t);

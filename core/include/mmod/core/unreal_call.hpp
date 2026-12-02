@@ -175,18 +175,9 @@ bool move_overhead(const Reader& reader, const Process& process, HelperConnectio
 bool set_overhead_raw(const Reader& reader, Process& process, const OverheadCamera& camera, bool raw);
 // Brighter or darker pictures: the capture's exposure bias (in stops, e.g. 2 = four times as bright).
 bool set_overhead_exposure(const Reader& reader, Process& process, const OverheadCamera& camera, double bias);
-// The world's effects (particles, smoke: their components), found once (it means looking through
-// every object).
-struct OverheadEffects {
-    std::vector<Address> effects;
-};
-OverheadEffects find_overhead_effects(const Reader& reader, const Process& process);
 // Draws a picture into the camera's render target (the GPU does it over the next frame or so).
 bool overhead_draw(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
                    const OverheadCamera& camera, std::string* error);
-// The effects in the camera's pictures or left out of them (the player's view isn't affected).
-bool overhead_show_effects(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
-                           const OverheadCamera& camera, const OverheadEffects& effects, bool show, std::string* error);
 // Has the game save the render target as folder/file (a PNG). Done a frame or more after
 // overhead_draw, the game doesn't wait for the GPU.
 bool overhead_save(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,

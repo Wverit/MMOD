@@ -272,19 +272,13 @@ TEST_CASE("overhead camera: the map's game view") {
     CHECK(process.read<std::uint8_t>(camera->component + 0x118).value_or(0) == 7);  // SCS_BaseColor
     REQUIRE(mmod::unreal::set_overhead_raw(*reader, process, *camera, false));
     CHECK(process.read<std::uint8_t>(camera->component + 0x118).value_or(0) == 2);
-    const auto effects = mmod::unreal::find_overhead_effects(*reader, process);
-    CHECK(effects.effects.size() == 1);
-    REQUIRE(mmod::unreal::overhead_show_effects(*reader, process, *helper, *pe, *camera, effects, false, &error));
-    CHECK(process.read<std::int32_t>(camera->component + 0x208).value_or(0) == 1);
-    REQUIRE(mmod::unreal::overhead_show_effects(*reader, process, *helper, *pe, *camera, effects, true, &error));
-    CHECK(process.read<std::int32_t>(camera->component + 0x208).value_or(1) == 0);
     // Moving it.
     REQUIRE(mmod::unreal::move_overhead(*reader, process, *helper, *pe, *camera, {600, 200, 4000}, &error));
     CHECK(mmod::unreal::fast_location(*reader, process, camera->camera)->x == 600.0);
     // Off: the camera and its render target gone.
     REQUIRE(mmod::unreal::stop_overhead(*reader, process, *helper, *pe, *camera, &error));
     CHECK(process.read<std::uint8_t>(camera->camera + 0x4FC).value_or(0) == 1);
-    CHECK(process.read<std::uint8_t>(camera->target + 0x108).value_or(0) == 1);
+    CHECK(process.read<std::uint8_t>(camera->target + 0x108).value_or(1) == 0);  // left to the engine
 }
 
 TEST_CASE("live view: the map camera's pictures straight off the graphics card") {

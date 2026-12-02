@@ -1103,34 +1103,6 @@ bool set_overhead_exposure(const Reader& reader, Process& process, const Overhea
     return process.write(flagAt, byte) && process.write(base + static_cast<Address>(value->offset), v);
 }
 
-OverheadEffects find_overhead_effects(const Reader& reader, const Process& process) {
-    (void)process;
-    OverheadEffects out;
-    const std::int32_t count = reader.object_count();
-    std::unordered_map<Address, bool> effect;  // by class
-    for (std::int32_t i = 0; i < count; ++i) {
-        const Address o = reader.object_at(i);
-        if (!o) continue;
-        const Address cls = reader.class_of(o);
-        auto known = effect.find(cls);
-        if (known == effect.end()) {
-            bool yes = false;
-            for (Address c = cls; c && !yes; c = reader.super_of(c)) {
-                const std::string n = reader.object_name(c);
-                if (n == "NiagaraComponent" || n == "ParticleSystemComponent") yes = true;
-                else if (n == "ActorComponent" || n == "Object") break;
-            }
-            known = effect.emplace(cls, yes).first;
-        }
-        if (!known->second) continue;
-        // A component of an actor placed in a level (not a class's template).
-        const Address owner = reader.outer_of(o);
-        if (!owner || reader.class_name(reader.outer_of(owner)) != "Level") continue;
-        out.effects.push_back(o);
-    }
-    return out;
-}
-
 bool overhead_draw(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
                    const OverheadCamera& cam, std::string* error) {
     if (!cam.capture) {
@@ -1138,34 +1110,6 @@ bool overhead_draw(const Reader& reader, const Process& process, HelperConnectio
         return false;
     }
     return callNamed(reader, process, helper, pe, cam.component, *cam.capture, {}, error).has_value();
-}
-
-bool overhead_show_effects(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
-                           const OverheadCamera& cam, const OverheadEffects& effects, bool show, std::string* error) {
-    // The capture's own list of components it leaves out (the player's view isn't affected).
-    if (show) {
-        const auto clear = function_named(reader, process, pe, cam.component, "ClearHiddenComponents");
-        if (!clear) {
-            *error = "The camera can't show hidden things again (no ClearHiddenComponents).";
-            return false;
-        }
-        return callNamed(reader, process, helper, pe, cam.component, *clear, {}, error).has_value();
-    }
-    const auto hide = function_named(reader, process, pe, cam.component, "HideComponent");
-    if (!hide) {
-        *error = "The camera can't leave things out (no HideComponent).";
-        return false;
-    }
-    std::vector<BatchCall> calls;
-    for (const Address e : effects.effects) {
-        if (!reader.is_object(e)) continue;
-        calls.push_back({cam.component, *hide, namedArgs(*hide, {{"InComponent", hex(e)}})});
-        if (calls.size() == 64) {
-            if (!call_functions_together(reader, helper, pe, calls, error)) return false;
-            calls.clear();
-        }
-    }
-    return calls.empty() || call_functions_together(reader, helper, pe, calls, error).has_value();
 }
 
 bool overhead_save(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
@@ -1210,13 +1154,8 @@ bool stop_overhead(const Reader& reader, const Process& process, HelperConnectio
             ok = callNamed(reader, process, helper, pe, cam.camera, *destroy, {}, error).has_value();
         }
     }
-    const Address rendering = reader.find_class("KismetRenderingLibrary");
-    if (cam.target && reader.is_object(cam.target) && rendering) {
-        if (const auto release = function_named(reader, process, pe, rendering, "ReleaseRenderTarget2D")) {
-            std::string ignored;
-            callNamed(reader, process, helper, pe, rendering, *release, {{"TextureRenderTarget", hex(cam.target)}}, &ignored);
-        }
-    }
+    // The render target is left to the engine: once nothing uses it, it's collected with the rest
+    // (releasing it here could pull it from under a picture still being drawn).
     return ok;
 }
 

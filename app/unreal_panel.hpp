@@ -136,7 +136,6 @@ private:
         std::optional<mmod::unreal::OverheadCamera> camera;
         std::unique_ptr<mmod::HelperConnection> helper;
         double exposure = 2;  // stops: set again from each picture's brightness
-        std::optional<mmod::unreal::OverheadEffects> effects;  // the world's particle effects, found once
         bool effectsShown = true;
         // The live view: the helper copies the camera's pictures off the graphics card into shared
         // memory (helper/live_capture.hpp). When it can't, pictures are saved and read as before.
