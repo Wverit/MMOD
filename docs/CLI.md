@@ -130,6 +130,14 @@ Turns changes to the game (write_value, freeze_value) on or off for agents. On b
 |---|---|---|---|
 | `allowed` | boolean | yes | true to allow changes |
 
+### diagnose
+
+A report on what MMOD can do in the attached game and, for what it can't, why: the engine and version, anti-cheat, the graphics it draws with (the map's live view), whether the player and its parts were found (fly, character speed), and the engine calls MMOD needs (console, teleport, the map's ground and camera). Reads only. Use it when a feature doesn't work in a game.
+
+`mmod-cli diagnose`
+
+No arguments.
+
 ### get_context
 
 What MMOD is attached to right now: the game process, whether it's an Unreal Engine game (and the player's class), the user's address list with current values, and the scanner state. Call this first.

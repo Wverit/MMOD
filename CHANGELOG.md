@@ -2,6 +2,9 @@
 
 ## Next
 
+- **Diagnose this game** (Help menu; agents: `diagnose`): what MMOD can do in the attached game and,
+  for what it can't, why: the engine, anti-cheat, its graphics (the map's live view), whether the
+  player and its movement were found (fly, character speed), and the engine calls MMOD needs.
 - **Trainers:** the ready-made Fly cheats go up with Space and down with Ctrl, as MMOD's own Fly.
 - **Lua:** `isKeyDown('Space')` (keys held while the game is in front) and `unreal.flyVertical(direction)`.
 

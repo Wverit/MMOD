@@ -339,6 +339,12 @@ void CliTest::sessionAcrossCommands() {
     QVERIFY2(r.out.contains("Attached to MMOD-TestTarget.exe") && r.out.contains("BP_TestCharacter_C_0"), qPrintable(r.out));
     QVERIFY(r.out.contains("apply directly"));
 
+    // Diagnose: what works here and why not.
+    r = cli({"diagnose"});
+    QVERIFY2(r.exit == 0 && r.out.contains("Works here:") && r.out.contains("Fly, Through walls") &&
+                 r.out.contains("Calling the engine (ProcessEvent found)") && r.out.contains("Anti-cheat: None"),
+             qPrintable(r.out + r.err));
+
     r = cli({"describe", "player", "filter=health"});
     QVERIFY2(r.exit == 0 && r.out.contains("Health: Float = 87.5"), qPrintable(r.out + r.err));
     r = cli({"read", "player.Health"});

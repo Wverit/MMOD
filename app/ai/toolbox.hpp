@@ -172,6 +172,11 @@ private:
     QString fieldText(const mmod::StructField& field, const mmod::Snapshot& snap, mmod::Address base, bool live) const;
     QString readText(const Target& target) const;
     ToolResult getContext() const;
+public:
+    // Diagnose this game: what MMOD can do in the attached game and, for what it can't, why (the
+    // engine, its graphics, anti-cheat, the player's parts). Reads only.
+    QString diagnose() const;
+private:
     ToolResult findObjects(const QJsonObject& input) const;
     ToolResult describe(const QJsonObject& input) const;
     // Unity (Mono) games: the connection, or null with *error saying how to get one.

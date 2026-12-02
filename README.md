@@ -126,6 +126,11 @@ the source and how to contribute.
 
 ## Features in detail
 
+- **Diagnose this game (Help menu):** a report on what MMOD can do in the attached game and, for
+  what it can't, why: the engine, anti-cheat, the graphics it draws with, whether the player and
+  its movement were found (fly, character speed) and whether MMOD can call the engine (console,
+  teleport, the map's ground and game view). **Copy** puts it on the clipboard for a bug report.
+  Agents get the same report from `diagnose`.
 - **Standalone trainers (File > Export Trainer):** turns the address list and the Scripts tab into
   a small program of its own, for people who don't have MMOD. Tick what goes in: address list
   entries are kept at the value you enter, Auto Assembler scripts are enabled and disabled, Lua

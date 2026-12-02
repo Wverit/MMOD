@@ -175,6 +175,12 @@ QString Change::summary() const {
 
 QJsonArray Toolbox::definitions() {
     QJsonArray tools;
+    tools.append(tool("diagnose",
+                      "A report on what MMOD can do in the attached game and, for what it can't, why: the engine and "
+                      "version, anti-cheat, the graphics it draws with (the map's live view), whether the player and "
+                      "its parts were found (fly, character speed), and the engine calls MMOD needs (console, teleport, "
+                      "the map's ground and camera). Reads only. Use it when a feature doesn't work in a game.",
+                      schema({})));
     tools.append(tool("get_context",
                       "What MMOD is attached to right now: the game process, whether it's an Unreal Engine game "
                       "(and the player's class), the user's address list with current values, and the scanner state. "
@@ -665,6 +671,7 @@ void Toolbox::shareScanner(std::shared_ptr<mmod::Scanner> scanner, std::function
 ToolResult Toolbox::run(const ToolCall& call) {
     const QString& n = call.name;
     if (n == "get_context") return getContext();
+    if (n == "diagnose") return ToolResult{diagnose()};
     if (n == "check_lua") return checkLua(call.input);
     if (!process_) {
         return {frontend_ == Frontend::Agent ? "Not attached to a game. Use attach with the game's process name or PID."
@@ -815,6 +822,137 @@ QString Toolbox::readText(const Target& target) const {
     std::vector<std::byte> bytes(static_cast<std::size_t>(target.length));
     if (process_->read(*at, bytes.data(), bytes.size()) != bytes.size()) return QStringLiteral("(unreadable)");
     return QString::fromStdString(mmod::format_value(target.type, bytes));
+}
+
+QString Toolbox::diagnose() const {
+    if (!process_) return QStringLiteral("Not attached to a game.");
+    QStringList works, doesnt, facts;
+    auto has = [&](const wchar_t* module) {
+        for (const auto& m : process_->modules()) {
+            if (_wcsicmp(m.name.c_str(), module) == 0) return true;
+        }
+        return false;
+    };
+    const QString game = QString::fromStdWString(process_->name());
+    const bool is64 = process_->pointer_size() == 8;
+    facts << QStringLiteral("%1 (PID %2), %3-bit.").arg(game).arg(process_->pid()).arg(is64 ? 64 : 32);
+
+    // Anti-cheat: with it running, MMOD keeps its helper (and everything that runs in the game) out.
+    const auto antiCheat = mmod::detect_anti_cheat(*process_, modules_);
+    const bool blocked = mmod::anti_cheat_running(antiCheat);
+    facts << QStringLiteral("Anti-cheat: %1").arg(QString::fromStdString(mmod::describe_anti_cheat(antiCheat)));
+    if (blocked) {
+        doesnt << QStringLiteral("Anything that runs inside the game (the helper: speedhack, Unity and Unreal calls, the "
+                                 "console, teleport, fly, the map's game view): anti-cheat is running, and MMOD is for "
+                                 "single-player and offline games.");
+    }
+
+    // Graphics.
+    QStringList graphics;
+    if (has(L"d3d12.dll")) graphics << QStringLiteral("Direct3D 12");
+    if (has(L"d3d11.dll")) graphics << QStringLiteral("Direct3D 11");
+    if (has(L"vulkan-1.dll")) graphics << QStringLiteral("Vulkan");
+    if (has(L"d3d9.dll")) graphics << QStringLiteral("Direct3D 9");
+    facts << QStringLiteral("Graphics libraries loaded: %1 (a game may load several; it draws with one).")
+                 .arg(graphics.isEmpty() ? QStringLiteral("none found") : graphics.join(QStringLiteral(", ")));
+
+    // The engine.
+    if (reader_) {
+        facts << QStringLiteral("Engine: %1, %2 objects, world %3.")
+                     .arg(QString::fromStdString(reader_->engine_name()))
+                     .arg(reader_->object_count())
+                     .arg(QString::fromStdString(reader_->object_name(reader_->world())));
+        works << QStringLiteral("Unreal paths (player.Health and so on), the Unreal tab, describe and find.");
+        const auto pawn = reader_->player_pawn();
+        if (!pawn) {
+            doesnt << QStringLiteral("Anything about the player: no player was found right now (a menu or loading "
+                                     "screen? GWorld -> GameInstance -> LocalPlayers[0] -> PlayerController -> "
+                                     "AcknowledgedPawn is empty).");
+        } else {
+            const auto cls = reader_->class_of(pawn);
+            facts << QStringLiteral("Player: %1 (class %2).")
+                         .arg(QString::fromStdString(reader_->object_name(pawn)), QString::fromStdString(reader_->object_name(cls)));
+            bool movement = false;
+            for (const auto& p : reader_->properties(cls)) {
+                if (p.type != "ObjectProperty") continue;
+                const auto o = process_->read<mmod::Address>(pawn + static_cast<mmod::Address>(p.offset)).value_or(0);
+                if (o && reader_->is_object(o) && reader_->is_a(o, "CharacterMovementComponent")) movement = true;
+            }
+            if (movement) {
+                works << QStringLiteral("Fly, Through walls and Space/Ctrl up and down (the player has Unreal's "
+                                        "CharacterMovementComponent).");
+            } else {
+                doesnt << QStringLiteral("Fly and up/down: the player (%1) has no Unreal CharacterMovementComponent; the "
+                                         "game moves it its own way.")
+                              .arg(QString::fromStdString(reader_->object_name(cls)));
+            }
+            if (reader_->find_property(cls, "CustomTimeDilation")) {
+                works << QStringLiteral("Character speed (the player's CustomTimeDilation; a game that moves the player "
+                                        "on its own clock may ignore it).");
+            }
+        }
+        if (mmod::unreal::game_speed(*reader_, *process_, modules_)) works << QStringLiteral("World speed (WorldSettings.TimeDilation).");
+        if (!is64) {
+            doesnt << QStringLiteral("Calling the engine (console, teleport, fly, functions, the map's ground and game "
+                                     "view): MMOD calls Unreal functions in 64-bit games only.");
+        } else if (!blocked) {
+            std::string why;
+            if (const auto pe = mmod::unreal::find_process_event(*reader_, *process_, &why)) {
+                works << QStringLiteral("Calling the engine (ProcessEvent found): functions, teleport, the console.");
+                const auto state = mmod::unreal::console_state(*reader_, *process_);
+                facts << QStringLiteral("Console: %1.")
+                             .arg(state.console ? QStringLiteral("there") : QStringLiteral("left out (In-game console… can make it)"));
+                if (mmod::unreal::find_ground_trace(*reader_, *process_, *pe, &why)) {
+                    works << QStringLiteral("The map's teleport onto the ground (LineTraceSingle).");
+                } else {
+                    doesnt << QStringLiteral("The map's ground: ") + QString::fromStdString(why) +
+                                  QStringLiteral(" (Shift+double-click goes there at your height).");
+                }
+                if (reader_->find_class("SceneCapture2D") && reader_->find_class("KismetRenderingLibrary")) {
+                    if (has(L"d3d11.dll") && !has(L"d3d12.dll")) {
+                        works << QStringLiteral("The map's Game view, live (Direct3D 11).");
+                    } else {
+                        works << QStringLiteral("The map's Game view (saved pictures, a few a second: live pictures need "
+                                                "Direct3D 11).");
+                    }
+                } else {
+                    doesnt << QStringLiteral("The map's Game view: the game has no SceneCapture2D or render targets.");
+                }
+            } else {
+                doesnt << QStringLiteral("Calling the engine (console, teleport, fly, functions, the map's ground and game "
+                                         "view): ") + QString::fromStdString(why);
+            }
+        }
+    } else if (mmod::mono::supported(modules_)) {
+        const bool il2cpp = !mmod::mono::present(modules_);
+        facts << QStringLiteral("Engine: Unity (%1).").arg(il2cpp ? QStringLiteral("IL2CPP") : QStringLiteral("Mono"));
+        if (!blocked) {
+            works << QStringLiteral("C# classes, objects and fields (Unity tab, mono: paths), the Scene page, calling C# "
+                                    "methods, the speedhack.");
+        }
+        doesnt << QStringLiteral("Unreal features (fly, the console, the map): this is a Unity game.");
+    } else if (QString why; godot(&why)) {
+        facts << QStringLiteral("Engine: %1.").arg(QString::fromStdString(godot_->engine_name()));
+        works << QStringLiteral("The scene tree and GDScript variables (Godot tab, godot: paths).");
+    } else {
+        facts << QStringLiteral("Engine: not one MMOD reads (Unreal 4.25+, Unity or Godot).");
+        if (mmod::unreal::named_like_unreal(*process_)) {
+            facts << QStringLiteral("It looks like an Unreal game, but MMOD can't read it (a custom engine build, or a "
+                                    "version it doesn't know).");
+        }
+    }
+    works << QStringLiteral("The memory scanner, pointer scans, the address list, the Memory tab, Auto Assembler and Lua.");
+    if (!blocked) works << QStringLiteral("The speedhack (the helper slows or speeds up the game's clocks).");
+
+    QString out = QStringLiteral("Diagnosis of %1\n\n").arg(game);
+    for (const QString& f : facts) out += QStringLiteral("  %1\n").arg(f);
+    out += QStringLiteral("\nWorks here:\n");
+    for (const QString& w : works) out += QStringLiteral("  + %1\n").arg(w);
+    if (!doesnt.isEmpty()) {
+        out += QStringLiteral("\nDoesn't work here, and why:\n");
+        for (const QString& d : doesnt) out += QStringLiteral("  - %1\n").arg(d);
+    }
+    return out;
 }
 
 ToolResult Toolbox::getContext() const {

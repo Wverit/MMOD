@@ -18,6 +18,9 @@
 #include "hex_view.hpp"
 #include "memory_panel.hpp"
 
+#include <QGuiApplication>
+#include <QClipboard>
+#include <QDialogButtonBox>
 #include <QAction>
 #include <QActionGroup>
 #include <QApplication>
@@ -674,6 +677,25 @@ void MainWindow::buildMenus() {
         if (!openPracticeProgram(&error)) QMessageBox::warning(this, tr("Practice program"), error);
     });
     practice->setObjectName(QStringLiteral("practiceAction"));
+    auto* diagnose = help->addAction(tr("&Diagnose this game…"), this, [this] {
+        // What MMOD can do in the attached game, and why not where it can't.
+        QDialog dialog(this);
+        dialog.setWindowTitle(tr("Diagnose this game"));
+        dialog.resize(760, 520);
+        auto* layout = new QVBoxLayout(&dialog);
+        auto* text = new QPlainTextEdit(assistantPanel_->toolbox()->diagnose());
+        text->setObjectName(QStringLiteral("diagnosisText"));
+        text->setReadOnly(true);
+        layout->addWidget(text);
+        auto* buttons = new QDialogButtonBox(QDialogButtonBox::Close);
+        auto* copy = buttons->addButton(tr("Copy"), QDialogButtonBox::ActionRole);
+        connect(copy, &QPushButton::clicked, text, [text] { QGuiApplication::clipboard()->setText(text->toPlainText()); });
+        connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+        layout->addWidget(buttons);
+        dialog.exec();
+    });
+    diagnose->setObjectName(QStringLiteral("diagnoseAction"));
+    diagnose->setToolTip(tr("What MMOD can do in the attached game, and why not where it can't"));
     help->addSeparator();
     auto* updates = help->addAction(tr("Check for &updates…"), this, [this] { checkForUpdates(true); });
     updates->setObjectName(QStringLiteral("checkUpdatesAction"));
