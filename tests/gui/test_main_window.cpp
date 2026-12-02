@@ -1236,7 +1236,7 @@ void MainWindowTest::overheadMap() {
     std::vector<QPointF> picks;
     int cameraMoves = 0;
     std::atomic<int> frames{0};
-    std::atomic<bool> lastFog{true}, lastEffects{true};
+    std::atomic<bool> lastEffects{true};
     hooks.cameraOn = [&camera, &cameraMoves](const mmod::unreal::Position& at, QSize, QString*) {
         camera = at;
         ++cameraMoves;
@@ -1248,12 +1248,11 @@ void MainWindowTest::overheadMap() {
         picks.emplace_back(u, v);
         return mmod::unreal::Position{u * 8000 - 2000, v * 1000, 70};
     };
-    hooks.frame = [&frames, &lastFog, &lastEffects](mmod::app::MapDialog::Look look) {
+    hooks.frame = [&frames, &lastEffects](mmod::app::MapDialog::Look look) {
         ++frames;
-        lastFog = look.fog;
         lastEffects = look.effects;
         QImage image(320, 180, QImage::Format_RGB32);
-        image.fill(look.fog ? QColor(60, 90, 50) : QColor(90, 120, 80));
+        image.fill(look.effects ? QColor(60, 90, 50) : QColor(90, 120, 80));
         return image;
     };
     mmod::app::MapDialog dialog(hooks);
@@ -1320,6 +1319,7 @@ void MainWindowTest::overheadMap() {
     QVERIFY(std::abs(picks[0].x() - 0.75) < 0.01 && std::abs(picks[0].y() - 0.5) < 0.01);
     QVERIFY(std::abs(player.x - 4000) < 30);  // the fake picture: x = 4000 at three quarters across
     QCOMPARE(player.z, 70.0 + 120);
+    dialog.setFollow(false);  // (it would move the camera to the player too)
     // Zoom: the picture scales at once, the camera follows once the wheel stops (one move).
     const double before = camera->z;
     int moves = cameraMoves;
@@ -1346,13 +1346,18 @@ void MainWindowTest::overheadMap() {
     QTest::mouseRelease(gv, Qt::LeftButton, Qt::NoModifier, from + QPoint(100, 0));
     QCOMPARE(cameraMoves, moves + 1);
     QVERIFY(camera->x < cameraX);  // dragged right: the camera went left
-    // Fog and effects: the pictures are taken without them when unticked.
-    QVERIFY(dialog.findChild<QCheckBox*>(QStringLiteral("mapFog"))->isVisible());
-    dialog.findChild<QCheckBox*>(QStringLiteral("mapFog"))->setChecked(false);
-    QTRY_VERIFY(!lastFog);
-    QVERIFY(lastEffects);
+    QVERIFY(!dialog.following());  // dragging looks elsewhere: the camera stops following
+    // Effects off: the raw map.
+    QVERIFY(dialog.findChild<QCheckBox*>(QStringLiteral("mapEffects"))->isVisible());
     dialog.findChild<QCheckBox*>(QStringLiteral("mapEffects"))->setChecked(false);
     QTRY_VERIFY(!lastEffects);
+    // Follow: the camera goes over the player as they move, and the picture shown slides along at
+    // once (until the next one comes).
+    dialog.setFollow(true);
+    QTRY_VERIFY(std::abs(camera->x - player.x) < 1);
+    QTRY_COMPARE(dialog.gameView()->previewShift(), QPointF());
+    player.x += 1000;
+    QTRY_VERIFY(std::abs(camera->x - player.x) < 1);
     // Otherwise a new picture about once a second, not more.
     const int count = frames;
     QTest::qWait(1500);

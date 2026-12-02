@@ -1082,6 +1082,12 @@ std::optional<OverheadCamera> start_overhead(const Reader& reader, Process& proc
     return cam;
 }
 
+bool set_overhead_raw(const Reader& reader, Process& process, const OverheadCamera& cam, bool raw) {
+    // ESceneCaptureSource: SCS_BaseColor (7), the surfaces' own colours, or SCS_FinalColorLDR (2).
+    const std::uint8_t source = raw ? 7 : 2;
+    return writeField(reader, process, cam.component, "CaptureSource", &source, 1);
+}
+
 bool set_overhead_exposure(const Reader& reader, Process& process, const OverheadCamera& cam, double bias) {
     // PostProcessSettings.bOverride_AutoExposureBias and AutoExposureBias, on the capture component.
     const auto settings = reader.find_property(reader.class_of(cam.component), "PostProcessSettings");
@@ -1097,67 +1103,41 @@ bool set_overhead_exposure(const Reader& reader, Process& process, const Overhea
     return process.write(flagAt, byte) && process.write(base + static_cast<Address>(value->offset), v);
 }
 
-OverheadEffects find_overhead_effects(const Reader& reader, const Process& process, const ProcessEventInfo& pe) {
+OverheadEffects find_overhead_effects(const Reader& reader, const Process& process) {
+    (void)process;
     OverheadEffects out;
     const std::int32_t count = reader.object_count();
-    std::unordered_map<Address, int> kind;  // by class: 0 neither, 1 fog, 2 effects
+    std::unordered_map<Address, bool> effect;  // by class
     for (std::int32_t i = 0; i < count; ++i) {
         const Address o = reader.object_at(i);
         if (!o) continue;
         const Address cls = reader.class_of(o);
-        auto known = kind.find(cls);
-        if (known == kind.end()) {
-            int k = 0;
-            for (Address c = cls; c && !k; c = reader.super_of(c)) {
+        auto known = effect.find(cls);
+        if (known == effect.end()) {
+            bool yes = false;
+            for (Address c = cls; c && !yes; c = reader.super_of(c)) {
                 const std::string n = reader.object_name(c);
-                if (n == "ExponentialHeightFogComponent" || n == "LocalFogVolumeComponent" || n == "VolumetricCloudComponent") k = 1;
-                else if (n == "NiagaraComponent" || n == "ParticleSystemComponent") k = 2;
+                if (n == "NiagaraComponent" || n == "ParticleSystemComponent") yes = true;
                 else if (n == "ActorComponent" || n == "Object") break;
             }
-            known = kind.emplace(cls, k).first;
+            known = effect.emplace(cls, yes).first;
         }
         if (!known->second) continue;
         // A component of an actor placed in a level (not a class's template).
         const Address owner = reader.outer_of(o);
         if (!owner || reader.class_name(reader.outer_of(owner)) != "Level") continue;
-        (known->second == 1 ? out.fog : out.effects).push_back(o);
+        out.effects.push_back(o);
     }
-    if (!out.fog.empty()) out.set_visibility = function_named(reader, process, pe, out.fog.front(), "SetVisibility");
     return out;
 }
 
 bool overhead_draw(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
-                   const OverheadCamera& cam, std::string* error, const OverheadEffects* hideFog) {
+                   const OverheadCamera& cam, std::string* error) {
     if (!cam.capture) {
         *error = "The camera's picture can't be taken (no CaptureScene).";
         return false;
     }
-    if (!hideFog || hideFog->fog.empty() || !hideFog->set_visibility) {
-        return callNamed(reader, process, helper, pe, cam.component, *cam.capture, {}, error).has_value();
-    }
-    // The fog hidden, the picture drawn, the fog shown again, together: the game draws nothing in
-    // between, so only the picture is without fog.
-    std::vector<Address> shown;
-    const auto visible = reader.find_property(reader.class_of(hideFog->fog.front()), "bVisible");
-    for (const Address f : hideFog->fog) {
-        if (!reader.is_object(f)) continue;
-        if (visible) {
-            const std::uint8_t byte = process.read<std::uint8_t>(f + static_cast<Address>(visible->offset) + visible->bool_byte_offset).value_or(0);
-            if (!(byte & (visible->bool_mask ? visible->bool_mask : 0xFF))) continue;  // already hidden: left alone
-        }
-        shown.push_back(f);
-        if (shown.size() >= 31) break;  // the batch's room: 31 off, the picture, 31 on
-    }
-    if (shown.empty()) return callNamed(reader, process, helper, pe, cam.component, *cam.capture, {}, error).has_value();
-    std::vector<BatchCall> calls;
-    for (const Address f : shown) {
-        calls.push_back({f, *hideFog->set_visibility, namedArgs(*hideFog->set_visibility, {{"bNewVisibility", "false"}})});
-    }
-    calls.push_back({cam.component, *cam.capture, {}});
-    for (const Address f : shown) {
-        calls.push_back({f, *hideFog->set_visibility, namedArgs(*hideFog->set_visibility, {{"bNewVisibility", "true"}})});
-    }
-    return call_functions_together(reader, helper, pe, calls, error).has_value();
+    return callNamed(reader, process, helper, pe, cam.component, *cam.capture, {}, error).has_value();
 }
 
 bool overhead_show_effects(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,

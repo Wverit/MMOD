@@ -25,6 +25,7 @@
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 
 #include <windows.h>
@@ -985,22 +986,39 @@ MapDialog* UnrealPanel::openMap(QString* error) {
             shots->helper = mmod::HelperConnection::load(*process, mmod::ModuleMap(process->modules()), mmod::default_helper_path(), &e);
             if (!shots->helper) return {};
         }
-        if (!shots->effects && (!look.fog || !look.effects)) {
-            shots->effects = mmod::unreal::find_overhead_effects(*reader, *process, pe);  // once (slow)
-        }
-        if (shots->effects && look.effects != shots->effectsShown &&
-            mmod::unreal::overhead_show_effects(*reader, *process, *shots->helper, pe, *camera, *shots->effects, look.effects, &e)) {
+        // Effects off: the raw map (the surfaces' own colours), without the particles either.
+        if (look.effects != shots->effectsShown) {
+            if (!shots->effects) shots->effects = mmod::unreal::find_overhead_effects(*reader, *process);  // once (slow)
+            mmod::unreal::overhead_show_effects(*reader, *process, *shots->helper, pe, *camera, *shots->effects, look.effects, &e);
+            mmod::unreal::set_overhead_raw(*reader, *process, *camera, !look.effects);
             shots->effectsShown = look.effects;
         }
-        mmod::unreal::set_overhead_exposure(*reader, *process, *camera, shots->exposure);
-        if (!mmod::unreal::overhead_draw(*reader, *process, *shots->helper, pe, *camera, &e,
-                                         look.fog || !shots->effects ? nullptr : &*shots->effects) ||
+        if (look.effects) mmod::unreal::set_overhead_exposure(*reader, *process, *camera, shots->exposure);
+        if (!mmod::unreal::overhead_draw(*reader, *process, *shots->helper, pe, *camera, &e) ||
             !mmod::unreal::overhead_save(*reader, *process, *shots->helper, pe, *camera, folder, file, &e)) {
             return {};
         }
         QImage image(QString::fromStdString(folder + "\\" + file));
         if (image.isNull()) return {};
         image = image.convertToFormat(QImage::Format_RGB32);
+        if (!look.effects) {
+            // The surfaces' colours come linear: made right for the screen (sRGB), no exposure needed.
+            static const auto curve = [] {
+                std::array<int, 256> c{};
+                for (int i = 0; i < 256; ++i) {
+                    const double v = i / 255.0;
+                    c[i] = static_cast<int>(std::lround(255 * (v <= 0.0031308 ? 12.92 * v : 1.055 * std::pow(v, 1 / 2.4) - 0.055)));
+                }
+                return c;
+            }();
+            for (int y = 0; y < image.height(); ++y) {
+                auto* line = reinterpret_cast<QRgb*>(image.scanLine(y));
+                for (int x = 0; x < image.width(); ++x) {
+                    line[x] = qRgb(curve[qRed(line[x])], curve[qGreen(line[x])], curve[qBlue(line[x])]);
+                }
+            }
+            return image;
+        }
         double sum = 0;
         int n = 0;
         for (int y = 0; y < image.height(); y += 8) {

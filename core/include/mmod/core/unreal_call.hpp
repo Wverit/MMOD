@@ -170,20 +170,20 @@ std::optional<OverheadCamera> start_overhead(const Reader& reader, Process& proc
                                              std::string* error);
 bool move_overhead(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
                    OverheadCamera& camera, const Position& at, std::string* error);
+// Raw pictures: only the surfaces' own colours (no lighting, shadows, fog, effects or post
+// processing; colours are linear, so they want brightening for the screen), or the game as it looks.
+bool set_overhead_raw(const Reader& reader, Process& process, const OverheadCamera& camera, bool raw);
 // Brighter or darker pictures: the capture's exposure bias (in stops, e.g. 2 = four times as bright).
 bool set_overhead_exposure(const Reader& reader, Process& process, const OverheadCamera& camera, double bias);
-// The world's fog (height fog, local fog volumes, volumetric clouds) and effects (particles,
-// smoke), found once (it means looking through every object).
+// The world's effects (particles, smoke: their components), found once (it means looking through
+// every object).
 struct OverheadEffects {
-    std::vector<Address> fog;      // their components
     std::vector<Address> effects;
-    std::optional<UFunctionInfo> set_visibility;  // SceneComponent.SetVisibility
 };
-OverheadEffects find_overhead_effects(const Reader& reader, const Process& process, const ProcessEventInfo& pe);
+OverheadEffects find_overhead_effects(const Reader& reader, const Process& process);
 // Draws a picture into the camera's render target (the GPU does it over the next frame or so).
-// With hideFog, the fog is hidden for the picture only: hidden, drawn and shown again together.
 bool overhead_draw(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
-                   const OverheadCamera& camera, std::string* error, const OverheadEffects* hideFog = nullptr);
+                   const OverheadCamera& camera, std::string* error);
 // The effects in the camera's pictures or left out of them (the player's view isn't affected).
 bool overhead_show_effects(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
                            const OverheadCamera& camera, const OverheadEffects& effects, bool show, std::string* error);

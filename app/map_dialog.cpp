@@ -333,18 +333,17 @@ MapDialog::MapDialog(Hooks hooks, QWidget* parent) : QDialog(parent), hooks_(std
     gameButton_->setToolTip(tr("The game's own picture from above: MMOD puts a camera over you looking down, and the "
                                "game draws its picture for MMOD (your own view doesn't change). Double-click to go there."));
     gameButton_->setEnabled(hooks_.cameraOn && hooks_.frame && hooks_.pick);
-    fogBox_ = new QCheckBox(tr("Fog"));
-    fogBox_->setObjectName(QStringLiteral("mapFog"));
-    fogBox_->setChecked(true);
-    fogBox_->setToolTip(tr("The game's fog and clouds in the game view's pictures (hidden only while each picture is "
-                           "taken; your own view keeps them). Fog that's part of the game's camera isn't in the "
-                           "pictures either way."));
     effectsBox_ = new QCheckBox(tr("Effects"));
     effectsBox_->setObjectName(QStringLiteral("mapEffects"));
     effectsBox_->setChecked(true);
-    effectsBox_->setToolTip(tr("Particles and smoke in the game view's pictures (left out of the pictures only)."));
-    fogBox_->setVisible(false);
+    effectsBox_->setToolTip(tr("The game as it looks. Untick for the raw map: only the surfaces' own colours, without "
+                               "lighting, shadows, fog, particles or other effects (in the map's pictures only)."));
+    followBox_ = new QCheckBox(tr("Follow"));
+    followBox_->setObjectName(QStringLiteral("mapFollow"));
+    followBox_->setChecked(true);
+    followBox_->setToolTip(tr("The camera stays above you as you move (dragging the picture stops it; Me starts it again)"));
     effectsBox_->setVisible(false);
+    followBox_->setVisible(false);
     auto* zoomIn = new QPushButton(tr("+"));
     zoomIn->setObjectName(QStringLiteral("mapZoomIn"));
     zoomIn->setToolTip(tr("Zoom in (the game view: the camera lower)"));
@@ -360,8 +359,8 @@ MapDialog::MapDialog(Hooks hooks, QWidget* parent) : QDialog(parent), hooks_(std
     refresh->setToolTip(tr("Read the world's actors again (after loading another area)"));
     top->addWidget(find_, 1);
     top->addWidget(gameButton_);
-    top->addWidget(fogBox_);
     top->addWidget(effectsBox_);
+    top->addWidget(followBox_);
     top->addWidget(zoomIn);
     top->addWidget(zoomOut);
     top->addWidget(me);
@@ -391,17 +390,15 @@ MapDialog::MapDialog(Hooks hooks, QWidget* parent) : QDialog(parent), hooks_(std
         QString error;
         if (!setGameView(on, &error)) status_->setText(error);
     });
-    for (auto* box : {fogBox_, effectsBox_}) {
-        connect(box, &QCheckBox::toggled, this, [this] { setLook({fogBox_->isChecked(), effectsBox_->isChecked()}); });
-    }
+    connect(effectsBox_, &QCheckBox::toggled, this, [this](bool on) { setLook({on}); });
+    connect(followBox_, &QCheckBox::toggled, this, [this](bool on) {
+        if (on) follow();
+    });
     connect(zoomIn, &QPushButton::clicked, this, [this] { zoomBy(1.5); });
     connect(zoomOut, &QPushButton::clicked, this, [this] { zoomBy(1 / 1.5); });
     connect(me, &QPushButton::clicked, this, [this] {
         view_->centerOnPlayer();
-        if (camera_ && player_) {
-            QString error;
-            moveCamera({player_->x, player_->y, camera_->z}, &error);
-        }
+        if (camera_) setFollow(true);
     });
     connect(all, &QPushButton::clicked, view_, &MapView::fitToActors);
     connect(refresh, &QPushButton::clicked, this, &MapDialog::reload);
@@ -417,6 +414,7 @@ MapDialog::MapDialog(Hooks hooks, QWidget* parent) : QDialog(parent), hooks_(std
     connect(game_, &GameView::wheeled, this, &MapDialog::zoomBy);
     connect(game_, &GameView::dragFinished, this, [this](double du, double dv) {
         if (!camera_) return;
+        followBox_->setChecked(false);  // looking somewhere else now
         // 90° across: the picture is twice the camera's height above the ground (the player's level) wide.
         const double ground = player_ ? player_->z : camera_->z - kStartHeight;
         const double across = 2 * std::max(camera_->z - ground, 100.0);
@@ -451,25 +449,22 @@ MapDialog::MapDialog(Hooks hooks, QWidget* parent) : QDialog(parent), hooks_(std
         if (frame.isNull()) return;
         game_->setFrame(frame);
         frameCamera_ = grabCamera_;
-        // The picture is from where the camera is now: no preview needed any more.
-        if (frameCamera_ && camera_ && frameCamera_->x == camera_->x && frameCamera_->y == camera_->y &&
-            frameCamera_->z == camera_->z && pendingZoom_ == 1) {
-            game_->setPreview({}, 1);
-        }
+        updatePreview();  // none, if the picture is from where the camera is now
         showPlayerInPicture();
     });
     // New pictures: soon after the camera moves or the look changes, otherwise once a second (each
-    // one holds the game up for a moment while it saves the picture).
+    // one holds the game up for a moment while it saves the picture: never more than three a second).
     frames_ = new QTimer(this);
-    frames_->setInterval(100);
+    frames_->setInterval(50);
     connect(frames_, &QTimer::timeout, this, [this] { grabFrame(); });
     follow_ = new QTimer(this);
     connect(follow_, &QTimer::timeout, this, [this] {
         player_ = hooks_.player();
         view_->setPlayer(player_);
+        if (camera_ && followBox_->isChecked()) follow();
         showPlayerInPicture();
     });
-    follow_->start(100);
+    follow_->start(50);
     player_ = hooks_.player();
     view_->setPlayer(player_);
     resize(1000, 700);
@@ -500,9 +495,46 @@ void MapDialog::reload() {
 
 void MapDialog::setLook(Look look) {
     look_ = look;
-    fogBox_->setChecked(look.fog);
     effectsBox_->setChecked(look.effects);
     stale_ = true;
+}
+
+void MapDialog::setFollow(bool on) {
+    followBox_->setChecked(on);
+    if (on) follow();
+}
+
+bool MapDialog::following() const {
+    return followBox_->isChecked();
+}
+
+void MapDialog::follow() {
+    if (!camera_ || !player_ || game_->dragging()) return;
+    // Over the player again once they've moved a little (at most ten camera moves a second; the
+    // picture shown slides along at once and a new one follows).
+    const double dx = player_->x - camera_->x, dy = player_->y - camera_->y;
+    if (dx * dx + dy * dy < 50.0 * 50.0) return;
+    const qint64 time = QDateTime::currentMSecsSinceEpoch();
+    if (time - lastFollow_ < 100) return;
+    lastFollow_ = time;
+    QString error;
+    if (!moveCamera({player_->x, player_->y, camera_->z}, &error)) status_->setText(error);
+}
+
+void MapDialog::updatePreview() {
+    if (game_->dragging()) return;
+    if (!camera_ || !frameCamera_ || game_->frame().isNull()) {
+        game_->setPreview({}, pendingZoom_);
+        return;
+    }
+    // The picture was taken from frameCamera_; the camera is at camera_ now (and the wheel may want
+    // it nearer still): move and scale the picture to match until the next one comes.
+    const double ground = player_ ? player_->z : frameCamera_->z - kStartHeight;
+    const double aboveThen = std::max(frameCamera_->z - ground, 1.0);
+    const double aboveNow = std::max(camera_->z - ground, 1.0);
+    const double zoom = aboveThen / aboveNow * pendingZoom_;
+    const double perUnit = game_->pictureRect().width() / (2 * aboveThen) * zoom;  // pixels per world unit
+    game_->setPreview(QPointF(-(camera_->x - frameCamera_->x) * perUnit, -(camera_->y - frameCamera_->y) * perUnit), zoom);
 }
 
 void MapDialog::zoomBy(double factor) {
@@ -512,7 +544,7 @@ void MapDialog::zoomBy(double factor) {
     }
     // The picture scales at once; the camera follows when the wheel stops.
     pendingZoom_ *= factor;
-    game_->setPreview(game_->previewShift(), game_->previewZoom() * factor);
+    updatePreview();
     zoomDelay_->start();
 }
 
@@ -530,7 +562,8 @@ bool MapDialog::moveCamera(const mmod::unreal::Position& to, QString* error) {
     if (!hooks_.cameraOn(to, {}, error)) return false;
     camera_ = to;
     stale_ = true;
-    grabFrame(true);
+    updatePreview();
+    grabFrame();
     return true;
 }
 
@@ -544,8 +577,8 @@ bool MapDialog::setGameView(bool on, QString* error) {
             if (hooks_.cameraOff) hooks_.cameraOff();
         }
         gameButton_->setChecked(false);
-        fogBox_->setVisible(false);
         effectsBox_->setVisible(false);
+        followBox_->setVisible(false);
         pages_->setCurrentWidget(view_);
         return true;
     }
@@ -575,8 +608,8 @@ bool MapDialog::setGameView(bool on, QString* error) {
     frameCamera_.reset();
     pendingZoom_ = 1;
     gameButton_->setChecked(true);
-    fogBox_->setVisible(true);
     effectsBox_->setVisible(true);
+    followBox_->setVisible(true);
     pages_->setCurrentWidget(game_);
     game_->setFrame({});
     game_->setPreview({}, 1);
@@ -591,7 +624,7 @@ bool MapDialog::setGameView(bool on, QString* error) {
 void MapDialog::grabFrame(bool now) {
     if (!camera_ || grabber_->isRunning() || game_->dragging()) return;
     const qint64 time = QDateTime::currentMSecsSinceEpoch();
-    if (!now && !stale_ && time - lastPicture_ < 1000) return;
+    if (!now && (stale_ ? time - lastPicture_ < 330 : time - lastPicture_ < 1000)) return;
     stale_ = false;
     lastPicture_ = time;
     grabCamera_ = camera_;

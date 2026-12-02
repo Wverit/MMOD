@@ -241,15 +241,14 @@ int wmain(int argc, wchar_t** argv) {
             GetTempPathA(MAX_PATH, folder);
             mmod::unreal::set_overhead_exposure(*reader, process, *cam, 3);
             auto t0 = std::chrono::steady_clock::now();
-            const auto effects = mmod::unreal::find_overhead_effects(*reader, process, *pe);
-            std::printf("fog components %zu, effects %zu, SetVisibility %s (%.0f ms)\n", effects.fog.size(), effects.effects.size(),
-                        effects.set_visibility ? "found" : "missing", ms(t0));
-            for (const auto f : effects.fog) std::printf("  fog: %s in %s\n", reader->object_name(f).c_str(), reader->object_name(reader->outer_of(f)).c_str());
+            const auto effects = mmod::unreal::find_overhead_effects(*reader, process);
+            std::printf("effects %zu (%.0f ms)\n", effects.effects.size(), ms(t0));
             for (int i = 0; i < 6; ++i) {
                 Sleep(150);
+                if (i == 4) std::printf("raw: %s\n", mmod::unreal::set_overhead_raw(*reader, process, *cam, true) ? "set" : "no");
                 if (i == 3) std::printf("effects hidden: %s\n", mmod::unreal::overhead_show_effects(*reader, process, *helper, *pe, *cam, effects, false, &why) ? "ok" : why.c_str());
                 auto t = std::chrono::steady_clock::now();
-                const bool drawn = mmod::unreal::overhead_draw(*reader, process, *helper, *pe, *cam, &why, i % 2 ? &effects : nullptr);
+                const bool drawn = mmod::unreal::overhead_draw(*reader, process, *helper, *pe, *cam, &why);
                 const double drawMs = ms(t);
                 Sleep(60);  // a few frames: the GPU has drawn it
                 t = std::chrono::steady_clock::now();

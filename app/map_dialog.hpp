@@ -118,8 +118,9 @@ class MapDialog final : public QDialog {
 
 public:
     struct Look {
-        bool fog = true;      // the game's fog in the pictures
-        bool effects = true;  // particles and smoke in the pictures
+        // The game as it looks; off: raw, only the surfaces' own colours (no lighting, shadows, fog,
+        // particles or post processing).
+        bool effects = true;
     };
     struct Hooks {
         std::function<std::vector<mmod::unreal::MapActor>()> actors;     // slow: run off the window's thread
@@ -154,6 +155,8 @@ public:
     void zoomBy(double factor);  // either view
     void setLook(Look look);
     Look look() const { return look_; }
+    void setFollow(bool on);  // the camera stays above the player
+    bool following() const;
     int picturesTaken() const { return pictures_; }
 
 protected:
@@ -164,6 +167,8 @@ private:
     void grabFrame(bool now = false);
     void showPlayerInPicture();
     void applyZoom();
+    void updatePreview();  // the picture shown moved and scaled to where the camera is now
+    void follow();
 
     Hooks hooks_;
     QStackedWidget* pages_ = nullptr;
@@ -173,8 +178,8 @@ private:
     QLabel* hover_ = nullptr;
     QLineEdit* find_ = nullptr;
     QPushButton* gameButton_ = nullptr;
-    QCheckBox* fogBox_ = nullptr;
     QCheckBox* effectsBox_ = nullptr;
+    QCheckBox* followBox_ = nullptr;
     QTimer* follow_ = nullptr;
     QTimer* frames_ = nullptr;
     QTimer* zoomDelay_ = nullptr;
@@ -189,6 +194,7 @@ private:
     double pendingZoom_ = 1;  // wheel turns not yet sent to the camera
     bool stale_ = true;       // the picture shown is older than the camera's place or the look
     qint64 lastPicture_ = 0;  // when (ms since epoch) the last one was asked for
+    qint64 lastFollow_ = 0;   // when the camera last moved after the player
     int pictures_ = 0;
 };
 

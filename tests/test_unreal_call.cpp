@@ -265,18 +265,14 @@ TEST_CASE("overhead camera: the map's game view") {
     REQUIRE(hit);
     CHECK(hit->x == 100.0);
     CHECK(hit->z == 50.0);
-    // Fog left out of a picture: hidden, drawn and shown again together (the game draws nothing in
-    // between); effects left out of the camera's pictures only.
-    const auto effects = mmod::unreal::find_overhead_effects(*reader, process, *pe);
-    REQUIRE(effects.fog.size() == 1);
+    // Raw pictures (the surfaces' own colours) and the game's look again; effects left out of the
+    // camera's pictures only.
+    REQUIRE(mmod::unreal::set_overhead_raw(*reader, process, *camera, true));
+    CHECK(process.read<std::uint8_t>(camera->component + 0x118).value_or(0) == 7);  // SCS_BaseColor
+    REQUIRE(mmod::unreal::set_overhead_raw(*reader, process, *camera, false));
+    CHECK(process.read<std::uint8_t>(camera->component + 0x118).value_or(0) == 2);
+    const auto effects = mmod::unreal::find_overhead_effects(*reader, process);
     CHECK(effects.effects.size() == 1);
-    REQUIRE(effects.set_visibility);
-    REQUIRE(mmod::unreal::overhead_draw(*reader, process, *helper, *pe, *camera, &error, &effects));
-    CHECK(process.read<std::int32_t>(camera->component + 0x200).value_or(0) == 2);
-    CHECK(process.read<std::uint8_t>(camera->component + 0x204).value_or(1) == 0);  // no fog in the picture
-    CHECK((process.read<std::uint8_t>(effects.fog[0] + 0x150).value_or(0) & 1) == 1);  // and back for the player
-    REQUIRE(mmod::unreal::overhead_draw(*reader, process, *helper, *pe, *camera, &error));
-    CHECK(process.read<std::uint8_t>(camera->component + 0x204).value_or(0) == 1);
     REQUIRE(mmod::unreal::overhead_show_effects(*reader, process, *helper, *pe, *camera, effects, false, &error));
     CHECK(process.read<std::int32_t>(camera->component + 0x208).value_or(0) == 1);
     REQUIRE(mmod::unreal::overhead_show_effects(*reader, process, *helper, *pe, *camera, effects, true, &error));
