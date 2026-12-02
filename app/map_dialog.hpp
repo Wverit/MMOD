@@ -67,9 +67,9 @@ private:
     std::optional<QPointF> dragFrom_;
 };
 
-// The game view: the game's own picture, from a camera above the player looking straight down (90°
-// across, +X right, +Y down), as the game draws it. Double-click a spot to go there; drag moves the
-// camera, the wheel raises and lowers it.
+// The game view: the game's own picture from a camera above the player looking straight down (90°
+// across, +X right, +Y down), drawn by the game off screen (the player's own view doesn't change).
+// Double-click a spot to go there; drag moves the camera, the wheel raises and lowers it.
 class GameView final : public QWidget {
     Q_OBJECT
 
@@ -99,10 +99,6 @@ private:
     std::optional<QPointF> dragFrom_;
 };
 
-// A window's picture as it's drawn now, also for games drawing with DirectX (PrintWindow with
-// PW_RENDERFULLCONTENT), or a null image. The window: the process's biggest visible window.
-QImage captureProcessWindow(std::uint32_t pid);
-
 // Unreal tab > Map…: the overhead map and teleporting by double-click. The game's side comes in
 // through the functions in Hooks, so the window can be tested without a game.
 class MapDialog final : public QDialog {
@@ -114,11 +110,12 @@ public:
         std::function<std::optional<mmod::unreal::Position>()> player;  // fast: read from memory
         std::function<std::optional<double>(double x, double y, double fromZ, double toZ, QString* error)> ground;
         std::function<bool(const mmod::unreal::Position& to, QString* error)> teleport;
-        // The game view (optional): the camera above the player, where it is, and the game's picture.
-        std::function<bool(const mmod::unreal::Position& at, QString* error)> cameraOn;  // put it there (or move it)
-        std::function<void()> cameraOff;                                                 // the player's own view back
+        // The game view (optional): the camera above the player, where it is, and its pictures.
+        // cameraOn puts it there (the first time with pictures of that size) or moves it.
+        std::function<bool(const mmod::unreal::Position& at, QSize picture, QString* error)> cameraOn;
+        std::function<void()> cameraOff;  // the camera taken out again
         std::function<std::optional<mmod::unreal::Position>(double u, double v, double aspect, QString* error)> pick;
-        std::function<QImage()> frame;  // run off the window's thread
+        std::function<QImage()> frame;  // a new picture; run off the window's thread
     };
     MapDialog(Hooks hooks, QWidget* parent = nullptr);
     ~MapDialog() override;

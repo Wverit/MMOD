@@ -903,29 +903,46 @@ std::string rotatorDown() {
 
 }  // namespace
 
-std::optional<OverheadCamera> start_overhead(const Reader& reader, const Process& process, HelperConnection& helper,
-                                             const ProcessEventInfo& pe, const Position& at, std::string* error) {
+namespace {
+
+// A property of an object written in memory: a pointer, a byte, a float, or a bool (by its bit).
+bool writeField(const Reader& reader, Process& process, Address object, std::string_view name, const void* value,
+                std::size_t size) {
+    const auto p = reader.find_property(reader.class_of(object), name);
+    if (!p) return false;
+    return process.write(object + static_cast<Address>(p->offset), value, size);
+}
+
+bool writeBool(const Reader& reader, Process& process, Address object, std::string_view name, bool on) {
+    const auto p = reader.find_property(reader.class_of(object), name);
+    if (!p) return false;
+    const Address at = object + static_cast<Address>(p->offset) + p->bool_byte_offset;
+    const std::uint8_t mask = p->bool_mask ? p->bool_mask : 0xFF;
+    std::uint8_t byte = process.read<std::uint8_t>(at).value_or(0);
+    byte = on ? static_cast<std::uint8_t>(byte | mask) : static_cast<std::uint8_t>(byte & ~mask);
+    return process.write(at, byte);
+}
+
+}  // namespace
+
+std::optional<OverheadCamera> start_overhead(const Reader& reader, Process& process, HelperConnection& helper,
+                                             const ProcessEventInfo& pe, const Position& at, int width, int height,
+                                             std::string* error) {
     OverheadCamera cam;
-    cam.pawn = reader.player_pawn();
-    const auto controllerField = cam.pawn ? reader.find_property(reader.class_of(cam.pawn), "Controller") : std::nullopt;
-    cam.controller = controllerField ? process.read<Address>(cam.pawn + static_cast<Address>(controllerField->offset)).value_or(0) : 0;
-    if (!cam.pawn || !cam.controller) {
-        *error = "There's no player right now (is a level loaded?).";
-        return std::nullopt;
-    }
-    const Address cameraClass = reader.find_class("CameraActor");
+    const Address captureClass = reader.find_class("SceneCapture2D");
     const Address statics = reader.find_class("GameplayStatics");
+    const Address rendering = reader.find_class("KismetRenderingLibrary");
     const auto begin = statics ? function_named(reader, process, pe, statics, "BeginDeferredActorSpawnFromClass") : std::nullopt;
     const auto finish = statics ? function_named(reader, process, pe, statics, "FinishSpawningActor") : std::nullopt;
-    const auto view = function_named(reader, process, pe, cam.controller, "SetViewTargetWithBlend");
+    const auto create = rendering ? function_named(reader, process, pe, rendering, "CreateRenderTarget2D") : std::nullopt;
     const FunctionParam* transformParam = nullptr;
     if (begin) {
         for (const auto& p : begin->params) {
             if (p.name == "SpawnTransform") transformParam = &p;
         }
     }
-    if (!cameraClass || !begin || !finish || !view || !transformParam || !transformParam->property.struct_type) {
-        *error = "This game can't have a camera put in it this way (no CameraActor, spawning or SetViewTargetWithBlend).";
+    if (!captureClass || !begin || !finish || !create || !transformParam || !transformParam->property.struct_type) {
+        *error = "This game can't have a camera put in it this way (no SceneCapture2D, spawning or render targets).";
         return std::nullopt;
     }
     // The spawn transform: no turn (Quat 0,0,0,1), at the spot, scale 1.
@@ -943,7 +960,7 @@ std::optional<OverheadCamera> start_overhead(const Reader& reader, const Process
     putNumbers(reader, *scale, transform.data() + scale->offset, {1, 1, 1});
     const std::string transformArg = hexBytes(transform);
     const auto spawned = callNamed(reader, process, helper, pe, statics, *begin,
-                                   {{"WorldContextObject", hex(reader.world())}, {"ActorClass", hex(cameraClass)},
+                                   {{"WorldContextObject", hex(reader.world())}, {"ActorClass", hex(captureClass)},
                                     {"SpawnTransform", transformArg}, {"CollisionHandlingOverride", "1"}},  // always spawn
                                    error);
     if (!spawned) return std::nullopt;
@@ -952,29 +969,77 @@ std::optional<OverheadCamera> start_overhead(const Reader& reader, const Process
         *error = "The game didn't make the camera.";
         return std::nullopt;
     }
-    if (!callNamed(reader, process, helper, pe, statics, *finish, {{"Actor", hex(cam.camera)}, {"SpawnTransform", transformArg}}, error)) {
-        return std::nullopt;
-    }
-    // Looking straight down, with a wide view (90°), as a picture of the map.
-    if (const auto component = reader.find_property(reader.class_of(cam.camera), "CameraComponent")) {
-        const Address c = process.read<Address>(cam.camera + static_cast<Address>(component->offset)).value_or(0);
-        if (const auto fov = c ? function_named(reader, process, pe, c, "SetFieldOfView") : std::nullopt) {
-            std::string ignored;
-            callNamed(reader, process, helper, pe, c, *fov, {{"InFieldOfView", "90"}}, &ignored);
-        }
-        if (const auto ratio = c ? function_named(reader, process, pe, c, "SetConstraintAspectRatio") : std::nullopt) {
-            std::string ignored;
-            callNamed(reader, process, helper, pe, c, *ratio, {{"bInConstrainAspectRatio", "false"}}, &ignored);
-        }
-    }
-    cam.at = at;
-    if (!move_overhead(reader, process, helper, pe, cam, at, error) ||
-        !callNamed(reader, process, helper, pe, cam.controller, *view, {{"NewViewTarget", hex(cam.camera)}}, error)) {
+    auto fail = [&](const std::string& why) -> std::optional<OverheadCamera> {
         std::string ignored;
         stop_overhead(reader, process, helper, pe, cam, &ignored);
+        if (!why.empty()) *error = why;
         return std::nullopt;
+    };
+    if (!callNamed(reader, process, helper, pe, statics, *finish, {{"Actor", hex(cam.camera)}, {"SpawnTransform", transformArg}}, error)) {
+        return fail("");
     }
+    const auto componentField = reader.find_property(reader.class_of(cam.camera), "CaptureComponent2D");
+    cam.component = componentField ? process.read<Address>(cam.camera + static_cast<Address>(componentField->offset)).value_or(0) : 0;
+    if (!cam.component) return fail("The camera has no CaptureComponent2D.");
+    // Where its pictures go: a render target of the window's size (RTF_RGBA8: 8-bit colour, as
+    // the picture is already tone-mapped).
+    const auto target = callNamed(reader, process, helper, pe, rendering, *create,
+                                  {{"WorldContextObject", hex(reader.world())}, {"Width", std::to_string(width)},
+                                   {"Height", std::to_string(height)}, {"Format", "2"}, {"ClearColor", "0,0,0,1"}},
+                                  error);
+    if (!target) return fail("");
+    cam.target = returnedObject(*create, *target);
+    if (!cam.target) return fail("The game didn't make a picture for the camera.");
+    // The capture: into that target, as the player sees colours (FinalColorLDR), 90° across, only
+    // when asked (not every frame: the game would draw the world twice).
+    const std::uint8_t finalColor = 2;  // ESceneCaptureSource::SCS_FinalColorLDR
+    const float fov = 90.0f;
+    if (!writeField(reader, process, cam.component, "TextureTarget", &cam.target, sizeof(cam.target)) ||
+        !writeField(reader, process, cam.component, "CaptureSource", &finalColor, 1)) {
+        return fail("The camera's capture can't be set up.");
+    }
+    writeField(reader, process, cam.component, "FOVAngle", &fov, sizeof(fov));
+    writeBool(reader, process, cam.component, "bCaptureEveryFrame", false);
+    writeBool(reader, process, cam.component, "bCaptureOnMovement", false);
+    // Keep what the engine learns between pictures (how bright the scene is: eye adaptation),
+    // or each picture starts out dark.
+    writeBool(reader, process, cam.component, "bAlwaysPersistRenderingState", true);
+    cam.width = width;
+    cam.height = height;
+    if (!move_overhead(reader, process, helper, pe, cam, at, error)) return fail("");
     return cam;
+}
+
+bool set_overhead_exposure(const Reader& reader, Process& process, const OverheadCamera& cam, double bias) {
+    // PostProcessSettings.bOverride_AutoExposureBias and AutoExposureBias, on the capture component.
+    const auto settings = reader.find_property(reader.class_of(cam.component), "PostProcessSettings");
+    if (!settings || !settings->struct_type) return false;
+    const auto flag = reader.find_property(settings->struct_type, "bOverride_AutoExposureBias");
+    const auto value = reader.find_property(settings->struct_type, "AutoExposureBias");
+    if (!flag || !value) return false;
+    const Address base = cam.component + static_cast<Address>(settings->offset);
+    const Address flagAt = base + static_cast<Address>(flag->offset) + flag->bool_byte_offset;
+    const std::uint8_t mask = flag->bool_mask ? flag->bool_mask : 0xFF;
+    const std::uint8_t byte = static_cast<std::uint8_t>(process.read<std::uint8_t>(flagAt).value_or(0) | mask);
+    const float v = static_cast<float>(bias);
+    return process.write(flagAt, byte) && process.write(base + static_cast<Address>(value->offset), v);
+}
+
+bool capture_overhead(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
+                      const OverheadCamera& cam, const std::string& folder, const std::string& file, std::string* error) {
+    const auto capture = function_named(reader, process, pe, cam.component, "CaptureScene");
+    const Address rendering = reader.find_class("KismetRenderingLibrary");
+    const auto save = rendering ? function_named(reader, process, pe, rendering, "ExportRenderTarget") : std::nullopt;
+    if (!capture || !save) {
+        *error = "The camera's picture can't be taken (no CaptureScene or ExportRenderTarget).";
+        return false;
+    }
+    if (!callNamed(reader, process, helper, pe, cam.component, *capture, {}, error)) return false;
+    return callNamed(reader, process, helper, pe, rendering, *save,
+                     {{"WorldContextObject", hex(reader.world())}, {"TextureRenderTarget", hex(cam.target)},
+                      {"FilePath", folder}, {"Filename", file}},
+                     error)
+        .has_value();
 }
 
 bool move_overhead(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
@@ -995,17 +1060,16 @@ bool move_overhead(const Reader& reader, const Process& process, HelperConnectio
 bool stop_overhead(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
                    const OverheadCamera& cam, std::string* error) {
     bool ok = true;
-    // Back to the player's own view (the pawn the camera was made for, if it's still the player).
-    const Address pawn = reader.player_pawn() ? reader.player_pawn() : cam.pawn;
-    if (cam.controller && reader.is_object(cam.controller)) {
-        if (const auto view = function_named(reader, process, pe, cam.controller, "SetViewTargetWithBlend")) {
-            ok = callNamed(reader, process, helper, pe, cam.controller, *view, {{"NewViewTarget", hex(pawn)}}, error).has_value();
-        }
-    }
     if (cam.camera && reader.is_object(cam.camera)) {
         if (const auto destroy = function_named(reader, process, pe, cam.camera, "K2_DestroyActor")) {
+            ok = callNamed(reader, process, helper, pe, cam.camera, *destroy, {}, error).has_value();
+        }
+    }
+    const Address rendering = reader.find_class("KismetRenderingLibrary");
+    if (cam.target && reader.is_object(cam.target) && rendering) {
+        if (const auto release = function_named(reader, process, pe, rendering, "ReleaseRenderTarget2D")) {
             std::string ignored;
-            callNamed(reader, process, helper, pe, cam.camera, *destroy, {}, &ignored);
+            callNamed(reader, process, helper, pe, rendering, *release, {{"TextureRenderTarget", hex(cam.target)}}, &ignored);
         }
     }
     return ok;

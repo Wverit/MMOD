@@ -5,7 +5,7 @@
 - **Overhead map** (Unreal tab > Map…): the world from above with every actor and you on it; zoom,
   pan, highlight by name, and double-click a spot to teleport there, onto the ground (found with the
   engine's own line trace) or, with Shift, at your height. **Game view** shows the game's own picture
-  from a camera above you (double-click it to go there; drag and zoom move the camera), and
+  from a camera above you, drawn off screen so your view in the game doesn't change (double-click it to go there; drag and zoom move the camera), and
   **+**/**−** zoom.
 - **Fly:** hold Space to go up and Ctrl to go down while flying, in games where flying only follows
   the camera sideways.

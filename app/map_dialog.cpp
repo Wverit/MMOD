@@ -17,7 +17,6 @@
 #include <algorithm>
 #include <cmath>
 
-#include <windows.h>
 
 namespace mmod::app {
 namespace {
@@ -289,70 +288,6 @@ void GameView::mouseDoubleClickEvent(QMouseEvent* event) {
     emit picked((event->position().x() - r.left()) / r.width(), (event->position().y() - r.top()) / r.height());
 }
 
-namespace {
-
-struct BiggestWindow {
-    DWORD pid = 0;
-    HWND best = nullptr;
-    long long area = -1;
-};
-
-BOOL CALLBACK considerWindow(HWND window, LPARAM param) {
-    auto* s = reinterpret_cast<BiggestWindow*>(param);
-    DWORD pid = 0;
-    GetWindowThreadProcessId(window, &pid);
-    if (pid != s->pid || GetWindow(window, GW_OWNER) || !IsWindowVisible(window)) return TRUE;
-    wchar_t cls[64] = {};
-    GetClassNameW(window, cls, 64);
-    if (lstrcmpW(cls, L"ConsoleWindowClass") == 0) return TRUE;
-    RECT r{};
-    GetClientRect(window, &r);
-    const long long area = static_cast<long long>(r.right) * r.bottom;
-    if (area > s->area) {
-        s->area = area;
-        s->best = window;
-    }
-    return TRUE;
-}
-
-}  // namespace
-
-QImage captureProcessWindow(std::uint32_t pid) {
-    BiggestWindow s;
-    s.pid = pid;
-    EnumWindows(&considerWindow, reinterpret_cast<LPARAM>(&s));
-    if (!s.best || IsIconic(s.best)) return {};
-    RECT r{};
-    GetClientRect(s.best, &r);
-    const int w = r.right, h = r.bottom;
-    if (w <= 0 || h <= 0) return {};
-    HDC screen = GetDC(nullptr);
-    HDC dc = CreateCompatibleDC(screen);
-    BITMAPINFO info{};
-    info.bmiHeader.biSize = sizeof(info.bmiHeader);
-    info.bmiHeader.biWidth = w;
-    info.bmiHeader.biHeight = -h;  // top-down
-    info.bmiHeader.biPlanes = 1;
-    info.bmiHeader.biBitCount = 32;
-    info.bmiHeader.biCompression = BI_RGB;
-    void* bits = nullptr;
-    HBITMAP bitmap = CreateDIBSection(screen, &info, DIB_RGB_COLORS, &bits, nullptr, 0);
-    QImage out;
-    if (bitmap && bits) {
-        HGDIOBJ old = SelectObject(dc, bitmap);
-        constexpr UINT kClientOnly = 0x1, kRenderFullContent = 0x2;  // the DirectX picture too
-        if (PrintWindow(s.best, dc, kClientOnly | kRenderFullContent)) {
-            GdiFlush();
-            out = QImage(static_cast<const uchar*>(bits), w, h, w * 4, QImage::Format_RGB32).copy();
-        }
-        SelectObject(dc, old);
-    }
-    if (bitmap) DeleteObject(bitmap);
-    DeleteDC(dc);
-    ReleaseDC(nullptr, screen);
-    return out;
-}
-
 // ---- MapDialog ----
 
 MapDialog::MapDialog(Hooks hooks, QWidget* parent) : QDialog(parent), hooks_(std::move(hooks)) {
@@ -368,8 +303,8 @@ MapDialog::MapDialog(Hooks hooks, QWidget* parent) : QDialog(parent), hooks_(std
     gameButton_ = new QPushButton(tr("Game view"));
     gameButton_->setObjectName(QStringLiteral("mapGameViewButton"));
     gameButton_->setCheckable(true);
-    gameButton_->setToolTip(tr("The game's own picture from above: MMOD puts a camera over you looking down and shows "
-                               "what the game draws. Double-click to go there. Off again puts your view back."));
+    gameButton_->setToolTip(tr("The game's own picture from above: MMOD puts a camera over you looking down, and the "
+                               "game draws its picture for MMOD (your own view doesn't change). Double-click to go there."));
     gameButton_->setEnabled(hooks_.cameraOn && hooks_.frame && hooks_.pick);
     auto* zoomIn = new QPushButton(tr("+"));
     zoomIn->setObjectName(QStringLiteral("mapZoomIn"));
@@ -466,7 +401,7 @@ MapDialog::MapDialog(Hooks hooks, QWidget* parent) : QDialog(parent), hooks_(std
         showPlayerInPicture();
     });
     frames_ = new QTimer(this);
-    frames_->setInterval(50);  // up to 20 pictures a second
+    frames_->setInterval(250);  // four pictures a second (each one stops the game for a moment)
     connect(frames_, &QTimer::timeout, this, &MapDialog::grabFrame);
     follow_ = new QTimer(this);
     connect(follow_, &QTimer::timeout, this, [this] {
@@ -481,8 +416,8 @@ MapDialog::MapDialog(Hooks hooks, QWidget* parent) : QDialog(parent), hooks_(std
 }
 
 MapDialog::~MapDialog() {
-    if (camera_ && hooks_.cameraOff) hooks_.cameraOff();
     if (grabber_) grabber_->waitForFinished();
+    if (camera_ && hooks_.cameraOff) hooks_.cameraOff();
     waitForLoad();
 }
 
@@ -515,7 +450,7 @@ void MapDialog::zoomBy(double factor) {
 }
 
 bool MapDialog::moveCamera(const mmod::unreal::Position& to, QString* error) {
-    if (!hooks_.cameraOn(to, error)) return false;
+    if (!hooks_.cameraOn(to, {}, error)) return false;
     camera_ = to;
     showPlayerInPicture();
     return true;
@@ -526,6 +461,7 @@ bool MapDialog::setGameView(bool on, QString* error) {
         if (camera_) {
             camera_.reset();
             frames_->stop();
+            grabber_->waitForFinished();  // no picture being taken while the camera goes
             if (hooks_.cameraOff) hooks_.cameraOff();
         }
         gameButton_->setChecked(false);
@@ -545,7 +481,11 @@ bool MapDialog::setGameView(bool on, QString* error) {
     }
     QString why;
     const mmod::unreal::Position at{player_->x, player_->y, player_->z + kStartHeight};
-    if (!hooks_.cameraOn(at, &why)) {
+    // Pictures in the view's proportions, at most 1024 across.
+    const QSize area = pages_->size().isEmpty() ? QSize(16, 9) : pages_->size();
+    const int across = std::min(1024, std::max(320, area.width()));
+    const QSize picture(across, std::max(180, across * area.height() / std::max(area.width(), 1)));
+    if (!hooks_.cameraOn(at, picture, &why)) {
         if (error) *error = tr("No game view: %1").arg(why);
         gameButton_->setChecked(false);
         return false;
@@ -555,8 +495,9 @@ bool MapDialog::setGameView(bool on, QString* error) {
     pages_->setCurrentWidget(game_);
     frames_->start();
     grabFrame();
-    status_->setText(tr("The game's picture from above. Double-click to go there; drag to move the camera, the wheel or "
-                        "+/− to raise and lower it. Game view off puts your own view back."));
+    game_->setFrame({});
+    status_->setText(tr("The game's picture from a camera above you (your own view doesn't change). Double-click to go "
+                        "there; drag to move the camera, the wheel or +/− to raise and lower it."));
     return true;
 }
 

@@ -143,19 +143,26 @@ std::optional<Position> trace_line(const Reader& reader, const Process& process,
 
 // ---- The overhead camera (the map's Game view) ----
 
-// A camera the game is shown through: put in the world above the player, looking straight down,
-// with a 90° view; the player still controls the character. stop_overhead puts the player's own
-// view back and removes the camera.
+// A camera MMOD puts in the world above the player, looking straight down with a 90° view, whose
+// pictures are drawn off screen (a SceneCapture2D into a render target) and saved for MMOD to show:
+// the player's own view doesn't change. stop_overhead removes it.
 struct OverheadCamera {
-    Address camera = 0;      // the CameraActor MMOD put in the world
-    Address controller = 0;  // the player's controller
-    Address pawn = 0;        // the player when it started
-    Position at;             // where the camera is
+    Address camera = 0;     // the SceneCapture2D actor
+    Address component = 0;  // its CaptureComponent2D
+    Address target = 0;     // the render target it draws into
+    int width = 0, height = 0;
+    Position at;            // where the camera is
 };
-std::optional<OverheadCamera> start_overhead(const Reader& reader, const Process& process, HelperConnection& helper,
-                                             const ProcessEventInfo& pe, const Position& at, std::string* error);
+std::optional<OverheadCamera> start_overhead(const Reader& reader, Process& process, HelperConnection& helper,
+                                             const ProcessEventInfo& pe, const Position& at, int width, int height,
+                                             std::string* error);
 bool move_overhead(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
                    OverheadCamera& camera, const Position& at, std::string* error);
+// Brighter or darker pictures: the capture's exposure bias (in stops, e.g. 2 = four times as bright).
+bool set_overhead_exposure(const Reader& reader, Process& process, const OverheadCamera& camera, double bias);
+// Takes a picture now and has the game save it as folder/file (a PNG).
+bool capture_overhead(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
+                      const OverheadCamera& camera, const std::string& folder, const std::string& file, std::string* error);
 bool stop_overhead(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
                    const OverheadCamera& camera, std::string* error);
 // What's at a point of the camera's picture (u, v from 0 to 1 across and down; aspect = width /

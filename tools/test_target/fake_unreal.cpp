@@ -169,9 +169,14 @@ std::uint8_t* g_finish_spawn = nullptr;   // GameplayStatics.FinishSpawningActor
 std::uint8_t* g_view_target = nullptr;    // PlayerController.SetViewTargetWithBlend (kept at controller+0x500)
 std::uint8_t* g_set_loc_rot = nullptr;    // Actor.K2_SetActorLocationAndRotation (rotation kept at +0x4F0)
 std::uint8_t* g_destroy = nullptr;        // Actor.K2_DestroyActor (+0x4FC = 1)
-std::uint8_t* g_set_fov = nullptr;        // CameraComponent.SetFieldOfView (kept at +0x100)
-std::uint8_t* g_camera_class = nullptr;
+std::uint8_t* g_capture_scene = nullptr;  // SceneCaptureComponent2D.CaptureScene (counted at +0x200)
+std::uint8_t* g_create_target = nullptr;  // KismetRenderingLibrary.CreateRenderTarget2D (size kept at +0x100)
+std::uint8_t* g_export_target = nullptr;  // KismetRenderingLibrary.ExportRenderTarget (writes a BMP of that size)
+std::uint8_t* g_release_target = nullptr; // KismetRenderingLibrary.ReleaseRenderTarget2D (+0x108 = 1)
+std::uint8_t* g_camera_class = nullptr;   // SceneCapture2D
 std::uint8_t* g_camera_component_class = nullptr;
+std::uint8_t* g_target_class = nullptr;
+int g_targets = 0;
 std::uint8_t* g_scene_component_class = nullptr;
 std::uint8_t* g_level = nullptr;
 int g_cameras = 0;
@@ -222,10 +227,10 @@ void fake_process_event(void* self_object, void* function, void* params) {
         // A CameraActor in the level, at the transform's Translation (0x10 + 0x10), with a root and
         // a camera component.
         if (get<std::uint8_t*>(p, 0x08) == g_camera_class) {
-            std::uint8_t* a = object("CameraActor_" + std::to_string(g_cameras++), g_camera_class, g_level, 0x500);
+            std::uint8_t* a = object("SceneCapture2D_" + std::to_string(g_cameras++), g_camera_class, g_level, 0x500);
             put<void*>(a, 0, fake_vtable());
             std::uint8_t* root = object("SceneComponent", g_scene_component_class, a, 0x200);
-            std::uint8_t* camera = object("CameraComponent", g_camera_component_class, a, 0x200);
+            std::uint8_t* camera = object("CaptureComponent2D", g_camera_component_class, a, 0x300);
             put<void*>(camera, 0, fake_vtable());
             put<void*>(a, 0x1A0, root);
             put<void*>(a, 0x2A8, camera);
@@ -242,8 +247,48 @@ void fake_process_event(void* self_object, void* function, void* params) {
         put<std::uint8_t>(p, 0x61, 1);
     } else if (function == g_destroy) {
         put<std::uint8_t>(static_cast<std::uint8_t*>(self_object), 0x4FC, 1);
-    } else if (function == g_set_fov) {
-        put<float>(static_cast<std::uint8_t*>(self_object), 0x100, get<float>(p, 0x00));
+    } else if (function == g_capture_scene) {
+        auto* self = static_cast<std::uint8_t*>(self_object);
+        put<std::int32_t>(self, 0x200, get<std::int32_t>(self, 0x200) + 1);
+    } else if (function == g_create_target) {
+        std::uint8_t* t = object("TextureRenderTarget2D_" + std::to_string(g_targets++), g_target_class, g_package, 0x200);
+        put<std::int32_t>(t, 0x100, get<std::int32_t>(p, 0x08));
+        put<std::int32_t>(t, 0x104, get<std::int32_t>(p, 0x0C));
+        put<void*>(p, 0x28, t);
+    } else if (function == g_export_target) {
+        // A picture of the target's size in a test colour (blue-green), as a 24-bit BMP.
+        auto* t = get<std::uint8_t*>(p, 0x08);
+        const auto folder = get<FString>(p, 0x10), name = get<FString>(p, 0x20);
+        const int w = get<std::int32_t>(t, 0x100), h = get<std::int32_t>(t, 0x104);
+        std::wstring path = std::wstring(folder.data ? folder.data : L"") + L"\\" + (name.data ? name.data : L"");
+        const int row = (w * 3 + 3) & ~3;
+        std::vector<std::uint8_t> bmp(54 + static_cast<std::size_t>(row) * h, 0);
+        bmp[0] = 'B';
+        bmp[1] = 'M';
+        const std::uint32_t fileSize = static_cast<std::uint32_t>(bmp.size()), offset = 54, header = 40;
+        std::memcpy(&bmp[2], &fileSize, 4);
+        std::memcpy(&bmp[10], &offset, 4);
+        std::memcpy(&bmp[14], &header, 4);
+        std::memcpy(&bmp[18], &w, 4);
+        std::memcpy(&bmp[22], &h, 4);
+        bmp[26] = 1;
+        bmp[28] = 24;
+        for (int y = 0; y < h; ++y) {
+            for (int x = 0; x < w; ++x) {
+                std::uint8_t* px = &bmp[54 + static_cast<std::size_t>(y) * row + static_cast<std::size_t>(x) * 3];
+                px[0] = 200;  // blue
+                px[1] = 120;  // green
+                px[2] = 20;   // red
+            }
+        }
+        HANDLE out = CreateFileW(path.c_str(), GENERIC_WRITE, 0, nullptr, CREATE_ALWAYS, FILE_ATTRIBUTE_NORMAL, nullptr);
+        if (out != INVALID_HANDLE_VALUE) {
+            DWORD written = 0;
+            WriteFile(out, bmp.data(), static_cast<DWORD>(bmp.size()), &written, nullptr);
+            CloseHandle(out);
+        }
+    } else if (function == g_release_target) {
+        put<std::uint8_t>(get<std::uint8_t*>(p, 0x00), 0x108, 1);
     } else if (function == g_spawn_object) {
         auto* cls = get<std::uint8_t*>(p, 0x00);
         auto* outer = get<std::uint8_t*>(p, 0x08);
@@ -708,9 +753,28 @@ const FakeUnreal& build_fake_unreal() {
         // The game view's camera.
         g_level = level;
         g_scene_component_class = scene_component;
-        g_camera_component_class = make_class("CameraComponent", scene_component, 0x200);
-        g_camera_class = make_class("CameraActor", actor, 0x500);
-        add_property(g_camera_class, "CameraComponent", "ObjectProperty", 0x2A8, 8, g_camera_component_class);
+        g_camera_component_class = make_class("SceneCaptureComponent2D", scene_component, 0x300);
+        g_camera_class = make_class("SceneCapture2D", actor, 0x500);
+        g_target_class = make_class("TextureRenderTarget2D", object_class, 0x200);
+        add_property(g_camera_class, "CaptureComponent2D", "ObjectProperty", 0x2A8, 8, g_camera_component_class);
+        auto boolField = [&](std::uint8_t* owner, const char* n, std::int32_t at, std::uint8_t mask) {
+            std::uint8_t* b = add_property(owner, n, "BoolProperty", at, 1);
+            put<std::uint8_t>(b, kExtra, 1);
+            put<std::uint8_t>(b, kExtra + 1, 0);
+            put<std::uint8_t>(b, kExtra + 2, mask);
+            put<std::uint8_t>(b, kExtra + 3, mask);
+        };
+        add_property(g_camera_component_class, "TextureTarget", "ObjectProperty", 0x110, 8, g_target_class);
+        add_property(g_camera_component_class, "CaptureSource", "ByteProperty", 0x118, 1);
+        add_property(g_camera_component_class, "FOVAngle", "FloatProperty", 0x11C, 4);
+        boolField(g_camera_component_class, "bCaptureEveryFrame", 0x120, 1);
+        boolField(g_camera_component_class, "bCaptureOnMovement", 0x120, 2);
+        boolField(g_camera_component_class, "bAlwaysPersistRenderingState", 0x120, 4);
+        std::uint8_t* post_struct = object("PostProcessSettings", script_struct, g_package, 0x100);
+        put<std::int32_t>(post_struct, kSize, 0x20);
+        boolField(post_struct, "bOverride_AutoExposureBias", 0x00, 1);
+        add_property(post_struct, "AutoExposureBias", "FloatProperty", 0x04, 4);
+        add_property(g_camera_component_class, "PostProcessSettings", "StructProperty", 0x140, 0x20, post_struct);
         add_property(controller_class, "ViewTargetForTests", "ObjectProperty", 0x500, 8, actor);
         add_property(pawn_class, "Controller", "ObjectProperty", 0x2C0, 8, controller_class);
         put<void*>(pawn, 0x2C0, controller);
@@ -767,9 +831,28 @@ const FakeUnreal& build_fake_unreal() {
         g_destroy = fn("K2_DestroyActor", actor, 0x04020400, 0, 0xFFFF);
         put<void*>(g_set_collision, 0x28, g_set_loc_rot);
         put<void*>(g_set_loc_rot, 0x28, g_destroy);
-        g_set_fov = fn("SetFieldOfView", g_camera_component_class, 0x04020400, 4, 0xFFFF);
-        param(g_set_fov, "InFieldOfView", "FloatProperty", 0x00, 4, 0x80);
-        put<void*>(g_camera_component_class, kChildProperties - 8, g_set_fov);
+        g_capture_scene = fn("CaptureScene", g_camera_component_class, 0x04020400, 0, 0xFFFF);
+        put<void*>(g_camera_component_class, kChildProperties - 8, g_capture_scene);
+        std::uint8_t* rendering = make_class("KismetRenderingLibrary", object_class, 0x28);
+        put<void*>(object("Default__KismetRenderingLibrary", rendering, g_package, 0x40), 0, fake_vtable());
+        g_create_target = fn("CreateRenderTarget2D", rendering, 0x04422401, 0x30, 0x28);
+        param(g_create_target, "WorldContextObject", "ObjectProperty", 0x00, 8, 0x80, object_class);
+        param(g_create_target, "Width", "IntProperty", 0x08, 4, 0x80);
+        param(g_create_target, "Height", "IntProperty", 0x0C, 4, 0x80);
+        param(g_create_target, "Format", "ByteProperty", 0x10, 1, 0x80);
+        param(g_create_target, "ClearColor", "StructProperty", 0x14, 16, 0x80, color_struct);
+        boolParam(g_create_target, "bAutoGenerateMipMaps", 0x24, 0x80);
+        param(g_create_target, "ReturnValue", "ObjectProperty", 0x28, 8, 0x580, g_target_class);
+        g_export_target = fn("ExportRenderTarget", rendering, 0x04422401, 0x30, 0xFFFF);
+        param(g_export_target, "WorldContextObject", "ObjectProperty", 0x00, 8, 0x80, object_class);
+        param(g_export_target, "TextureRenderTarget", "ObjectProperty", 0x08, 8, 0x80, g_target_class);
+        param(g_export_target, "FilePath", "StrProperty", 0x10, 16, 0x80);
+        param(g_export_target, "Filename", "StrProperty", 0x20, 16, 0x80);
+        g_release_target = fn("ReleaseRenderTarget2D", rendering, 0x04422401, 0x08, 0xFFFF);
+        param(g_release_target, "TextureRenderTarget", "ObjectProperty", 0x00, 8, 0x80, g_target_class);
+        put<void*>(rendering, kChildProperties - 8, g_create_target);
+        put<void*>(g_create_target, 0x28, g_export_target);
+        put<void*>(g_export_target, 0x28, g_release_target);
     }
 #endif
 

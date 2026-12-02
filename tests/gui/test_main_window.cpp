@@ -1233,7 +1233,7 @@ void MainWindowTest::overheadMap() {
     std::optional<mmod::unreal::Position> camera;
     int cameraOffs = 0;
     std::vector<QPointF> picks;
-    hooks.cameraOn = [&camera](const mmod::unreal::Position& at, QString*) {
+    hooks.cameraOn = [&camera](const mmod::unreal::Position& at, QSize, QString*) {
         camera = at;
         return true;
     };

@@ -3,6 +3,7 @@
 // calls. This tests finding them, the parameters, the helper's call and the console's put-back; it
 // can't test that the finder works on every real game (that was checked on a real one by hand).
 
+#include <filesystem>
 #include <map>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
@@ -230,12 +231,29 @@ TEST_CASE("overhead camera: the map's game view") {
     REQUIRE(viewField);
     auto viewTarget = [&] { return process.read<mmod::Address>(controller + viewField->offset).value_or(0); };
 
-    // On: a CameraActor 25 m above the player, looking straight down, and the player looks through it.
-    auto camera = mmod::unreal::start_overhead(*reader, process, *helper, *pe, {100, 200, 2800}, &error);
+    // On: a SceneCapture2D 25 m above the player looking straight down, drawing into a render
+    // target of the asked size, only when asked; the player's own view doesn't change.
+    auto camera = mmod::unreal::start_overhead(*reader, process, *helper, *pe, {100, 200, 2800}, 64, 36, &error);
     INFO(error);
     REQUIRE(camera);
-    CHECK(reader->class_name(camera->camera) == "CameraActor");
-    CHECK(viewTarget() == camera->camera);
+    CHECK(reader->class_name(camera->camera) == "SceneCapture2D");
+    CHECK(viewTarget() == 0);
+    REQUIRE(camera->target);
+    CHECK(process.read<std::int32_t>(camera->target + 0x100).value_or(0) == 64);
+    CHECK(process.read<mmod::Address>(camera->component + 0x110).value_or(0) == camera->target);  // TextureTarget
+    CHECK(process.read<std::uint8_t>(camera->component + 0x118).value_or(0) == 2);                 // FinalColorLDR
+    CHECK(process.read<float>(camera->component + 0x11C).value_or(0) == 90.0f);
+    CHECK((process.read<std::uint8_t>(camera->component + 0x120).value_or(0xFF) & 3) == 0);  // not every frame
+    // A picture, saved by the game where MMOD asks.
+    REQUIRE(mmod::unreal::set_overhead_exposure(*reader, process, *camera, 3));
+    CHECK(process.read<float>(camera->component + 0x140 + 4).value_or(0) == 3.0f);
+    CHECK((process.read<std::uint8_t>(camera->component + 0x140).value_or(0) & 1) == 1);
+    const auto folder = std::filesystem::temp_directory_path();
+    std::filesystem::remove(folder / "mmod-test-overhead.bmp");
+    REQUIRE(mmod::unreal::capture_overhead(*reader, process, *helper, *pe, *camera, folder.string(), "mmod-test-overhead.bmp", &error));
+    CHECK(process.read<std::int32_t>(camera->component + 0x200).value_or(0) == 1);  // CaptureScene
+    CHECK(std::filesystem::file_size(folder / "mmod-test-overhead.bmp") > 54);
+    std::filesystem::remove(folder / "mmod-test-overhead.bmp");
     const auto at = mmod::unreal::fast_location(*reader, process, camera->camera);
     REQUIRE(at);
     CHECK(at->z == 2800.0);
@@ -250,10 +268,10 @@ TEST_CASE("overhead camera: the map's game view") {
     // Moving it.
     REQUIRE(mmod::unreal::move_overhead(*reader, process, *helper, *pe, *camera, {600, 200, 4000}, &error));
     CHECK(mmod::unreal::fast_location(*reader, process, camera->camera)->x == 600.0);
-    // Off: the player's own view back, the camera gone.
+    // Off: the camera and its render target gone.
     REQUIRE(mmod::unreal::stop_overhead(*reader, process, *helper, *pe, *camera, &error));
-    CHECK(viewTarget() == pawn);
     CHECK(process.read<std::uint8_t>(camera->camera + 0x4FC).value_or(0) == 1);
+    CHECK(process.read<std::uint8_t>(camera->target + 0x108).value_or(0) == 1);
 }
 
 TEST_CASE("fly: going up and down (the movement's velocity)") {

@@ -126,8 +126,16 @@ private:
     };
     std::shared_ptr<SharedTrace> groundTrace_ = std::make_shared<SharedTrace>();
     std::optional<mmod::unreal::GroundTrace> groundTrace(QString* error);
-    // The map's game view: the camera MMOD put above the player, while it's on.
+    // The map's game view: the camera MMOD put above the player, while it's on, and what taking its
+    // pictures (off the window's thread, with a helper connection of its own) needs.
     std::optional<mmod::unreal::OverheadCamera> overhead_;
+    struct OverheadShots {
+        std::mutex lock;
+        std::optional<mmod::unreal::OverheadCamera> camera;
+        std::unique_ptr<mmod::HelperConnection> helper;
+        double exposure = 2;  // stops: set again from each picture's brightness
+    };
+    std::shared_ptr<OverheadShots> shots_ = std::make_shared<OverheadShots>();
     // Fly: Space goes up and Ctrl down while the game is in front (for games whose flying only
     // follows the camera sideways).
     QTimer* flyKeys_ = nullptr;

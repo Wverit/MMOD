@@ -223,7 +223,7 @@ int wmain(int argc, wchar_t** argv) {
         if (argc >= 4 && std::wstring(argv[3]) == L"overhead") {
             // The map's Game view: a camera 30 m above the player for a few seconds, what's under the
             // middle of its picture, then the player's own view back.
-            auto cam = mmod::unreal::start_overhead(*reader, process, *helper, *pe, {at->x, at->y, at->z + 3000}, &why);
+            auto cam = mmod::unreal::start_overhead(*reader, process, *helper, *pe, {at->x, at->y, at->z + 3000}, 960, 540, &why);
             if (!cam) {
                 std::printf("overhead: %s\n", why.c_str());
                 return 1;
@@ -237,8 +237,16 @@ int wmain(int argc, wchar_t** argv) {
             if (const auto hit = mmod::unreal::pick_overhead(*reader, process, *helper, *pe, *found, *cam, 0.75, 0.5, 16.0 / 9, &why)) {
                 std::printf("three quarters across: %.1f, %.1f, %.1f\n", hit->x, hit->y, hit->z);
             }
-            const int seconds = argc >= 5 ? _wtoi(argv[4]) : 4;
-            Sleep(seconds * 1000);
+            char folder[MAX_PATH] = {};
+            GetTempPathA(MAX_PATH, folder);
+            for (int i = 0; i < 10; ++i) {
+                std::printf("exposure %d: %s\n", i, mmod::unreal::set_overhead_exposure(*reader, process, *cam, i) ? "set" : "no");
+                Sleep(150);
+                const auto t = std::chrono::steady_clock::now();
+                const bool ok = mmod::unreal::capture_overhead(*reader, process, *helper, *pe, *cam, folder,
+                                                               "mmod-probe-overhead-" + std::to_string(i) + ".png", &why);
+                std::printf("capture: %s (%.1f ms) -> %smmod-probe-overhead.png\n", ok ? "ok" : why.c_str(), ms(t), folder);
+            }
             std::printf("stop: %s\n", mmod::unreal::stop_overhead(*reader, process, *helper, *pe, *cam, &why) ? "ok" : why.c_str());
         }
         if (argc >= 4 && std::wstring(argv[3]) == L"up") {

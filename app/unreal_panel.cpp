@@ -6,6 +6,8 @@
 #include <mmod/core/unreal_call.hpp>
 #include <mmod/core/unreal_path.hpp>
 
+#include <QDir>
+#include <QFile>
 #include <QCheckBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -23,6 +25,7 @@
 #include <QtConcurrent/QtConcurrentRun>
 
 #include <algorithm>
+#include <cmath>
 
 #include <windows.h>
 
@@ -336,6 +339,7 @@ void UnrealPanel::setProcess(mmod::Process* process, const mmod::ModuleMap& modu
     processEvent_.reset();
     groundTrace_ = std::make_shared<SharedTrace>();
     overhead_.reset();
+    shots_ = std::make_shared<OverheadShots>();
     if (flyKeys_) flyKeys_->stop();
     if (fly_) fly_->setChecked(false);
     if (walls_) walls_->setChecked(false);
@@ -916,29 +920,41 @@ MapDialog* UnrealPanel::openMap(QString* error) {
         return true;
     };
     // The game view: a camera above the player, and the game's own picture.
-    hooks.cameraOn = [this](const mmod::unreal::Position& at, QString* why) {
+    hooks.cameraOn = [this](const mmod::unreal::Position& at, QSize picture, QString* why) {
         if (!prepareCalls(why)) return false;
         std::string e;
         if (overhead_ && reader_->is_object(overhead_->camera)) {
-            if (mmod::unreal::move_overhead(*reader_, *process_, *helper_, *processEvent_, *overhead_, at, &e)) return true;
-            *why = QString::fromStdString(e);
-            return false;
+            if (!mmod::unreal::move_overhead(*reader_, *process_, *helper_, *processEvent_, *overhead_, at, &e)) {
+                *why = QString::fromStdString(e);
+                return false;
+            }
+        } else {
+            if (picture.isEmpty()) picture = QSize(960, 540);
+            overhead_ = mmod::unreal::start_overhead(*reader_, *process_, *helper_, *processEvent_, at, picture.width(),
+                                                     picture.height(), &e);
+            if (!overhead_) {
+                *why = QString::fromStdString(e);
+                return false;
+            }
+            emit logMessage(tr("Map: a camera is above the player for the game view."));
         }
-        overhead_ = mmod::unreal::start_overhead(*reader_, *process_, *helper_, *processEvent_, at, &e);
-        if (!overhead_) *why = QString::fromStdString(e);
-        else emit logMessage(tr("Map: the game is seen from a camera above the player."));
-        return overhead_.has_value();
+        std::lock_guard hold(shots_->lock);
+        shots_->camera = overhead_;
+        return true;
     };
     hooks.cameraOff = [this] {
+        {
+            std::lock_guard hold(shots_->lock);
+            shots_->camera.reset();
+        }
         if (!overhead_) return;
         QString problem;
         std::string e;
         if (prepareCalls(&problem) && !mmod::unreal::stop_overhead(*reader_, *process_, *helper_, *processEvent_, *overhead_, &e)) {
-            emit logMessage(tr("Map: couldn't put the player's view back (%1).").arg(QString::fromStdString(e)));
-        } else {
-            emit logMessage(tr("Map: the player's own view is back."));
+            emit logMessage(tr("Map: couldn't take the camera out (%1).").arg(QString::fromStdString(e)));
         }
         overhead_.reset();
+        QFile::remove(QDir(QDir::tempPath()).filePath(QStringLiteral("MMOD/map-%1.png").arg(process_->pid())));
     };
     hooks.pick = [this](double u, double v, double aspect, QString* why) -> std::optional<mmod::unreal::Position> {
         if (!overhead_ || !prepareCalls(why)) return std::nullopt;
@@ -949,7 +965,39 @@ MapDialog* UnrealPanel::openMap(QString* error) {
         if (!hit) *why = QString::fromStdString(e);
         return hit;
     };
-    hooks.frame = [pid = process_->pid()] { return captureProcessWindow(pid); };
+    // A picture: the game draws one and saves it in MMOD's temporary folder; its brightness sets the
+    // next one's exposure (scene captures come out dark or bright depending on the game).
+    QDir().mkpath(QDir(QDir::tempPath()).filePath(QStringLiteral("MMOD")));
+    hooks.frame = [reader = reader_, process = process_, pe = *processEvent_, shots = shots_,
+                   folder = QDir::toNativeSeparators(QDir(QDir::tempPath()).filePath(QStringLiteral("MMOD"))).toStdString(),
+                   file = QStringLiteral("map-%1.png").arg(process_->pid()).toStdString()]() -> QImage {
+        std::optional<mmod::unreal::OverheadCamera> camera;
+        {
+            std::lock_guard hold(shots->lock);
+            camera = shots->camera;
+        }
+        if (!camera) return {};
+        std::string e;
+        if (!shots->helper) {
+            shots->helper = mmod::HelperConnection::load(*process, mmod::ModuleMap(process->modules()), mmod::default_helper_path(), &e);
+            if (!shots->helper) return {};
+        }
+        mmod::unreal::set_overhead_exposure(*reader, *process, *camera, shots->exposure);
+        if (!mmod::unreal::capture_overhead(*reader, *process, *shots->helper, pe, *camera, folder, file, &e)) return {};
+        QImage image(QString::fromStdString(folder + "\\" + file));
+        if (image.isNull()) return {};
+        image = image.convertToFormat(QImage::Format_RGB32);
+        double sum = 0;
+        int n = 0;
+        for (int y = 0; y < image.height(); y += 8) {
+            const auto* line = reinterpret_cast<const QRgb*>(image.constScanLine(y));
+            for (int x = 0; x < image.width(); x += 8, ++n) sum += qGray(line[x]);
+        }
+        const double mean = n ? sum / n : 110;
+        const double step = mean < 2 ? 2.0 : std::clamp(std::log2(110 / mean), -2.0, 2.0) * 0.6;
+        shots->exposure = std::clamp(shots->exposure + step, -6.0, 14.0);
+        return image;
+    };
     mapDialog_ = new MapDialog(std::move(hooks), this);
     mapDialog_->show();
     return mapDialog_;
