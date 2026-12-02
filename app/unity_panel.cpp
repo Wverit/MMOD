@@ -212,6 +212,7 @@ void UnityPanel::setProcess(mmod::Process* process, const mmod::ModuleMap& modul
     modules_ = modules;
     client_.reset();
     sceneView_->setClient(nullptr);
+    sceneView_->setProcess(process);
     sceneView_->setGameKey(process ? QString::fromStdWString(process->name()) : QString());
     sceneRead_ = false;
     shown_.reset();

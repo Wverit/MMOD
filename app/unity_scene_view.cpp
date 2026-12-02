@@ -1,4 +1,5 @@
 #include "unity_scene_view.hpp"
+#include "map_dialog.hpp"
 #include "teleport_dialog.hpp"
 
 #include <QHBoxLayout>
@@ -15,6 +16,10 @@
 #include <QVBoxLayout>
 
 #include <mmod/core/mono.hpp>
+#include <mmod/core/helper.hpp>
+#include <mutex>
+#include <cmath>
+#include <QDateTime>
 
 namespace mmod::app {
 namespace {
@@ -77,6 +82,11 @@ UnitySceneView::UnitySceneView(QWidget* parent) : QWidget(parent) {
         const qint32 id = item->data(NameColumn, kIdRole).toInt();
         QMenu menu(this);
         menu.addAction(tr("Teleport…"), this, [this, id, item] { openTeleport(id, item->text(NameColumn)); });
+        menu.addAction(tr("Map, with this as the player…"), this, [this, id, item] {
+            if (!openMap(id, item->text(NameColumn))) {
+                QMessageBox::warning(this, tr("Map"), tr("The map needs the game's C# code connected."));
+            }
+        });
         menu.exec(tree_->viewport()->mapToGlobal(pos));
     });
     connect(refresh_, &QPushButton::clicked, this, &UnitySceneView::refresh);
@@ -181,6 +191,102 @@ int UnitySceneView::showComponents(qint32 id) {
         components_->addItem(item);
     }
     return static_cast<int>(list->size());
+}
+
+void UnitySceneView::setProcess(mmod::Process* process) {
+    if (map_) {
+        map_->waitForLoad();
+        map_->close();  // it's about the old game
+    }
+    process_ = process;
+}
+
+namespace {
+
+// A Unity position ("x,y,z": Y up, Z forward) on the map (x right, y down, height): north is up.
+std::optional<mmod::unreal::Position> unityToMap(const std::string& text) {
+    double x = 0, y = 0, z = 0;
+    if (std::sscanf(text.c_str(), "%lf,%lf,%lf", &x, &y, &z) != 3) return std::nullopt;
+    return mmod::unreal::Position{x, -z, y};
+}
+
+}  // namespace
+
+MapDialog* UnitySceneView::openMap(qint32 id, const QString& name) {
+    if (!client_ || !process_) return nullptr;
+    if (map_) map_->close();
+    MapDialog::Hooks hooks;
+    hooks.unitsPerMetre = 1;  // Unity's units are usually metres
+    auto seen = std::make_shared<std::vector<mmod::unreal::MapActor>>();  // for the ground
+    auto seenLock = std::make_shared<std::mutex>();
+    // The scene's objects with a place: read through a connection of the map's own (off the
+    // window's thread), the top-level objects and their children three levels down.
+    hooks.actors = [process = process_, id, seen, seenLock] {
+        std::vector<mmod::unreal::MapActor> out;
+        std::string e;
+        auto helper = mmod::HelperConnection::load(*process, mmod::ModuleMap(process->modules()), mmod::default_helper_path(), &e);
+        if (!helper) return out;
+        mmod::mono::Client client(std::move(helper));
+        const auto roots = client.scene_roots(&e);
+        if (!roots) return out;
+        std::vector<std::pair<mmod::mono::SceneNode, int>> queue;
+        for (const auto& r : *roots) queue.emplace_back(r, 0);
+        int calls = 0;
+        for (std::size_t i = 0; i < queue.size() && out.size() < 4000; ++i) {
+            const auto node = queue[i].first;
+            const int depth = queue[i].second;
+            if (node.id != id) {
+                if (const auto at = unityToMap(node.position); at && (at->x != 0 || at->y != 0 || at->z != 0)) {
+                    out.push_back({static_cast<mmod::Address>(static_cast<std::uint32_t>(node.id)), *at, node.name, node.name});
+                }
+            }
+            if (node.children > 0 && depth < 3 && calls < 400) {
+                ++calls;
+                if (const auto kids = client.scene_children(node.id, &e)) {
+                    for (const auto& k : *kids) queue.emplace_back(k, depth + 1);
+                }
+            }
+        }
+        std::lock_guard hold(*seenLock);
+        *seen = out;
+        return out;
+    };
+    // The player: read at most five times a second (each read is a call into the game).
+    struct Cache {
+        qint64 at = 0;
+        std::optional<mmod::unreal::Position> where;
+    };
+    auto cache = std::make_shared<Cache>();
+    hooks.player = [this, id, cache]() -> std::optional<mmod::unreal::Position> {
+        const qint64 now = QDateTime::currentMSecsSinceEpoch();
+        if (now - cache->at < 200) return cache->where;
+        cache->at = now;
+        std::string e;
+        const auto node = client_ ? client_->scene_object(id, &e) : std::nullopt;
+        cache->where = node ? unityToMap(node->position) : std::nullopt;
+        return cache->where;
+    };
+    // The ground there: the highest object within 5 m below where the ray starts (Unity games have
+    // no line trace MMOD can ask for).
+    hooks.ground = [seen, seenLock](double x, double y, double fromZ, double, QString* why) -> std::optional<double> {
+        std::lock_guard hold(*seenLock);
+        std::optional<double> best;
+        for (const auto& a : *seen) {
+            if (std::hypot(a.at.x - x, a.at.y - y) <= 5 && a.at.z <= fromZ && (!best || a.at.z > *best)) best = a.at.z;
+        }
+        if (!best) *why = QObject::tr("nothing known to stand on there");
+        return best;
+    };
+    hooks.teleport = [this, id, cache](const mmod::unreal::Position& to, QString* why) {
+        char text[96];
+        std::snprintf(text, sizeof text, "%.9g,%.9g,%.9g", to.x, to.z, -to.y);  // back to Unity's x, y (up), z
+        cache->at = 0;
+        return setValue(id, QStringLiteral("position"), QString::fromLatin1(text), why);
+    };
+    map_ = new MapDialog(std::move(hooks), this);
+    map_->setWindowTitle(tr("Map: %1").arg(name));
+    map_->show();
+    return map_;
 }
 
 TeleportDialog* UnitySceneView::openTeleport(qint32 id, const QString& name) {

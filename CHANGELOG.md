@@ -2,6 +2,9 @@
 
 ## Next
 
+- **Map for Unity games** (Unity tab > Scene > right-click an object > Map, with this as the player…):
+  the scene's objects from above, in metres, with Nearby, pins and the trail; double-click teleports
+  the object (onto the highest thing nearby, or with Shift at its height).
 - **Free camera** (Unreal tab): photo mode. The game is shown through a camera you fly with WASD,
   Space and Ctrl (Shift: faster; the mouse looks around) while your character holds still; untick
   to get your own view back.

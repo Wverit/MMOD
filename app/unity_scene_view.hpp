@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QPointer>
 #include <QWidget>
 
 #include <memory>
@@ -14,8 +15,13 @@ class QPushButton;
 class QTreeWidget;
 class QTreeWidgetItem;
 
+namespace mmod {
+class Process;
+}
+
 namespace mmod::app {
 
+class MapDialog;
 class TeleportDialog;
 
 // The Unity tab's Scene page: the loaded scenes' objects as a tree, like Unity's hierarchy, with
@@ -36,6 +42,11 @@ public:
     // Right-click an object > Teleport…: its position, saved spots and moving it.
     TeleportDialog* openTeleport(qint32 id, const QString& name);
     void setGameKey(const QString& key) { gameKey_ = key; }  // the game's EXE name (for saved spots)
+    // The game (for the map's own connection, which reads the scene off the window's thread).
+    void setProcess(mmod::Process* process);
+    // Right-click an object > Map, with this as the player…: the overhead map of the scene's
+    // objects, the object as the player (double-click teleports it).
+    MapDialog* openMap(qint32 id, const QString& name);
     // Lists an object's components under the tree (also when it's selected); how many.
     int showComponents(qint32 id);
 
@@ -50,6 +61,8 @@ private:
     QTreeWidgetItem* findItem(qint32 id) const;
 
     std::shared_ptr<mmod::mono::Client> client_;
+    mmod::Process* process_ = nullptr;
+    QPointer<MapDialog> map_;
     QLabel* status_ = nullptr;
     QPushButton* refresh_ = nullptr;
     QTreeWidget* tree_ = nullptr;

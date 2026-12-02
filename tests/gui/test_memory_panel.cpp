@@ -40,6 +40,7 @@
 #include <mmod/core/process.hpp>
 #include <mmod/scripting/lua_engine.hpp>
 
+#include "map_dialog.hpp"
 #include "access_watch_dialog.hpp"
 #include "address_list.hpp"
 #include "dissect_panel.hpp"
@@ -717,6 +718,17 @@ void MemoryPanelTest::unitySceneView() {
     QCOMPARE(tree->topLevelItem(0)->child(0)->text(2), QStringLiteral("2, 3, 4"));
     QVERIFY(!view->setValue(99999, QStringLiteral("position"), QStringLiteral("1,1,1"), &error));
     QVERIFY(error.contains(QStringLiteral("no object with that ID")));
+
+    // The map, with Player as the player: the scene's objects from above (Unity's X right and Z
+    // up the map), in metres; going somewhere at the player's height moves it there.
+    auto* map = view->openMap(-1001, QStringLiteral("Player"));
+    QVERIFY(map);
+    auto* mapStatus = map->findChild<QLabel*>(QStringLiteral("mapStatus"));
+    QTRY_VERIFY_WITH_TIMEOUT(mapStatus->text().contains(QStringLiteral("actor")), 10000);
+    QVERIFY2(map->goTo(5, -6, true, &error), qPrintable(error));  // map x 5, y -6: Unity x 5, z 6
+    view->refresh();
+    QTRY_COMPARE_WITH_TIMEOUT(tree->topLevelItem(0)->child(0)->text(2), QStringLiteral("5, 3, 6"), 5000);
+    map->close();
     game.kill();
     game.waitForFinished(3000);
 }

@@ -52,6 +52,7 @@ public:
     int highlighted() const { return highlighted_; }
     void setPins(std::vector<MapPin> pins);
     void setTrail(const std::vector<QPointF>* trail);  // where the player has been (world x, y); null: none
+    void setUnitsPerMetre(double units) { metre_ = units; update(); }  // 100: Unreal (cm), 1: Unity (m)
 
 signals:
     void goRequested(double x, double y, bool keepHeight);
@@ -78,6 +79,7 @@ private:
     int highlighted_ = 0;
     double centerX_ = 0, centerY_ = 0;  // the world point at the middle of the view
     double scale_ = 0.01;                // pixels per world unit
+    double metre_ = 100;                 // world units in a metre
     std::optional<QPointF> dragFrom_;
 };
 
@@ -160,6 +162,7 @@ public:
         std::function<Picture(Look look)> frame;  // a new picture; run off the window's thread
         std::function<bool()> live;              // pictures come live (quick): take them all the time
         std::function<std::vector<MapPin>()> pins;  // the game's saved spots (in the level loaded now)
+        double unitsPerMetre = 100;  // the world's units: 100 for Unreal (centimetres), 1 for Unity (metres)
     };
     MapDialog(Hooks hooks, QWidget* parent = nullptr);
     ~MapDialog() override;
@@ -207,6 +210,7 @@ private:
     std::vector<QPointF> trail_;  // where the player has been
     std::vector<MapPin> pins_;
     void fillNearby();
+    double metre() const { return hooks_.unitsPerMetre; }
     QPushButton* gameButton_ = nullptr;
     QCheckBox* effectsBox_ = nullptr;
     QCheckBox* followBox_ = nullptr;

@@ -370,6 +370,11 @@ the source and how to contribute.
   removes the camera. **+** and **−** zoom the flat
   map too. The actors are read from memory; only the trace and the move run in the game, and a
   double-click takes a few milliseconds.
+- **Map for Unity games:** in the Unity tab's Scene page, right-click the player's object > **Map,
+  with this as the player…** shows the scene's objects from above (Unity's X across, Z up the map;
+  distances in metres), with the Nearby list and your trail. Double-click to move the object there,
+  onto the highest object near that spot (Unity games have no ground check MMOD can ask for), or
+  Shift+double-click at its height.
 - **Call Unreal functions:** in the Unreal tab, right-click an object (or a field holding one) >
   **Call a function…** lists its functions, Blueprint and C++ (`IncreaseHealth(Int Amount)`,
   `AddItem(...)`), with a box for each parameter, and shows what the call gave back. Numbers,

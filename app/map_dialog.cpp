@@ -105,7 +105,7 @@ void MapView::fitToActors() {
     const double y0 = percentile(ys, 0.03), y1 = percentile(ys, 0.97);
     centerX_ = (x0 + x1) / 2;
     centerY_ = (y0 + y1) / 2;
-    const double spanX = std::max(x1 - x0, 1000.0), spanY = std::max(y1 - y0, 1000.0);
+    const double spanX = std::max(x1 - x0, 10 * metre_), spanY = std::max(y1 - y0, 10 * metre_);
     scale_ = 0.9 * std::min(width() / spanX, height() / spanY);
     update();
 }
@@ -141,7 +141,7 @@ void MapView::paintEvent(QPaintEvent*) {
     p.fillRect(rect(), QColor(24, 27, 32));
     p.setRenderHint(QPainter::Antialiasing);
     // A grid every 10 m (or 100 m when zoomed out), so distances can be judged.
-    double step = 1000;  // centimetres
+    double step = 10 * metre_;  // 10 m
     while (step * scale_ < 40) step *= 10;
     p.setPen(QColor(255, 255, 255, 18));
     const QPointF topLeft = toWorld({0, 0}), bottomRight = toWorld({double(width()), double(height())});
@@ -154,7 +154,7 @@ void MapView::paintEvent(QPaintEvent*) {
         p.drawLine(QPointF(0, wy), QPointF(width(), wy));
     }
     p.setPen(Qt::NoPen);
-    const double dot = std::clamp(scale_ * 120, 1.5, 5.0);
+    const double dot = std::clamp(scale_ * 1.2 * metre_, 1.5, 5.0);
     for (const auto& a : actors_) {
         const QPointF w = toWidget(a.at.x, a.at.y);
         if (w.x() < -10 || w.y() < -10 || w.x() > width() + 10 || w.y() > height() + 10) continue;
@@ -192,7 +192,8 @@ void MapView::paintEvent(QPaintEvent*) {
     p.setPen(QColor(220, 220, 220));
     const double bar = step * scale_;
     p.drawLine(QPointF(12, height() - 14), QPointF(12 + bar, height() - 14));
-    p.drawText(QPointF(16 + bar, height() - 10), step >= 100000 ? tr("%1 km").arg(step / 100000) : tr("%1 m").arg(step / 100));
+    const double metres = step / metre_;
+    p.drawText(QPointF(16 + bar, height() - 10), metres >= 1000 ? tr("%1 km").arg(metres / 1000) : tr("%1 m").arg(metres));
 }
 
 void MapView::wheelEvent(QWheelEvent* event) {
@@ -413,6 +414,7 @@ MapDialog::MapDialog(Hooks hooks, QWidget* parent) : QDialog(parent), hooks_(std
     layout->addLayout(top);
     pages_ = new QStackedWidget;
     view_ = new MapView;
+    view_->setUnitsPerMetre(hooks_.unitsPerMetre);
     game_ = new GameView;
     pages_->addWidget(view_);
     pages_->addWidget(game_);
@@ -450,8 +452,8 @@ MapDialog::MapDialog(Hooks hooks, QWidget* parent) : QDialog(parent), hooks_(std
         if (player_) {
             const double dx = player_->x - x, dy = player_->y - y, len = std::hypot(dx, dy);
             if (len > 1) {
-                tx += dx / len * 150;
-                ty += dy / len * 150;
+                tx += dx / len * 1.5 * metre();
+                ty += dy / len * 1.5 * metre();
             }
         }
         QString error;
@@ -567,7 +569,7 @@ MapDialog::MapDialog(Hooks hooks, QWidget* parent) : QDialog(parent), hooks_(std
         view_->setPlayer(player_);
         // The trail: a point each time the player is a metre from the last one.
         if (player_ && trailBox_->isChecked() &&
-            (trail_.empty() || std::hypot(trail_.back().x() - player_->x, trail_.back().y() - player_->y) > 100)) {
+            (trail_.empty() || std::hypot(trail_.back().x() - player_->x, trail_.back().y() - player_->y) > metre())) {
             trail_.emplace_back(player_->x, player_->y);
             if (trail_.size() > 5000) trail_.erase(trail_.begin(), trail_.begin() + 1000);
         }
@@ -604,7 +606,7 @@ void MapDialog::fillNearby() {
     for (std::size_t i = 0; i < shown; ++i) {
         const auto& a = *near[i].actor;
         const QString name = QString::fromStdString(a.name);
-        auto* item = new QListWidgetItem(QStringLiteral("%1  %2 m").arg(name).arg(near[i].distance / 100, 0, 'f', 0));
+        auto* item = new QListWidgetItem(QStringLiteral("%1  %2 m").arg(name).arg(near[i].distance / metre(), 0, 'f', 0));
         item->setToolTip(QString::fromStdString(a.class_name));
         item->setData(Qt::UserRole, a.at.x);
         item->setData(Qt::UserRole + 1, a.at.y);
@@ -834,7 +836,7 @@ bool MapDialog::goTo(double x, double y, bool keepHeight, QString* error) {
         double top = player->z;
         double bottom = player->z;
         for (const auto& a : view_->actors()) {
-            if (std::abs(a.at.x - x) < 3000 && std::abs(a.at.y - y) < 3000) {
+            if (std::abs(a.at.x - x) < 30 * metre() && std::abs(a.at.y - y) < 30 * metre()) {
                 top = std::max(top, a.at.z);
                 bottom = std::min(bottom, a.at.z);
             }
@@ -844,16 +846,17 @@ bool MapDialog::goTo(double x, double y, bool keepHeight, QString* error) {
         // Indoors or underground (something solid well above the player's head), the floor at the
         // player's level is meant, not the roof: look down from there first.
         QString ignored;
-        const auto overPlayer = hooks_.ground(player->x, player->y, top + 5000, bottom - 20000, &ignored);
-        if (overPlayer && *overPlayer > player->z + 300) {
-            ground = hooks_.ground(x, y, player->z + 150, bottom - 20000, &why);
+        const double up = 50 * metre(), down = 200 * metre();
+        const auto overPlayer = hooks_.ground(player->x, player->y, top + up, bottom - down, &ignored);
+        if (overPlayer && *overPlayer > player->z + 3 * metre()) {
+            ground = hooks_.ground(x, y, player->z + 1.5 * metre(), bottom - down, &why);
         }
-        if (!ground) ground = hooks_.ground(x, y, top + 5000, bottom - 20000, &why);
+        if (!ground) ground = hooks_.ground(x, y, top + up, bottom - down, &why);
         if (!ground) {
             if (error) *error = tr("Didn't go: %1 (Shift+double-click goes there at your height.)").arg(why);
             return false;
         }
-        to.z = *ground + kStanding;  // standing on it, not in it
+        to.z = *ground + kStanding / 100 * metre();  // standing on it, not in it
     }
     QString why;
     if (!hooks_.teleport(to, &why)) {
