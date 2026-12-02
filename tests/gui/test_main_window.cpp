@@ -53,6 +53,7 @@
 #include "update_check.hpp"
 #include "save_editor.hpp"
 #include "teleport_dialog.hpp"
+#include "save_backups.hpp"
 #include "main_window.hpp"
 #include "pointer_scan_dialog.hpp"
 #include "theme.hpp"
@@ -76,6 +77,7 @@ private slots:
     void valueGraph();
     void groupScan();
     void allTypesScan();
+    void saveBackups();
     void updateCheck();
     void saveEditor();
     void shareEntries();
@@ -1247,6 +1249,50 @@ void MainWindowTest::allTypesScan() {
     QCOMPARE(added.size(), 2);
     QVERIFY(added.contains(qMakePair(static_cast<int>(mmod::ValueType::Int32), 4)));
     QVERIFY(added.contains(qMakePair(static_cast<int>(mmod::ValueType::Double), 8)));
+}
+
+// Tools > Save backups: a watched save folder is copied when it changes (after it goes quiet), not
+// when it doesn't, and a copy can be put back (after the folder as it is is copied too).
+void MainWindowTest::saveBackups() {
+    QTemporaryDir store;
+    QTemporaryDir saves;
+    qputenv("MMOD_SAVE_BACKUPS_DIR", store.path().toUtf8());
+    QSettings().remove(QStringLiteral("saveBackups"));
+    auto write = [&](const QString& text) {
+        QDir().mkpath(saves.filePath(QStringLiteral("slot1")));
+        QFile f(saves.filePath(QStringLiteral("slot1/game.sav")));
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(text.toUtf8());
+    };
+    auto read = [&] {
+        QFile f(saves.filePath(QStringLiteral("slot1/game.sav")));
+        return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString();
+    };
+    write(QStringLiteral("day 1"));
+
+    mmod::app::SaveBackups backups;
+    backups.setQuietTime(300);
+    QString error;
+    QVERIFY2(backups.addFolder(saves.path(), &error), qPrintable(error));
+    QCOMPARE(backups.backups(saves.path()).size(), 1);  // a first copy right away
+    QVERIFY(backups.backUp(saves.path(), false, &error).isEmpty());  // nothing changed: no copy
+    QVERIFY(error.isEmpty());
+
+    QSignalSpy copied(&backups, &mmod::app::SaveBackups::backedUp);
+    QTest::qWait(1100);  // file times: a different second
+    write(QStringLiteral("day 2"));
+    QVERIFY(copied.wait(5000));
+    QCOMPARE(backups.backups(saves.path()).size(), 2);
+
+    // Put the first copy back: the folder is copied as it is first.
+    const QString first = backups.backups(saves.path()).last();
+    QVERIFY2(backups.restore(saves.path(), first, &error), qPrintable(error));
+    QCOMPARE(read(), QStringLiteral("day 1"));
+    QCOMPARE(backups.backups(saves.path()).size(), 3);
+    backups.removeFolder(saves.path());
+    QVERIFY(backups.folders().isEmpty());
+    QSettings().remove(QStringLiteral("saveBackups"));
+    qunsetenv("MMOD_SAVE_BACKUPS_DIR");
 }
 
 void MainWindowTest::godotTab() {

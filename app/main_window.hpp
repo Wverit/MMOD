@@ -49,6 +49,7 @@ class GodotPanel;
 class InjectDllDialog;
 class DebuggerDialog;
 class UpdateChecker;
+class SaveBackups;
 class UnrealPanel;
 
 namespace service {
@@ -163,6 +164,7 @@ private:
     UpdateChecker* updateChecker_ = nullptr;
     bool updateInteractive_ = false;
     QString lastUpdateMessage_;
+    SaveBackups* saveBackups_ = nullptr;
     QString projectPath_;
     QString lastProcessName_;  // saved in the project so it can suggest what to attach to
     int aliveTicks_ = 0;

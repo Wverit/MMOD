@@ -2,6 +2,8 @@
 
 ## Next
 
+- **Save backups** (Tools menu): watched save folders are copied automatically after each save (the
+  newest 20 kept), and any copy can be put back.
 - **All number types** scans (Scanner tab > Value type): a number as every whole-number size, float
   and double at once, each result with its type.
 - **Trainers:** Export Trainer > Add a ready-made cheat: a console command (and the one that turns it

@@ -7,6 +7,7 @@
 #include "debugger_dialog.hpp"
 #include "update_check.hpp"
 #include "save_editor.hpp"
+#include "save_backups.hpp"
 
 #include <mmod/core/dll.hpp>
 #include <mmod/core/helper.hpp>
@@ -170,6 +171,8 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(agentSession_, &service::Session::activityStarted, this, &MainWindow::agentCommandStarted);
     connect(agentSession_, &service::Session::activityFinished, this, &MainWindow::agentCommandFinished);
 
+    saveBackups_ = new SaveBackups(this);  // watches the save folders chosen in Tools > Save backups
+    connect(saveBackups_, &SaveBackups::logMessage, this, &MainWindow::log);
     buildMenus();
     buildToolbar();
 
@@ -608,6 +611,10 @@ void MainWindow::buildMenus() {
         QSettings().setValue("injectDll/folder", QFileInfo(path).absolutePath());
         injectDll(path);
     });
+    auto* backupsAction = tools->addAction(tr("Save &backups…"));
+    backupsAction->setObjectName(QStringLiteral("saveBackupsAction"));
+    backupsAction->setToolTip(tr("Copy a game's save folder automatically whenever the game saves"));
+    connect(backupsAction, &QAction::triggered, this, [this] { (new SaveBackupsDialog(*saveBackups_, this))->show(); });
     auto* saveEditorAction = tools->addAction(tr("Edit a &save file…"));
     saveEditorAction->setObjectName(QStringLiteral("saveEditorAction"));
     saveEditorAction->setToolTip(tr("Find and change values in a game's save file (keeps a backup)"));

@@ -414,6 +414,10 @@ the source and how to contribute.
   scripts); double-click one to open it in the Classes page with its fields, to change them or add
   them to the address list. Agents get `unity_scene` (read-only, with an object's components) and
   `unity_scene_set` (approved first; undo puts the old value back).
+- **Save backups:** Tools > **Save backups** watches the save folders you pick while MMOD is open,
+  and a few seconds after a game saves into one, copies it to `%LOCALAPPDATA%\MMOD\SaveBackups`
+  (the newest 20 copies are kept). **Put this copy back** restores one, after copying what's there
+  now, so a bad edit or a broken save never costs progress.
 - **Save file editor:** Tools > **Edit a save file** opens a game's save in a hex view. Find a
   value (any number type or text); save again in the game with a different value and press
   **Reload and narrow** to keep only the places that changed to it; or **Compare with** another
