@@ -1,6 +1,6 @@
 cmake_minimum_required(VERSION 3.25)
 
-project(MMOD VERSION 1.0.1 DESCRIPTION "Game modding and runtime-analysis tool" LANGUAGES CXX)
+project(MMOD VERSION 1.1.0 DESCRIPTION "Game modding and runtime-analysis tool" LANGUAGES CXX)
 
 # Only the parts of MMOD that go into 32-bit games, built 32-bit (cmake/x86.cmake builds them this
 # way, as a separate build). No Qt.

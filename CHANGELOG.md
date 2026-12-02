@@ -1,13 +1,15 @@
 # Changes
 
-## Next
+## 1.1.0 (2026-12-02)
 
-- **Overhead map** (Unreal tab > Map…): the world from above with every actor and you on it; zoom,
-  pan, highlight by name, and double-click a spot to teleport there, onto the ground (found with the
-  engine's own line trace) or, with Shift, at your height. **Game view** shows the game's own picture
-  from a camera above you, drawn off screen so your view in the game doesn't change; **Follow**
-  keeps it above you, and **Effects** off shows the raw map (no lighting, fog or effects) (double-click it to go there; drag and zoom move the camera), and
-  **+**/**−** zoom.
+- **Overhead map** (Unreal tab > Map…): the loaded world from above, every actor as a dot (sub-levels
+  and streamed areas too) and you as a marker that follows you. Zoom, pan, highlight things by
+  name, and double-click a spot to teleport there, onto the ground (found with the engine's own
+  line trace; indoors, onto the floor at your level) or, with Shift, at your height.
+- **Game view** (in the map): the game's own picture from a camera MMOD puts above you, drawn off
+  screen so your view in the game doesn't change. Double-click it to go onto what's there, drag and
+  zoom to move the camera, **Follow** keeps it above you as you move, and **Effects** off shows the
+  raw map (the surfaces' own colours, without lighting, fog or effects).
 - **Fly:** hold Space to go up and Ctrl to go down while flying, in games where flying only follows
   the camera sideways.
 - Calls into Unreal games are much faster: the engine's static functions (the console, the map's
