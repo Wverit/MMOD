@@ -133,6 +133,26 @@ int wmain(int argc, wchar_t** argv) {
         }
         return 0;
     }
+    if (argc >= 3 && std::wstring(argv[2]) == L"arrays") {
+        // Where an ArrayProperty keeps its element property: at the extra offset, or 8 after it
+        // (behind EArrayPropertyFlags), for the player's arrays.
+        const Address pawn = reader->player_pawn();
+        int shown = 0;
+        for (Address c = reader->class_of(pawn); c && shown < 12; c = reader->super_of(c)) {
+            for (const auto& p : reader->own_properties(c)) {
+                if (p.type != "ArrayProperty" || shown >= 12) continue;
+                ++shown;
+                const Address extra = p.field + reader->layout().property_extra;
+                for (const int at : {0, 8}) {
+                    const Address inner = process.read<Address>(extra + at).value_or(0);
+                    const Address fc = inner ? process.read<Address>(inner + reader->layout().field_class).value_or(0) : 0;
+                    const std::string type = fc ? reader->name(process.read<std::uint32_t>(fc).value_or(0), 0) : "";
+                    std::printf("%-32s extra+%d: %llX %s\n", p.name.c_str(), at, static_cast<unsigned long long>(inner), type.c_str());
+                }
+            }
+        }
+        return 0;
+    }
     if (argc >= 3 && std::wstring(argv[2]) == L"map") {
         // The overhead map's actors (read-only): how many, how far they spread, the player.
         const auto start = std::chrono::steady_clock::now();

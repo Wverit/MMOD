@@ -670,6 +670,17 @@ std::vector<Property> Reader::own_properties(Address strukt) const {
     return out;
 }
 
+bool Reader::looks_like_property(Address field) const {
+    if (!field || field < 0x10000) return false;
+    // Its class (FFieldClass, or for old engines the UProperty's UClass) is named "...Property".
+    const std::string type = legacy_props_ ? class_name(field)
+                                           : [&] {
+                                                 const Address field_class = read<Address>(field + layout_.field_class);
+                                                 return field_class ? name(read<std::uint32_t>(field_class)) : std::string();
+                                             }();
+    return type.size() > 8 && type.ends_with("Property");
+}
+
 Property Reader::read_property(Address field) const {
     Property p;
     {
@@ -690,7 +701,13 @@ Property Reader::read_property(Address field) const {
         } else if (p.is_struct()) {
             p.struct_type = read<Address>(extra);
         } else if (p.type == "ArrayProperty") {
+            // FArrayProperty: { FProperty* Inner } in older versions; Unreal 5 has
+            // { EArrayPropertyFlags ArrayFlags; FProperty* Inner } (the flags first, padded to 8).
             p.inner = read<Address>(extra);
+            if (!looks_like_property(p.inner)) {
+                const Address after_flags = read<Address>(extra + 8);
+                if (looks_like_property(after_flags)) p.inner = after_flags;
+            }
         } else if (p.type == "SetProperty") {
             // FSetProperty: { FProperty* ElementProp; FScriptSetLayout { HashNextIdOffset; HashIndexOffset; Size } }
             p.inner = read<Address>(extra);

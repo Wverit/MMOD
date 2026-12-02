@@ -1181,10 +1181,18 @@ namespace {
 constexpr int kMoveWalking = 1;
 constexpr int kMoveFlying = 5;
 
+// The player's CharacterMovementComponent: ACharacter's CharacterMovement, or (for a pawn that
+// isn't a Character but moves like one) any of its fields holding one, a game's own kind included.
 Address movementOf(const Reader& reader, const Process& process, Address pawn) {
-    const auto p = reader.find_property(reader.class_of(pawn), "CharacterMovement");
-    if (!p) return 0;
-    return process.read<Address>(pawn + static_cast<Address>(p->offset)).value_or(0);
+    if (const auto p = reader.find_property(reader.class_of(pawn), "CharacterMovement")) {
+        if (const Address m = process.read<Address>(pawn + static_cast<Address>(p->offset)).value_or(0)) return m;
+    }
+    for (const auto& p : reader.properties(reader.class_of(pawn))) {
+        if (p.type != "ObjectProperty") continue;
+        const Address o = process.read<Address>(pawn + static_cast<Address>(p.offset)).value_or(0);
+        if (o && reader.is_object(o) && reader.is_a(o, "CharacterMovementComponent")) return o;
+    }
+    return 0;
 }
 
 }  // namespace
@@ -1243,7 +1251,7 @@ bool set_move_state(const Reader& reader, const Process& process, HelperConnecti
     const auto setMode = movement ? function_named(reader, process, pe, movement, "SetMovementMode") : std::nullopt;
     const auto setCollision = function_named(reader, process, pe, pawn, "SetActorEnableCollision");
     if (!setMode || !setCollision) {
-        *error = "The player can't fly this way (no CharacterMovement.SetMovementMode or SetActorEnableCollision).";
+        *error = "The player can't fly this way: it has no Unreal CharacterMovementComponent (the game moves it its own way).";
         return false;
     }
     // Without collision, walking would drop the player through the floor: through walls flies too.

@@ -1412,9 +1412,12 @@ void MainWindowTest::allTypesScan() {
     auto* scanType = panel.findChild<QComboBox*>(QStringLiteral("scanTypeCombo"));
     scanType->setCurrentIndex(scanType->findData(static_cast<int>(mmod::ScanType::Decreased)));
     panel.findChild<QPushButton*>(QStringLiteral("nextScanButton"))->click();
-    QTRY_VERIFY_WITH_TIMEOUT(panel.findChild<QPushButton*>(QStringLiteral("nextScanButton"))->isEnabled(), 30000);
-    QVERIFY(rowFor(&values->asInt, QStringLiteral("(4 Bytes)")) >= 0);
-    QVERIFY(rowFor(&values->asDouble, QStringLiteral("(Double)")) >= 0);
+    // (Waited for, not checked once: under load the button can still be enabled before the scan has
+    // started, with the results not shown yet.)
+    QTRY_VERIFY_WITH_TIMEOUT(panel.findChild<QPushButton*>(QStringLiteral("nextScanButton"))->isEnabled() &&
+                                 rowFor(&values->asInt, QStringLiteral("(4 Bytes)")) >= 0 &&
+                                 rowFor(&values->asDouble, QStringLiteral("(Double)")) >= 0,
+                             30000);
 
     // Added to the address list with their own types.
     QList<QPair<int, int>> added;  // type, length

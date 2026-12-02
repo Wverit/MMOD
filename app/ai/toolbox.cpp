@@ -7,6 +7,8 @@
 
 #include <QCoreApplication>
 #include <QDir>
+#include <QFileInfo>
+#include <QFile>
 #include <QJsonDocument>
 #include <QThread>
 #include <QStringList>
@@ -22,6 +24,7 @@
 #include <mmod/core/disasm.hpp>
 #include <mmod/core/helper.hpp>
 #include <mmod/core/unreal_path.hpp>
+#include <mmod/core/trainer.hpp>
 
 #include <chrono>
 #include <thread>
@@ -155,6 +158,8 @@ QString Change::summary() const {
                 .arg(currentText);
         case Kind::Scene:
             return QObject::tr("Set %1's %2 to %3 (it's %4 now; undo puts it back)").arg(target, sceneField, valueText, currentText);
+        case Kind::Trainer:
+            return QObject::tr("Write the trainer %1 (a program) for %2 with these cheats: %3").arg(target, currentText, valueText);
         case Kind::Call:
             if (on.isEmpty()) {
                 return QObject::tr("Run the game's C# method %1(%2) on its main thread (undo can't take this back)")
@@ -460,6 +465,26 @@ QJsonArray Toolbox::definitions() {
                               {"through_walls", QJsonObject{{"type", "boolean"}, {"description", "Pass through walls"}}},
                               {"reason", stringProp("One sentence for the user")}},
                              {"fly", "reason"})));
+    tools.append(tool("export_trainer",
+                      "Writes a standalone trainer for the attached game: an EXE (MMOD-Trainer.exe with the cheats "
+                      "added) that the player runs next to the game, each cheat switched on and off with a checkbox or "
+                      "its hotkey. Cheats come from `cheats` (each an object: name, optional hotkey such as F1 or "
+                      "Ctrl+H, and one of lua (a Lua script, as run_lua; its onDisable() runs when switched off), "
+                      "auto_assembler (a script with [ENABLE] and [DISABLE]) or target + value (+ type) to keep a value, "
+                      "as freeze_value; game paths become pointer chains, so they work after a restart) and/or from "
+                      "`lua_files` (.lua files: one cheat each, named after the file, or by a '-- name: ...' line, with "
+                      "a '-- hotkey: F1' line for its hotkey). The user approves it first. An existing file isn't "
+                      "overwritten.",
+                      schema({{"path", stringProp("Where to write it, ending in .exe")},
+                              {"title", stringProp("The trainer window's title (default: '<game> trainer')")},
+                              {"cheats", QJsonObject{{"type", "array"},
+                                                     {"items", QJsonObject{{"type", "object"}}},
+                                                     {"description", "Cheats: {name, hotkey, lua | auto_assembler | target + value + type}"}}},
+                              {"lua_files", QJsonObject{{"type", "array"},
+                                                        {"items", QJsonObject{{"type", "string"}}},
+                                                        {"description", "Paths of .lua files, one cheat each"}}},
+                              {"reason", stringProp("One sentence for the user")}},
+                             {"path", "reason"})));
     tools.append(tool("unreal_console",
                       "Unreal Engine games: runs a console command in the game, as if typed into its console (through "
                       "the engine's ExecuteConsoleCommand on the game thread), e.g. 'stat fps' or 'slomo 0.5'. Shipping "
@@ -603,7 +628,8 @@ bool Toolbox::needsApproval(const QString& name) {
            name == QLatin1String("disable_instruction") || name == QLatin1String("mono_call") ||
            name == QLatin1String("unity_scene_set") || name == QLatin1String("unreal_console") ||
            name == QLatin1String("unreal_unlock_console") || name == QLatin1String("unreal_call") ||
-           name == QLatin1String("unreal_teleport") || name == QLatin1String("unreal_fly");
+           name == QLatin1String("unreal_teleport") || name == QLatin1String("unreal_fly") ||
+           name == QLatin1String("export_trainer");
 }
 
 bool Toolbox::runsInBackground(const QString& name) {
@@ -1733,6 +1759,7 @@ std::variant<ToolResult, Change> Toolbox::prepare(const ToolCall& call) {
         change.currentText = QString::fromStdString(fn->signature());
         return change;
     }
+    if (call.name == "export_trainer") return exportTrainer(call.input);
     if (call.name == "unreal_console" || call.name == "unreal_unlock_console") {
         if (!reader_) return ToolResult{"This isn't an Unreal Engine game MMOD can read.", true};
         Change change;
@@ -1936,6 +1963,99 @@ ToolResult Toolbox::testHelper(const mmod::Process& process, const mmod::ModuleM
                 .arg(QString::fromStdWString(process.name()), QString::fromStdString(*pong))};
 }
 
+// export_trainer: the cheats checked and put together now (so the approval shows them), the file
+// written once approved.
+std::variant<ToolResult, Change> Toolbox::exportTrainer(const QJsonObject& input) {
+    if (!process_) return ToolResult{"Not attached to a game (the trainer is for the game MMOD is attached to).", true};
+    QString path = input.value("path").toString().trimmed();
+    if (!path.endsWith(QStringLiteral(".exe"), Qt::CaseInsensitive)) return ToolResult{"path must end in .exe.", true};
+    path = QDir::cleanPath(QFileInfo(path).absoluteFilePath());
+    if (QFileInfo::exists(path)) return ToolResult{path + " is already there; give another path (it isn't overwritten).", true};
+    mmod::trainer::Spec spec;
+    spec.process = process_->name();
+    const QString game = QString::fromStdWString(spec.process);
+    spec.title = input.value("title").toString().trimmed().toStdString();
+    if (spec.title.empty()) spec.title = QFileInfo(game).completeBaseName().toStdString() + " trainer";
+
+    QStringList names;
+    auto add = [&](mmod::trainer::Cheat cheat) {
+        names << QString::fromStdString(cheat.name) + (cheat.hotkey.empty() ? QString() : QStringLiteral(" (%1)").arg(QString::fromStdString(cheat.hotkey)));
+        spec.cheats.push_back(std::move(cheat));
+    };
+    // Cheats given as objects (a JSON text works too, as the command line passes them).
+    for (const auto& item : input.value("cheats").toArray()) {
+        QJsonObject c = item.toObject();
+        if (item.isString()) c = QJsonDocument::fromJson(item.toString().toUtf8()).object();
+        mmod::trainer::Cheat cheat;
+        cheat.name = c.value("name").toString().trimmed().toStdString();
+        cheat.hotkey = c.value("hotkey").toString().trimmed().toStdString();
+        if (cheat.name.empty()) return ToolResult{"Every cheat needs a name.", true};
+        const QString lua = c.value("lua").toString();
+        const QString aa = c.value("auto_assembler").toString();
+        if (!lua.trimmed().isEmpty()) {
+            cheat.kind = mmod::trainer::Cheat::Kind::Lua;
+            cheat.script = lua.toStdString();
+        } else if (!aa.trimmed().isEmpty()) {
+            cheat.kind = mmod::trainer::Cheat::Kind::AutoAssembler;
+            cheat.script = aa.toStdString();
+        } else if (!c.value("target").toString().trimmed().isEmpty()) {
+            QString error;
+            const auto target = resolveTarget(c, &error);
+            if (!target) return ToolResult{QStringLiteral("Cheat '%1': %2").arg(QString::fromStdString(cheat.name), error), true};
+            if (!target->source.isEmpty()) {
+                return ToolResult{QStringLiteral("Cheat '%1': a trainer can't follow C# paths; use the value's address list entry or a "
+                                       "Lua cheat (mono.write) instead.")
+                            .arg(QString::fromStdString(cheat.name)),
+                        true};
+            }
+            const QString value = c.value("value").toString().trimmed();
+            if (value.isEmpty()) return ToolResult{QStringLiteral("Cheat '%1' needs a value to keep.").arg(QString::fromStdString(cheat.name)), true};
+            mmod::trainer::HeldValue held;
+            held.path = target->path;
+            held.type = target->type;
+            held.label = cheat.name;
+            try {
+                const auto parsed = mmod::parse_value(target->type, value.toStdString());
+                for (const auto b : parsed.bytes) held.bytes.push_back(static_cast<std::uint8_t>(b));
+            } catch (const std::invalid_argument& e) {
+                return ToolResult{QStringLiteral("Cheat '%1': %2").arg(QString::fromStdString(cheat.name), QString::fromUtf8(e.what())), true};
+            }
+            cheat.kind = mmod::trainer::Cheat::Kind::Value;
+            cheat.values.push_back(std::move(held));
+        } else {
+            return ToolResult{QStringLiteral("Cheat '%1' needs lua, auto_assembler or target + value.").arg(QString::fromStdString(cheat.name)), true};
+        }
+        add(std::move(cheat));
+    }
+    // .lua files: one cheat each (its name and hotkey from '-- name:' and '-- hotkey:' lines).
+    for (const auto& item : input.value("lua_files").toArray()) {
+        QFile file(item.toString().trimmed());
+        if (!file.open(QIODevice::ReadOnly | QIODevice::Text)) return ToolResult{"Can't read " + file.fileName() + ".", true};
+        const QString script = QString::fromUtf8(file.readAll());
+        mmod::trainer::Cheat cheat;
+        cheat.kind = mmod::trainer::Cheat::Kind::Lua;
+        cheat.script = script.toStdString();
+        cheat.name = QFileInfo(file.fileName()).completeBaseName().toStdString();
+        for (const QString& line : script.split('\n')) {
+            const QString t = line.trimmed();
+            if (t.startsWith(QStringLiteral("-- name:"), Qt::CaseInsensitive)) cheat.name = t.mid(8).trimmed().toStdString();
+            if (t.startsWith(QStringLiteral("-- hotkey:"), Qt::CaseInsensitive)) cheat.hotkey = t.mid(10).trimmed().toStdString();
+        }
+        add(std::move(cheat));
+    }
+    if (spec.cheats.empty()) return ToolResult{"No cheats: give cheats and/or lua_files.", true};
+
+    Change change;
+    change.kind = Change::Kind::Trainer;
+    change.target = QDir::toNativeSeparators(path);
+    change.currentText = game;
+    change.valueText = names.join(QStringLiteral(", "));
+    change.reason = input.value("reason").toString().trimmed();
+    const auto bytes = mmod::trainer::write_spec(spec);
+    change.bytes = QByteArray(reinterpret_cast<const char*>(bytes.data()), static_cast<qsizetype>(bytes.size()));
+    return change;
+}
+
 ToolResult Toolbox::apply(const Change& change) {
     if (change.kind == Change::Kind::Clock) {
         if (!clock_) return {"The speedhack isn't available here.", true};
@@ -2029,6 +2149,25 @@ ToolResult Toolbox::apply(const Change& change) {
         if (!result) return {"The call didn't work: " + QString::fromStdString(error), true};
         return {QStringLiteral("Approved and done: %1 ran%2 (undo can't take it back).")
                     .arg(change.target, result->empty() ? QString() : QStringLiteral(" and gave back %1").arg(QString::fromStdString(*result)))};
+    }
+    if (change.kind == Change::Kind::Trainer) {
+        std::string error;
+        const auto spec = mmod::trainer::read_spec(
+            std::vector<std::uint8_t>(reinterpret_cast<const std::uint8_t*>(change.bytes.constData()),
+                                      reinterpret_cast<const std::uint8_t*>(change.bytes.constData()) + change.bytes.size()),
+            &error);
+        if (!spec) return {"The trainer's cheats couldn't be read back: " + QString::fromStdString(error), true};
+        const QString runtime = QDir(QCoreApplication::applicationDirPath()).filePath(QStringLiteral("MMOD-Trainer.exe"));
+        if (!QFileInfo::exists(runtime)) return {"MMOD-Trainer.exe isn't next to MMOD (expected at " + runtime + ").", true};
+        if (QFileInfo::exists(change.target)) return {change.target + " is already there; give another path.", true};
+        if (!mmod::trainer::make_trainer(runtime.toStdWString(), *spec, change.target.toStdWString(), &error)) {
+            return {"The trainer couldn't be written: " + QString::fromStdString(error), true};
+        }
+        return {QStringLiteral("Approved and done: wrote %1 with %2 cheat(s): %3. Run it next to the game (undo can't take it "
+                               "back; delete the file to remove it).")
+                    .arg(change.target)
+                    .arg(spec->cheats.size())
+                    .arg(change.valueText)};
     }
     if (change.kind == Change::Kind::Console || change.kind == Change::Kind::ConsoleUnlock) {
         if (!reader_) return {"This isn't an Unreal Engine game MMOD can read.", true};

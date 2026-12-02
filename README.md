@@ -150,6 +150,10 @@ the source and how to contribute.
   longer one wins (Ctrl+F1 doesn't also press F1). If a key is taken in someone's game, they can
   pick another in the trainer (**Change hotkey…**, or F2); it's kept in
   `%APPDATA%\MMOD\Trainers`, and **Default** goes back to the trainer's own.
+  From the command line (or an agent), `mmod-cli export_trainer "My trainer.exe" "why"
+  lua_files=cheats\godmode.lua` writes one too: each `.lua` file becomes a cheat (a `-- name:` line
+  names it, a `-- hotkey: F5` line gives its hotkey), and `cheats=[{...}]` adds Lua, Auto Assembler
+  or kept values (game paths become pointer chains). It's approved first and never overwrites a file.
   The trainer's **Licences** button shows the licences of what's built into it. Lua scripts in a trainer
   reach a Unity game's C# code too (`mono.read`/`write`/`call`, `mono:` paths); export warns when a
   script uses things only MMOD's window has (the address list, the speedhack, C# source). Entries need an address that survives a restart (a

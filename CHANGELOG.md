@@ -1,5 +1,16 @@
 # Changes
 
+## Next
+
+- **Trainers from the command line:** `mmod-cli export_trainer` (and the agent tool of the same name)
+  writes a standalone trainer from `.lua` files (named and given hotkeys by `-- name:` and
+  `-- hotkey:` lines) and/or cheats given as Lua, Auto Assembler or kept values.
+- Unreal paths into arrays work in Unreal 5 games (e.g. `player.Debug Items[0]`): MMOD read the
+  array's flags where Unreal 5 keeps the element type, and said it wasn't an array.
+- Fly and up/down also find the movement of players that aren't standard characters but use
+  Unreal's character movement under another name.
+- The command line keeps objects in list arguments (`cheats=[{...}]`).
+
 ## 1.2.0 (2026-12-02)
 
 - **Live game view** (Unreal tab > Map… > Game view): in games drawing with Direct3D 11 the map's

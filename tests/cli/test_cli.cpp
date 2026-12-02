@@ -1,6 +1,7 @@
 // mmod-cli and its MCP server, run as real processes against MMOD-TestTarget.exe (with its fake
 // Unreal player). Uses its own pipe name so it never touches a service the user is running.
 
+#include <QFileInfo>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -13,6 +14,7 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include <mmod/core/trainer.hpp>
 #include <mmod/core/mono.hpp>
 #include <mmod/core/pointer.hpp>
 #include <mmod/core/process.hpp>
@@ -61,6 +63,7 @@ private slots:
     void godotGame();
     void crashReport();
     void mcpServer();
+    void exportTrainer();  // last: it leaves a session of its own
     void cleanupTestCase();
 
 private:
@@ -286,6 +289,44 @@ void CliTest::offlineCommandsAndParity() {
     const Run docs = cli({"docs"});
     QCOMPARE(docs.exit, 0);
     for (const QString& n : names(listed)) QVERIFY2(docs.out.contains("### " + n), qPrintable(n));
+}
+
+// export_trainer: a trainer EXE from a .lua file (named and given a hotkey by its comments) and a
+// value cheat given as JSON (a game path, kept as a pointer chain).
+void CliTest::exportTrainer() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString lua = dir.filePath(QStringLiteral("godmode.lua"));
+    {
+        QFile f(lua);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write("-- name: God mode\n-- hotkey: F5\nunreal.write('player.Health', 100)\n");
+    }
+    const QString exe = dir.filePath(QStringLiteral("TestTarget trainer.exe"));
+    cli({"stop"});  // a fresh session
+    Run r = cli({"attach", QString::number(pid_)});
+    QVERIFY2(r.exit == 0, qPrintable(r.out + r.err));
+    r = cli({"export_trainer", exe, "Testing the trainer export", "lua_files=" + lua,
+             QStringLiteral("cheats=[{\"name\":\"Infinite ammo\",\"hotkey\":\"F6\",\"target\":\"player.Ammo\",\"value\":\"99\"}]")});
+    QVERIFY2(r.exit == 0 && r.out.contains("God mode (F5)") && r.out.contains("Infinite ammo (F6)"), qPrintable(r.out + r.err));
+    QVERIFY(QFileInfo::exists(exe));
+    std::string error;
+    const auto spec = mmod::trainer::embedded_spec(exe.toStdWString(), &error);
+    QVERIFY2(spec.has_value(), error.c_str());
+    QCOMPARE(spec->process, std::wstring(L"MMOD-TestTarget.exe"));
+    QCOMPARE(static_cast<int>(spec->cheats.size()), 2);
+    QCOMPARE(spec->cheats[0].kind, mmod::trainer::Cheat::Kind::Value);
+    QCOMPARE(spec->cheats[0].hotkey, std::string("F6"));
+    QVERIFY(spec->cheats[0].values.at(0).path.module.size() > 0);  // a chain from the game, not an address
+    QCOMPARE(spec->cheats[1].kind, mmod::trainer::Cheat::Kind::Lua);
+    QCOMPARE(spec->cheats[1].name, std::string("God mode"));
+    QCOMPARE(spec->cheats[1].hotkey, std::string("F5"));
+    // An existing file isn't overwritten; no cheats is refused.
+    r = cli({"export_trainer", exe, "Again", "lua_files=" + lua});
+    QVERIFY(r.exit != 0 && (r.out + r.err).contains("already there"));
+    r = cli({"export_trainer", dir.filePath(QStringLiteral("empty.exe")), "Nothing"});
+    QVERIFY(r.exit != 0 && (r.out + r.err).contains("No cheats"));
+    QVERIFY(cli({"detach"}).exit == 0);
 }
 
 void CliTest::sessionAcrossCommands() {

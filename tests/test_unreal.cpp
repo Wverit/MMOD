@@ -289,6 +289,14 @@ TEST_CASE("Unreal paths resolve fields, structs, objects and errors") {
     CHECK_FALSE(resolve_path(*reader, process, modules, "player.Health.Value", &error));
     CHECK_FALSE(resolve_path(*reader, process, modules, "world.OwningGameInstance.LocalPlayers[5]", &error));
     CHECK(error.find("has 1 items") != std::string::npos);
+    // An array whose element property comes after Unreal 5's array flags, and a name with a space.
+    const auto item = resolve_path(*reader, process, modules, "player.Debug Items[1]", &error);
+    INFO(error);
+    REQUIRE(item);
+    CHECK(item->property.type == "IntProperty");
+    CHECK(process.read<std::int32_t>(*resolve(process, modules, item->path)).value_or(0) == 22);
+    CHECK_FALSE(resolve_path(*reader, process, modules, "player.Debug Items[3]", &error));
+    CHECK(error.find("has 3 items") != std::string::npos);
     CHECK_FALSE(resolve_path(*reader, process, modules, "player.Target.Anything", &error));
     CHECK(error.find("null") != std::string::npos);
 }

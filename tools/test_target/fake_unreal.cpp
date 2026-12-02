@@ -547,6 +547,14 @@ const FakeUnreal& build_fake_unreal() {
     put<std::int32_t>(speeds, kExtra + 0x1C, 0x18);  // entry size
     // FText Title: { ITextData*; uint32 Flags }, the text data holding an FString at +0x28.
     add_property(character, "Title", "TextProperty", 0x490, 0x10);
+    // An array laid out as Unreal 5 does it: EArrayPropertyFlags first, then the element property.
+    {
+        std::uint8_t* items = add_property(character, "Debug Items", "ArrayProperty", 0x4E8, 16);
+        std::uint8_t* element = inner_property("IntProperty");
+        put<std::int32_t>(element, kElementSize, 4);
+        put<std::uint64_t>(items, kExtra, 0);  // ArrayFlags (none)
+        put<void*>(items, kExtra + 8, element);
+    }
     add_property(character, "Target", "ObjectProperty", 0x4E0, 8, actor);  // nothing yet (null)
 
     // Instances: World -> GameInstance -> LocalPlayers[0] -> PlayerController -> pawn
@@ -573,6 +581,15 @@ const FakeUnreal& build_fake_unreal() {
     put<void*>(controller, 0x338, pawn);
 
     put<float>(pawn, 0x68, 1.0f);  // CustomTimeDilation
+    {
+        auto* debugItems = reinterpret_cast<std::int32_t*>(allocate(3 * sizeof(std::int32_t)));
+        debugItems[0] = 11;
+        debugItems[1] = 22;
+        debugItems[2] = 33;
+        put<void*>(pawn, 0x4E8, debugItems);
+        put<std::int32_t>(pawn, 0x4F0, 3);
+        put<std::int32_t>(pawn, 0x4F4, 3);
+    }
     put<float>(pawn, 0x400, 87.5f);
     put<double>(pawn, 0x408, 64.25);
     put<std::int32_t>(pawn, 0x410, 30);

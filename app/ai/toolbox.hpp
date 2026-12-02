@@ -51,7 +51,7 @@ struct Change {
     // UnrealCall: call an Unreal function (target) on an object (on) with arguments.
     // Teleport: move the Unreal player to valueText ("x,y,z"; it's at currentText).
     enum class Kind { Write, Freeze, Patch, Script, Lua, Helper, Clock, Mono, Call, Scene, Console, ConsoleUnlock, UnrealCall,
-                      Teleport, Fly };
+                      Teleport, Fly, Trainer };
     double speed = 1.0;     // Clock: the new speed
     Kind kind = Kind::Write;
     mmod::PointerPath path;
@@ -150,6 +150,7 @@ private:
     ToolResult pointerScan(const QJsonObject& input, bool rescan);
     ToolResult unityScene(const QJsonObject& input);
     ToolResult unrealFunctions(const QJsonObject& input);
+    std::variant<ToolResult, Change> exportTrainer(const QJsonObject& input);
     std::vector<mmod::PointerPath> pointerResults_;  // the last pointer scan's chains (pointer_rescan narrows them)
     // Any address: an Unreal path (object or field of any type) or an address text.
     std::optional<mmod::Address> resolveAddress(const QString& text, QString* error) const;

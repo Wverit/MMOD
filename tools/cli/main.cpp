@@ -238,7 +238,13 @@ bool buildInput(const QJsonObject& tool, const QStringList& args, QJsonObject* i
             QJsonArray items = input->value(key).toArray();
             const QJsonDocument parsed = value.startsWith('[') ? QJsonDocument::fromJson(value.toUtf8()) : QJsonDocument();
             if (parsed.isArray()) {
-                for (const auto& item : parsed.array()) items.append(item.isString() ? item : QJsonValue(item.toVariant().toString()));
+                for (const auto& item : parsed.array()) {
+                    if (item.isObject()) {
+                        items.append(item);  // e.g. a trainer's cheat: {"name": ..., "lua": ...}
+                    } else {
+                        items.append(item.isString() ? item : QJsonValue(item.toVariant().toString()));
+                    }
+                }
             } else {
                 items.append(value);
             }

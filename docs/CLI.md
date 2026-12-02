@@ -528,6 +528,20 @@ Unreal Engine games: lets the player fly (CharacterMovement's Flying mode; it fl
 | `reason` | string | yes | One sentence for the user |
 | `through_walls` | boolean | no | Pass through walls |
 
+### export_trainer
+
+Writes a standalone trainer for the attached game: an EXE (MMOD-Trainer.exe with the cheats added) that the player runs next to the game, each cheat switched on and off with a checkbox or its hotkey. Cheats come from `cheats` (each an object: name, optional hotkey such as F1 or Ctrl+H, and one of lua (a Lua script, as run_lua; its onDisable() runs when switched off), auto_assembler (a script with [ENABLE] and [DISABLE]) or target + value (+ type) to keep a value, as freeze_value; game paths become pointer chains, so they work after a restart) and/or from `lua_files` (.lua files: one cheat each, named after the file, or by a '-- name: ...' line, with a '-- hotkey: F1' line for its hotkey). The user approves it first. An existing file isn't overwritten.
+
+`mmod-cli export_trainer <path> <reason> [cheats=…] [lua_files=…] [title=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `cheats` | array | no | Cheats: {name, hotkey, lua \| auto_assembler \| target + value + type} |
+| `lua_files` | array | no | Paths of .lua files, one cheat each |
+| `path` | string | yes | Where to write it, ending in .exe |
+| `reason` | string | yes | One sentence for the user |
+| `title` | string | no | The trainer window's title (default: '<game> trainer') |
+
 ### unreal_console
 
 Unreal Engine games: runs a console command in the game, as if typed into its console (through the engine's ExecuteConsoleCommand on the game thread), e.g. 'stat fps' or 'slomo 0.5'. Shipping games leave many commands out; those do nothing. Commands that go online (open <address>, travel, connect) are refused. The user approves it first; undo can't take it back.

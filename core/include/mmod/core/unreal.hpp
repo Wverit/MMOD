@@ -138,6 +138,8 @@ public:
     std::int32_t struct_size(Address strukt) const;
     std::vector<Property> own_properties(Address strukt) const;
     // Reads one FProperty (e.g. an ArrayProperty's element type, Property::inner).
+    // Whether `field` is an FProperty (or, in old engines, a UProperty): its class is a "...Property".
+    bool looks_like_property(Address field) const;
     Property read_property(Address field) const;
 
     // TMap / TSet at `at` (the field's address): how many entries, and the indexes of the used
