@@ -431,6 +431,9 @@ void MainWindow::buildDocks() {
     unrealPanel_ = new UnrealPanel(this);
     unrealPanel_->setObjectName(QStringLiteral("unrealPanel"));
     tabs_->addTab(unrealPanel_, tr("Unreal"));
+    // Find a value… looks at the player's fields by name first in Unreal games.
+    scanPanel_->setNamedFields([this](const QString& word) { return unrealPanel_->namedFields(word); },
+                               [this](const QString& path, QString* error) { return unrealPanel_->addField(path, error); });
 
     // Unity (Mono) browser
     unityPanel_ = new UnityPanel(this);

@@ -2,6 +2,10 @@
 
 ## Next
 
+- **Find a value…** (Scanner tab): a guide to finding health, ammo or money: type the number, change
+  it in the game, type the new one, until a few places are left (for a bar: say whether it went up or
+  down); then add them to the address list. In Unreal games it first lists the player's fields named
+  like it (`player.Health = 87.5`), often found without scanning.
 - **Map for Unity games** (Unity tab > Scene > right-click an object > Map, with this as the player…):
   the scene's objects from above, in metres, with Nearby, pins and the trail; double-click teleports
   the object (onto the highest thing nearby, or with Shift at its height).

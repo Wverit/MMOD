@@ -2,8 +2,11 @@
 
 #include <QFutureWatcher>
 #include <QString>
+#include <QList>
+#include <QPair>
 #include <QWidget>
 
+#include <functional>
 #include <memory>
 
 #include <mmod/core/debugger.hpp>
@@ -13,6 +16,7 @@ class QCheckBox;
 class QComboBox;
 class QSpinBox;
 class QFormLayout;
+class QDialog;
 class QLabel;
 class QLineEdit;
 class QProgressBar;
@@ -51,6 +55,18 @@ public:
     // Most rows the results table shows; the count label gives the full total.
     static constexpr int kMaxShown = 2000;
 
+    // Find a value…: a guide through the scans for one value (health, ammo, money): the number
+    // typed each time it changes, or (for a bar) whether it went up or down, until a few are left.
+    // In Unreal games it first looks for the player's fields named like it (see setNamedFields).
+    QDialog* openGuide();
+    // Where the guide finds fields by name (path and value as text; empty: none) and adds one.
+    void setNamedFields(std::function<QList<QPair<QString, QString>>(const QString& word)> find,
+                        std::function<bool(const QString& path, QString* error)> add) {
+        findNamed_ = std::move(find);
+        addNamed_ = std::move(add);
+    }
+    std::uint64_t resultCount() const;  // what the scans have found so far
+
 signals:
     void logMessage(const QString& message);
     // The user chose results to keep (double-click, button or context menu).
@@ -86,6 +102,8 @@ private:
         std::shared_ptr<mmod::Scanner> scanner;
     };
     QList<Lane> lanes_;
+    std::function<QList<QPair<QString, QString>>(const QString&)> findNamed_;
+    std::function<bool(const QString&, QString*)> addNamed_;
     bool allTypes() const { return !lanes_.isEmpty(); }
     bool hasResults() const;
     mmod::ValueType rowType(int row) const;  // "Group of values" is chosen (a first scan)

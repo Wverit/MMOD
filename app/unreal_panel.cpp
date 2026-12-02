@@ -890,6 +890,31 @@ std::optional<mmod::unreal::GroundTrace> UnrealPanel::groundTrace(QString* error
     return trace;
 }
 
+QList<QPair<QString, QString>> UnrealPanel::namedFields(const QString& word) const {
+    QList<QPair<QString, QString>> out;
+    const mmod::Address pawn = reader_ && process_ ? reader_->player_pawn() : 0;
+    if (!pawn) return out;
+    // Only the last part's name counts (player.PlayerInventory.Ammo matches "ammo").
+    for (const auto& f : mmod::unreal::snapshot_fields(*reader_, *process_, pawn, "player")) {
+        const QString path = QString::fromStdString(f.path);
+        if (path.section('.', -1).contains(word, Qt::CaseInsensitive)) out.append({path, QString::fromStdString(f.value)});
+        if (out.size() >= 50) break;
+    }
+    return out;
+}
+
+bool UnrealPanel::addField(const QString& path, QString* error) {
+    std::string why;
+    const auto target = reader_ ? mmod::unreal::resolve_path(*reader_, *process_, modules_, path.toStdString(), &why) : std::nullopt;
+    const auto type = target ? mmod::unreal::value_type_of(target->property) : std::nullopt;
+    if (!target || !type) {
+        *error = target ? tr("%1 isn't a number").arg(path) : QString::fromStdString(why);
+        return false;
+    }
+    emit addPath(target->path, type->first, type->second, path);
+    return true;
+}
+
 QDialog* UnrealPanel::openChanges(QString* error) {
     if (!reader_ || !process_) {
         if (error) *error = tr("Attach to an Unreal Engine game first.");

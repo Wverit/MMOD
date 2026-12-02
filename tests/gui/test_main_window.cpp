@@ -81,6 +81,7 @@ private slots:
     void valueGraph();
     void groupScan();
     void allTypesScan();
+    void findValueGuide();
     void saveBackups();
     void unrealTools();
     void updateCheck();
@@ -1391,6 +1392,39 @@ void MainWindowTest::overheadMap() {
 // Scanner tab > Value type: All number types: the number is found however it's stored (here a
 // 4-byte number and a double, in this test's own memory), each row with its type; next scans
 // narrow every type together, and rows go to the address list with their own type.
+// Scanner tab > Find a value…: the number typed, changed in the "game" (this test's memory), typed
+// again, until a few places are left; then added to the address list.
+void MainWindowTest::findValueGuide() {
+    auto health = std::make_unique<std::int32_t>(81'234'567);
+    auto process = mmod::Process::open(static_cast<std::uint32_t>(QCoreApplication::applicationPid()));
+    mmod::app::ScanPanel panel;
+    panel.setProcess(&process);
+    panel.show();
+    QList<quint64> added;
+    connect(&panel, &mmod::app::ScanPanel::addToAddressList, this,
+            [&added](const QList<quint64>& addresses, mmod::ValueType, int) { added += addresses; });
+    auto* guide = panel.openGuide();
+    QVERIFY(guide);
+    auto* step = guide->findChild<QLabel*>(QStringLiteral("guideStep"));
+    guide->findChild<QLineEdit*>(QStringLiteral("guideName"))->setText(QStringLiteral("Health"));
+    guide->findChild<QLineEdit*>(QStringLiteral("guideNumber"))->setText(QStringLiteral("81234567"));
+    guide->findChild<QPushButton*>(QStringLiteral("guideGo"))->click();
+    QTRY_VERIFY_WITH_TIMEOUT(step->text().contains(QStringLiteral("places have that number")) ||
+                                 step->text().contains(QStringLiteral("Found it")),
+                             30000);
+    // It changes in the game; the new number is typed until it's found.
+    for (int round = 0; round < 4 && !step->text().contains(QStringLiteral("Found it")); ++round) {
+        *health -= 17;
+        guide->findChild<QLineEdit*>(QStringLiteral("guideNumber"))->setText(QString::number(*health));
+        guide->findChild<QPushButton*>(QStringLiteral("guideGo"))->click();
+        QTRY_VERIFY_WITH_TIMEOUT(!step->text().contains(QStringLiteral("Searching")), 30000);
+    }
+    QVERIFY2(step->text().contains(QStringLiteral("Found it")), qPrintable(step->text()));
+    guide->findChild<QPushButton*>(QStringLiteral("guideAdd"))->click();
+    QVERIFY(added.contains(reinterpret_cast<quintptr>(health.get())));
+    guide->close();
+}
+
 void MainWindowTest::allTypesScan() {
     struct Values {
         std::int32_t asInt = 73'519'864;
@@ -1521,6 +1555,21 @@ void MainWindowTest::unrealTools() {
     window.findChild<QAction*>(QStringLiteral("attachAction"))->trigger();
     auto* panel = window.findChild<mmod::app::UnrealPanel*>(QStringLiteral("unrealPanel"));
     QTRY_VERIFY_WITH_TIMEOUT(panel->isReady(), 20000);
+    {
+        // Find a value… looks at the player's fields by name first.
+        auto* guide = window.findChild<mmod::app::ScanPanel*>(QStringLiteral("scanPanel"))->openGuide();
+        QVERIFY(guide);
+        guide->findChild<QLineEdit*>(QStringLiteral("guideName"))->setText(QStringLiteral("health"));
+        guide->findChild<QPushButton*>(QStringLiteral("guideGo"))->click();
+        auto* named = guide->findChild<QListWidget*>(QStringLiteral("guideNamed"));
+        QVERIFY(named->count() >= 1);
+        QVERIFY2(named->item(0)->text().startsWith(QStringLiteral("player.Health = 87.5")), qPrintable(named->item(0)->text()));
+        auto* list = window.findChild<mmod::app::AddressListModel*>();
+        const int before = list ? list->rowCount() : 0;
+        guide->findChild<QPushButton*>(QStringLiteral("guideAdd"))->click();
+        if (list) QCOMPARE(list->rowCount(), before + 1);
+        guide->close();
+    }
     window.findChild<QTabWidget*>(QStringLiteral("mainTabs"))->setCurrentWidget(panel);
     panel->showPlayer();
     screenshot(&window, QStringLiteral("unreal-tab"));

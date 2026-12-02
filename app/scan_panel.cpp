@@ -7,6 +7,8 @@
 #include <QClipboard>
 #include <QMenu>
 #include <QComboBox>
+#include <QListWidget>
+#include <QDialog>
 #include <QFormLayout>
 #include <QGroupBox>
 #include <QHBoxLayout>
@@ -150,6 +152,11 @@ ScanPanel::ScanPanel(QWidget* parent) : QWidget(parent) {
     buttons->addWidget(firstButton_);
     buttons->addWidget(nextButton_);
     column->addLayout(buttons);
+    auto* guide = new QPushButton(tr("Find a value…"));
+    guide->setObjectName(QStringLiteral("scanGuideButton"));
+    guide->setToolTip(tr("A step-by-step guide to finding one value, such as health, ammo or money"));
+    connect(guide, &QPushButton::clicked, this, [this] { openGuide(); });
+    column->addWidget(guide);
 
     form_ = new QFormLayout;
     valueEdit_ = new QLineEdit;
@@ -354,6 +361,187 @@ void ScanPanel::showContextMenu(const QPoint& position) {
 mmod::ValueType ScanPanel::valueType() const {
     const int data = valueTypeCombo_->currentData().toInt();
     return data == kAllTypes ? mmod::ValueType::Int32 : static_cast<mmod::ValueType>(data);
+}
+
+std::uint64_t ScanPanel::resultCount() const {
+    if (allTypes()) {
+        std::uint64_t total = 0;
+        for (const auto& lane : lanes_) total += lane.scanner->has_results() ? lane.scanner->count() : 0;
+        return total;
+    }
+    return scanner_ && scanner_->has_results() ? scanner_->count() : 0;
+}
+
+QDialog* ScanPanel::openGuide() {
+    if (!process_) {
+        QMessageBox::information(this, tr("Find a value"), tr("Attach to a game first."));
+        return nullptr;
+    }
+    auto* dialog = new QDialog(this);
+    dialog->setObjectName(QStringLiteral("scanGuide"));
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle(tr("Find a value"));
+    dialog->resize(520, 420);
+    auto* layout = new QVBoxLayout(dialog);
+    auto* step = new QLabel;
+    step->setObjectName(QStringLiteral("guideStep"));
+    step->setWordWrap(true);
+    layout->addWidget(step);
+    auto* name = new QLineEdit;
+    name->setObjectName(QStringLiteral("guideName"));
+    name->setPlaceholderText(tr("What it is, e.g. Health, Ammo, Money"));
+    auto* visible = new QCheckBox(tr("I can see it as a number"));
+    visible->setObjectName(QStringLiteral("guideVisible"));
+    visible->setChecked(true);
+    auto* number = new QLineEdit;
+    number->setObjectName(QStringLiteral("guideNumber"));
+    number->setPlaceholderText(tr("The number you see now"));
+    auto* named = new QListWidget;
+    named->setObjectName(QStringLiteral("guideNamed"));
+    auto* row = new QHBoxLayout;
+    auto* go = new QPushButton(tr("Start"));
+    go->setObjectName(QStringLiteral("guideGo"));
+    auto* down = new QPushButton(tr("It went down"));
+    down->setObjectName(QStringLiteral("guideDown"));
+    auto* up = new QPushButton(tr("It went up"));
+    up->setObjectName(QStringLiteral("guideUp"));
+    auto* same = new QPushButton(tr("It didn't change"));
+    same->setObjectName(QStringLiteral("guideSame"));
+    auto* scan = new QPushButton(tr("Not these: search memory"));
+    scan->setObjectName(QStringLiteral("guideScan"));
+    auto* add = new QPushButton(tr("Add to the address list"));
+    add->setObjectName(QStringLiteral("guideAdd"));
+    for (auto* b : {go, down, up, same, scan, add}) row->addWidget(b);
+    layout->addWidget(name);
+    layout->addWidget(visible);
+    layout->addWidget(number);
+    layout->addWidget(named, 1);
+    layout->addLayout(row);
+
+    enum class Stage { Ask, Named, Typing, Bar, Done };
+    struct State {
+        Stage stage = Stage::Ask;
+        bool waiting = false;  // a scan is running
+    };
+    auto state = std::make_shared<State>();
+    auto show = [=](Stage s, const QString& text) {
+        state->stage = s;
+        step->setText(text);
+        name->setVisible(s == Stage::Ask);
+        visible->setVisible(s == Stage::Ask);
+        number->setVisible(s == Stage::Ask || s == Stage::Typing);
+        named->setVisible(s == Stage::Named);
+        go->setVisible(s == Stage::Ask || s == Stage::Typing);
+        go->setText(s == Stage::Ask ? tr("Start") : tr("Next"));
+        for (auto* b : {down, up, same}) b->setVisible(s == Stage::Bar);
+        scan->setVisible(s == Stage::Named);
+        add->setVisible(s == Stage::Named || s == Stage::Done);
+        number->clear();
+        number->setFocus();
+    };
+    auto pick = [this](mmod::ScanType type, int valueType) {
+        if (valueType != 0) valueTypeCombo_->setCurrentIndex(valueTypeCombo_->findData(valueType));
+        updateScanTypes();
+        scanTypeCombo_->setCurrentIndex(scanTypeCombo_->findData(static_cast<int>(type)));
+    };
+    // A scan, then (once it's done) the next step from what it found.
+    auto run = [=](bool first, mmod::ScanType type, const QString& value, int valueType) {
+        if (first && hasResults()) firstOrNewScan();  // a new scan: the old results go
+        pick(type, valueType);
+        valueEdit_->setText(value);
+        state->waiting = true;
+        step->setText(tr("Searching…"));
+        startScan(first);
+    };
+    auto* poll = new QTimer(dialog);
+    poll->setInterval(100);
+    QObject::connect(poll, &QTimer::timeout, dialog, [=] {
+        if (!state->waiting || scanning_) return;
+        state->waiting = false;
+        const auto found = resultCount();
+        const bool bar = state->stage == Stage::Bar;
+        if (found == 0) {
+            show(Stage::Ask, tr("Nothing matched. Check the number and start again (some games show a rounded "
+                                "number, or keep it as a bar: untick the box then)."));
+        } else if (found <= 5) {
+            show(Stage::Done, tr("Found it: %n place(s) left (in the Scanner tab's list). Add them to the address list, "
+                                 "then try changing them there to see which is the real one.",
+                                 nullptr, static_cast<int>(found)));
+        } else if (bar) {
+            show(Stage::Bar, tr("%L1 places still match. Make it change in the game again, then say how.").arg(found));
+        } else {
+            show(Stage::Typing, tr("%L1 places have that number. Now make it change in the game (take damage, fire a "
+                                   "shot, spend some), come back and type the new number.").arg(found));
+        }
+    });
+    poll->start();
+    auto startScanning = [=] {
+        if (visible->isChecked()) {
+            if (number->text().trimmed().isEmpty()) {
+                show(Stage::Ask, tr("Type the number you see now, then Start."));
+                return;
+            }
+            state->stage = Stage::Typing;
+            run(true, mmod::ScanType::Exact, number->text().trimmed(), kAllTypes);
+        } else {
+            // A bar: everything remembered now (as decimal numbers, as most bars are), then narrowed by
+            // whether it went up or down.
+            run(true, mmod::ScanType::Unknown, QString(), static_cast<int>(mmod::ValueType::Float));
+            show(Stage::Bar, tr("Remembered. Now make it change in the game (lose some health, say), come back and "
+                                "say how it changed."));
+            state->stage = Stage::Bar;
+            state->waiting = true;
+        }
+    };
+    QObject::connect(go, &QPushButton::clicked, dialog, [=] {
+        if (state->stage == Stage::Typing) {
+            if (number->text().trimmed().isEmpty()) return;
+            run(false, mmod::ScanType::Exact, number->text().trimmed(), 0);
+            return;
+        }
+        // First the player's fields named like it (Unreal games): often found without scanning.
+        const QString word = name->text().trimmed();
+        const auto fields = findNamed_ && !word.isEmpty() ? findNamed_(word) : QList<QPair<QString, QString>>();
+        if (!fields.isEmpty()) {
+            named->clear();
+            for (const auto& [path, value] : fields) {
+                auto* item = new QListWidgetItem(QStringLiteral("%1 = %2").arg(path, value));
+                item->setData(Qt::UserRole, path);
+                named->addItem(item);
+            }
+            named->setCurrentRow(0);
+            show(Stage::Named, tr("The player has fields named like \"%1\". Pick one and add it, or search memory if "
+                                  "none of them is it.").arg(word));
+            return;
+        }
+        startScanning();
+    });
+    QObject::connect(scan, &QPushButton::clicked, dialog, [=] {
+        show(Stage::Ask, tr("Type the number you see now (or untick the box for a bar), then Start."));
+        state->stage = Stage::Ask;
+        named->clear();
+    });
+    QObject::connect(down, &QPushButton::clicked, dialog, [=] { run(false, mmod::ScanType::Decreased, QString(), 0); });
+    QObject::connect(up, &QPushButton::clicked, dialog, [=] { run(false, mmod::ScanType::Increased, QString(), 0); });
+    QObject::connect(same, &QPushButton::clicked, dialog, [=] { run(false, mmod::ScanType::Unchanged, QString(), 0); });
+    QObject::connect(add, &QPushButton::clicked, dialog, [=] {
+        if (state->stage == Stage::Named) {
+            if (!named->currentItem()) return;
+            QString error;
+            if (!addNamed_ || !addNamed_(named->currentItem()->data(Qt::UserRole).toString(), &error)) {
+                step->setText(tr("Couldn't add it: %1").arg(error));
+                return;
+            }
+            step->setText(tr("Added %1 to the address list.").arg(named->currentItem()->data(Qt::UserRole).toString()));
+            return;
+        }
+        results_->selectAll();
+        addSelectedToList();
+        step->setText(tr("Added to the address list. Change each one there to see which is the real one."));
+    });
+    show(Stage::Ask, tr("What are you looking for? Give it a name, and say whether the game shows it as a number."));
+    dialog->show();
+    return dialog;
 }
 
 bool ScanPanel::hasResults() const {

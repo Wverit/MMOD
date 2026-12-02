@@ -76,6 +76,10 @@ public:
     MapDialog* openMap(QString* error = nullptr);
     // What changed?…: snapshots of the player's numbers and what changed between them (null with *error).
     QDialog* openChanges(QString* error = nullptr);
+    // The player's numbers whose path has `word` (Find a value's first look), and adding one to the
+    // address list.
+    QList<QPair<QString, QString>> namedFields(const QString& word) const;
+    bool addField(const QString& path, QString* error);
     // The Fly and Through walls boxes.
     bool setMovement(bool fly, bool throughWalls, QString* error = nullptr);
     // Free camera: the game shown through a camera WASD, Space and Ctrl move (Shift: faster) while

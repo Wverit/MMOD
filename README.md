@@ -130,6 +130,12 @@ the source and how to contribute.
   through it; fly it with **WASD**, **Space** and **Ctrl** (**Shift**: faster) while the game is in
   front, and look around with the mouse as usual. Your character holds still meanwhile (its
   movement is set to none). Untick it (or detach) and your own view and movement come back.
+- **Find a value… (Scanner tab):** a step-by-step guide for one value. Name it (Health, Ammo, Money)
+  and type the number the game shows; it scans, asks you to change it in the game and type the new
+  number, and repeats until a few places are left, then adds them to the address list. For a bar
+  or a hidden number, untick **I can see it as a number** and answer whether it went up or down
+  instead. In Unreal games it first lists the player's fields with that name, which you can add
+  straight away.
 - **What changed? (Unreal tab):** **Take snapshot** reads every number and bool of the player and of
   what its fields hold, two steps on (inventory, components, controller, stats); do something in
   the game (fire a shot, pick something up) and **Compare** lists the ones that changed by name,
