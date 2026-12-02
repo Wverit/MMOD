@@ -2,6 +2,10 @@
 
 ## Next
 
+- **Cheat Engine tables:** File > Open opens `.CT` files: values, pointers and groups go to the
+  address list and Auto Assembler scripts to the Scripts tab (switched off). Entries that start at
+  a symbol a script registers work once the script is on. Nothing runs on opening; Cheat Engine's
+  Lua, custom types and hotkeys are listed as left out.
 - **Inject a DLL** (Tools > Inject a DLL): load a mod DLL into the attached game. Before it loads,
   a warning shows whether the DLL matches the game, who signed it, whether Windows marked it as
   downloaded (and from where), and its SHA-256 with a VirusTotal link to look it up; Inject stays

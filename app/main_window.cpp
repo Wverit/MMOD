@@ -3,6 +3,7 @@
 #include "access_watch_dialog.hpp"
 #include "dissect_panel.hpp"
 #include "inject_dll_dialog.hpp"
+#include "cheat_table.hpp"
 
 #include <mmod/core/dll.hpp>
 #include <mmod/core/helper.hpp>
@@ -96,6 +97,8 @@ constexpr int kPidRole = Qt::UserRole + 2;
 constexpr int kMaxRecent = 8;
 constexpr int kLayoutVersion = 2;  // bump when the docks change, so old saved layouts are dropped
 constexpr auto kProjectFilter = "MMOD projects (*.mmod);;All files (*)";
+constexpr auto kOpenFilter =
+    "MMOD projects and Cheat Engine tables (*.mmod *.ct);;MMOD projects (*.mmod);;Cheat Engine tables (*.ct);;All files (*)";
 
 QStandardItem* cell(const QString& text, const QVariant& sortKey) {
     auto* item = new QStandardItem(text);
@@ -447,6 +450,12 @@ void MainWindow::buildDocks() {
 
     // Address list
     addressPanel_ = new AddressListPanel(this);
+    // Entries from Cheat Engine tables can start at a symbol a script registers ("pPlayer+10").
+    addressPanel_->model()->setSymbolLookup([this](const QString& name) -> std::optional<mmod::Address> {
+        const auto assembler = scriptsPanel_->assembler();
+        if (!assembler) return std::nullopt;
+        return assembler->symbol(name.toStdString());
+    });
 
     // AI assistant
     assistantPanel_ = new AssistantPanel(this);
@@ -942,6 +951,8 @@ void MainWindow::newProject() {
 }
 
 bool MainWindow::openProject(const QString& path, QString* error) {
+    lastImportReport_.clear();
+    if (path.endsWith(QLatin1String(".ct"), Qt::CaseInsensitive)) return openCheatTable(path, error);
     QString problem;
     QString processName;
     QJsonObject extras;
@@ -974,6 +985,50 @@ bool MainWindow::openProject(const QString& path, QString* error) {
     if (!process_ && !lastProcessName_.isEmpty()) {
         log(tr("This project is for %1. Attach to it to see the values.").arg(lastProcessName_));
     }
+    return true;
+}
+
+bool MainWindow::openCheatTable(const QString& path, QString* error) {
+    const QString name = QFileInfo(path).fileName();
+    QFile file(path);
+    CheatTableImport table;
+    QString problem;
+    if (!file.open(QIODevice::ReadOnly)) {
+        problem = tr("Can't open %1: %2").arg(QDir::toNativeSeparators(path), file.errorString());
+    } else if (!readCheatTable(file.readAll(), &table, &problem)) {
+        problem = tr("%1: %2").arg(name, problem);
+    }
+    if (!problem.isEmpty()) {
+        log(problem);
+        if (error) *error = problem;
+        return false;
+    }
+    // Like opening a project: the table's entries and scripts replace what's there. Nothing in it
+    // runs: scripts come in switched off and nothing is frozen.
+    QString ignored;
+    addressPanel_->model()->fromJson(QJsonArray(), &ignored);
+    for (const auto& entry : table.entries) addressPanel_->model()->addEntry(entry);
+    QJsonArray scripts;
+    for (const auto& s : table.scripts) scripts.append(QJsonObject{{"name", s.name}, {"text", s.text}});
+    scriptsPanel_->loadScriptsJson(scripts);
+    projectExtras_ = QJsonObject();
+    lastProcessName_.clear();
+    projectPath_.clear();  // saving asks where to keep it as an MMOD project
+    addressPanel_->model()->setModified(true);
+    updateTitle();
+
+    lastImportReport_.append(tr("Opened the Cheat Engine table %1: %n value(s) in the address list", nullptr,
+                                static_cast<int>(table.entries.size()))
+                                 .arg(name) +
+                             tr(" and %n Auto Assembler script(s) in the Scripts tab (switched off).", nullptr,
+                                static_cast<int>(table.scripts.size())) +
+                             (table.skipped.isEmpty() ? QString()
+                                                      : tr(" %n thing(s) weren't brought over (see details).", nullptr,
+                                                           static_cast<int>(table.skipped.size()))) +
+                             tr(" Save it to keep it as an MMOD project."));
+    for (const auto& s : table.skipped) lastImportReport_.append(tr("Not brought over: %1").arg(s));
+    for (const auto& n : table.notes) lastImportReport_.append(n);
+    for (const auto& line : lastImportReport_) log(line);
     return true;
 }
 
@@ -1034,10 +1089,17 @@ void MainWindow::openProjectAction() {
     const QString start = projectPath_.isEmpty()
                               ? QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation)
                               : QFileInfo(projectPath_).absolutePath();
-    const QString path = QFileDialog::getOpenFileName(this, tr("Open Project"), start, tr(kProjectFilter));
+    const QString path = QFileDialog::getOpenFileName(this, tr("Open Project"), start, tr(kOpenFilter));
     if (path.isEmpty()) return;
     QString error;
-    if (!openProject(path, &error)) QMessageBox::warning(this, tr("Open Project"), error);
+    if (!openProject(path, &error)) {
+        QMessageBox::warning(this, tr("Open Project"), error);
+    } else if (!lastImportReport_.isEmpty()) {
+        QMessageBox box(QMessageBox::Information, tr("Cheat Engine table"), lastImportReport_.first(), QMessageBox::Ok, this);
+        box.setObjectName(QStringLiteral("cheatTableReport"));
+        if (lastImportReport_.size() > 1) box.setDetailedText(lastImportReport_.mid(1).join(QLatin1Char('\n')));
+        box.exec();
+    }
 }
 
 bool MainWindow::saveProjectAction() {

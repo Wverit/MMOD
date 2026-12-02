@@ -398,6 +398,16 @@ void AddressListModel::setType(int row, mmod::ValueType type, int length) {
 std::optional<mmod::Address> AddressListModel::resolve(const AddressEntry& entry) const {
     if (!process_) return std::nullopt;
     if (!entry.source.isEmpty() && entry.foundIn != process_->pid()) return std::nullopt;
+    if (!entry.module.isEmpty() && symbols_ && !modules_.base_of(entry.module.toStdWString())) {
+        // Not a module: a symbol a script registered (only while that script is on).
+        const auto symbol = symbols_(entry.module);
+        if (!symbol) return std::nullopt;
+        mmod::PointerPath path = entry.path();
+        path.module.clear();
+        path.base = *symbol + entry.offset;
+        path.signature.clear();
+        return mmod::resolve(*process_, modules_, path);
+    }
     if (!entry.backups.isEmpty()) {
         return mmod::resolve_agreed(*process_, modules_, entry.path(),
                                     std::vector<mmod::PointerPath>(entry.backups.begin(), entry.backups.end()));

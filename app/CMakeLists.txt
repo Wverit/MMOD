@@ -56,6 +56,8 @@ qt_add_library(mmod_app STATIC
     access_watch_dialog.cpp
     access_watch_dialog.hpp
     inject_dll_dialog.cpp
+    cheat_table.cpp
+    cheat_table.hpp
     inject_dll_dialog.hpp
     pointer_scan_dialog.cpp
     pointer_scan_dialog.hpp

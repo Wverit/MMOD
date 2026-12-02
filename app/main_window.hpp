@@ -76,7 +76,10 @@ public:
     // Project files (*.mmod). These don't ask questions; the menu actions wrap them with
     // file dialogs and "save changes?" prompts.
     void newProject();
+    // An MMOD project, or a Cheat Engine table (.ct: its values and Auto Assembler scripts).
     bool openProject(const QString& path, QString* error = nullptr);
+    // What the last Cheat Engine table brought over and left out (first line: the summary).
+    QStringList lastImportReport() const { return lastImportReport_; }
     bool saveProject(const QString& path, QString* error = nullptr);
     QString projectPath() const { return projectPath_; }
 
@@ -117,6 +120,7 @@ private:
     void newProjectAction();
     void exportTrainerAction();
     void openProjectAction();
+    bool openCheatTable(const QString& path, QString* error);
     bool saveProjectAction();
     bool saveProjectAsAction();
     bool maybeSave();  // false = the user cancelled
@@ -147,6 +151,7 @@ private:
     std::optional<std::uint32_t> selectedPid() const;
 
     std::optional<mmod::Process> process_;
+    QStringList lastImportReport_;
     QString projectPath_;
     QString lastProcessName_;  // saved in the project so it can suggest what to attach to
     int aliveTicks_ = 0;

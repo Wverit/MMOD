@@ -73,6 +73,10 @@ public:
 
     // The attached process and its modules, or nullptr when detached.
     void setProcess(mmod::Process* process, const mmod::ModuleMap& modules);
+    // Names that aren't modules ("pPlayer" in "pPlayer+10", from a Cheat Engine table) are looked
+    // up here: the symbols Auto Assembler scripts register. Unset: none.
+    using SymbolLookup = std::function<std::optional<mmod::Address>(const QString& name)>;
+    void setSymbolLookup(SymbolLookup lookup) { symbols_ = std::move(lookup); }
 
     int rowCount(const QModelIndex& parent = {}) const override;
     int columnCount(const QModelIndex& parent = {}) const override;
@@ -125,6 +129,7 @@ private:
     QList<QByteArray> current_;  // last value read per entry; empty = unreadable
     mmod::Process* process_ = nullptr;
     mmod::ModuleMap modules_;
+    SymbolLookup symbols_;
     bool modified_ = false;
 };
 

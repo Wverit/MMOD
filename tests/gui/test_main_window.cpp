@@ -45,6 +45,7 @@
 #include "format.hpp"
 #include "godot_panel.hpp"
 #include "inject_dll_dialog.hpp"
+#include "cheat_table.hpp"
 #include "main_window.hpp"
 #include "pointer_scan_dialog.hpp"
 #include "theme.hpp"
@@ -63,6 +64,7 @@ private slots:
     void exportTrainer();
     void godotTab();
     void injectDll();
+    void cheatTable();
     void cleanupTestCase();
 
 private:
@@ -710,6 +712,150 @@ void MainWindowTest::injectDll() {
     exe->reject();
     game.kill();
     game.waitForFinished(3000);
+}
+
+// Cheat Engine tables (.CT): values, pointers (both ways of writing them), groups and Auto
+// Assembler scripts come over; Lua, custom types and calculations are reported, never run.
+void MainWindowTest::cheatTable() {
+    using mmod::app::parseCheatEngineAddress;
+    QString module;
+    quint64 offset = 0;
+    QList<qint64> chain;
+    QVERIFY(parseCheatEngineAddress(QStringLiteral("\"Game-Win64-Shipping.exe\"+1A2B0"), {QStringLiteral("38"), QStringLiteral("1D8")},
+                                    &module, &offset, &chain));
+    QCOMPARE(module, QStringLiteral("Game-Win64-Shipping.exe"));
+    QCOMPARE(offset, quint64(0x1A2B0));
+    QCOMPARE(chain, (QList<qint64>{0x1D8, 0x38}));  // Cheat Engine lists the last offset first
+    QVERIFY(parseCheatEngineAddress(QStringLiteral("[[Game.exe+10]+1D8]+38"), {}, &module, &offset, &chain));
+    QCOMPARE(module, QStringLiteral("Game.exe"));
+    QCOMPARE(offset, quint64(0x10));
+    QCOMPARE(chain, (QList<qint64>{0x1D8, 0x38}));
+    QVERIFY(parseCheatEngineAddress(QStringLiteral("pPlayer+10"), {}, &module, &offset, &chain));
+    QCOMPARE(module, QStringLiteral("pPlayer"));
+    QCOMPARE(offset, quint64(0x10));
+    QVERIFY(chain.isEmpty());
+    QVERIFY(parseCheatEngineAddress(QStringLiteral("1F2A3B40"), {}, &module, &offset, &chain));
+    QVERIFY(module.isEmpty());
+    QCOMPARE(offset, quint64(0x1F2A3B40));
+    QVERIFY(!parseCheatEngineAddress(QStringLiteral("Game.exe+10*4"), {}, &module, &offset, &chain));
+    QVERIFY(!parseCheatEngineAddress(QStringLiteral("Game.exe+10"), {QStringLiteral("pOffset")}, &module, &offset, &chain));
+
+    const QByteArray xml = R"(<?xml version="1.0" encoding="utf-8"?>
+<CheatTable CheatEngineTableVersion="45">
+  <CheatEntries>
+    <CheatEntry>
+      <ID>1</ID>
+      <Description>"Infinite health"</Description>
+      <VariableType>Auto Assembler Script</VariableType>
+      <AssemblerScript>[ENABLE]
+alloc(newmem,64)
+registersymbol(pPlayer)
+[DISABLE]
+unregistersymbol(pPlayer)
+dealloc(newmem)
+</AssemblerScript>
+      <CheatEntries>
+        <CheatEntry>
+          <ID>2</ID>
+          <Description>"Health"</Description>
+          <VariableType>Float</VariableType>
+          <Address>pPlayer+10</Address>
+          <Hotkeys><Hotkey><Action>Set Value</Action><Keys><Key>112</Key></Keys><Value>100</Value></Hotkey></Hotkeys>
+        </CheatEntry>
+      </CheatEntries>
+    </CheatEntry>
+    <CheatEntry>
+      <ID>3</ID>
+      <Description>"Player"</Description>
+      <GroupHeader>1</GroupHeader>
+      <CheatEntries>
+        <CheatEntry>
+          <ID>4</ID>
+          <Description>"Gold"</Description>
+          <LastState Value="250" Activated="1" RealAddress="1F2A3B4C"/>
+          <VariableType>4 Bytes</VariableType>
+          <Address>Game.exe+1A2B0</Address>
+          <Offsets><Offset>38</Offset><Offset>1D8</Offset></Offsets>
+        </CheatEntry>
+        <CheatEntry>
+          <ID>5</ID>
+          <Description>"Name"</Description>
+          <VariableType>String</VariableType>
+          <Length>12</Length>
+          <Unicode>1</Unicode>
+          <Address>[Game.exe+2000]+40</Address>
+        </CheatEntry>
+        <CheatEntry>
+          <ID>6</ID>
+          <Description>"Odd"</Description>
+          <VariableType>Custom</VariableType>
+          <CustomType>Float Big Endian</CustomType>
+          <Address>Game.exe+3000</Address>
+        </CheatEntry>
+        <CheatEntry>
+          <ID>7</ID>
+          <Description>"Computed"</Description>
+          <VariableType>4 Bytes</VariableType>
+          <Address>Game.exe+10*4</Address>
+        </CheatEntry>
+      </CheatEntries>
+    </CheatEntry>
+  </CheatEntries>
+  <LuaScript>print("hello from Cheat Engine")</LuaScript>
+</CheatTable>
+)";
+    mmod::app::CheatTableImport table;
+    QString error;
+    QVERIFY2(mmod::app::readCheatTable(xml, &table, &error), qPrintable(error));
+    QCOMPARE(table.entries.size(), 3);
+    QCOMPARE(table.entries[0].description, QStringLiteral("Infinite health / Health"));
+    QCOMPARE(table.entries[0].module, QStringLiteral("pPlayer"));
+    QCOMPARE(table.entries[0].type, mmod::ValueType::Float);
+    QCOMPARE(table.entries[1].description, QStringLiteral("Player / Gold"));
+    QCOMPARE(table.entries[1].offsets, (QList<qint64>{0x1D8, 0x38}));
+    QVERIFY(!table.entries[1].frozen);  // "Activated" in Cheat Engine: not frozen on opening
+    QCOMPARE(table.entries[2].type, mmod::ValueType::Text16);
+    QCOMPARE(table.entries[2].length, 24);
+    QCOMPARE(table.entries[2].offsets, (QList<qint64>{0x40}));
+    QCOMPARE(table.scripts.size(), 1);
+    QCOMPARE(table.scripts[0].name, QStringLiteral("Infinite health"));
+    QVERIFY(table.scripts[0].text.contains(QStringLiteral("registersymbol(pPlayer)")));
+    QCOMPARE(table.skipped.size(), 3);  // the custom type, the calculation, the Lua script
+    QVERIFY(table.skipped.join('\n').contains(QStringLiteral("Lua script")));
+    QVERIFY(table.notes.join('\n').contains(QStringLiteral("hotkeys")));
+    QVERIFY(!mmod::app::readCheatTable("<NotATable/>", &table, &error));
+
+    // Opened in the window (File > Open): replaces the list, scripts switched off, nothing run.
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("Game.CT"));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write(xml);
+    file.close();
+    mmod::app::MainWindow window;
+    QVERIFY2(window.openProject(path, &error), qPrintable(error));
+    auto* list = window.findChild<QTableView*>(QStringLiteral("addressListView"));
+    QVERIFY(list);
+    QCOMPARE(list->model()->rowCount(), 3);
+    QVERIFY(window.lastImportReport().first().contains(QStringLiteral("Save it")));
+    QVERIFY(window.windowTitle().contains(QLatin1Char('*')));
+
+    // A symbol from a script leads to the address (here in this test's own process).
+    auto process = mmod::Process::open(static_cast<std::uint32_t>(QCoreApplication::applicationPid()));
+    const mmod::Address target = reinterpret_cast<mmod::Address>(&table);
+    mmod::app::AddressListModel model;
+    model.setProcess(&process, mmod::ModuleMap(process.modules()));
+    model.setSymbolLookup([target](const QString& name) -> std::optional<mmod::Address> {
+        if (name.compare(QStringLiteral("pPlayer"), Qt::CaseInsensitive) == 0) return target - 0x10;
+        return std::nullopt;
+    });
+    mmod::app::AddressEntry viaSymbol;
+    viaSymbol.module = QStringLiteral("pPlayer");
+    viaSymbol.offset = 0x10;
+    QCOMPARE(model.resolve(viaSymbol), std::optional<mmod::Address>(target));
+    mmod::app::AddressEntry unknown;
+    unknown.module = QStringLiteral("pNobody");
+    QVERIFY(!model.resolve(unknown));
 }
 
 void MainWindowTest::godotTab() {

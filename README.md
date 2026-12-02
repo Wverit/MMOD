@@ -44,6 +44,7 @@ Scan for an *unknown initial value*, then *decreased* or *increased* as it chang
 
 - **Scan and change memory:** exact, unknown, increased/decreased scans for numbers, text and byte
   patterns; an address list to edit and freeze values; projects to keep them.
+  Opens Cheat Engine tables (.CT) too.
 - **Pointer chains that last:** the pointer scanner finds chains that lead to a value after the game
   restarts, with backup chains, and code patterns so they keep working after a game update.
 - **Game engines by name:** Unreal Engine 4.25+ and 5 (the player, the world, Blueprints), Unity
@@ -348,6 +349,12 @@ the source and how to contribute.
   values. Addresses inside a game file are kept as `Module.exe+offset` (shown in green), so they
   still work after a restart.
 - **Projects:** save the address list as a `.mmod` file per game (File menu, recent projects).
+- **Cheat Engine tables:** File > Open also opens `.CT` files. Values and pointers go to the
+  address list (groups become "Group / Name"), Auto Assembler scripts to the Scripts tab, switched
+  off. Addresses that start at a symbol a script registers (`pPlayer+10`) work once that script is
+  on. Nothing in the table runs when it opens and nothing is frozen. Cheat Engine's Lua (the
+  table's script, `{$lua}` blocks, custom types) and hotkeys aren't brought over; a summary says
+  what was left out. Save it to keep it as an MMOD project.
 - **Themes:** View > Theme: Windows 11, Fusion Dark, Fusion Light, Midnight and Ember.
 
 ## Disclaimer
