@@ -404,8 +404,10 @@ the source and how to contribute.
   like Unity's own hierarchy, with each object's position and scale. Open an object to see its
   children; untick **Active** to hide an object (with everything under it); double-click a position
   or scale to change it. It all runs through MMOD's helper on the game's main thread, using
-  Unity's own functions. Agents get `unity_scene` (read-only) and `unity_scene_set` (approved first;
-  undo puts the old value back).
+  Unity's own functions. Select an object to list its **components** (Transform, the game's own
+  scripts); double-click one to open it in the Classes page with its fields, to change them or add
+  them to the address list. Agents get `unity_scene` (read-only, with an object's components) and
+  `unity_scene_set` (approved first; undo puts the old value back).
 - **Save file editor:** Tools > **Edit a save file** opens a game's save in a hex view. Find a
   value (any number type or text); save again in the game with a different value and press
   **Reload and narrow** to keep only the places that changed to it; or **Compare with** another

@@ -120,6 +120,7 @@ struct ObfObject {
 };
 // A tiny Unity scene (UnityEngine.GameObject / Transform and the methods MMOD's scene view calls).
 struct TransformObject;
+struct HealthComponentObject;
 struct GameObjectObject {
     void* klass;
     void* monitor;
@@ -127,6 +128,13 @@ struct GameObjectObject {
     const wchar_t* name;
     std::uint8_t active;
     TransformObject* transform;
+    HealthComponentObject* health = nullptr;  // a component of the game's own (the Player has one)
+};
+struct HealthComponentObject {  // Game.PlayerHealth : UnityEngine.Component
+    void* klass;
+    void* monitor;
+    void* cached;  // m_CachedPtr
+    float health;
 };
 struct TransformObject {
     void* klass;
@@ -216,6 +224,7 @@ void* tPosition(void* self, void**, void**);
 void* tSetPosition(void* self, void** params, void**);
 void* tScale(void* self, void**, void**);
 void* tSetScale(void* self, void** params, void**);
+void* goComponents(void* self, void** params, void**);
 
 struct World {
     Image corlib{"mscorlib.dll", "mscorlib.dll"};
@@ -241,6 +250,7 @@ struct World {
     Class sceneStruct{"UnityEngine.SceneManagement", "Scene", &unity, 0x02000007, nullptr, nullptr, kHeader + 4, true, nullptr, {}, {}};
     Class sceneManager{"UnityEngine.SceneManagement", "SceneManager", &unity, 0x02000008, &object, nullptr, kHeader, false, nullptr, {}, {}};
     Class array{"System", "Array", &corlib, 0x02000005, &object, nullptr, kHeader, false, nullptr, {}, {}};
+    Class healthComponent{"Game", "PlayerHealth", &game, 0x02000009, &component, nullptr, sizeof(HealthComponentObject), false, nullptr, {}, {}};
     std::vector<GameObjectObject*> sceneObjects;  // every object in the fake scene
     std::vector<TransformObject*> sceneRootList;
     Type single{0x0C, "System.Single"};
@@ -256,7 +266,8 @@ struct World {
 
     World() {
         for (Class* c : {&object, &string, &player, &inventory, &manager, &difficulty, &settings, &obf, &int32_box, &vec2,
-                         &uobject, &gameObject, &component, &transform, &vector3, &sceneStruct, &sceneManager, &array}) {
+                         &uobject, &gameObject, &component, &transform, &vector3, &sceneStruct, &sceneManager, &array,
+                         &healthComponent}) {
             c->type = {c->value_type ? 0x11 : 0x12, nullptr, c};
         }
         object.type.name = "System.Object";
@@ -281,6 +292,10 @@ struct World {
         sceneManager.type.name = "UnityEngine.SceneManagement.SceneManager";
         array.type.name = "UnityEngine.GameObject[]";
         vector3.flags = sceneStruct.flags = 0x109;
+        healthComponent.type.name = "Game.PlayerHealth";
+        healthComponent.fields = {{"m_CachedPtr", &int32, O(HealthComponentObject, cached), 0x01},
+                                  {"health", &single, O(HealthComponentObject, health), 0x06}};
+        game.classes.push_back(&healthComponent);
         vector3.fields = {{"x", &single, kHeader, 0x06}, {"y", &single, kHeader + 4, 0x06}, {"z", &single, kHeader + 8, 0x06}};
         sceneStruct.fields = {{"m_Handle", &int32, kHeader, 0x01}};
         {
@@ -305,6 +320,8 @@ struct World {
             m(transform, "set_position", &nothing, {&vector3.type}, 0x86, &tSetPosition);
             m(transform, "get_localScale", &vector3.type, {}, 0x86, &tScale);
             m(transform, "set_localScale", &nothing, {&vector3.type}, 0x86, &tSetScale);
+            m(gameObject, "GetComponentsInternal", &array.type,
+              {&object.type, &boolean, &boolean, &boolean, &boolean, &object.type}, 0x81, &goComponents);
         }
         // The scene: Player (with a Hat), Light, and Secret (switched off).
         auto add = [&](std::int32_t id, const wchar_t* n, bool active, TransformObject* parent, float x, float y, float z) {
@@ -317,6 +334,7 @@ struct World {
             return t;
         };
         TransformObject* hero = add(-1001, L"Player", true, nullptr, 1.5f, 0.0f, -2.0f);
+        hero->owner->health = new HealthComponentObject{&healthComponent, nullptr, nullptr, 75.0f};
         add(-1002, L"Hat", true, hero, 1.5f, 1.8f, -2.0f);
         add(-1003, L"Light", true, nullptr, 0.0f, 10.0f, 0.0f);
         add(-1004, L"Secret", false, nullptr, 5.0f, 0.0f, 5.0f);
@@ -456,6 +474,13 @@ void* tSetPosition(void* self, void** params, void**) {
     return nullptr;
 }
 void* tScale(void* self, void**, void**) { return vector(static_cast<TransformObject*>(self)->scale); }
+void* goComponents(void* self, void**, void**) {
+    auto* go = static_cast<GameObjectObject*>(self);
+    auto* a = new ArrayObject{&world().array, nullptr, nullptr, 0, {}};
+    a->items[a->length++] = go->transform;
+    if (go->health) a->items[a->length++] = go->health;
+    return a;
+}
 void* tSetScale(void* self, void** params, void**) {
     std::memcpy(static_cast<TransformObject*>(self)->scale, params[0], 12);
     return nullptr;

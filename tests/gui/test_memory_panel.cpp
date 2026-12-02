@@ -698,6 +698,14 @@ void MemoryPanelTest::unitySceneView() {
     player->setExpanded(true);
     QTRY_COMPARE_WITH_TIMEOUT(player->childCount(), 1, 5000);
     QCOMPARE(player->child(0)->text(0), QStringLiteral("Hat"));
+    // Selecting it lists its components; the game's own one opens with its fields in Classes.
+    tree->setCurrentItem(player);
+    auto* components = view->findChild<QListWidget*>(QStringLiteral("unitySceneComponents"));
+    QTRY_COMPARE_WITH_TIMEOUT(components->count(), 2, 5000);
+    QVERIFY(components->item(1)->text().startsWith(QStringLiteral("PlayerHealth")));
+    QVERIFY2(panel->showObject(components->item(1)->data(Qt::UserRole).toULongLong(), &error), qPrintable(error));
+    QCOMPARE(pages->currentIndex(), 0);
+    pages->setCurrentWidget(view);
     screenshot(&window, QStringLiteral("unity-scene"));
 
     // Changes go to the game and show in the tree.

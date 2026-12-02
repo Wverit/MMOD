@@ -551,7 +551,7 @@ Unreal Engine games: says whether the game has its in-game console and which key
 
 ### unity_scene
 
-Unity games, after mono_connect: the loaded scenes' objects, like Unity's hierarchy. Without `object`: each scene's top-level objects; with an object's ID: that object and its children. Each line: ID, name, active or not, how many children, position and scale.
+Unity games, after mono_connect: the loaded scenes' objects, like Unity's hierarchy. Without `object`: each scene's top-level objects; with an object's ID: that object and its children. Each line: ID, name, active or not, how many children, position and scale; with an object, also its components (Transform, the game's own scripts) as paths for mono_describe.
 
 `mmod-cli unity_scene [object=…]`
 

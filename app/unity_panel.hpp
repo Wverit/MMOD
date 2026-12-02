@@ -46,6 +46,8 @@ public:
     bool showClass(const QString& name, QString* error = nullptr);
     // Lists the shown class's objects in the game's memory.
     int findObjects();
+    // Shows one object (a component from the Scene page) with its fields, in the Classes page.
+    bool showObject(mmod::Address object, QString* error = nullptr);
     // Writes a value to the field shown by `item` (numbers and bools: true/false/1/0).
     bool setValue(QTreeWidgetItem* item, const QString& text, QString* error = nullptr);
     // Gives an obfuscated class ("Class_X"), field ("Class_X.float_Y") or method ("Class_X:Method_Y")

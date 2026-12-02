@@ -473,7 +473,8 @@ QJsonArray Toolbox::definitions() {
     tools.append(tool("unity_scene",
                       "Unity games, after mono_connect: the loaded scenes' objects, like Unity's hierarchy. Without "
                       "`object`: each scene's top-level objects; with an object's ID: that object and its children. "
-                      "Each line: ID, name, active or not, how many children, position and scale.",
+                      "Each line: ID, name, active or not, how many children, position and scale; with an object, "
+                      "also its components (Transform, the game's own scripts) as paths for mono_describe.",
                       schema({{"object", intProp("An object's ID (from an earlier unity_scene) to list its children")}})));
     tools.append(tool("unity_scene_set",
                       "Unity games, after mono_connect: changes an object in the scene (from unity_scene) on the game's "
@@ -2661,6 +2662,13 @@ ToolResult Toolbox::unityScene(const QJsonObject& input) {
     if (!children) return {QString::fromStdString(error), true};
     if (!children->empty()) out << QStringLiteral("Children:");
     for (const auto& n : *children) out << line(n);
+    if (const auto components = client->scene_components(id, &error); components && !components->empty()) {
+        out << QStringLiteral("Components (mono_describe shows their fields):");
+        for (const auto& [address, name] : *components) {
+            out << QStringLiteral("  %1  %2object:%3").arg(QString::fromStdString(name), QString::fromStdString(client->prefix()))
+                       .arg(address, 0, 16);
+        }
+    }
     return {out.join('\n')};
 }
 

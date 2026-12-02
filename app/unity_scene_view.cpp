@@ -5,6 +5,7 @@
 #include <QHeaderView>
 #include <QInputDialog>
 #include <QLabel>
+#include <QListWidget>
 #include <QMenu>
 #include <cstdio>
 #include <QMessageBox>
@@ -49,6 +50,20 @@ UnitySceneView::UnitySceneView(QWidget* parent) : QWidget(parent) {
     tree_->setUniformRowHeights(true);
     tree_->setAlternatingRowColors(true);
     layout->addWidget(tree_, 1);
+    components_ = new QListWidget;
+    components_->setObjectName(QStringLiteral("unitySceneComponents"));
+    components_->setMaximumHeight(120);
+    components_->setToolTip(tr("The selected object's components. Double-click one to see and change its fields."));
+    layout->addWidget(new QLabel(tr("Components (double-click to see their fields):")));
+    layout->addWidget(components_);
+    connect(tree_, &QTreeWidget::currentItemChanged, this, [this](QTreeWidgetItem* item) {
+        components_->clear();
+        if (!item || !client_ || !item->data(NameColumn, kIdRole).isValid()) return;
+        showComponents(item->data(NameColumn, kIdRole).toInt());
+    });
+    connect(components_, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* item) {
+        emit componentRequested(item->data(Qt::UserRole).toULongLong());
+    });
     auto* hint = new QLabel(tr("Untick Active to hide an object (and everything under it); double-click a position "
                                "or scale to change it. Changes happen in the game right away."));
     hint->setForegroundRole(QPalette::PlaceholderText);
@@ -149,6 +164,23 @@ void UnitySceneView::expand(QTreeWidgetItem* item) {
         return;
     }
     for (const auto& n : *children) fill(new QTreeWidgetItem(item), &n);
+}
+
+int UnitySceneView::showComponents(qint32 id) {
+    components_->clear();
+    if (!client_) return 0;
+    std::string error;
+    const auto list = client_->scene_components(id, &error);
+    if (!list) {
+        components_->addItem(tr("(couldn't list them: %1)").arg(QString::fromStdString(error)));
+        return 0;
+    }
+    for (const auto& [address, name] : *list) {
+        auto* item = new QListWidgetItem(QStringLiteral("%1   (0x%2)").arg(QString::fromStdString(name)).arg(address, 0, 16));
+        item->setData(Qt::UserRole, QVariant::fromValue<qulonglong>(address));
+        components_->addItem(item);
+    }
+    return static_cast<int>(list->size());
 }
 
 TeleportDialog* UnitySceneView::openTeleport(qint32 id, const QString& name) {

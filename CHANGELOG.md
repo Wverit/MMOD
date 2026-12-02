@@ -2,6 +2,8 @@
 
 ## Next
 
+- **Unity inspector:** in the Scene page, an object's components (the game's own scripts too);
+  double-click one to see and change its fields. Agents: `unity_scene` lists them.
 - **Fly and through walls** (Unreal tab): the player flies where it looks, and can pass through walls.
   Agents: `unreal_fly` (undo puts it back).
 - **Teleport** (Unreal tab > Teleport…, or right-click an object in the Unity Scene page): where it is,

@@ -130,6 +130,10 @@ UnityPanel::UnityPanel(QWidget* parent) : QWidget(parent) {
     sceneView_ = new UnitySceneView(pages_);
     pages_->addTab(sceneView_, tr("Scene"));
     connect(sceneView_, &UnitySceneView::logMessage, this, &UnityPanel::logMessage);
+    connect(sceneView_, &UnitySceneView::componentRequested, this, [this](quint64 address) {
+        QString error;
+        if (!showObject(address, &error)) emit logMessage(tr("Can't show that component: %1").arg(error));
+    });
     connect(pages_, &QTabWidget::currentChanged, this, [this](int index) {
         // The first look at the Scene page reads it.
         classBar_->setVisible(pages_->widget(index) != sceneView_);  // the Classes page's buttons
@@ -571,6 +575,47 @@ void UnityPanel::refreshValues() {
         const QString text = valueText(node);
         if (item->text(ValueColumn) != text) item->setText(ValueColumn, text);
     }
+}
+
+bool UnityPanel::showObject(mmod::Address object, QString* error) {
+    if (!client_ || !process_) {
+        if (error) *error = tr("Connect to the game's C# code first.");
+        return false;
+    }
+    std::string why;
+    const auto klass = client_->object_class(object, &why);
+    if (!klass) {
+        if (error) *error = QString::fromStdString(why);
+        return false;
+    }
+    showClassInfo(*klass);
+    if (!objectsGroup_) {
+        if (error) *error = tr("That object's class can't be shown.");
+        return false;
+    }
+    for (int i = objectsGroup_->childCount() - 1; i >= 0; --i) {
+        auto* child = objectsGroup_->child(i);
+        QList<QTreeWidgetItem*> stack{child};
+        while (!stack.isEmpty()) {
+            auto* top = stack.takeLast();
+            for (int c = 0; c < top->childCount(); ++c) stack.append(top->child(c));
+            nodes_.erase(top);
+        }
+        delete child;
+    }
+    auto* item = new QTreeWidgetItem(objectsGroup_, {formatAddress(object), tr("this one"), QString::fromStdString(klass->full_name)});
+    item->setChildIndicatorPolicy(QTreeWidgetItem::ShowIndicator);
+    Node node;
+    node.object = object;
+    node.path = QString::fromStdString(client_->prefix()) + QStringLiteral("object:") + hexText(object);
+    item->setToolTip(NameColumn, node.path);
+    nodes_[item] = node;
+    objectsGroup_->setText(ValueColumn, tr("1 shown"));
+    objectsGroup_->setExpanded(true);
+    item->setExpanded(true);
+    tree_->setCurrentItem(item);
+    pages_->setCurrentIndex(0);  // the Classes page
+    return true;
 }
 
 int UnityPanel::findObjects() {

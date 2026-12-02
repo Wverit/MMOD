@@ -601,6 +601,15 @@ void CliTest::unityIl2cppGame() {
     r = cli({"unity_scene", "object=-1001"});
     QVERIFY2(r.exit == 0 && r.out.contains("Children:") && r.out.contains("-1002  Hat  children 0  position 1.5,1.79999995"),
              qPrintable(r.out + r.err));
+    // The inspector: an object's components, whose fields mono_describe shows.
+    QVERIFY2(r.out.contains("Components") && r.out.contains("Transform  il2cpp:object:") && r.out.contains("PlayerHealth  il2cpp:object:"),
+             qPrintable(r.out));
+    {
+        const auto m = QRegularExpression(QStringLiteral(R"(PlayerHealth  (il2cpp:object:[0-9a-f]+))")).match(r.out);
+        QVERIFY(m.hasMatch());
+        const Run health = cli({"mono_describe", m.captured(1)});
+        QVERIFY2(health.exit == 0 && health.out.contains("health: System.Single = 75"), qPrintable(health.out + health.err));
+    }
     r = cli({"unity_scene", "object=12345"});
     QVERIFY2(r.exit != 0 && (r.out + r.err).contains("no object with that ID"), qPrintable(r.out + r.err));
     r = cli({"unity_scene_set", "object=-1001", "field=position", "value=3,4.25,-5", "reason=Test moving the player"});

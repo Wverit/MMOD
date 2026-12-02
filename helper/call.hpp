@@ -108,6 +108,8 @@ struct SceneMethods {
     void* setPosition = nullptr;  // Transform:set_position(Vector3)
     void* scale = nullptr;        // Transform:get_localScale()     (optional)
     void* setScale = nullptr;     // Transform:set_localScale(Vector3) (optional)
+    void* component = nullptr;    // the class UnityEngine.Component
+    void* components = nullptr;   // GameObject:GetComponentsInternal(Type, bool, bool, bool, bool, object) (optional)
     std::string missing;          // a needed one the game doesn't have ("" if all are there)
 };
 
@@ -117,6 +119,7 @@ struct SceneMethods {
 //   get <id>               -> "ok\n" + the object
 //   set <id> active <0|1>  -> "ok <old value>"
 //   set <id> position|scale <x,y,z> -> "ok <old x,y,z>"
+//   components <id>        -> "ok\n" + "C\t<address hex>\t<Namespace.Class>" per component
 // An object is "N\t<id>\t<name>\t<active 0/1>\t<children>\t<x,y,z position>\t<x,y,z scale or ->".
 // Long lists stop at kMaxSceneNodes ("+\t<how many more>" says so).
 constexpr int kMaxSceneNodes = 3000;

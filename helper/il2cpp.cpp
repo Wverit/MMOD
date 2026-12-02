@@ -743,6 +743,8 @@ void findSceneMethods(call::SceneMethods* m, Il2CppCalls* runtime) {
     m->setPosition = need("UnityEngine.Transform:set_position", 1);
     m->scale = need("UnityEngine.Transform:get_localScale", 0, true);
     m->setScale = need("UnityEngine.Transform:set_localScale", 1, true);
+    m->component = classNamed("UnityEngine", "Component");
+    m->components = need("UnityEngine.GameObject:GetComponentsInternal", 6, true);
     runtime->getName = need("UnityEngine.Object:get_name", 0);
 }
 

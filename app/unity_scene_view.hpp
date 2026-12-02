@@ -9,6 +9,7 @@ class Client;
 }
 
 class QLabel;
+class QListWidget;
 class QPushButton;
 class QTreeWidget;
 class QTreeWidgetItem;
@@ -35,9 +36,12 @@ public:
     // Right-click an object > Teleport…: its position, saved spots and moving it.
     TeleportDialog* openTeleport(qint32 id, const QString& name);
     void setGameKey(const QString& key) { gameKey_ = key; }  // the game's EXE name (for saved spots)
+    // Lists an object's components under the tree (also when it's selected); how many.
+    int showComponents(qint32 id);
 
 signals:
     void logMessage(const QString& message);
+    void componentRequested(quint64 address);  // a component double-clicked: show its fields
 
 private:
     void expand(QTreeWidgetItem* item);
@@ -49,6 +53,7 @@ private:
     QLabel* status_ = nullptr;
     QPushButton* refresh_ = nullptr;
     QTreeWidget* tree_ = nullptr;
+    QListWidget* components_ = nullptr;
     bool filling_ = false;
     QString gameKey_;
 };

@@ -410,6 +410,27 @@ std::string scene(Runtime& r, const SceneMethods& m, const std::vector<std::stri
     void* go = gameObjectById(r, m, request[1], &error);
     if (!go) return "error " + error;
     if (what == "get") return "ok\n" + node(r, m, go);
+    if (what == "components") {
+        if (!m.components || !m.component) return "error this game's Unity can't list an object's components";
+        // GetComponentsInternal(typeof(Component), useSearchTypeAsArrayReturnType: false, recursive: false,
+        // includeInactive: true, reverse: false, resultList: null)
+        void* type = r.typeObject(m.component);
+        std::uint8_t no = 0;
+        std::uint8_t yes = 1;
+        void* params[6] = {type, &no, &no, &yes, &no, nullptr};
+        void* list = nullptr;
+        if (!invokeOk(r, m.components, go, params, &list) || !list) return "error Unity couldn't list its components";
+        std::string out = "ok\n";
+        const std::size_t n = r.arrayLength(list);
+        for (std::size_t i = 0; i < n && i < 256; ++i) {
+            void* c = r.arrayItem(list, i);
+            if (!c) continue;
+            char address[32];
+            std::snprintf(address, sizeof address, "%llX", static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(c)));
+            out += std::string("C\t") + address + "\t" + oneLine(r.className(r.classOf(c))) + "\n";
+        }
+        return out;
+    }
     void* t = nullptr;
     if (!invokeOk(r, m.transform, go, nullptr, &t) || !t) return "error that object has no Transform";
     if (what == "children") {

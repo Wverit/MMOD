@@ -623,6 +623,24 @@ std::optional<SceneNode> Client::scene_object(std::int32_t id, std::string* erro
     return nodes.front();
 }
 
+std::optional<std::vector<std::pair<Address, std::string>>> Client::scene_components(std::int32_t id, std::string* error) {
+    const auto reply = ask("scene components\t" + std::to_string(id), error);
+    if (!reply) return std::nullopt;
+    std::vector<std::pair<Address, std::string>> out;
+    std::size_t at = 0;
+    while (at < reply->size()) {
+        auto end = reply->find('\n', at);
+        if (end == std::string::npos) end = reply->size();
+        const std::string line = reply->substr(at, end - at);
+        at = end + 1;
+        if (line.rfind("C\t", 0) != 0) continue;
+        const auto tab = line.find('\t', 2);
+        if (tab == std::string::npos) continue;
+        out.emplace_back(static_cast<Address>(std::strtoull(line.substr(2, tab - 2).c_str(), nullptr, 16)), line.substr(tab + 1));
+    }
+    return out;
+}
+
 std::optional<std::string> Client::scene_set(std::int32_t id, std::string_view field, std::string_view value,
                                              std::string* error) {
     const auto plain = [](std::string_view t) { return !t.empty() && t.find_first_of("\t\r\n") == std::string_view::npos; };

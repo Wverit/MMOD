@@ -259,6 +259,8 @@ public:
     std::optional<std::vector<SceneNode>> scene_roots(std::string* error = nullptr, int* more = nullptr);
     std::optional<std::vector<SceneNode>> scene_children(std::int32_t id, std::string* error = nullptr);
     std::optional<SceneNode> scene_object(std::int32_t id, std::string* error = nullptr);
+    // An object's components (Transform, the game's own scripts): where each is and its class.
+    std::optional<std::vector<std::pair<Address, std::string>>> scene_components(std::int32_t id, std::string* error = nullptr);
     // Changes "active" ("0"/"1"), "position" or "scale" ("x,y,z") of an object, on the game's main
     // thread; returns the value it had, for undo.
     std::optional<std::string> scene_set(std::int32_t id, std::string_view field, std::string_view value,

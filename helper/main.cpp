@@ -36,7 +36,7 @@
 
 namespace {
 
-constexpr int kProtocolVersion = 10;  // 10: game-thread calls work with the game minimized
+constexpr int kProtocolVersion = 11;  // 11: scene components (the Unity inspector)
 
 HMODULE g_module = nullptr;
 
