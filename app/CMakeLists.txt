@@ -55,6 +55,8 @@ qt_add_library(mmod_app STATIC
     lua_runtime.hpp
     access_watch_dialog.cpp
     access_watch_dialog.hpp
+    inject_dll_dialog.cpp
+    inject_dll_dialog.hpp
     pointer_scan_dialog.cpp
     pointer_scan_dialog.hpp
     project_file.cpp

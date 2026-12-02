@@ -2,7 +2,9 @@
 
 #include "access_watch_dialog.hpp"
 #include "dissect_panel.hpp"
+#include "inject_dll_dialog.hpp"
 
+#include <mmod/core/dll.hpp>
 #include <mmod/core/helper.hpp>
 #include <mmod/core/unreal_path.hpp>
 #include "lua_runtime.hpp"
@@ -575,6 +577,21 @@ void MainWindow::buildMenus() {
         } else {
             QMessageBox::warning(this, tr("In-game helper"), result);
         }
+    });
+    auto* injectDllAction = tools->addAction(tr("Inject a &DLL…"));
+    injectDllAction->setObjectName(QStringLiteral("injectDllAction"));
+    injectDllAction->setToolTip(tr("Load a DLL file (a mod or tool made for this game) into the game"));
+    connect(injectDllAction, &QAction::triggered, this, [this] {
+        if (!process_) {
+            QMessageBox::information(this, tr("Inject a DLL"), tr("Attach to a game first."));
+            return;
+        }
+        const QString path = QFileDialog::getOpenFileName(this, tr("Choose a DLL to load into the game"),
+                                                          QSettings().value("injectDll/folder").toString(),
+                                                          tr("DLL files (*.dll);;All files (*)"));
+        if (path.isEmpty()) return;
+        QSettings().setValue("injectDll/folder", QFileInfo(path).absolutePath());
+        injectDll(path);
     });
     tools->addSeparator();
     agentAccessAction_ = tools->addAction(tr("Let &agents control MMOD (mmod-cli / MCP)"));
@@ -1373,6 +1390,31 @@ QString MainWindow::testHelper(bool* ok) {
     if (ok) *ok = !result.isError;
     log(result.content);
     return result.content;
+}
+
+InjectDllDialog* MainWindow::injectDll(const QString& path) {
+    if (!process_) return nullptr;
+    const QString game = QString::fromStdWString(process_->name());
+    auto* dialog = new InjectDllDialog(path, game, process_->pointer_size() == 8, this);
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    const std::uint32_t pid = process_->pid();
+    connect(dialog, &QDialog::accepted, this, [this, dialog, pid] {
+        if (!process_ || process_->pid() != pid) {
+            QMessageBox::warning(this, tr("Inject a DLL"), tr("The game MMOD was attached to has changed. Nothing was loaded."));
+            return;
+        }
+        const auto result = mmod::inject_dll(*process_, mmod::ModuleMap(process_->modules()),
+                                             dialog->path().toStdWString(), dialog->check().sha256);
+        const QString message = QString::fromStdString(result.message);
+        log(tr("Inject a DLL: %1").arg(message));
+        if (result.ok) {
+            QMessageBox::information(this, tr("Inject a DLL"), message);
+        } else {
+            QMessageBox::warning(this, tr("Inject a DLL"), message);
+        }
+    });
+    dialog->open();
+    return dialog;
 }
 
 void MainWindow::updateTitle() {

@@ -10,6 +10,9 @@
 #include <QDir>
 #include <QDoubleSpinBox>
 #include <QLabel>
+#include <QMessageBox>
+#include <QApplication>
+#include <QTimer>
 #include <QLineEdit>
 #include <QPlainTextEdit>
 #include <QProcess>
@@ -41,6 +44,7 @@
 #include "export_trainer.hpp"
 #include "format.hpp"
 #include "godot_panel.hpp"
+#include "inject_dll_dialog.hpp"
 #include "main_window.hpp"
 #include "pointer_scan_dialog.hpp"
 #include "theme.hpp"
@@ -58,6 +62,7 @@ private slots:
     void liveGame();
     void exportTrainer();
     void godotTab();
+    void injectDll();
     void cleanupTestCase();
 
 private:
@@ -636,6 +641,76 @@ void MainWindowTest::addressText() {
 // Skipped unless that variable is set. Optionally MMOD_LIVE_FIELD names a player field to open.
 // The Godot tab on the practice program's fake Godot game: the tree, script variables, changing
 // one, and adding one to the address list.
+// Tools > Inject a DLL: the warning dialog describes the file, Inject stays off until the user
+// says they trust it, and then the DLL is loaded into the game (the practice program).
+void MainWindowTest::injectDll() {
+    QProcess game;
+    game.start(QStringLiteral(MMOD_TEST_TARGET_PATH), {});
+    QVERIFY(game.waitForStarted(5000));
+    QTest::qWait(300);
+    mmod::app::MainWindow window;
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto* search = window.findChild<QLineEdit*>(QStringLiteral("searchBox"));
+    auto* processes = window.findChild<QTableView*>(QStringLiteral("processView"));
+    search->setText(QStringLiteral("MMOD-TestTarget"));
+    int row = -1;
+    QTRY_VERIFY_WITH_TIMEOUT(
+        [&] {
+            for (int r = 0; r < processes->model()->rowCount(); ++r) {
+                if (processes->model()->index(r, 1).data().toString() == QString::number(game.processId())) row = r;
+            }
+            return row >= 0;
+        }(),
+        5000);
+    processes->selectRow(row);
+    window.findChild<QAction*>(QStringLiteral("attachAction"))->trigger();
+    QVERIFY(window.windowTitle().contains(QString::number(game.processId())));
+    QVERIFY(window.findChild<QAction*>(QStringLiteral("injectDllAction")));
+
+    const QString path = QStringLiteral(MMOD_TEST_DLL_PATH);
+    auto* dialog = window.injectDll(path);
+    QVERIFY(dialog);
+    QVERIFY(dialog->usable());
+    QVERIFY(dialog->findChild<QLabel*>(QStringLiteral("injectDllWarning"))->text().contains(QStringLiteral("can't tell")));
+    QVERIFY(dialog->findChild<QLabel*>(QStringLiteral("injectDllKind"))->text().contains(QStringLiteral("same as the game")));
+    QVERIFY(dialog->findChild<QLabel*>(QStringLiteral("injectDllSignature"))->text().startsWith(QStringLiteral("Not signed")));
+    QCOMPARE(dialog->findChild<QLabel*>(QStringLiteral("injectDllHash"))->text().size(), 64);
+    auto* trust = dialog->findChild<QCheckBox*>(QStringLiteral("injectDllTrust"));
+    auto* inject = dialog->findChild<QPushButton*>(QStringLiteral("injectDllButton"));
+    QVERIFY(trust && inject);
+    QVERIFY(!inject->isEnabled());
+    trust->setChecked(true);
+    QVERIFY(inject->isEnabled());
+
+    // The result comes up in a message box: read it and close it.
+    QString shown;
+    QTimer closer;
+    connect(&closer, &QTimer::timeout, this, [&shown] {
+        if (auto* box = qobject_cast<QMessageBox*>(QApplication::activeModalWidget())) {
+            shown = box->text();
+            box->accept();
+        }
+    });
+    closer.start(50);
+    inject->click();
+    QTRY_VERIFY_WITH_TIMEOUT(!shown.isEmpty(), 15000);
+    QVERIFY2(shown.contains(QStringLiteral("is loaded in the game")), qPrintable(shown));
+    auto process = mmod::Process::open(static_cast<std::uint32_t>(game.processId()));
+    bool loaded = false;
+    for (const auto& m : process.modules()) loaded = loaded || QFileInfo(QString::fromStdWString(m.path)) == QFileInfo(path);
+    QVERIFY(loaded);
+
+    // Not a DLL: explained, and Inject can't be turned on.
+    auto* exe = window.injectDll(QStringLiteral(MMOD_TEST_TARGET_PATH));
+    QVERIFY(exe && !exe->usable());
+    QVERIFY(exe->findChild<QLabel*>(QStringLiteral("injectDllProblem")));
+    QVERIFY(!exe->findChild<QCheckBox*>(QStringLiteral("injectDllTrust"))->isEnabled());
+    exe->reject();
+    game.kill();
+    game.waitForFinished(3000);
+}
+
 void MainWindowTest::godotTab() {
     QProcess game;
     game.start(QStringLiteral(MMOD_TEST_TARGET_PATH), {QStringLiteral("--godot")});

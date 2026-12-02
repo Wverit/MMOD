@@ -54,6 +54,8 @@ Scan for an *unknown initial value*, then *decreased* or *increased* as it chang
 - **Change the code:** Auto Assembler scripts and code injection (Cheat Engine-style), and Lua
   scripts with hotkeys and timers.
 - **Game speed:** make a game run faster or slower.
+- **Load mod DLLs:** inject a DLL made for the game, with a warning that shows who signed it, whether
+  it was downloaded, and its SHA-256 to look up first.
 - **Trainers:** export what you made as a standalone trainer with hotkeys, settings and game
   functions, for people who don't have MMOD.
 - **AI assistant and agents:** ask Claude to find a value or write a script (every change is shown
@@ -239,6 +241,16 @@ the source and how to contribute.
   others) and refuses if one is running in the game; the Process panel shows what it found
   (files that are only installed are mentioned, not blocked). **Tools > Test the in-game
   helper** loads it, checks it answers and removes it; agents get `test_helper` (needs approval).
+- **Inject a DLL (Tools > Inject a DLL):** loads a DLL of your choice (a mod or tool made for the
+  game) into the attached game, the normal Windows way (LoadLibrary). A DLL is a program: inside
+  the game it can do anything you can, and MMOD can't tell whether one is safe. So before loading,
+  MMOD shows what it can find out about the file: whether it matches the game (32/64-bit), who
+  signed it (most mods aren't signed, and a signature isn't a guarantee), whether Windows marked
+  it as downloaded and from where, and its SHA-256 with a link to look it up on VirusTotal (only
+  the SHA-256 is sent, never the file). Inject stays off until you tick that you trust where it
+  came from. It refuses games with anti-cheat, and only you can start it: agents, Lua scripts,
+  tables and trainers can't load DLLs, so nothing you download can do it on its own. A DLL the
+  mod needs next to it isn't searched for there; put such DLLs next to the game's EXE.
 - **Lua scripting (Scripts tab):** Lua 5.4 scripts with MMOD's functions: memory
   (`readInteger("Game.exe+1A2B0")`, `writeFloat`, the Cheat Engine names and `memory()` views
   with `:follow()`), Unreal fields by name (`unreal.object("player").PlayerInventory.CurrentHunger

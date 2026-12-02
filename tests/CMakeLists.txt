@@ -12,6 +12,7 @@ add_executable(mmod_core_tests
     test_debugger.cpp
     test_decompiler.cpp
     test_dissect.cpp
+    test_dll.cpp
     test_helper.cpp
     test_lua.cpp
     test_godot.cpp
@@ -29,9 +30,10 @@ target_link_libraries(mmod_core_tests PRIVATE mmod::core mmod::scripting mmod::d
 target_compile_definitions(mmod_core_tests PRIVATE
     MMOD_TEST_TARGET_PATH_W=L"$<TARGET_FILE:mmod_test_target>"
     MMOD_HELPER_PATH_W=L"$<TARGET_FILE:mmod_helper>"
+    MMOD_TEST_DLL_PATH_W=L"$<TARGET_FILE:mmod_test_dll>"
     MMOD_TEST_TARGET32_PATH_W=L"${CMAKE_BINARY_DIR}/bin/x86/MMOD-TestTarget.exe"
     MMOD_GHIDRA_DIR_W=L"${CMAKE_BINARY_DIR}/bin/ghidra")
-add_dependencies(mmod_core_tests mmod_test_target mmod_helper)
+add_dependencies(mmod_core_tests mmod_test_target mmod_helper mmod_test_dll)
 if(TARGET mmod_x86_build)  # the 32-bit practice program, for 32-bit games' tests
     add_dependencies(mmod_core_tests mmod_x86_build)
 endif()
@@ -46,8 +48,9 @@ catch_discover_tests(mmod_core_tests PROPERTIES TIMEOUT 120)
 qt_add_executable(mmod_gui_tests gui/test_main_window.cpp)
 target_link_libraries(mmod_gui_tests PRIVATE mmod_app Qt6::Test)
 target_compile_definitions(mmod_gui_tests PRIVATE
-    MMOD_TEST_TARGET_PATH="$<TARGET_FILE:mmod_test_target>")
-add_dependencies(mmod_gui_tests mmod_test_target mmod)  # mmod's post-build copies the Qt DLLs
+    MMOD_TEST_TARGET_PATH="$<TARGET_FILE:mmod_test_target>"
+    MMOD_TEST_DLL_PATH="$<TARGET_FILE:mmod_test_dll>")
+add_dependencies(mmod_gui_tests mmod_test_target mmod mmod_test_dll)  # mmod's post-build copies the Qt DLLs
 
 # Memory tab + "what writes to this address" window.
 qt_add_executable(mmod_memory_tests gui/test_memory_panel.cpp)

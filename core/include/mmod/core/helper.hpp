@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstdint>
 #include <filesystem>
 #include <memory>
 #include <optional>
@@ -34,6 +35,19 @@ std::vector<AntiCheatFinding> detect_anti_cheat_files(const std::filesystem::pat
 bool anti_cheat_running(const std::vector<AntiCheatFinding>& findings);
 // One line for people, e.g. "None found." or "Easy Anti-Cheat is running in this game (...)".
 std::string describe_anti_cheat(const std::vector<AntiCheatFinding>& findings);
+
+// ---- Loading a DLL into the game -------------------------------------------------------------
+
+// What LoadLibraryW did in the game.
+struct RemoteLoad {
+    bool finished = false;     // it returned within the time allowed
+    std::uint32_t result = 0;  // its return value (the low 32 bits of the module handle; 0: failed)
+};
+// Runs LoadLibraryW(dll) on a new thread in the game (Windows' normal way of loading a DLL) and
+// waits up to `timeout`. It doesn't check for anti-cheat: callers do that first. nullopt (with
+// *error) if the thread couldn't be started.
+std::optional<RemoteLoad> load_library_in(const Process& process, const std::filesystem::path& dll,
+                                          std::chrono::milliseconds timeout, std::string* error);
 
 // ---- The in-game helper ----------------------------------------------------------------------
 //

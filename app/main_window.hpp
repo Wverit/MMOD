@@ -46,6 +46,7 @@ class ScanPanel;
 class DecompilePanel;
 class UnityPanel;
 class GodotPanel;
+class InjectDllDialog;
 class UnrealPanel;
 
 namespace service {
@@ -99,6 +100,9 @@ public:
     GameClock* gameClock() const { return gameClock_.get(); }
     // Tools > Test the in-game helper, without the question first. Returns what happened.
     QString testHelper(bool* ok = nullptr);
+    // Tools > Inject a DLL, for a chosen file: opens the warning dialog (window-modal, returned so
+    // tests can drive it); Inject there loads the DLL into the attached game.
+    InjectDllDialog* injectDll(const QString& path);
 
 protected:
     void closeEvent(QCloseEvent* event) override;

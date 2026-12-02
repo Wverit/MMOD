@@ -1,5 +1,13 @@
 # Changes
 
+## Next
+
+- **Inject a DLL** (Tools > Inject a DLL): load a mod DLL into the attached game. Before it loads,
+  a warning shows whether the DLL matches the game, who signed it, whether Windows marked it as
+  downloaded (and from where), and its SHA-256 with a VirusTotal link to look it up; Inject stays
+  off until you tick that you trust it. Games with anti-cheat are refused, and agents, scripts,
+  tables and trainers can't load DLLs.
+
 ## 1.0.1 (2026-12-01)
 
 - Agents: the **Godot** tab follows them too (Tools > Follow agents in the tabs): `godot_describe`,

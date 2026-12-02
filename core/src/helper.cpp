@@ -183,6 +183,62 @@ bool helper_loaded(const Process& process) {
     return false;
 }
 
+std::optional<RemoteLoad> load_library_in(const Process& process, const std::filesystem::path& dll,
+                                          std::chrono::milliseconds timeout, std::string* error) {
+    std::string ignored;
+    std::string& problem = error ? *error : ignored;
+    Handle game{OpenProcess(PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION | PROCESS_VM_WRITE |
+                                PROCESS_VM_READ | SYNCHRONIZE,
+                            FALSE, process.pid())};
+    if (!game.h) {
+        problem = "Can't open the game to load a DLL into it (" + windowsError(GetLastError()) + ").";
+        return std::nullopt;
+    }
+    // LoadLibraryW(path) on a new thread in the game. kernel32.dll is at the same address in
+    // every 64-bit process of a Windows session, so our LoadLibraryW is the game's too; a 32-bit
+    // game has its own.
+    Address loadLibraryAt = reinterpret_cast<Address>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "LoadLibraryW"));
+    if (process.pointer_size() == 4) {
+        loadLibraryAt = loadLibrary32(process);
+        if (!loadLibraryAt) {
+            problem = "Can't find LoadLibraryW in the 32-bit game (is it still starting?).";
+            return std::nullopt;
+        }
+    }
+    const std::wstring path = dll.wstring();
+    const std::size_t bytes = (path.size() + 1) * sizeof(wchar_t);
+    void* remote = VirtualAllocEx(game.h, nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
+    if (!remote) {
+        problem = "Can't allocate memory in the game (" + windowsError(GetLastError()) + ").";
+        return std::nullopt;
+    }
+    RemoteLoad load;
+    bool started = false;
+    bool freeIt = true;
+    if (WriteProcessMemory(game.h, remote, path.c_str(), bytes, nullptr)) {
+        auto* loadLibrary = reinterpret_cast<LPTHREAD_START_ROUTINE>(loadLibraryAt);
+        Handle thread{CreateRemoteThread(game.h, nullptr, 0, loadLibrary, remote, 0, nullptr)};
+        if (thread.h) {
+            started = true;
+            if (WaitForSingleObject(thread.h, static_cast<DWORD>(timeout.count())) == WAIT_OBJECT_0) {
+                DWORD exitCode = 0;
+                GetExitCodeThread(thread.h, &exitCode);
+                load.finished = true;
+                load.result = exitCode;
+            } else {
+                freeIt = false;  // the thread is still reading the path
+            }
+        } else {
+            problem = "Can't start a thread in the game (" + windowsError(GetLastError()) + ").";
+        }
+    } else {
+        problem = "Can't write to the game (" + windowsError(GetLastError()) + ").";
+    }
+    if (freeIt) VirtualFreeEx(game.h, remote, 0, MEM_RELEASE);
+    if (!started) return std::nullopt;
+    return load;
+}
+
 std::optional<std::filesystem::path> staged_helper_path(const std::filesystem::path& dll, std::string* error) {
     // Games load a copy, named after the DLL's size and time, so a game holding it never locks
     // the file MMOD is built or updated into.
@@ -263,51 +319,11 @@ std::unique_ptr<HelperConnection> HelperConnection::load(const Process& process,
         return nullptr;
     }
 
-    Handle game{OpenProcess(PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION | PROCESS_VM_WRITE |
-                                PROCESS_VM_READ | SYNCHRONIZE,
-                            FALSE, pid)};
-    if (!game.h) {
-        problem = "Can't open the game to load the helper (" + windowsError(GetLastError()) + ").";
-        return nullptr;
-    }
-    // LoadLibraryW(path) on a new thread in the game. kernel32.dll is at the same address in
-    // every 64-bit process of a Windows session, so our LoadLibraryW is the game's too; a 32-bit
-    // game has its own.
-    Address loadLibraryAt = reinterpret_cast<Address>(GetProcAddress(GetModuleHandleW(L"kernel32.dll"), "LoadLibraryW"));
-    if (is32) {
-        loadLibraryAt = loadLibrary32(process);
-        if (!loadLibraryAt) {
-            problem = "Can't find LoadLibraryW in the 32-bit game (is it still starting?).";
-            return nullptr;
-        }
-    }
     const auto staged = staged_helper_path(helper, &problem);
     if (!staged) return nullptr;
-    const std::wstring path = std::filesystem::absolute(*staged, ec).wstring();
-    const std::size_t bytes = (path.size() + 1) * sizeof(wchar_t);
-    void* remote = VirtualAllocEx(game.h, nullptr, bytes, MEM_COMMIT | MEM_RESERVE, PAGE_READWRITE);
-    if (!remote) {
-        problem = "Can't allocate memory in the game (" + windowsError(GetLastError()) + ").";
-        return nullptr;
-    }
-    DWORD exitCode = 0;
-    bool started = false;
-    if (WriteProcessMemory(game.h, remote, path.c_str(), bytes, nullptr)) {
-        auto* loadLibrary = reinterpret_cast<LPTHREAD_START_ROUTINE>(loadLibraryAt);
-        Handle thread{CreateRemoteThread(game.h, nullptr, 0, loadLibrary, remote, 0, nullptr)};
-        if (thread.h) {
-            started = true;
-            if (WaitForSingleObject(thread.h, 10'000) == WAIT_OBJECT_0) GetExitCodeThread(thread.h, &exitCode);
-        } else {
-            problem = "Can't start a thread in the game (" + windowsError(GetLastError()) + ").";
-        }
-    }
-    VirtualFreeEx(game.h, remote, 0, MEM_RELEASE);
-    if (!started) {
-        if (problem.empty()) problem = "Can't write to the game (" + windowsError(GetLastError()) + ").";
-        return nullptr;
-    }
-    if (exitCode == 0) {  // LoadLibraryW returned null (or timed out)
+    const auto loaded = load_library_in(process, std::filesystem::absolute(*staged, ec), std::chrono::seconds(10), &problem);
+    if (!loaded) return nullptr;
+    if (!loaded->finished || loaded->result == 0) {  // LoadLibraryW returned null (or timed out)
         problem = "Windows couldn't load MMOD-Helper.dll into the game.";
         return nullptr;
     }
