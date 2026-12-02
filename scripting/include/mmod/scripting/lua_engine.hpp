@@ -155,6 +155,10 @@ public:
         gameFocused_ = std::move(gameFocused);
     }
 
+    // isKeyDown(): whether these keys are all held right now, while the game is the window in front
+    // (false otherwise: scripts don't read keys meant for other programs).
+    bool keysHeldInGame(const std::vector<int>& keys) const;
+
     // How long a run (and each timer or hotkey call) may take before it's stopped.
     void setTimeLimits(std::chrono::milliseconds run, std::chrono::milliseconds callback) {
         runLimit_ = run;

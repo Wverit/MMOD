@@ -1,5 +1,10 @@
 # Changes
 
+## Next
+
+- **Trainers:** the ready-made Fly cheats go up with Space and down with Ctrl, as MMOD's own Fly.
+- **Lua:** `isKeyDown('Space')` (keys held while the game is in front) and `unreal.flyVertical(direction)`.
+
 ## 1.2.1 (2026-12-02)
 
 - **Trainers from the command line:** `mmod-cli export_trainer` (and the agent tool of the same name)

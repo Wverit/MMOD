@@ -108,6 +108,7 @@ Methods: `int8 int16 int32 int64 float double (offset)`, `setInt8 … setDouble 
 | `unreal.position()` | the player's `x, y, z` (centimetres; z is up) |
 | `unreal.teleport(x, y, z)`, `unreal.moveBy(dx, dy, dz)` | moves the player (as a teleport); `true`, or `nil, reason` |
 | `unreal.fly(on [, throughWalls])` | the player flies (or walks again); through walls flies too |
+| `unreal.flyVertical(direction)` | while flying: up (1), down (-1) or stop (0), at the flying speed (call it again and again while a key is held) |
 | `unreal.level()` | the loaded level's (world's) name |
 | `unreal.characterSpeed()`, `unreal.setCharacterSpeed(x)` | only the player character's speed (its own time dilation, 0.01 to 20): it moves and animates faster, the world doesn't. nil, or `false, reason`, when there's no character (a menu, loading) |
 
@@ -275,7 +276,9 @@ end
 ```
 
 Hotkeys fire only while the game has the keyboard focus, so pressing F6 in your browser does
-nothing; `createHotkey("F6", fn, {anywhere = true})` makes one work in any window. A timer or hotkey function that raises an error is stopped
+nothing; `createHotkey("F6", fn, {anywhere = true})` makes one work in any window. `isKeyDown('Space')`
+(or `'Ctrl+Q'`) says whether keys are held right now, also only while the game is in front (for
+things that last as long as a key is held, from a timer). A timer or hotkey function that raises an error is stopped
 and the error is shown in the log. `sleep(ms)` waits up to 2 seconds (it pauses MMOD's window
 meanwhile, so keep it short); `getTickCount()` gives milliseconds since Windows started.
 `print(...)` writes to the Scripts tab's log (and to the agent who ran the script).

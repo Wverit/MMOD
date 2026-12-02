@@ -1685,6 +1685,22 @@ int l_unrealLevel(lua_State* L) {
 }
 
 // unreal.fly(on [, throughWalls]): the player flies (or walks again), optionally through walls.
+// unreal.flyVertical(direction): while flying, up (1) or down (-1) at the flying speed, or 0 to
+// stop (the movement's vertical speed, written in memory; nothing runs in the game).
+int l_unrealFlyVertical(lua_State* L) {
+    LuaEngine& e = engine(L);
+    const double direction = luaL_checknumber(L, 1);
+    const Address pawn = playerArg(L);
+    std::string error;
+    if (!e.process() || !unreal::push_vertical(needReader(L), *e.process(), pawn, direction, &error)) {
+        lua_pushnil(L);
+        lua_pushlstring(L, error.data(), error.size());
+        return 2;
+    }
+    lua_pushboolean(L, true);
+    return 1;
+}
+
 int l_unrealFly(lua_State* L) {
     LuaEngine& e = engine(L);
     const bool on = lua_toboolean(L, 1);
@@ -1985,6 +2001,15 @@ int l_timerSetInterval(lua_State* L) {
 
 // createHotkey("Ctrl+F5", function [, {anywhere = true}]) -> hotkey. Hotkeys fire while the game
 // has the keyboard focus; with anywhere, in any window.
+// isKeyDown('Space'): whether that key (or 'Ctrl+Q' together) is held while the game is in front.
+int l_isKeyDown(lua_State* L) {
+    std::string error;
+    const auto keys = parse_hotkey(luaL_checkstring(L, 1), &error);
+    if (keys.empty()) luaL_error(L, "%s", error.c_str());
+    lua_pushboolean(L, engine(L).keysHeldInGame(keys));
+    return 1;
+}
+
 int l_createHotkey(lua_State* L) {
     if (lua_isfunction(L, 1)) {  // (function, keys, ...) -> (keys, function, ...)
         lua_pushvalue(L, 1);
@@ -2388,6 +2413,7 @@ LuaEngine::LuaEngine(LuaHost& host) : host_(host) {
         {"readStruct", safe<l_readStruct>},
         {"createTimer", safe<l_createTimer>},
         {"createHotkey", safe<l_createHotkey>},
+        {"isKeyDown", safe<l_isKeyDown>},
         {"sleep", safe<l_sleep>},
         {"getTickCount", safe<l_getTickCount>},
         {"setSpeed", safe<l_setSpeed>},
@@ -2415,7 +2441,7 @@ LuaEngine::LuaEngine(LuaHost& host) : host_(host) {
         {"setGameSpeed", safe<l_unrealSetGameSpeed>}, {"characterSpeed", safe<l_unrealCharacterSpeed>},
         {"setCharacterSpeed", safe<l_unrealSetCharacterSpeed>}, {"console", safe<l_unrealConsole>},
         {"call", safe<l_unrealCall>}, {"functions", safe<l_unrealFunctions>}, {"position", safe<l_unrealPosition>},
-        {"teleport", safe<l_unrealTeleport>}, {"moveBy", safe<l_unrealMoveBy>}, {"fly", safe<l_unrealFly>}, {"level", safe<l_unrealLevel>},
+        {"teleport", safe<l_unrealTeleport>}, {"moveBy", safe<l_unrealMoveBy>}, {"fly", safe<l_unrealFly>}, {"flyVertical", safe<l_unrealFlyVertical>}, {"level", safe<l_unrealLevel>},
         {nullptr, nullptr}};
     luaL_newlib(L_, unrealFunctions);
     lua_setglobal(L_, "unreal");
@@ -2855,6 +2881,14 @@ int LuaEngine::addHotkey(int function, std::vector<int> keys, std::string text, 
     const int id = nextId_++;
     hotkeys_[id] = Hotkey{id, current_, function, std::move(keys), std::move(text), true, anywhere};
     return id;
+}
+
+bool LuaEngine::keysHeldInGame(const std::vector<int>& keys) const {
+    if (keys.empty() || !(gameFocused_ ? gameFocused_() : gameHasFocus())) return false;
+    for (const int key : keys) {
+        if (!(keyDown_ ? keyDown_(key) : (GetAsyncKeyState(key) & 0x8000) != 0)) return false;
+    }
+    return true;
 }
 
 bool LuaEngine::gameHasFocus() const {

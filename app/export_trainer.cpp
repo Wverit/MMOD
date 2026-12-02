@@ -492,8 +492,15 @@ void ExportTrainerDialog::addConsoleCheat(const QString& name, const QString& co
 }
 
 void ExportTrainerDialog::addFlyCheat(bool throughWalls) {
+    // Space goes up and Ctrl down while it's on (in games where flying only follows the camera
+    // sideways), as in MMOD's own Fly.
     addLuaCheat(throughWalls ? tr("Fly through walls") : tr("Fly"),
-                QStringLiteral("assert(unreal.fly(true%1))\nfunction onDisable() unreal.fly(false) end\n")
+                QStringLiteral("assert(unreal.fly(true%1))\n"
+                               "createTimer(15, function()\n"
+                               "  local up, down = isKeyDown('Space'), isKeyDown('Ctrl')\n"
+                               "  if up ~= down then unreal.flyVertical(up and 1 or -1) end\n"
+                               "end)\n"
+                               "function onDisable() unreal.fly(false) end\n")
                     .arg(throughWalls ? QStringLiteral(", true") : QString()));
 }
 

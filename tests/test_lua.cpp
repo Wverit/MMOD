@@ -268,6 +268,13 @@ TEST_CASE("Lua hotkeys fire while the game has focus (or anywhere, if asked)") {
     down = {VK_CONTROL, VK_F5};
     for (int i = 0; i < 5; ++i) lua.update();
     CHECK(count("game key") == 2);
+    // isKeyDown: held keys, only while the game is in front.
+    down = {VK_SPACE};
+    REQUIRE(lua.run("print(isKeyDown('Space'), isKeyDown('Ctrl'), isKeyDown('Ctrl+Space'))", "Held").ok);
+    CHECK(host.printed.back().second == "true\tfalse\tfalse");
+    focused = false;
+    REQUIRE(lua.run("print(isKeyDown('Space'))", "Held").ok);
+    CHECK(host.printed.back().second == "false");
 }
 
 TEST_CASE("Lua scripts can't use more memory than their budget") {
@@ -613,6 +620,7 @@ TEST_CASE("Lua calls Unreal functions: console, call, position, teleport and fly
         print(unreal.moveBy(0, 0, 5))
         print(unreal.position())
         print(unreal.fly(true, true), unreal.read('player.CharacterMovement.MovementMode'))
+        print(unreal.flyVertical(1), unreal.read('player.CharacterMovement.Velocity.Z'))
         print(unreal.fly(false), unreal.read('player.CharacterMovement.MovementMode'))
         print(#unreal.functions('player') >= 3)
         print(unreal.console('open 1.2.3.4'))
@@ -620,7 +628,7 @@ TEST_CASE("Lua calls Unreal functions: console, call, position, teleport and fly
     )", "Unreal calls");
     INFO(r.error);
     REQUIRE(r.ok);
-    REQUIRE(host.printed.size() == 12);
+    REQUIRE(host.printed.size() == 13);
     CHECK(host.printed[0].second == "true");
     CHECK(host.printed[1].second == "ReturnValue = 90");  // 87.5 + 2.5
     CHECK(host.printed[2].second == "90.0");
@@ -629,10 +637,11 @@ TEST_CASE("Lua calls Unreal functions: console, call, position, teleport and fly
     CHECK(host.printed[5].second == "true");
     CHECK(host.printed[6].second == "10.0\t20.0\t35.0");
     CHECK(host.printed[7].second == "true\t5");
-    CHECK(host.printed[8].second == "true\t1");
-    CHECK(host.printed[9].second == "true");
-    CHECK_THAT(host.printed[10].second, ContainsSubstring("single-player"));
-    CHECK_THAT(host.printed[11].second, ContainsSubstring("no function NoSuchFunction"));
+    CHECK_THAT(host.printed[8].second, ContainsSubstring("true\t") && ContainsSubstring("800"));  // up at MaxFlySpeed
+    CHECK(host.printed[9].second == "true\t1");
+    CHECK(host.printed[10].second == "true");
+    CHECK_THAT(host.printed[11].second, ContainsSubstring("single-player"));
+    CHECK_THAT(host.printed[12].second, ContainsSubstring("no function NoSuchFunction"));
 }
 
 TEST_CASE("Lua reads and changes a Unity game's scene (IL2CPP)") {
