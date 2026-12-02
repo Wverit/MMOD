@@ -1,0 +1,192 @@
+#include "cheat_library.hpp"
+
+#include <QDesktopServices>
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QHBoxLayout>
+#include <QLabel>
+#include <QListWidget>
+#include <QPlainTextEdit>
+#include <QPushButton>
+#include <QSplitter>
+#include <QStandardPaths>
+#include <QUrl>
+#include <QVBoxLayout>
+
+#include <algorithm>
+
+namespace mmod::app {
+namespace {
+
+// MMOD's own: each uses only what every Unreal game (and character) has, and puts back what it
+// changed when switched off.
+QList<LibraryCheat> builtIns() {
+    QList<LibraryCheat> out;
+    auto add = [&out](const QString& name, const QString& description, const QString& script) {
+        out.append({name, description, QString(), script, true, QString()});
+    };
+    add(QStringLiteral("Fly"), QStringLiteral("Unreal: fly where you look; Space up, Ctrl down."),
+        QStringLiteral("assert(unreal.fly(true))\n"
+                       "createTimer(15, function()\n"
+                       "  local up, down = isKeyDown('Space'), isKeyDown('Ctrl')\n"
+                       "  if up ~= down then unreal.flyVertical(up and 1 or -1) end\n"
+                       "end)\n"
+                       "function onDisable() unreal.fly(false) end\n"));
+    add(QStringLiteral("Fly through walls"), QStringLiteral("Unreal: fly and pass through walls; Space up, Ctrl down."),
+        QStringLiteral("assert(unreal.fly(true, true))\n"
+                       "createTimer(15, function()\n"
+                       "  local up, down = isKeyDown('Space'), isKeyDown('Ctrl')\n"
+                       "  if up ~= down then unreal.flyVertical(up and 1 or -1) end\n"
+                       "end)\n"
+                       "function onDisable() unreal.fly(false) end\n"));
+    add(QStringLiteral("Slow motion"), QStringLiteral("Unreal: the whole world at half speed."),
+        QStringLiteral("local before = unreal.gameSpeed() or 1\n"
+                       "unreal.setGameSpeed(0.5)\n"
+                       "function onDisable() unreal.setGameSpeed(before) end\n"));
+    add(QStringLiteral("Double speed"), QStringLiteral("Unreal: the whole world twice as fast."),
+        QStringLiteral("local before = unreal.gameSpeed() or 1\n"
+                       "unreal.setGameSpeed(2)\n"
+                       "function onDisable() unreal.setGameSpeed(before) end\n"));
+    add(QStringLiteral("Fast character"), QStringLiteral("Unreal: only you move twice as fast (the world doesn't)."),
+        QStringLiteral("local before = unreal.characterSpeed() or 1\n"
+                       "assert(unreal.setCharacterSpeed(2))\n"
+                       "function onDisable() unreal.setCharacterSpeed(before) end\n"));
+    add(QStringLiteral("Super jump"), QStringLiteral("Unreal characters: jump three times as high."),
+        QStringLiteral("local path = 'player.CharacterMovement.JumpZVelocity'\n"
+                       "local before = assert(unreal.read(path))\n"
+                       "unreal.write(path, before * 3)\n"
+                       "function onDisable() unreal.write(path, before) end\n"));
+    add(QStringLiteral("Moon gravity"), QStringLiteral("Unreal characters: fall slowly (a third of the gravity)."),
+        QStringLiteral("local path = 'player.CharacterMovement.GravityScale'\n"
+                       "local before = assert(unreal.read(path))\n"
+                       "unreal.write(path, before / 3)\n"
+                       "function onDisable() unreal.write(path, before) end\n"));
+    add(QStringLiteral("Many jumps"), QStringLiteral("Unreal characters: jump again in the air (up to 10 times)."),
+        QStringLiteral("local before = assert(unreal.read('player.JumpMaxCount'))\n"
+                       "unreal.write('player.JumpMaxCount', 10)\n"
+                       "function onDisable() unreal.write('player.JumpMaxCount', before) end\n"));
+    add(QStringLiteral("Save spot and go back"),
+        QStringLiteral("Unreal: F6 remembers where you are, F7 takes you back there."),
+        QStringLiteral("local spot\n"
+                       "createHotkey('F6', function() spot = {unreal.position()} print('Spot saved') end)\n"
+                       "createHotkey('F7', function()\n"
+                       "  if spot then unreal.teleport(spot[1], spot[2], spot[3]) else print('Press F6 first') end\n"
+                       "end)\n"));
+    add(QStringLiteral("Show FPS"), QStringLiteral("Unreal: the game's own frame-rate counter (stat fps)."),
+        QStringLiteral("unreal.console('stat fps')\n"
+                       "function onDisable() unreal.console('stat fps') end\n"));
+    return out;
+}
+
+}  // namespace
+
+QString cheatLibraryFolder() {
+    QString folder = qEnvironmentVariable("MMOD_CHEATS_DIR");
+    if (folder.isEmpty()) {
+        folder = QDir(QStandardPaths::writableLocation(QStandardPaths::GenericDataLocation)).filePath(QStringLiteral("MMOD/Cheats"));
+    }
+    QDir().mkpath(folder);
+    return folder;
+}
+
+LibraryCheat cheatFromLua(const QString& text, const QString& fallbackName) {
+    LibraryCheat c;
+    c.name = fallbackName;
+    c.script = text;
+    for (const QString& line : text.split('\n')) {
+        const QString t = line.trimmed();
+        if (t.startsWith(QStringLiteral("-- name:"), Qt::CaseInsensitive)) c.name = t.mid(8).trimmed();
+        if (t.startsWith(QStringLiteral("-- hotkey:"), Qt::CaseInsensitive)) c.hotkey = t.mid(10).trimmed();
+        if (t.startsWith(QStringLiteral("-- description:"), Qt::CaseInsensitive)) c.description = t.mid(15).trimmed();
+    }
+    return c;
+}
+
+QList<LibraryCheat> cheatLibrary() {
+    QList<LibraryCheat> out = builtIns();
+    QList<LibraryCheat> own;
+    const QDir dir(cheatLibraryFolder());
+    for (const QString& file : dir.entryList({QStringLiteral("*.lua")}, QDir::Files)) {
+        QFile f(dir.filePath(file));
+        if (!f.open(QIODevice::ReadOnly | QIODevice::Text)) continue;
+        LibraryCheat c = cheatFromLua(QString::fromUtf8(f.readAll()), QFileInfo(file).completeBaseName());
+        c.file = dir.filePath(file);
+        own.append(c);
+    }
+    std::sort(own.begin(), own.end(), [](const LibraryCheat& a, const LibraryCheat& b) { return a.name.compare(b.name, Qt::CaseInsensitive) < 0; });
+    out += own;
+    return out;
+}
+
+CheatLibraryDialog::CheatLibraryDialog(QWidget* parent) : QDialog(parent) {
+    setObjectName(QStringLiteral("cheatLibrary"));
+    setWindowTitle(tr("Cheat library"));
+    resize(820, 520);
+    auto* layout = new QVBoxLayout(this);
+    auto* intro = new QLabel(tr("Ready-made Lua cheats. MMOD's own work in Unreal games; your own are the .lua files in "
+                                "your Cheats folder (a '-- name:', '-- hotkey:' and '-- description:' line each). Add one "
+                                "to the Scripts tab to switch it on and off there, or put it in a trainer."));
+    intro->setWordWrap(true);
+    layout->addWidget(intro);
+    auto* split = new QSplitter;
+    list_ = new QListWidget;
+    list_->setObjectName(QStringLiteral("cheatLibraryList"));
+    preview_ = new QPlainTextEdit;
+    preview_->setObjectName(QStringLiteral("cheatLibraryPreview"));
+    preview_->setReadOnly(true);
+    split->addWidget(list_);
+    split->addWidget(preview_);
+    split->setStretchFactor(1, 2);
+    layout->addWidget(split, 1);
+    auto* row = new QHBoxLayout;
+    auto* add = new QPushButton(tr("Add to Scripts"));
+    add->setObjectName(QStringLiteral("cheatLibraryAdd"));
+    auto* on = new QPushButton(tr("Add and turn on"));
+    on->setObjectName(QStringLiteral("cheatLibraryTurnOn"));
+    auto* folder = new QPushButton(tr("Open my Cheats folder"));
+    auto* refresh = new QPushButton(tr("Refresh"));
+    auto* close = new QPushButton(tr("Close"));
+    row->addWidget(add);
+    row->addWidget(on);
+    row->addStretch(1);
+    row->addWidget(folder);
+    row->addWidget(refresh);
+    row->addWidget(close);
+    layout->addLayout(row);
+    connect(list_, &QListWidget::currentRowChanged, this, [this](int r) {
+        if (r < 0 || r >= cheats_.size()) {
+            preview_->clear();
+            return;
+        }
+        const auto& c = cheats_[r];
+        preview_->setPlainText((c.description.isEmpty() ? QString() : QStringLiteral("-- %1\n").arg(c.description)) +
+                               (c.file.isEmpty() ? QString() : QStringLiteral("-- %1\n").arg(QDir::toNativeSeparators(c.file))) +
+                               QStringLiteral("\n") + c.script);
+    });
+    auto request = [this](bool turnOn) {
+        const int r = list_->currentRow();
+        if (r < 0 || r >= cheats_.size()) return;
+        emit addRequested(cheats_[r].name, cheats_[r].script, turnOn);
+    };
+    connect(add, &QPushButton::clicked, this, [request] { request(false); });
+    connect(on, &QPushButton::clicked, this, [request] { request(true); });
+    connect(list_, &QListWidget::itemDoubleClicked, this, [request] { request(false); });
+    connect(folder, &QPushButton::clicked, this, [] { QDesktopServices::openUrl(QUrl::fromLocalFile(cheatLibraryFolder())); });
+    connect(refresh, &QPushButton::clicked, this, &CheatLibraryDialog::reload);
+    connect(close, &QPushButton::clicked, this, &QDialog::accept);
+    reload();
+}
+
+void CheatLibraryDialog::reload() {
+    cheats_ = cheatLibrary();
+    list_->clear();
+    for (const auto& c : cheats_) {
+        auto* item = new QListWidgetItem((c.builtIn ? QString() : tr("(yours) ")) + c.name);
+        item->setToolTip(c.description);
+        list_->addItem(item);
+    }
+    if (list_->count()) list_->setCurrentRow(0);
+}
+
+}  // namespace mmod::app

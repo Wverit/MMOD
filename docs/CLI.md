@@ -141,6 +141,16 @@ Unreal Engine games: what changed? `snapshot` reads every number and bool of the
 | `action` | string | yes | snapshot or compare |
 | `filter` | string | no | compare: only paths containing this text |
 
+### cheat_library
+
+The cheat library: ready-made Lua cheats (MMOD's own for Unreal games, such as Fly, Slow motion, Super jump, and the user's own .lua files in their Cheats folder), each with its name, what it does and its script. Put them in a trainer with export_trainer library=[names], or run one with run_lua. Reads only.
+
+`mmod-cli cheat_library [name=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `name` | string | no | One cheat's name: its whole script |
+
 ### diagnose
 
 A report on what MMOD can do in the attached game and, for what it can't, why: the engine and version, anti-cheat, the graphics it draws with (the map's live view), whether the player and its parts were found (fly, character speed), and the engine calls MMOD needs (console, teleport, the map's ground and camera). Reads only. Use it when a feature doesn't work in a game.
@@ -551,11 +561,12 @@ Unreal Engine games: lets the player fly (CharacterMovement's Flying mode; it fl
 
 Writes a standalone trainer for the attached game: an EXE (MMOD-Trainer.exe with the cheats added) that the player runs next to the game, each cheat switched on and off with a checkbox or its hotkey. Cheats come from `cheats` (each an object: name, optional hotkey such as F1 or Ctrl+H, and one of lua (a Lua script, as run_lua; its onDisable() runs when switched off), auto_assembler (a script with [ENABLE] and [DISABLE]) or target + value (+ type) to keep a value, as freeze_value; game paths become pointer chains, so they work after a restart) and/or from `lua_files` (.lua files: one cheat each, named after the file, or by a '-- name: ...' line, with a '-- hotkey: F1' line for its hotkey). The user approves it first. An existing file isn't overwritten.
 
-`mmod-cli export_trainer <path> <reason> [cheats=…] [lua_files=…] [title=…]`
+`mmod-cli export_trainer <path> <reason> [cheats=…] [library=…] [lua_files=…] [title=…]`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `cheats` | array | no | Cheats: {name, hotkey, lua \| auto_assembler \| target + value + type} |
+| `library` | array | no | Names of cheats from the cheat library (see cheat_library) |
 | `lua_files` | array | no | Paths of .lua files, one cheat each |
 | `path` | string | yes | Where to write it, ending in .exe |
 | `reason` | string | yes | One sentence for the user |

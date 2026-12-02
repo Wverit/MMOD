@@ -321,6 +321,26 @@ void CliTest::exportTrainer() {
     QCOMPARE(spec->cheats[1].kind, mmod::trainer::Cheat::Kind::Lua);
     QCOMPARE(spec->cheats[1].name, std::string("God mode"));
     QCOMPARE(spec->cheats[1].hotkey, std::string("F5"));
+    // The cheat library: listed, each of MMOD's own runs in the game (and stops again), and a
+    // trainer takes them by name.
+    r = cli({"cheat_library"});
+    QVERIFY2(r.exit == 0 && r.out.contains("Super jump") && r.out.contains("Slow motion"), qPrintable(r.out + r.err));
+    for (const QString& name : {QStringLiteral("Fly"), QStringLiteral("Slow motion"), QStringLiteral("Double speed"),
+                                QStringLiteral("Fast character"), QStringLiteral("Super jump"), QStringLiteral("Moon gravity"),
+                                QStringLiteral("Many jumps"), QStringLiteral("Save spot and go back"), QStringLiteral("Show FPS")}) {
+        r = cli({"cheat_library", "name=" + name});
+        QVERIFY2(r.exit == 0, qPrintable(name + ": " + r.out + r.err));
+        const QString script = r.out.section('\n', 1);
+        r = cli({"run_lua", script, name, "Testing the cheat library"});
+        QVERIFY2(r.exit == 0 && !r.out.contains("error", Qt::CaseInsensitive), qPrintable(name + ": " + r.out + r.err));
+        QVERIFY2(cli({"undo"}).exit == 0, qPrintable(name));
+    }
+    const QString fromLibrary = dir.filePath(QStringLiteral("library trainer.exe"));
+    r = cli({"export_trainer", fromLibrary, "Testing", "library=Super jump", "library=Moon gravity"});
+    QVERIFY2(r.exit == 0, qPrintable(r.out + r.err));
+    const auto librarySpec = mmod::trainer::embedded_spec(fromLibrary.toStdWString(), &error);
+    QVERIFY(librarySpec && librarySpec->cheats.size() == 2);
+
     // An existing file isn't overwritten; no cheats is refused.
     r = cli({"export_trainer", exe, "Again", "lua_files=" + lua});
     QVERIFY(r.exit != 0 && (r.out + r.err).contains("already there"));

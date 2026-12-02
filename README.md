@@ -146,6 +146,14 @@ the source and how to contribute.
   its movement were found (fly, character speed) and whether MMOD can call the engine (console,
   teleport, the map's ground and game view). **Copy** puts it on the clipboard for a bug report.
   Agents get the same report from `diagnose`.
+- **Cheat library (Scripts tab > Cheat library…):** ready-made Lua cheats. MMOD's own work in any
+  Unreal game, using only what every Unreal character has: Fly and Fly through walls (Space/Ctrl up
+  and down), Slow motion, Double speed, Fast character, Super jump, Moon gravity, Many jumps, Save
+  spot and go back (F6/F7) and Show FPS; each puts back what it changed when switched off. Your own
+  are the `.lua` files in your Cheats folder (`%APPDATA%\MMOD\Cheats`, **Open my Cheats folder**),
+  named and given a hotkey by `-- name:` and `-- hotkey:` lines. **Add to Scripts** puts one in the
+  Scripts tab; agents list them with `cheat_library` and put them in trainers with
+  `export_trainer library=[...]`.
 - **Standalone trainers (File > Export Trainer):** turns the address list and the Scripts tab into
   a small program of its own, for people who don't have MMOD. Tick what goes in: address list
   entries are kept at the value you enter, Auto Assembler scripts are enabled and disabled, Lua

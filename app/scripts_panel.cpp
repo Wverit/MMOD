@@ -1,4 +1,5 @@
 #include "scripts_panel.hpp"
+#include "cheat_library.hpp"
 
 #include <QAction>
 #include <QApplication>
@@ -336,6 +337,24 @@ ScriptsPanel::ScriptsPanel(QWidget* parent) : QWidget(parent), lua_(std::make_sh
     deleteButton_->setObjectName(QStringLiteral("scriptDeleteButton"));
     listButtons->addWidget(newButton_);
     listButtons->addWidget(deleteButton_);
+    auto* library = new QPushButton(tr("Cheat library…"));
+    library->setObjectName(QStringLiteral("cheatLibraryButton"));
+    library->setToolTip(tr("Ready-made Lua cheats (MMOD's own for Unreal games, and your own .lua files)"));
+    connect(library, &QPushButton::clicked, this, [this] {
+        auto* dialog = new CheatLibraryDialog(this);
+        dialog->setAttribute(Qt::WA_DeleteOnClose);
+        connect(dialog, &CheatLibraryDialog::addRequested, this, [this](const QString& name, const QString& script, bool turnOn) {
+            const QString added = addScript(name, script, true);
+            select(added);
+            if (turnOn) {
+                QString error;
+                if (!setEnabled(added, true, &error)) emit logMessage(tr("%1 didn't start: %2").arg(added, error));
+            }
+            emit logMessage(tr("Added %1 from the cheat library.").arg(added));
+        });
+        dialog->show();
+    });
+    listButtons->addWidget(library);
     leftLayout->addLayout(listButtons);
 
     auto* right = new QWidget(this);

@@ -30,6 +30,7 @@
 #include <thread>
 
 #include "../address_list.hpp"
+#include "../cheat_library.hpp"
 #include "../game_clock.hpp"
 #include "../lua_runtime.hpp"
 #include "../analysis.hpp"
@@ -184,6 +185,12 @@ QJsonArray Toolbox::definitions() {
                       schema({{"action", stringProp("snapshot or compare")},
                               {"filter", stringProp("compare: only paths containing this text")}},
                              {"action"})));
+    tools.append(tool("cheat_library",
+                      "The cheat library: ready-made Lua cheats (MMOD's own for Unreal games, such as Fly, Slow motion, "
+                      "Super jump, and the user's own .lua files in their Cheats folder), each with its name, what it "
+                      "does and its script. Put them in a trainer with export_trainer library=[names], or run one with "
+                      "run_lua. Reads only.",
+                      schema({{"name", stringProp("One cheat's name: its whole script")}})));
     tools.append(tool("diagnose",
                       "A report on what MMOD can do in the attached game and, for what it can't, why: the engine and "
                       "version, anti-cheat, the graphics it draws with (the map's live view), whether the player and "
@@ -498,6 +505,9 @@ QJsonArray Toolbox::definitions() {
                               {"lua_files", QJsonObject{{"type", "array"},
                                                         {"items", QJsonObject{{"type", "string"}}},
                                                         {"description", "Paths of .lua files, one cheat each"}}},
+                              {"library", QJsonObject{{"type", "array"},
+                                                      {"items", QJsonObject{{"type", "string"}}},
+                                                      {"description", "Names of cheats from the cheat library (see cheat_library)"}}},
                               {"reason", stringProp("One sentence for the user")}},
                              {"path", "reason"})));
     tools.append(tool("unreal_console",
@@ -681,6 +691,22 @@ ToolResult Toolbox::run(const ToolCall& call) {
     const QString& n = call.name;
     if (n == "get_context") return getContext();
     if (n == "diagnose") return ToolResult{diagnose()};
+    if (n == "cheat_library") {
+        const QString wanted = call.input.value("name").toString().trimmed();
+        QStringList lines;
+        for (const auto& cheat : cheatLibrary()) {
+            if (!wanted.isEmpty()) {
+                if (cheat.name.compare(wanted, Qt::CaseInsensitive) == 0) {
+                    return ToolResult{QStringLiteral("%1 (%2):\n%3").arg(cheat.name, cheat.description, cheat.script)};
+                }
+                continue;
+            }
+            lines << QStringLiteral("%1%2: %3").arg(cheat.name, cheat.builtIn ? QString() : QStringLiteral(" (the user's)"),
+                                                     cheat.description.isEmpty() ? QStringLiteral("(no description)") : cheat.description);
+        }
+        if (!wanted.isEmpty()) return ToolResult{"No cheat named " + wanted + " in the library.", true};
+        return ToolResult{QStringLiteral("The cheat library (%1):\n%2").arg(lines.size()).arg(lines.join('\n'))};
+    }
     if (n == "unreal_changes") return unrealChanges(call.input);
     if (n == "check_lua") return checkLua(call.input);
     if (!process_) {
@@ -2221,7 +2247,22 @@ std::variant<ToolResult, Change> Toolbox::exportTrainer(const QJsonObject& input
         }
         add(std::move(cheat));
     }
-    if (spec.cheats.empty()) return ToolResult{"No cheats: give cheats and/or lua_files.", true};
+    // Cheats from the library, by name.
+    if (const auto wanted = input.value("library").toArray(); !wanted.isEmpty()) {
+        const auto library = cheatLibrary();
+        for (const auto& item : wanted) {
+            const QString name = item.toString().trimmed();
+            const auto it = std::find_if(library.begin(), library.end(), [&](const LibraryCheat& c) { return c.name.compare(name, Qt::CaseInsensitive) == 0; });
+            if (it == library.end()) return ToolResult{"No cheat named " + name + " in the library (see cheat_library).", true};
+            mmod::trainer::Cheat cheat;
+            cheat.kind = mmod::trainer::Cheat::Kind::Lua;
+            cheat.name = it->name.toStdString();
+            cheat.hotkey = it->hotkey.toStdString();
+            cheat.script = it->script.toStdString();
+            add(std::move(cheat));
+        }
+    }
+    if (spec.cheats.empty()) return ToolResult{"No cheats: give cheats, lua_files and/or library.", true};
 
     Change change;
     change.kind = Change::Kind::Trainer;

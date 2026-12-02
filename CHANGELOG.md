@@ -2,6 +2,11 @@
 
 ## Next
 
+- **Cheat library** (Scripts tab > Cheat library…; agents: `cheat_library`): ready-made Lua cheats
+  for Unreal games (Fly, Fly through walls, Slow motion, Double speed, Fast character, Super jump,
+  Moon gravity, Many jumps, Save spot and go back, Show FPS) and your own `.lua` files from your
+  Cheats folder; add one to the Scripts tab (or turn it on straight away), or put them in a trainer
+  with `export_trainer library=[...]`.
 - **Find a value…** (Scanner tab): a guide to finding health, ammo or money: type the number, change
   it in the game, type the new one, until a few places are left (for a bar: say whether it went up or
   down); then add them to the address list. In Unreal games it first lists the player's fields named

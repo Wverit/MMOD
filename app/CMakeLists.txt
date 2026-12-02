@@ -71,6 +71,8 @@ qt_add_library(mmod_app STATIC
     unreal_call_dialog.cpp
     unreal_call_dialog.hpp
     map_dialog.cpp
+    cheat_library.cpp
+    cheat_library.hpp
     map_dialog.hpp
     teleport_dialog.cpp
     teleport_dialog.hpp
