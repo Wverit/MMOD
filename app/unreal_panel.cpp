@@ -931,12 +931,28 @@ MapDialog* UnrealPanel::openMap(QString* error) {
             }
         } else {
             if (picture.isEmpty()) picture = QSize(960, 540);
-            overhead_ = mmod::unreal::start_overhead(*reader_, *process_, *helper_, *processEvent_, at, picture.width(),
-                                                     picture.height(), &e);
+            // Odd sizes, which nothing else in a game uses: the helper knows the camera's picture
+            // on the graphics card by its size (it watches for it before the camera makes it).
+            const int w = picture.width() | 1, h = picture.height() | 1;
+            std::string liveName;
+            std::string ignored;
+            if (const auto reply = helper_->request("live start " + std::to_string(w) + " " + std::to_string(h), &ignored,
+                                                    std::chrono::seconds(10));
+                reply && reply->rfind("ok ", 0) == 0) {
+                liveName = reply->substr(3);
+            }
+            overhead_ = mmod::unreal::start_overhead(*reader_, *process_, *helper_, *processEvent_, at, w, h, &e);
             if (!overhead_) {
+                if (!liveName.empty()) helper_->request("live stop", &ignored, std::chrono::seconds(10));
                 *why = QString::fromStdString(e);
                 return false;
             }
+            std::lock_guard hold(shots_->lock);
+            shots_->liveName = liveName;
+            shots_->live.reset();
+            shots_->liveSeen = 0;
+            shots_->liveMisses = 0;
+            shots_->liveOn = !liveName.empty();
             emit logMessage(tr("Map: a camera is above the player for the game view."));
         }
         std::lock_guard hold(shots_->lock);
@@ -951,8 +967,17 @@ MapDialog* UnrealPanel::openMap(QString* error) {
         if (!overhead_) return;
         QString problem;
         std::string e;
-        if (prepareCalls(&problem) && !mmod::unreal::stop_overhead(*reader_, *process_, *helper_, *processEvent_, *overhead_, &e)) {
-            emit logMessage(tr("Map: couldn't take the camera out (%1).").arg(QString::fromStdString(e)));
+        if (prepareCalls(&problem)) {
+            if (!mmod::unreal::stop_overhead(*reader_, *process_, *helper_, *processEvent_, *overhead_, &e)) {
+                emit logMessage(tr("Map: couldn't take the camera out (%1).").arg(QString::fromStdString(e)));
+            }
+            helper_->request("live stop", &e, std::chrono::seconds(10));  // the helper's watching ends
+        }
+        {
+            std::lock_guard hold(shots_->lock);
+            shots_->live.reset();
+            shots_->liveName.clear();
+            shots_->liveOn = false;
         }
         overhead_.reset();
         QFile::remove(QDir(QDir::tempPath()).filePath(QStringLiteral("MMOD/map-%1.png").arg(process_->pid())));
@@ -994,13 +1019,42 @@ MapDialog* UnrealPanel::openMap(QString* error) {
             shots->effectsShown = look.effects;
         }
         if (look.effects) mmod::unreal::set_overhead_exposure(*reader, *process, *camera, shots->exposure);
-        if (!mmod::unreal::overhead_draw(*reader, *process, *shots->helper, pe, *camera, &e) ||
-            !mmod::unreal::overhead_save(*reader, *process, *shots->helper, pe, *camera, folder, file, &e)) {
-            return {};
+        QImage image;
+        if (shots->liveOn) {
+            // Live: the camera draws, and the helper hands over the picture as the game finishes
+            // the frame (a few hundredths of a second, without holding the game up).
+            std::string liveName;
+            {
+                std::lock_guard hold(shots->lock);
+                liveName = shots->liveName;
+            }
+            if (!shots->live && !liveName.empty()) shots->live = mmod::LiveView::open(liveName, &e);
+            if (shots->live && mmod::unreal::overhead_draw(*reader, *process, *shots->helper, pe, *camera, &e)) {
+                mmod::LiveView::Frame frame;
+                for (int wait = 0; wait < 60 && !shots->live->latest(shots->liveSeen, &frame); ++wait) Sleep(5);
+                if (frame.number) {
+                    shots->liveSeen = frame.number;
+                    shots->liveMisses = 0;
+                    image = QImage(frame.rgba.data(), frame.width, frame.height, frame.width * 4, QImage::Format_RGBA8888)
+                                .convertToFormat(QImage::Format_RGB32);
+                } else if (++shots->liveMisses >= 4 && shots->liveSeen == 0) {
+                    // Nothing has come (another kind of graphics, say): saved pictures from now on.
+                    shots->liveOn = false;
+                    shots->live.reset();
+                    std::string ignored;
+                    shots->helper->request("live stop", &ignored, std::chrono::seconds(10));
+                }
+            }
+            if (image.isNull()) return {};
+        } else {
+            if (!mmod::unreal::overhead_draw(*reader, *process, *shots->helper, pe, *camera, &e) ||
+                !mmod::unreal::overhead_save(*reader, *process, *shots->helper, pe, *camera, folder, file, &e)) {
+                return {};
+            }
+            image = QImage(QString::fromStdString(folder + "\\" + file));
+            if (image.isNull()) return {};
+            image = image.convertToFormat(QImage::Format_RGB32);
         }
-        QImage image(QString::fromStdString(folder + "\\" + file));
-        if (image.isNull()) return {};
-        image = image.convertToFormat(QImage::Format_RGB32);
         if (!look.effects) {
             // The surfaces' colours come linear: made right for the screen (sRGB), no exposure needed.
             static const auto curve = [] {
@@ -1030,6 +1084,7 @@ MapDialog* UnrealPanel::openMap(QString* error) {
         shots->exposure = std::clamp(shots->exposure + step, -6.0, 14.0);
         return image;
     };
+    hooks.live = [shots = shots_] { return shots->liveOn.load(); };
     mapDialog_ = new MapDialog(std::move(hooks), this);
     mapDialog_->show();
     return mapDialog_;

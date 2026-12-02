@@ -4,6 +4,11 @@
 
 #include "fake_unreal.hpp"
 
+#include <d3d11.h>
+#include <dxgi.h>
+
+#include <atomic>
+
 #include <windows.h>
 
 #include <cstdint>
@@ -179,6 +184,13 @@ std::uint8_t* g_target_class = nullptr;
 std::uint8_t* g_hide_component = nullptr;  // SceneCaptureComponent.HideComponent (counted at +0x208)
 std::uint8_t* g_clear_hidden = nullptr;    // SceneCaptureComponent.ClearHiddenComponents
 int g_targets = 0;
+
+// --d3d11: the fake game draws with Direct3D 11 (WARP, no graphics card needed): render targets are
+// real textures, CaptureScene fills the target with a test colour on the drawing thread, and that
+// thread presents a frame every 16 ms (where MMOD's helper copies the map's picture off).
+ID3D11Device* g_device = nullptr;
+std::atomic<ID3D11Texture2D*> g_drawTarget{nullptr};
+std::atomic<bool> g_drawWanted{false};
 std::uint8_t* g_scene_component_class = nullptr;
 std::uint8_t* g_level = nullptr;
 int g_cameras = 0;
@@ -252,6 +264,7 @@ void fake_process_event(void* self_object, void* function, void* params) {
     } else if (function == g_capture_scene) {
         auto* self = static_cast<std::uint8_t*>(self_object);
         put<std::int32_t>(self, 0x200, get<std::int32_t>(self, 0x200) + 1);
+        g_drawWanted = true;
     } else if (function == g_hide_component) {
         auto* self = static_cast<std::uint8_t*>(self_object);
         put<std::int32_t>(self, 0x208, get<std::int32_t>(self, 0x208) + 1);
@@ -262,6 +275,22 @@ void fake_process_event(void* self_object, void* function, void* params) {
         put<std::int32_t>(t, 0x100, get<std::int32_t>(p, 0x08));
         put<std::int32_t>(t, 0x104, get<std::int32_t>(p, 0x0C));
         put<void*>(p, 0x28, t);
+        if (g_device) {
+            // A real texture, as an engine makes one for a render target.
+            D3D11_TEXTURE2D_DESC desc{};
+            desc.Width = static_cast<UINT>(get<std::int32_t>(p, 0x08));
+            desc.Height = static_cast<UINT>(get<std::int32_t>(p, 0x0C));
+            desc.MipLevels = 1;
+            desc.ArraySize = 1;
+            desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+            desc.SampleDesc.Count = 1;
+            desc.Usage = D3D11_USAGE_DEFAULT;
+            desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+            ID3D11Texture2D* texture = nullptr;
+            if (SUCCEEDED(g_device->CreateTexture2D(&desc, nullptr, &texture))) {
+                if (auto* old = g_drawTarget.exchange(texture)) old->Release();
+            }
+        }
     } else if (function == g_export_target) {
         // A picture of the target's size in a test colour (blue-green), as a 24-bit BMP.
         auto* t = get<std::uint8_t*>(p, 0x08);
@@ -881,4 +910,49 @@ const FakeUnreal& build_fake_unreal() {
     g_fake.object_array = &g_fake_object_array;
     g_fake.gworld = &g_fake_gworld;
     return g_fake;
+}
+
+// The fake game's Direct3D 11 drawing (see g_device): its own thread, as an engine's rendering thread.
+void start_fake_d3d11() {
+    CreateThread(nullptr, 0, [](void*) -> DWORD {
+        WNDCLASSW wc{};
+        wc.lpfnWndProc = DefWindowProcW;
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.lpszClassName = L"MMODTestTargetD3D";
+        RegisterClassW(&wc);
+        HWND window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, wc.lpszClassName, L"", WS_POPUP, -32000, -32000, 16,
+                                      16, nullptr, nullptr, wc.hInstance, nullptr);
+        DXGI_SWAP_CHAIN_DESC sd{};
+        sd.BufferCount = 1;
+        sd.BufferDesc.Width = 16;
+        sd.BufferDesc.Height = 16;
+        sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+        sd.OutputWindow = window;
+        sd.SampleDesc.Count = 1;
+        sd.Windowed = TRUE;
+        sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+        IDXGISwapChain* chain = nullptr;
+        ID3D11DeviceContext* context = nullptr;
+        if (FAILED(D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &sd,
+                                                 &chain, &g_device, nullptr, &context))) {
+            return 1;
+        }
+        for (;;) {
+            if (g_drawWanted.exchange(false)) {
+                if (ID3D11Texture2D* target = g_drawTarget.load()) {
+                    ID3D11RenderTargetView* view = nullptr;
+                    if (SUCCEEDED(g_device->CreateRenderTargetView(target, nullptr, &view))) {
+                        const float colour[4] = {32 / 255.0f, 160 / 255.0f, 96 / 255.0f, 1.0f};  // the "picture"
+                        context->ClearRenderTargetView(view, colour);
+                        view->Release();
+                    }
+                }
+            }
+            chain->Present(0, 0);
+            MSG msg;
+            while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
+            Sleep(16);
+        }
+    }, nullptr, 0, nullptr);
 }

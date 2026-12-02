@@ -336,10 +336,12 @@ the source and how to contribute.
   keeps your height. Indoors or underground you land on the floor at your level, not on the roof.
   **Game view** shows the game itself from above: MMOD puts a camera in the world over you, looking
   straight down, and the game draws its picture off screen (a scene capture) and saves it for MMOD;
-  your own view in the game doesn't change. With **Follow** the camera stays above you as you move;
-  the picture shown slides along at once and a new one comes up to three times a second while
-  things move, otherwise once a second (each one holds the game up for a few hundredths of a
-  second). MMOD sets the picture's exposure from its brightness. Untick **Effects** for the raw
+  your own view in the game doesn't change. In games drawing with Direct3D 11 the pictures are
+  live (about 15-20 a second): MMOD's helper copies them off the graphics card as the game finishes
+  each frame, without the game waiting (it knows the camera's picture by its unusual size). In
+  other games each picture is saved by the game instead: up to three a second while things move,
+  otherwise one a second, each holding the game up for a few hundredths of a second. With
+  **Follow** the camera stays above you as you move, and the picture shown slides along at once. MMOD sets the picture's exposure from its brightness. Untick **Effects** for the raw
   map: only the surfaces' own colours, without lighting, shadows, fog, particles or post effects.
   Double-click a spot in the picture to go onto whatever is there; drag to move the camera (that
   stops following; **Me** starts it again), and the wheel or **+**/**−** raise and lower it (the

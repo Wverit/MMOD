@@ -1,5 +1,11 @@
 # Changes
 
+## Next
+
+- **Live game view** (Unreal tab > Map… > Game view): in games drawing with Direct3D 11 the map's
+  picture is live, about 15-20 pictures a second, copied off the graphics card without the game
+  waiting for it (no stutter). Other games keep the saved pictures as before.
+
 ## 1.1.0 (2026-12-02)
 
 - **Overhead map** (Unreal tab > Map…): the loaded world from above, every actor as a dot (sub-levels

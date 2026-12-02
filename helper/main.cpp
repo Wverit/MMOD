@@ -29,6 +29,7 @@
 #include <vector>
 
 #include "il2cpp.hpp"
+#include "live_capture.hpp"
 #include "main_thread.hpp"
 #include "mono.hpp"
 #include "speedhack.hpp"
@@ -36,7 +37,7 @@
 
 namespace {
 
-constexpr int kProtocolVersion = 12;  // 12: Unreal calls in batches (ue batch)
+constexpr int kProtocolVersion = 14;  // 14: the map's live view (live start/status/stop)
 
 HMODULE g_module = nullptr;
 
@@ -80,6 +81,8 @@ std::string answer(const std::string& request, bool* unload) {
     }
     // Unreal Engine functions, through the engine's ProcessEvent (see unreal_call.hpp).
     if (request.rfind("ue ", 0) == 0) return unreal_call::answer(request.substr(3));
+    // The map's live game view (see live_capture.hpp).
+    if (request.rfind("live ", 0) == 0) return live_capture::answer(request.substr(5));
     std::lock_guard lock(g_speedLock);
     if (request.rfind("speed ", 0) == 0) {
         char* end = nullptr;
@@ -94,6 +97,7 @@ std::string answer(const std::string& request, bool* unload) {
         if (g_leaving) return "error the helper is already leaving the game";
         std::string error;
         if (!speedhack::remove(g_module, &error)) return "error " + error;
+        live_capture::stop();  // its hooks out before the helper's code goes
         main_thread::remove();
         g_leaving = true;
         *unload = true;

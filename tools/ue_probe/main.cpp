@@ -11,6 +11,7 @@
 #include <string>
 
 #include <mmod/core/disasm.hpp>
+#include <mmod/core/live_view.hpp>
 #include <mmod/core/pointer.hpp>
 #include <mmod/core/process.hpp>
 #include <mmod/core/unreal.hpp>
@@ -219,6 +220,102 @@ int wmain(int argc, wchar_t** argv) {
         }
         if (const auto feet = mmod::unreal::ground_height(*reader, process, *helper, *pe, at->x, at->y, at->z + 150, at->z - 20000, &why)) {
             std::printf("floor from just above the player: %.1f\n", *feet);
+        }
+        if (argc >= 4 && std::wstring(argv[3]) == L"live") {
+            // The live view: the helper watches for a render target of an unusual size, the camera
+            // draws into it, and its pictures come out of the graphics card into shared memory.
+            const int w = 797, h = 449;
+            // A fresh helper (the one in the game may be from an earlier build).
+            if (helper->unload(process, &why)) {
+                Sleep(500);
+                helper = mmod::HelperConnection::load(process, mmod::ModuleMap(process.modules()), mmod::default_helper_path(), &why);
+                if (!helper) {
+                    std::printf("reload: %s\n", why.c_str());
+                    return 1;
+                }
+            }
+            const auto started = helper->request("live start " + std::to_string(w) + " " + std::to_string(h), &why, std::chrono::seconds(10));
+            std::printf("live start: %s\n", started ? started->c_str() : why.c_str());
+            if (!started || started->rfind("ok ", 0) != 0) return 1;
+            auto cam = mmod::unreal::start_overhead(*reader, process, *helper, *pe, {at->x, at->y, at->z + 3000}, w, h, &why);
+            if (!cam) {
+                std::printf("overhead: %s\n", why.c_str());
+                helper->request("live stop", &why, std::chrono::seconds(10));
+                return 1;
+            }
+            mmod::unreal::set_overhead_exposure(*reader, process, *cam, 3);
+            const std::string name = started->substr(3);
+            // As MMOD's map does it: draw, then wait for the picture to come out of the graphics card.
+            std::string openError;
+            // The game's frame rate (its frames, counted by the helper) with no pictures, then with them.
+            auto presents = [&]() -> double {
+                const auto st = helper->request("live status", &why, std::chrono::seconds(5));
+                const auto at2 = st ? st->find("presents=") : std::string::npos;
+                return at2 == std::string::npos ? 0 : std::atof(st->c_str() + at2 + 9);
+            };
+            {
+                const double p0 = presents();
+                Sleep(3000);
+                std::printf("game: %.0f frames a second without pictures\n", (presents() - p0) / 3);
+            }
+            const double presentsBefore = presents();
+            auto view = mmod::LiveView::open(name, &openError);
+            if (!view) {
+                std::printf("live view: %s\n", openError.c_str());
+            } else {
+                mmod::LiveView::Frame frame;
+                std::uint64_t seen = 0;
+                int got = 0;
+                const auto start = std::chrono::steady_clock::now();
+                for (int i = 0; i < 60; ++i) {
+                    const auto t = std::chrono::steady_clock::now();
+                    mmod::unreal::overhead_draw(*reader, process, *helper, *pe, *cam, &why);
+                    int waits = 0;
+                    while (waits < 60 && !view->latest(seen, &frame)) {
+                        Sleep(5);
+                        ++waits;
+                    }
+                    if (frame.number > seen) {
+                        seen = frame.number;
+                        ++got;
+                    }
+                    if (i % 15 == 0) std::printf("picture %d after %.1f ms\n", i, ms(t));
+                }
+                std::printf("%d pictures in %.0f ms (%dx%d)\n", got, ms(start), frame.width, frame.height);
+                std::printf("game: %.0f frames a second with them\n", (presents() - presentsBefore) / (ms(start) / 1000));
+                char path[MAX_PATH];
+                GetTempPathA(MAX_PATH, path);
+                std::strcat(path, "mmod-probe-live.bmp");
+                const int row = (w * 3 + 3) & ~3;
+                std::vector<std::uint8_t> bmp(54 + static_cast<std::size_t>(row) * h, 0);
+                const std::uint32_t fileSize = static_cast<std::uint32_t>(bmp.size()), offset = 54, header = 40;
+                bmp[0] = 'B';
+                bmp[1] = 'M';
+                std::memcpy(&bmp[2], &fileSize, 4);
+                std::memcpy(&bmp[10], &offset, 4);
+                std::memcpy(&bmp[14], &header, 4);
+                std::memcpy(&bmp[18], &w, 4);
+                std::memcpy(&bmp[22], &h, 4);
+                bmp[26] = 1;
+                bmp[28] = 24;
+                for (int y = 0; y < h && !frame.rgba.empty(); ++y) {
+                    for (int x = 0; x < w; ++x) {
+                        const std::uint8_t* px = frame.rgba.data() + (static_cast<std::size_t>(y) * w + x) * 4;  // RGBA
+                        std::uint8_t* d = &bmp[54 + static_cast<std::size_t>(h - 1 - y) * row + x * 3];
+                        d[0] = px[2];
+                        d[1] = px[1];
+                        d[2] = px[0];
+                    }
+                }
+                if (FILE* f = std::fopen(path, "wb")) {
+                    std::fwrite(bmp.data(), 1, bmp.size(), f);
+                    std::fclose(f);
+                }
+                std::printf("saved %s\n", path);
+            }
+            std::printf("stop camera: %s\n", mmod::unreal::stop_overhead(*reader, process, *helper, *pe, *cam, &why) ? "ok" : why.c_str());
+            const auto stopped = helper->request("live stop", &why, std::chrono::seconds(10));
+            std::printf("live stop: %s\n", stopped ? stopped->c_str() : why.c_str());
         }
         if (argc >= 4 && std::wstring(argv[3]) == L"overhead") {
             // The map's Game view: a camera 30 m above the player for a few seconds, what's under the

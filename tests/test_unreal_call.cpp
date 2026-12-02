@@ -10,6 +10,7 @@
 
 #include <mmod/core/helper.hpp>
 #include <mmod/core/unreal.hpp>
+#include <mmod/core/live_view.hpp>
 #include <mmod/core/unreal_call.hpp>
 
 #include <regex>
@@ -284,6 +285,55 @@ TEST_CASE("overhead camera: the map's game view") {
     REQUIRE(mmod::unreal::stop_overhead(*reader, process, *helper, *pe, *camera, &error));
     CHECK(process.read<std::uint8_t>(camera->camera + 0x4FC).value_or(0) == 1);
     CHECK(process.read<std::uint8_t>(camera->target + 0x108).value_or(0) == 1);
+}
+
+TEST_CASE("live view: the map camera's pictures straight off the graphics card") {
+    TestTarget target(L"--d3d11");  // the fake game draws with Direct3D 11 (WARP)
+    auto process = mmod::Process::open(target.pid());
+    const mmod::ModuleMap modules(process.modules());
+    std::string error;
+    auto reader = mmod::unreal::Reader::attach(process, modules, &error);
+    REQUIRE(reader);
+    const auto pe = mmod::unreal::find_process_event(*reader, process, &error);
+    REQUIRE(pe);
+    auto helper = mmod::HelperConnection::load(process, modules, MMOD_HELPER_PATH_W, &error);
+    REQUIRE(helper);
+    // The helper watches for a render target of this (odd) size before the camera makes it.
+    const auto started = helper->request("live start 101 57", &error, std::chrono::seconds(10));
+    INFO(error);
+    REQUIRE(started);
+    REQUIRE(started->rfind("ok ", 0) == 0);
+    auto camera = mmod::unreal::start_overhead(*reader, process, *helper, *pe, {100, 200, 2800}, 101, 57, &error);
+    REQUIRE(camera);
+    auto view = mmod::LiveView::open(started->substr(3), &error);
+    REQUIRE(view);
+    // The camera draws; the picture comes out of the graphics card at the end of a frame.
+    mmod::LiveView::Frame frame;
+    for (int i = 0; i < 100 && !frame.number; ++i) {
+        mmod::unreal::overhead_draw(*reader, process, *helper, *pe, *camera, &error);
+        Sleep(30);
+        view->latest(0, &frame);
+    }
+    const auto status = helper->request("live status", &error, std::chrono::seconds(5));
+    INFO(status.value_or(error));
+    REQUIRE(frame.number > 0);
+    CHECK(frame.width == 101);
+    CHECK(frame.height == 57);
+    // The fake's test colour, red first (the texture is blue first: swapped).
+    const std::size_t middle = (static_cast<std::size_t>(28) * 101 + 50) * 4;
+    CHECK(frame.rgba[middle] == 32);
+    CHECK(frame.rgba[middle + 1] == 160);
+    CHECK(frame.rgba[middle + 2] == 96);
+    // Off: the camera out, the hooks out; the game carries on drawing.
+    REQUIRE(mmod::unreal::stop_overhead(*reader, process, *helper, *pe, *camera, &error));
+    const auto stopped = helper->request("live stop", &error, std::chrono::seconds(10));
+    REQUIRE(stopped);
+    CHECK(*stopped == "ok");
+    Sleep(100);
+    CHECK(target.running());
+    CHECK(helper->unload(process, &error));  // the helper can leave with the game still drawing
+    Sleep(200);
+    CHECK(target.running());
 }
 
 TEST_CASE("fly: going up and down (the movement's velocity)") {

@@ -455,7 +455,7 @@ MapDialog::MapDialog(Hooks hooks, QWidget* parent) : QDialog(parent), hooks_(std
     // New pictures: soon after the camera moves or the look changes, otherwise once a second (each
     // one holds the game up for a moment while it saves the picture: never more than three a second).
     frames_ = new QTimer(this);
-    frames_->setInterval(50);
+    frames_->setInterval(20);
     connect(frames_, &QTimer::timeout, this, [this] { grabFrame(); });
     follow_ = new QTimer(this);
     connect(follow_, &QTimer::timeout, this, [this] {
@@ -624,7 +624,11 @@ bool MapDialog::setGameView(bool on, QString* error) {
 void MapDialog::grabFrame(bool now) {
     if (!camera_ || grabber_->isRunning() || game_->dragging()) return;
     const qint64 time = QDateTime::currentMSecsSinceEpoch();
-    if (!now && (stale_ ? time - lastPicture_ < 330 : time - lastPicture_ < 1000)) return;
+    // Live pictures cost the game next to nothing: one after another. Saved ones hold it up: at most
+    // three a second while things move, otherwise one a second.
+    const bool live = hooks_.live && hooks_.live();
+    if (!now && !live && (stale_ ? time - lastPicture_ < 330 : time - lastPicture_ < 1000)) return;
+    if (!now && live && time - lastPicture_ < 40) return;
     stale_ = false;
     lastPicture_ = time;
     grabCamera_ = camera_;

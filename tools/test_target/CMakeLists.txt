@@ -5,6 +5,7 @@ add_executable(mmod_test_target main.cpp)
 # (The 32-bit build, for 32-bit games' tests, has no fake Unreal or Godot game: see main.cpp.)
 if(CMAKE_SIZEOF_VOID_P EQUAL 8)
     target_sources(mmod_test_target PRIVATE fake_unreal.cpp fake_unreal.hpp fake_godot.cpp fake_godot.hpp)
+    target_link_libraries(mmod_test_target PRIVATE d3d11 dxgi)  # --d3d11: the map's live view
 endif()
 set_target_properties(mmod_test_target PROPERTIES OUTPUT_NAME MMOD-TestTarget)
 target_link_libraries(mmod_test_target PRIVATE winmm)  # timeGetTime, for the clocks

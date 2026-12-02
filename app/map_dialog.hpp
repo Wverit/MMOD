@@ -136,6 +136,7 @@ public:
                                                             const mmod::unreal::Position& from, QString* error)>
             pick;
         std::function<QImage(Look look)> frame;  // a new picture; run off the window's thread
+        std::function<bool()> live;              // pictures come live (quick): take them all the time
     };
     MapDialog(Hooks hooks, QWidget* parent = nullptr);
     ~MapDialog() override;

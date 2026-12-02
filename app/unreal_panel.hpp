@@ -4,6 +4,7 @@
 #include <QFutureWatcher>
 #include <QWidget>
 
+#include <atomic>
 #include <mutex>
 #include <memory>
 #include <optional>
@@ -11,6 +12,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include <mmod/core/live_view.hpp>
 #include <mmod/core/unreal_call.hpp>
 #include <mmod/core/debugger.hpp>
 #include <mmod/core/pointer.hpp>
@@ -136,6 +138,13 @@ private:
         double exposure = 2;  // stops: set again from each picture's brightness
         std::optional<mmod::unreal::OverheadEffects> effects;  // the world's particle effects, found once
         bool effectsShown = true;
+        // The live view: the helper copies the camera's pictures off the graphics card into shared
+        // memory (helper/live_capture.hpp). When it can't, pictures are saved and read as before.
+        std::string liveName;                   // its shared memory, "" if it isn't on
+        std::unique_ptr<mmod::LiveView> live;
+        std::uint64_t liveSeen = 0;             // the last picture taken from it
+        int liveMisses = 0;                     // pictures asked for that didn't come
+        std::atomic<bool> liveOn{false};
     };
     std::shared_ptr<OverheadShots> shots_ = std::make_shared<OverheadShots>();
     // Fly: Space goes up and Ctrl down while the game is in front (for games whose flying only
