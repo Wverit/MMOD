@@ -83,21 +83,24 @@ void checkSignature(const std::filesystem::path& dll, DllCheck& check) {
         check.signature = DllSignature::Bad;
         check.signer = "the file was changed after it was signed";
         break;
-    case CERT_E_UNTRUSTEDROOT:
-    case CERT_E_CHAINING:
     case TRUST_E_EXPLICIT_DISTRUST:
         check.signature = DllSignature::Bad;
-        check.signer = "signed with a certificate Windows doesn't trust";
+        check.signer = "its certificate is on Windows' list of certificates not to trust";
+        break;
+    case CERT_E_UNTRUSTEDROOT:
+    case CERT_E_CHAINING:
+        check.signature = DllSignature::Unverified;
+        check.signer = "the certificate isn't one this PC knows (it may be self-signed)";
         break;
     case CERT_E_EXPIRED:
-        check.signature = DllSignature::Bad;
+        check.signature = DllSignature::Unverified;
         check.signer = "the signing certificate has expired";
         break;
     default: {
-        check.signature = DllSignature::Bad;
+        check.signature = DllSignature::Unverified;
         char code[16];
         std::snprintf(code, sizeof(code), "0x%08lX", static_cast<unsigned long>(status));
-        check.signer = std::string("Windows doesn't accept the signature (") + code + ")";
+        check.signer = std::string("Windows couldn't confirm the signature (") + code + ")";
         break;
     }
     }

@@ -682,6 +682,7 @@ void MainWindowTest::injectDll() {
     QVERIFY(!inject->isEnabled());
     trust->setChecked(true);
     QVERIFY(inject->isEnabled());
+    screenshot(dialog, QStringLiteral("inject-dll"));
 
     // The result comes up in a message box: read it and close it.
     QString shown;

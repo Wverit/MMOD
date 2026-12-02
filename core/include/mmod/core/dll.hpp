@@ -18,9 +18,11 @@
 namespace mmod {
 
 enum class DllSignature {
-    Unsigned,  // no digital signature (most mod DLLs)
-    Signed,    // a valid signature from a certificate Windows trusts
-    Bad,       // signed, but the signature doesn't hold (file changed since, or certificate not trusted)
+    Unsigned,    // no digital signature (most mod DLLs)
+    Signed,      // a valid signature from a certificate Windows trusts
+    Unverified,  // signed, but the publisher can't be confirmed here (self-signed, expired, not known
+                 // to this PC): no better than unsigned
+    Bad,         // the file was changed after it was signed, or the certificate is on Windows' blocklist
 };
 
 struct DllCheck {
@@ -30,7 +32,7 @@ struct DllCheck {
     std::uint64_t size = 0;
     std::string sha256;       // lower-case hex
     DllSignature signature = DllSignature::Unsigned;
-    std::string signer;       // who signed it (Signed), or what's wrong (Bad)
+    std::string signer;       // who signed it (Signed), or why it can't be trusted (Unverified, Bad)
     bool downloaded = false;  // Windows marked it as coming from the internet
     std::string downloaded_from;  // the page or address it came from, when Windows recorded one
 };

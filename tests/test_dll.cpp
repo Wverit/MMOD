@@ -80,6 +80,21 @@ TEST_CASE("check_dll describes a DLL file without loading it") {
         INFO(signedCheck.signer);
         CHECK(signedCheck.signature == mmod::DllSignature::Signed);
         CHECK_FALSE(signedCheck.signer.empty());
+
+        // The same file with one byte of its code changed: the signature no longer matches.
+        const auto tampered = scratch("Tampered.dll");
+        std::filesystem::copy_file(qt, tampered, std::filesystem::copy_options::overwrite_existing);
+        {
+            std::fstream file(tampered, std::ios::binary | std::ios::in | std::ios::out);
+            file.seekg(static_cast<std::streamoff>(std::filesystem::file_size(tampered) / 2));
+            const char byte = static_cast<char>(file.get());
+            file.seekp(static_cast<std::streamoff>(std::filesystem::file_size(tampered) / 2));
+            file.put(static_cast<char>(byte ^ 0x01));
+        }
+        const auto tamperedCheck = mmod::check_dll(tampered);
+        INFO(tamperedCheck.signer);
+        CHECK(tamperedCheck.signature == mmod::DllSignature::Bad);
+        CHECK_THAT(tamperedCheck.signer, ContainsSubstring("changed"));
     }
     std::filesystem::remove_all(abc.parent_path());
 }

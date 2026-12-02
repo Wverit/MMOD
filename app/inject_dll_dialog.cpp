@@ -3,6 +3,7 @@
 #include <QCheckBox>
 #include <QDesktopServices>
 #include <QDialogButtonBox>
+#include <QDir>
 #include <QFileInfo>
 #include <QFormLayout>
 #include <QLabel>
@@ -18,6 +19,7 @@ namespace {
 QLabel* wrapped(const QString& text, const QString& name = {}) {
     auto* label = new QLabel(text);
     label->setWordWrap(true);
+    label->setTextFormat(Qt::PlainText);  // file names and download addresses come from the file
     label->setTextInteractionFlags(Qt::TextSelectableByMouse);
     if (!name.isEmpty()) label->setObjectName(name);
     return label;
@@ -43,7 +45,7 @@ InjectDllDialog::InjectDllDialog(const QString& path, const QString& gameName, b
 
     auto* form = new QFormLayout;
     form->addRow(tr("File:"), wrapped(QFileInfo(path).fileName(), QStringLiteral("injectDllFile")));
-    form->addRow(tr("Folder:"), wrapped(QFileInfo(path).absolutePath()));
+    form->addRow(tr("Folder:"), wrapped(QDir::toNativeSeparators(QFileInfo(path).absolutePath())));
 
     QString blocking;
     if (!check_.problem.empty()) {
@@ -66,6 +68,10 @@ InjectDllDialog::InjectDllDialog(const QString& path, const QString& gameName, b
             break;
         case mmod::DllSignature::Signed:
             signature = tr("Signed by %1. A signature says who made the file, not that it's safe.")
+                            .arg(QString::fromStdString(check_.signer));
+            break;
+        case mmod::DllSignature::Unverified:
+            signature = tr("Signed, but the publisher can't be confirmed (%1). Treat it like an unsigned file.")
                             .arg(QString::fromStdString(check_.signer));
             break;
         case mmod::DllSignature::Bad:
