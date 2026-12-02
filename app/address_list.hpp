@@ -117,6 +117,11 @@ public:
     QJsonArray toJson() const;
     // Replaces the entries. Returns false and sets *error if the JSON is unusable.
     bool fromJson(const QJsonArray& array, QString* error);
+    // Entries as text to share (forums, chat): a readable list and one "mmod:v1:" line with the
+    // entries (addresses, pointer chains, types, signatures; never frozen).
+    QString shareText(const QList<int>& rows) const;
+    // Adds the entries found in shared text (the mmod:v1: line); how many, or -1 with *error.
+    int pasteShared(const QString& text, QString* error);
 
 signals:
     void modifiedChanged(bool modified);
@@ -125,6 +130,7 @@ signals:
 
 private:
     void changed();
+    static bool entriesFromJson(const QJsonArray& array, QList<AddressEntry>* out, QString* error);
 
     QList<AddressEntry> entries_;
     QList<QByteArray> current_;  // last value read per entry; empty = unreadable

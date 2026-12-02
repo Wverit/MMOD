@@ -2,6 +2,9 @@
 
 ## Next
 
+- **Share entries as text:** right-click address list entries > Copy to share gives a short text
+  (a readable list plus one `mmod:v1:` line) for a forum post or chat; Paste entries adds them to
+  someone else's list, with pointer chains and update signatures, never frozen.
 - **Save file editor** (Tools > Edit a save file): find a value in a game's save, save again in the
   game and Reload and narrow to the one that changed, compare two saves, change values and save.
   The original is kept as `<name>.mmod-backup` the first time.

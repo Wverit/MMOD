@@ -369,6 +369,11 @@ the source and how to contribute.
 - **Address list:** keep scan results with a description, edit values, change types and freeze
   values. Addresses inside a game file are kept as `Module.exe+offset` (shown in green), so they
   still work after a restart.
+- **Share entries as text:** select entries in the address list, right-click > **Copy to share**.
+  The clipboard gets a readable list (`# Health: Game.exe+1A2B0 → 30 (Float)`) and one
+  `mmod:v1:` line holding the entries (pointer chains, types, update signatures). Post it anywhere;
+  others right-click their address list > **Paste entries** (text around it doesn't matter).
+  Pasted entries never come in frozen, so pasting doesn't change the game.
 - **Save file editor:** Tools > **Edit a save file** opens a game's save in a hex view. Find a
   value (any number type or text); save again in the game with a different value and press
   **Reload and narrow** to keep only the places that changed to it; or **Compare with** another

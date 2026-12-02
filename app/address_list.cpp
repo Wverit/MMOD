@@ -3,6 +3,7 @@
 
 #include <QApplication>
 #include <QClipboard>
+#include <QJsonDocument>
 #include <QComboBox>
 #include <QDialog>
 #include <QDialogButtonBox>
@@ -517,6 +518,69 @@ QJsonArray AddressListModel::toJson() const {
 
 bool AddressListModel::fromJson(const QJsonArray& array, QString* error) {
     QList<AddressEntry> entries;
+    if (!entriesFromJson(array, &entries, error)) return false;
+    setEntries(entries);
+    return true;
+}
+
+namespace {
+constexpr auto kShareMarker = "mmod:v1:";
+}
+
+QString AddressListModel::shareText(const QList<int>& rows) const {
+    const QJsonArray all = toJson();
+    QJsonArray chosen;
+    QStringList lines;
+    lines << tr("# MMOD address list entries. In MMOD: right-click the address list > Paste entries.");
+    for (const int row : rows) {
+        if (row < 0 || row >= all.size()) continue;
+        QJsonObject o = all.at(row).toObject();
+        // Shared entries never come in frozen: pasting doesn't change the game.
+        o.remove(QStringLiteral("frozen"));
+        o.remove(QStringLiteral("frozenValue"));
+        chosen.append(o);
+        const AddressEntry& e = entries_.at(row);
+        lines << QStringLiteral("# %1: %2 (%3)").arg(e.description.isEmpty() ? tr("(no description)") : e.description,
+                                                     addressText(e), typeLabel(e.type, e.length));
+    }
+    const QByteArray json = QJsonDocument(chosen).toJson(QJsonDocument::Compact);
+    lines << QString::fromLatin1(kShareMarker) +
+                 QString::fromLatin1(json.toBase64(QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals));
+    return lines.join(QLatin1Char('\n'));
+}
+
+int AddressListModel::pasteShared(const QString& text, QString* error) {
+    const QString marker = QString::fromLatin1(kShareMarker);
+    for (QString line : text.split(QLatin1Char('\n'))) {
+        line = line.trimmed();
+        const int at = line.indexOf(marker);
+        if (at < 0) continue;
+        const QByteArray json = QByteArray::fromBase64(line.mid(at + marker.size()).toLatin1(),
+                                                       QByteArray::Base64UrlEncoding | QByteArray::OmitTrailingEquals);
+        const QJsonDocument doc = QJsonDocument::fromJson(json);
+        if (!doc.isArray()) {
+            if (error) *error = tr("The shared entries are damaged (copy the whole mmod:v1: line).");
+            return -1;
+        }
+        QList<AddressEntry> entries;
+        QString problem;
+        if (!entriesFromJson(doc.array(), &entries, &problem)) {
+            if (error) *error = problem;
+            return -1;
+        }
+        for (auto& e : entries) {
+            e.frozen = false;
+            e.frozenBytes.clear();
+            addEntry(e);
+        }
+        return static_cast<int>(entries.size());
+    }
+    if (error) *error = tr("There are no MMOD entries in the clipboard (they start with mmod:v1:).");
+    return -1;
+}
+
+bool AddressListModel::entriesFromJson(const QJsonArray& array, QList<AddressEntry>* out, QString* error) {
+    QList<AddressEntry>& entries = *out;
     for (int i = 0; i < array.size(); ++i) {
         const QJsonObject o = array.at(i).toObject();
         AddressEntry e;
@@ -550,7 +614,6 @@ bool AddressListModel::fromJson(const QJsonArray& array, QString* error) {
         }
         entries.append(e);
     }
-    setEntries(entries);
     return true;
 }
 
@@ -821,7 +884,23 @@ void AddressListPanel::showContextMenu(const QPoint& position) {
         menu.addSeparator();
         menu.addAction(tr("Delete"), this, &AddressListPanel::deleteSelected);
         menu.addSeparator();
+        auto* share = menu.addAction(tr("Copy to share (text for a forum or chat)"), this, [this, rows] {
+            QApplication::clipboard()->setText(model_->shareText(rows));
+            emit logMessage(tr("Copied %n entry(s) as text to share. Others paste them with Paste entries.", nullptr,
+                               static_cast<int>(rows.size())));
+        });
+        share->setObjectName(QStringLiteral("shareEntriesAction"));
     }
+    auto* paste = menu.addAction(tr("Paste entries"), this, [this] {
+        QString error;
+        const int n = model_->pasteShared(QApplication::clipboard()->text(), &error);
+        if (n < 0) {
+            QMessageBox::information(this, tr("Paste entries"), error);
+        } else {
+            emit logMessage(tr("Pasted %n entry(s).", nullptr, n));
+        }
+    });
+    paste->setObjectName(QStringLiteral("pasteEntriesAction"));
     menu.addAction(tr("Add address…"), this, &AddressListPanel::addManually);
     menu.exec(view_->viewport()->mapToGlobal(position));
 }

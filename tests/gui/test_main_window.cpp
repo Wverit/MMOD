@@ -75,6 +75,7 @@ private slots:
     void groupScan();
     void updateCheck();
     void saveEditor();
+    void shareEntries();
     void cleanupTestCase();
 
 private:
@@ -1089,6 +1090,52 @@ void MainWindowTest::saveEditor() {
     QCOMPARE(editor.compareWith(editor.backupPath(), &error), 1);
     QCOMPARE(editor.results().front(), qint64(0x40));
     QVERIFY(editor.setValue(0xFF, mmod::ValueType::Int32, QStringLiteral("1"), &error) == false);  // past the end
+}
+
+// Address list > Copy to share / Paste entries: entries go through text (a readable list and one
+// mmod:v1: line) and come back the same, never frozen.
+void MainWindowTest::shareEntries() {
+    using mmod::app::AddressEntry;
+    mmod::app::AddressListModel from;
+    AddressEntry health;
+    health.description = QStringLiteral("Health");
+    health.module = QStringLiteral("Game-Win64-Shipping.exe");
+    health.offset = 0x7F3E2A0;
+    health.offsets = {0x1D8, 0x38};
+    health.type = mmod::ValueType::Float;
+    health.length = 4;
+    health.signature = QStringLiteral("48 8B 05 ** ** ** ** | 48 85 C0");
+    health.frozen = true;
+    const float v = 100.f;
+    health.frozenBytes = QByteArray(reinterpret_cast<const char*>(&v), 4);
+    from.addEntry(health);
+    AddressEntry name;
+    name.description = QStringLiteral("Name");
+    name.offset = 0x1F2A3B4C;
+    name.type = mmod::ValueType::Text;
+    name.length = 16;
+    from.addEntry(name);
+
+    const QString text = from.shareText({0, 1});
+    QVERIFY(text.contains(QStringLiteral("# Health: Game-Win64-Shipping.exe+")));
+    QVERIFY(text.contains(QStringLiteral("mmod:v1:")));
+
+    mmod::app::AddressListModel to;
+    QString error;
+    // Pasted from a forum post: other text around it is fine.
+    QCOMPARE(to.pasteShared(QStringLiteral("Here's my table:\n") + text + QStringLiteral("\nhave fun"), &error), 2);
+    QCOMPARE(to.rowCount(), 2);
+    QCOMPARE(to.entry(0).description, QStringLiteral("Health"));
+    QCOMPARE(mmod::app::addressText(to.entry(0)), mmod::app::addressText(health));
+    QCOMPARE(to.entry(0).signature, health.signature);
+    QCOMPARE(to.entry(0).type, mmod::ValueType::Float);
+    QVERIFY(!to.entry(0).frozen);  // pasting never changes the game
+    QCOMPARE(to.entry(1).length, 16);
+
+    QCOMPARE(to.pasteShared(QStringLiteral("just some text"), &error), -1);
+    QVERIFY(error.contains(QStringLiteral("mmod:v1:")));
+    QCOMPARE(to.pasteShared(QStringLiteral("mmod:v1:@@@"), &error), -1);
+    QCOMPARE(to.rowCount(), 2);
 }
 
 void MainWindowTest::godotTab() {
