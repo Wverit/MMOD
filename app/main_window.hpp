@@ -47,6 +47,7 @@ class DecompilePanel;
 class UnityPanel;
 class GodotPanel;
 class InjectDllDialog;
+class DebuggerDialog;
 class UnrealPanel;
 
 namespace service {
@@ -90,6 +91,8 @@ public:
     // The Memory tab at an address, and "find out what writes/accesses this address".
     void showMemory(quint64 address);
     AccessWatchDialog* startAccessWatch(quint64 address, int size, mmod::WatchKind kind);
+    // Memory tab > Pause the game here: the Debugger window, with a breakpoint at `address`.
+    DebuggerDialog* startDebugger(quint64 address);
     MemoryPanel* memoryPanel() const { return memoryPanel_; }
     DissectPanel* dissectPanel() const { return dissectPanel_; }
     ScriptsPanel* scriptsPanel() const { return scriptsPanel_; }
@@ -169,6 +172,7 @@ private:
     ScriptsPanel* scriptsPanel_ = nullptr;
     QJsonObject projectExtras_;  // project sections the window doesn't use itself
     QPointer<AccessWatchDialog> watchDialog_;
+    QPointer<DebuggerDialog> debuggerDialog_;
     AssistantPanel* assistantPanel_ = nullptr;
     PointerScanDialog* pointerDialog_ = nullptr;  // created on first use
     AgentActivityPanel* agentPanel_ = nullptr;

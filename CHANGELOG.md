@@ -2,6 +2,10 @@
 
 ## Next
 
+- **Step through code:** in the Memory tab, right-click an instruction > Pause the game here. When
+  the game reaches it, the Debugger window shows the code and registers, with Step into (F7), Step
+  over (F8) and Run (F9). Uses a hardware breakpoint, so the game's code isn't changed; closing the
+  window lets the game carry on. 64-bit and 32-bit games.
 - **Cheat Engine tables:** File > Open opens `.CT` files: values, pointers and groups go to the
   address list and Auto Assembler scripts to the Scripts tab (switched off). Entries that start at
   a symbol a script registers work once the script is on. Nothing runs on opening; Cheat Engine's

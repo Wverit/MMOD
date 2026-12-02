@@ -51,7 +51,8 @@ Scan for an *unknown initial value*, then *decreased* or *increased* as it chang
   (Mono and IL2CPP: C# classes, objects, C# source, running the game's own functions) and Godot 4
   (the scene tree and script variables).
 - **Understand the code:** a memory viewer and disassembler, "what writes / accesses this
-  address", a data dissector and Ghidra's decompiler (also for programs opened from disk).
+  address", a debugger to step through the code, a data dissector and Ghidra's decompiler (also
+  for programs opened from disk).
 - **Change the code:** Auto Assembler scripts and code injection (Cheat Engine-style), and Lua
   scripts with hotkeys and timers.
 - **Game speed:** make a game run faster or slower.
@@ -289,6 +290,13 @@ the source and how to contribute.
   Unreal paths like `player.PlayerInventory.CurrentHealth`. Double-click a byte to edit it;
   double-click a jump or call to follow it. Right-click an instruction to **disable** it
   (replace it with NOPs, so the game stops, say, draining hunger) and later restore it.
+- **Debugger (step through code):** in the Memory tab, right-click an instruction > **Pause the
+  game here**. When a game thread reaches it the game pauses, and the Debugger window shows the
+  code around it and the registers (the ones that changed in bold). **Step into** (F7) runs one
+  instruction, **Step over** (F8) lets a call run to its end, **Run** (F9) carries on to the
+  breakpoint again; right-click a line to move the breakpoint there. It uses CPU hardware
+  breakpoints, so the game's code isn't changed, and closing the window always lets the game carry
+  on. One debugger per game at a time, so it closes a "what writes" watch (and the other way round).
 - **What writes / accesses this address:** right-click an entry in the address list, a scan
   result, an Unreal field or a byte in the hex view. A window lists every instruction that
   touches it, with hit counts, where it was called from (and a probable call stack) and the CPU

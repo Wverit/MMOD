@@ -399,6 +399,7 @@ void MemoryPanel::codeContextMenu(const QPoint& position) {
     menu.addSeparator();
     menu.addAction(tr("Watch when this instruction runs (count + registers)…"), this,
                    [this, at] { emit watchRequested(at, 1, mmod::WatchKind::Executes); });
+    menu.addAction(tr("Pause the game here (step through the code)…"), this, [this, at] { emit debugRequested(at); });
     if (i.target) menu.addAction(tr("Follow the jump/call"), this, [this, i] { showCode(*i.target); });
     menu.addAction(tr("Show in hex view"), this, [this, at] { showMemory(at); });
     menu.addSeparator();

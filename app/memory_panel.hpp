@@ -52,6 +52,7 @@ public:
 
 signals:
     void watchRequested(mmod::Address address, int size, mmod::WatchKind kind);
+    void debugRequested(mmod::Address address);  // "Pause the game here (step through the code)"
     void dissectRequested(mmod::Address address);
     void injectionRequested(mmod::Address address, bool aob);  // "Create a code injection script"
     void decompileRequested(mmod::Address address);  // "Decompile this function"

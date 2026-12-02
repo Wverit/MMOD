@@ -4,6 +4,7 @@
 #include "dissect_panel.hpp"
 #include "inject_dll_dialog.hpp"
 #include "cheat_table.hpp"
+#include "debugger_dialog.hpp"
 
 #include <mmod/core/dll.hpp>
 #include <mmod/core/helper.hpp>
@@ -268,6 +269,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(memoryPanel_, &MemoryPanel::addRequested, addressPanel_, &AddressListPanel::addPath);
     connect(memoryPanel_, &MemoryPanel::watchRequested, this,
             [this](mmod::Address at, int size, mmod::WatchKind kind) { startAccessWatch(at, size, kind); });
+    connect(memoryPanel_, &MemoryPanel::debugRequested, this, [this](mmod::Address at) { startDebugger(at); });
     auto watch = [this](quint64 at, int size, mmod::WatchKind kind) { startAccessWatch(at, size, kind); };
     connect(addressPanel_, &AddressListPanel::browseMemoryRequested, this, &MainWindow::showMemory);
     connect(addressPanel_, &AddressListPanel::watchRequested, this, watch);
@@ -330,6 +332,7 @@ void MainWindow::closeEvent(QCloseEvent* event) {
     godotPanel_->setProcess(nullptr, {});
     decompilePanel_->setProcess(nullptr, {});
     if (watchDialog_) watchDialog_->close();
+    if (debuggerDialog_) debuggerDialog_->close();
     memoryPanel_->setProcess(nullptr, {});
     dissectPanel_->setProcess(nullptr, {});
     scriptsPanel_->setProcess(nullptr, {});
@@ -1338,6 +1341,7 @@ void MainWindow::detach() {
     godotPanel_->setProcess(nullptr, {});
     decompilePanel_->setProcess(nullptr, {});
     if (watchDialog_) watchDialog_->close();
+    if (debuggerDialog_) debuggerDialog_->close();
     memoryPanel_->setProcess(nullptr, {});
     dissectPanel_->setProcess(nullptr, {});
     scriptsPanel_->setProcess(nullptr, {});
@@ -1515,6 +1519,24 @@ void MainWindow::checkProcessAlive() {
 
 namespace mmod::app {
 
+DebuggerDialog* MainWindow::startDebugger(quint64 address) {
+    if (!process_) return nullptr;
+    // Windows allows one debugger per game: close a watch or an earlier debugger first.
+    if (watchDialog_) watchDialog_->close();
+    if (debuggerDialog_) debuggerDialog_->close();
+    auto* dialog = new DebuggerDialog(process_->pid(), mmod::ModuleMap(process_->modules()), address, this);
+    connect(dialog, &DebuggerDialog::logMessage, this, &MainWindow::log);
+    connect(dialog, &DebuggerDialog::showCodeRequested, this, [this](mmod::Address at) {
+        memoryPanel_->showCode(at);
+        tabs_->setCurrentWidget(memoryPanel_);
+    });
+    if (!dialog->started()) log(tr("Couldn't start debugging at %1: %2").arg(formatAddress(address), dialog->startError()));
+    else log(tr("Debugging: the game pauses when it reaches %1.").arg(formatAddress(address)));
+    debuggerDialog_ = dialog;
+    dialog->show();
+    return dialog;
+}
+
 void MainWindow::showMemory(quint64 address) {
     if (!process_) return;
     memoryPanel_->showMemory(address);
@@ -1525,6 +1547,7 @@ AccessWatchDialog* MainWindow::startAccessWatch(quint64 address, int size, mmod:
     if (!process_) return nullptr;
     // Windows allows one debugger per game, so one watch at a time.
     if (watchDialog_) watchDialog_->close();
+    if (debuggerDialog_) debuggerDialog_->close();
     auto* dialog = new AccessWatchDialog(process_->pid(), mmod::ModuleMap(process_->modules()), address, size, kind,
                                          unrealPanel_->reader(), this);
     connect(dialog, &AccessWatchDialog::logMessage, this, &MainWindow::log);

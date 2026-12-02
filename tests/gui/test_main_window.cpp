@@ -46,6 +46,7 @@
 #include "godot_panel.hpp"
 #include "inject_dll_dialog.hpp"
 #include "cheat_table.hpp"
+#include "debugger_dialog.hpp"
 #include "main_window.hpp"
 #include "pointer_scan_dialog.hpp"
 #include "theme.hpp"
@@ -65,6 +66,7 @@ private slots:
     void godotTab();
     void injectDll();
     void cheatTable();
+    void debuggerWindow();
     void cleanupTestCase();
 
 private:
@@ -856,6 +858,71 @@ dealloc(newmem)
     mmod::app::AddressEntry unknown;
     unknown.module = QStringLiteral("pNobody");
     QVERIFY(!model.resolve(unknown));
+}
+
+// Memory tab > Pause the game here: the Debugger window stops the game at the instruction,
+// shows the code and registers, steps, and closing it lets the game carry on.
+void MainWindowTest::debuggerWindow() {
+    QProcess game;
+    game.start(QStringLiteral(MMOD_TEST_TARGET_PATH), {});
+    QVERIFY(game.waitForStarted(5000));
+    const QRegularExpression codeLine(QStringLiteral(R"(hunger[^\n]*code at 0x([0-9A-Fa-f]+))"));
+    QString output;
+    for (int i = 0; i < 50 && !codeLine.match(output).hasMatch(); ++i) {
+        game.waitForReadyRead(100);
+        output += QString::fromLocal8Bit(game.readAllStandardOutput());
+    }
+    const auto match = codeLine.match(output);
+    QVERIFY2(match.hasMatch(), qPrintable(output));
+    const auto code = static_cast<mmod::Address>(match.captured(1).toULongLong(nullptr, 16));
+
+    mmod::app::MainWindow window;
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto* search = window.findChild<QLineEdit*>(QStringLiteral("searchBox"));
+    auto* processes = window.findChild<QTableView*>(QStringLiteral("processView"));
+    search->setText(QStringLiteral("MMOD-TestTarget"));
+    int row = -1;
+    QTRY_VERIFY_WITH_TIMEOUT(
+        [&] {
+            for (int r = 0; r < processes->model()->rowCount(); ++r) {
+                if (processes->model()->index(r, 1).data().toString() == QString::number(game.processId())) row = r;
+            }
+            return row >= 0;
+        }(),
+        5000);
+    processes->selectRow(row);
+    window.findChild<QAction*>(QStringLiteral("attachAction"))->trigger();
+
+    QPointer<mmod::app::DebuggerDialog> dialog = window.startDebugger(code);
+    QVERIFY(dialog);
+    QVERIFY2(dialog->started(), qPrintable(dialog->startError()));
+    auto* status = dialog->findChild<QLabel*>(QStringLiteral("debugStatus"));
+    auto* stepInto = dialog->findChild<QPushButton*>(QStringLiteral("debugStepInto"));
+    auto* run = dialog->findChild<QPushButton*>(QStringLiteral("debugRun"));
+    auto* codeView = dialog->findChild<QTableWidget*>(QStringLiteral("debugCode"));
+    auto* registers = dialog->findChild<QTableWidget*>(QStringLiteral("debugRegisters"));
+    QTRY_VERIFY_WITH_TIMEOUT(status->text().startsWith(QStringLiteral("Paused")), 5000);
+    QVERIFY(status->text().contains(QStringLiteral("breakpoint")));
+    QVERIFY(stepInto->isEnabled());
+    QVERIFY(codeView->rowCount() > 4);
+    QVERIFY(registers->rowCount() >= 17);
+    QCOMPARE(dialog->stepper()->state().ip, code);
+    screenshot(dialog, QStringLiteral("debugger"));
+
+    stepInto->click();
+    QTRY_VERIFY_WITH_TIMEOUT(status->text().contains(QStringLiteral("after a step")), 5000);
+    QVERIFY(dialog->stepper()->state().ip != code);
+    run->click();
+    QTRY_VERIFY_WITH_TIMEOUT(status->text().contains(QStringLiteral("reached the breakpoint")), 5000);
+
+    // Closing lets the game carry on (and a watch can start: only one debugger at a time).
+    dialog->close();
+    QTRY_VERIFY(dialog.isNull());
+    QTest::qWait(200);
+    QCOMPARE(game.state(), QProcess::Running);
+    game.kill();
+    game.waitForFinished(3000);
 }
 
 void MainWindowTest::godotTab() {

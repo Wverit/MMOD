@@ -21,6 +21,7 @@ add_executable(mmod_core_tests
     test_pointer.cpp
     test_process.cpp
     test_scanner.cpp
+    test_stepper.cpp
     test_unreal.cpp
     test_trainer.cpp
     test_value.cpp

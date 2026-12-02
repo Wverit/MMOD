@@ -41,6 +41,7 @@ add_library(mmod_core STATIC
     src/disasm.cpp
     src/dissect.cpp
     src/dll.cpp
+    src/stepper.cpp
     src/helper.cpp
     src/mono.cpp
     src/pe.cpp
