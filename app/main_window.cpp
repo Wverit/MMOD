@@ -6,6 +6,7 @@
 #include "cheat_table.hpp"
 #include "debugger_dialog.hpp"
 #include "update_check.hpp"
+#include "save_editor.hpp"
 
 #include <mmod/core/dll.hpp>
 #include <mmod/core/helper.hpp>
@@ -606,6 +607,23 @@ void MainWindow::buildMenus() {
         if (path.isEmpty()) return;
         QSettings().setValue("injectDll/folder", QFileInfo(path).absolutePath());
         injectDll(path);
+    });
+    auto* saveEditorAction = tools->addAction(tr("Edit a &save file…"));
+    saveEditorAction->setObjectName(QStringLiteral("saveEditorAction"));
+    saveEditorAction->setToolTip(tr("Find and change values in a game's save file (keeps a backup)"));
+    connect(saveEditorAction, &QAction::triggered, this, [this] {
+        const QString path = QFileDialog::getOpenFileName(this, tr("Open a save file"),
+                                                          QSettings().value("saveEditor/folder").toString());
+        if (path.isEmpty()) return;
+        QSettings().setValue("saveEditor/folder", QFileInfo(path).absolutePath());
+        auto* editor = new SaveEditor(this);
+        QString error;
+        if (!editor->openFile(path, &error)) {
+            QMessageBox::warning(this, tr("Save file"), error);
+            editor->deleteLater();
+            return;
+        }
+        editor->show();
     });
     tools->addSeparator();
     agentAccessAction_ = tools->addAction(tr("Let &agents control MMOD (mmod-cli / MCP)"));

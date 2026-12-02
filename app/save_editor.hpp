@@ -1,0 +1,104 @@
+#pragma once
+
+#include <QAbstractScrollArea>
+#include <QByteArray>
+#include <QDialog>
+#include <QSet>
+#include <QVector>
+
+#include <mmod/core/value.hpp>
+
+class QComboBox;
+class QLabel;
+class QLineEdit;
+class QPushButton;
+class QTableWidget;
+
+namespace mmod::app {
+
+// A hex view of a file in memory: 16 bytes per row with text; the selected value and marked bytes
+// (search results, differences) are highlighted.
+class FileHexView final : public QAbstractScrollArea {
+    Q_OBJECT
+
+public:
+    explicit FileHexView(QWidget* parent = nullptr);
+    void setData(const QByteArray* data);  // not owned; call again after it changes size
+    void setMarks(const QSet<qint64>& offsets) {
+        marks_ = offsets;
+        viewport()->update();
+    }
+    void select(qint64 offset, int length);
+    qint64 selected() const { return selected_; }
+    QSize sizeHint() const override;
+
+signals:
+    void selectionChanged(qint64 offset);
+
+protected:
+    void paintEvent(QPaintEvent* event) override;
+    void mousePressEvent(QMouseEvent* event) override;
+    void resizeEvent(QResizeEvent* event) override;
+
+private:
+    int lineHeight() const;
+    int charWidth() const;
+    void updateScroll();
+
+    const QByteArray* data_ = nullptr;
+    QSet<qint64> marks_;
+    qint64 selected_ = -1;
+    int selectedLength_ = 1;
+};
+
+// Tools > Edit a save file: open a game's save, find values in it (and narrow them down after
+// saving again in the game), compare it with another save, change values and save it back. The
+// first save keeps a backup of the original next to it. Files only; nothing runs.
+class SaveEditor final : public QDialog {
+    Q_OBJECT
+
+public:
+    explicit SaveEditor(QWidget* parent = nullptr);
+
+    bool openFile(const QString& path, QString* error = nullptr);
+    // Finds the value in the whole file (a new search), or among the current results after
+    // reloading the file from disk (narrow: the game saved again). Returns the number found.
+    int find(const QString& value, mmod::ValueType type, bool narrow, QString* error = nullptr);
+    // The offsets where `other` differs from this file (runs of changed bytes, by their start).
+    int compareWith(const QString& otherPath, QString* error = nullptr);
+    bool setValue(qint64 offset, mmod::ValueType type, const QString& value, QString* error = nullptr);
+    // Writes the file (keeping a backup of the original first: <name>.mmod-backup).
+    bool save(QString* error = nullptr);
+
+    const QByteArray& data() const { return data_; }
+    const QVector<qint64>& results() const { return results_; }
+    bool modified() const { return modified_; }
+    QString backupPath() const;
+
+protected:
+    void closeEvent(QCloseEvent* event) override;
+
+private:
+    mmod::ValueType currentType() const;
+    int currentLength(mmod::ValueType type) const;
+    void showResults();
+    void updateTitle();
+    QString formatAt(qint64 offset, mmod::ValueType type, int length) const;
+
+    QString path_;
+    QByteArray data_;
+    QVector<qint64> results_;
+    mmod::ValueType resultType_ = mmod::ValueType::Int32;
+    int resultLength_ = 4;
+    bool modified_ = false;
+
+    FileHexView* hex_ = nullptr;
+    QLabel* fileLabel_ = nullptr;
+    QLineEdit* value_ = nullptr;
+    QComboBox* type_ = nullptr;
+    QTableWidget* table_ = nullptr;
+    QLabel* status_ = nullptr;
+    QPushButton* saveButton_ = nullptr;
+};
+
+}  // namespace mmod::app

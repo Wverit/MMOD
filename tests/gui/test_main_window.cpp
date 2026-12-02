@@ -50,6 +50,7 @@
 #include "value_graph.hpp"
 #include "scan_panel.hpp"
 #include "update_check.hpp"
+#include "save_editor.hpp"
 #include "main_window.hpp"
 #include "pointer_scan_dialog.hpp"
 #include "theme.hpp"
@@ -73,6 +74,7 @@ private slots:
     void valueGraph();
     void groupScan();
     void updateCheck();
+    void saveEditor();
     void cleanupTestCase();
 
 private:
@@ -1036,6 +1038,57 @@ void MainWindowTest::updateCheck() {
     QVERIFY(!window.lastUpdateMessage().contains(QStringLiteral("evil.example")));
     QVERIFY(window.lastUpdateMessage().contains(QStringLiteral("github.com/Wverit/MMOD")));
     qunsetenv("MMOD_UPDATE_URL");
+}
+
+// Tools > Edit a save file: find a value, narrow after the "game" saves again, change it, save
+// (with a backup of the original), and compare two saves.
+void MainWindowTest::saveEditor() {
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("slot1.sav"));
+    QByteArray bytes(256, '\0');
+    auto put = [&bytes](int at, std::int32_t v) { std::memcpy(bytes.data() + at, &v, 4); };
+    put(0x40, 250);  // gold
+    put(0x90, 250);  // something else that happens to be 250
+    auto write = [&] {
+        QFile f(path);
+        QVERIFY(f.open(QIODevice::WriteOnly));
+        f.write(bytes);
+    };
+    write();
+
+    mmod::app::SaveEditor editor;
+    editor.setAttribute(Qt::WA_DeleteOnClose, false);
+    QString error;
+    QVERIFY2(editor.openFile(path, &error), qPrintable(error));
+    QCOMPARE(editor.find(QStringLiteral("250"), mmod::ValueType::Int32, false, &error), 2);
+    // The game saves again with 300 gold: narrowing keeps only the gold.
+    put(0x40, 300);
+    write();
+    QCOMPARE(editor.find(QStringLiteral("300"), mmod::ValueType::Int32, true, &error), 1);
+    QCOMPARE(editor.results().front(), qint64(0x40));
+    editor.show();
+    screenshot(&editor, QStringLiteral("save-editor"));
+
+    QVERIFY(editor.setValue(0x40, mmod::ValueType::Int32, QStringLiteral("99999"), &error));
+    QVERIFY(editor.modified());
+    QVERIFY2(editor.save(&error), qPrintable(error));
+    QVERIFY(!editor.modified());
+    QFile saved(path);
+    QVERIFY(saved.open(QIODevice::ReadOnly));
+    const QByteArray now = saved.readAll();
+    std::int32_t gold = 0;
+    std::memcpy(&gold, now.constData() + 0x40, 4);
+    QCOMPARE(gold, 99999);
+    // The backup is the file as it was before MMOD first wrote it.
+    QFile backup(editor.backupPath());
+    QVERIFY(backup.open(QIODevice::ReadOnly));
+    const QByteArray original = backup.readAll();
+    std::memcpy(&gold, original.constData() + 0x40, 4);
+    QCOMPARE(gold, 300);
+
+    QCOMPARE(editor.compareWith(editor.backupPath(), &error), 1);
+    QCOMPARE(editor.results().front(), qint64(0x40));
+    QVERIFY(editor.setValue(0xFF, mmod::ValueType::Int32, QStringLiteral("1"), &error) == false);  // past the end
 }
 
 void MainWindowTest::godotTab() {

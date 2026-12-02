@@ -369,6 +369,13 @@ the source and how to contribute.
 - **Address list:** keep scan results with a description, edit values, change types and freeze
   values. Addresses inside a game file are kept as `Module.exe+offset` (shown in green), so they
   still work after a restart.
+- **Save file editor:** Tools > **Edit a save file** opens a game's save in a hex view. Find a
+  value (any number type or text); save again in the game with a different value and press
+  **Reload and narrow** to keep only the places that changed to it; or **Compare with** another
+  save to list the bytes that differ. Select a result (or click a byte), type a new value and
+  **Change**, then **Save**: the first time, the original is kept next to it as
+  `<name>.mmod-backup`. Many games check or pack their saves, so a changed save may not load; the
+  backup gets you back.
 - **Graph a value:** right-click a number in the address list > **Graph this value over time**.
   A window draws the last minute (read 10 times a second) with the lowest, highest and current
   value; Pause holds it. Useful for telling which of a few candidates really moves with the game.

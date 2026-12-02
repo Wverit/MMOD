@@ -2,6 +2,9 @@
 
 ## Next
 
+- **Save file editor** (Tools > Edit a save file): find a value in a game's save, save again in the
+  game and Reload and narrow to the one that changed, compare two saves, change values and save.
+  The original is kept as `<name>.mmod-backup` the first time.
 - **Check for updates** (Help menu): asks GitHub which MMOD release is the latest and offers its
   page if it's newer. Checking when MMOD starts is off unless you turn it on; nothing about you is
   sent.

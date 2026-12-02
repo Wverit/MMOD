@@ -64,6 +64,8 @@ qt_add_library(mmod_app STATIC
     value_graph.hpp
     update_check.cpp
     update_check.hpp
+    save_editor.cpp
+    save_editor.hpp
     inject_dll_dialog.hpp
     pointer_scan_dialog.cpp
     pointer_scan_dialog.hpp
