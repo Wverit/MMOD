@@ -5,6 +5,7 @@
 #include "inject_dll_dialog.hpp"
 #include "cheat_table.hpp"
 #include "debugger_dialog.hpp"
+#include "update_check.hpp"
 
 #include <mmod/core/dll.hpp>
 #include <mmod/core/helper.hpp>
@@ -21,6 +22,7 @@
 #include <QCheckBox>
 #include <QCloseEvent>
 #include <QDateTime>
+#include <QDesktopServices>
 #include <QDir>
 #include <QSizePolicy>
 #include <QPushButton>
@@ -648,6 +650,16 @@ void MainWindow::buildMenus() {
     });
     practice->setObjectName(QStringLiteral("practiceAction"));
     help->addSeparator();
+    auto* updates = help->addAction(tr("Check for &updates…"), this, [this] { checkForUpdates(true); });
+    updates->setObjectName(QStringLiteral("checkUpdatesAction"));
+    updates->setToolTip(tr("Ask GitHub which MMOD version is the latest (nothing about you is sent)"));
+    auto* updatesAtStart = help->addAction(tr("Check for updates when MMOD starts"));
+    updatesAtStart->setObjectName(QStringLiteral("checkUpdatesAtStartAction"));
+    updatesAtStart->setCheckable(true);
+    updatesAtStart->setChecked(QSettings().value("updates/checkAtStart", false).toBool());
+    connect(updatesAtStart, &QAction::toggled, this, [](bool on) { QSettings().setValue("updates/checkAtStart", on); });
+    if (updatesAtStart->isChecked()) QTimer::singleShot(3000, this, [this] { checkForUpdates(false); });
+    help->addSeparator();
     help->addAction(tr("&About MMOD"), this, [this] {
         QMessageBox box(this);
         box.setWindowTitle(tr("About MMOD"));
@@ -658,6 +670,39 @@ void MainWindow::buildMenus() {
         if (!logo.isNull()) box.setIconPixmap(logo.scaledToWidth(200, Qt::SmoothTransformation));
         box.exec();
     });
+}
+
+void MainWindow::checkForUpdates(bool interactive) {
+    if (!updateChecker_) {
+        updateChecker_ = new UpdateChecker(this);
+        connect(updateChecker_, &UpdateChecker::finished, this,
+                [this](bool ok, const QString& latest, const QUrl& page, const QString& error) {
+                    const QString current = QStringLiteral(MMOD_VERSION);
+                    const bool newer = ok && isNewerVersion(latest, current);
+                    if (!ok) {
+                        lastUpdateMessage_ = tr("Couldn't check for updates: %1").arg(error);
+                    } else if (newer) {
+                        lastUpdateMessage_ = tr("MMOD %1 is out (you have %2): %3").arg(latest, current, page.toString());
+                    } else {
+                        lastUpdateMessage_ = tr("MMOD %1 is the latest version.").arg(current);
+                    }
+                    log(lastUpdateMessage_);
+                    if (newer) statusBar()->showMessage(tr("MMOD %1 is out. Help > Check for updates.").arg(latest));
+                    if (!updateInteractive_) return;
+                    updateInteractive_ = false;
+                    if (!newer) {
+                        QMessageBox::information(this, tr("Updates"), lastUpdateMessage_);
+                        return;
+                    }
+                    QMessageBox box(QMessageBox::Information, tr("Updates"),
+                                    tr("MMOD %1 is out (you have %2).").arg(latest, current), QMessageBox::Close, this);
+                    auto* open = box.addButton(tr("Open the release page"), QMessageBox::AcceptRole);
+                    box.exec();
+                    if (box.clickedButton() == open) QDesktopServices::openUrl(page);
+                });
+    }
+    updateInteractive_ = updateInteractive_ || interactive;
+    updateChecker_->check();
 }
 
 void MainWindow::buildToolbar() {

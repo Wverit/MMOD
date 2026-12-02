@@ -96,7 +96,9 @@ in [docs/CLI.md](docs/CLI.md).
 - **You stay in control.** MMOD only changes a game when you do it, or when an agent asks and you
   approve (and what agents change can be undone).
 - **Nothing is sent anywhere,** except your questions to Claude when you use the Assistant with
-  your own API key (stored in Windows' Credential Manager).
+  your own API key (stored in Windows' Credential Manager), and, only when you ask for it, a
+  question to GitHub about which MMOD version is the latest (Help > Check for updates; checking at
+  start is off unless you turn it on). That question carries nothing about you or your PC.
 
 ## Antivirus warnings
 

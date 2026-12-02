@@ -48,6 +48,7 @@ class UnityPanel;
 class GodotPanel;
 class InjectDllDialog;
 class DebuggerDialog;
+class UpdateChecker;
 class UnrealPanel;
 
 namespace service {
@@ -93,6 +94,10 @@ public:
     AccessWatchDialog* startAccessWatch(quint64 address, int size, mmod::WatchKind kind);
     // Memory tab > Pause the game here: the Debugger window, with a breakpoint at `address`.
     DebuggerDialog* startDebugger(quint64 address);
+    // Help > Check for updates (interactive: says the result in a message box; else only the
+    // log and, for a new version, the status bar).
+    void checkForUpdates(bool interactive);
+    QString lastUpdateMessage() const { return lastUpdateMessage_; }
     MemoryPanel* memoryPanel() const { return memoryPanel_; }
     DissectPanel* dissectPanel() const { return dissectPanel_; }
     ScriptsPanel* scriptsPanel() const { return scriptsPanel_; }
@@ -155,6 +160,9 @@ private:
 
     std::optional<mmod::Process> process_;
     QStringList lastImportReport_;
+    UpdateChecker* updateChecker_ = nullptr;
+    bool updateInteractive_ = false;
+    QString lastUpdateMessage_;
     QString projectPath_;
     QString lastProcessName_;  // saved in the project so it can suggest what to attach to
     int aliveTicks_ = 0;

@@ -62,6 +62,8 @@ qt_add_library(mmod_app STATIC
     debugger_dialog.hpp
     value_graph.cpp
     value_graph.hpp
+    update_check.cpp
+    update_check.hpp
     inject_dll_dialog.hpp
     pointer_scan_dialog.cpp
     pointer_scan_dialog.hpp

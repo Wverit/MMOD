@@ -49,6 +49,7 @@
 #include "debugger_dialog.hpp"
 #include "value_graph.hpp"
 #include "scan_panel.hpp"
+#include "update_check.hpp"
 #include "main_window.hpp"
 #include "pointer_scan_dialog.hpp"
 #include "theme.hpp"
@@ -71,6 +72,7 @@ private slots:
     void debuggerWindow();
     void valueGraph();
     void groupScan();
+    void updateCheck();
     void cleanupTestCase();
 
 private:
@@ -1005,6 +1007,35 @@ void MainWindowTest::groupScan() {
              static_cast<int>(mmod::ValueType::Int32));
     QCOMPARE(type->findData(mmod::app::ScanPanel::kGroupScan), -1);
     QVERIFY(!within->isVisibleTo(&panel));
+}
+
+// Help > Check for updates: off at start unless switched on; reads the latest release (here from
+// a local file standing in for GitHub) and says whether it's newer.
+void MainWindowTest::updateCheck() {
+    using mmod::app::isNewerVersion;
+    QVERIFY(isNewerVersion(QStringLiteral("v1.0.2"), QStringLiteral("1.0.1")));
+    QVERIFY(isNewerVersion(QStringLiteral("1.10.0"), QStringLiteral("1.9.9")));
+    QVERIFY(!isNewerVersion(QStringLiteral("v1.0.1"), QStringLiteral("1.0.1")));
+    QVERIFY(!isNewerVersion(QStringLiteral("1.0.0"), QStringLiteral("1.0.1")));
+    QVERIFY(!isNewerVersion(QStringLiteral("nonsense"), QStringLiteral("1.0.1")));
+
+    QTemporaryDir dir;
+    const QString path = dir.filePath(QStringLiteral("latest.json"));
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    file.write(R"({"tag_name": "v99.0.0", "html_url": "https://evil.example/download"})");
+    file.close();
+    qputenv("MMOD_UPDATE_URL", QUrl::fromLocalFile(path).toString().toUtf8());
+    mmod::app::MainWindow window;
+    auto* atStart = window.findChild<QAction*>(QStringLiteral("checkUpdatesAtStartAction"));
+    QVERIFY(atStart && !atStart->isChecked());  // off unless the user turns it on
+    window.checkForUpdates(false);
+    QTRY_VERIFY_WITH_TIMEOUT(!window.lastUpdateMessage().isEmpty(), 5000);
+    QVERIFY2(window.lastUpdateMessage().contains(QStringLiteral("99.0.0 is out")), qPrintable(window.lastUpdateMessage()));
+    // A release page anywhere but MMOD's own GitHub isn't offered.
+    QVERIFY(!window.lastUpdateMessage().contains(QStringLiteral("evil.example")));
+    QVERIFY(window.lastUpdateMessage().contains(QStringLiteral("github.com/Wverit/MMOD")));
+    qunsetenv("MMOD_UPDATE_URL");
 }
 
 void MainWindowTest::godotTab() {

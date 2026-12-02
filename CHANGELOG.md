@@ -2,6 +2,9 @@
 
 ## Next
 
+- **Check for updates** (Help menu): asks GitHub which MMOD release is the latest and offers its
+  page if it's newer. Checking when MMOD starts is off unless you turn it on; nothing about you is
+  sent.
 - **Debug symbols:** when a game ships .pdb files next to its EXE or DLLs (many Unreal games do),
   the Memory tab and the decompiler show its function names (`UpdateHealth:` on a function's
   first line, `UpdateHealth+0x1A` when hovering inside it). Only local files are read; nothing is
