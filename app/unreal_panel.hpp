@@ -9,6 +9,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include <mmod/core/unreal_call.hpp>
 #include <mmod/core/debugger.hpp>
 #include <mmod/core/pointer.hpp>
 #include <mmod/core/unreal.hpp>
@@ -51,6 +52,10 @@ public:
     // Writes a new value to a number or bool field shown in the tree (bools: true/false/1/0).
     bool setValue(QTreeWidgetItem* item, const QString& text, QString* error = nullptr);
     bool isEditable(QTreeWidgetItem* item) const;
+    // The Console row: runs a command in the game; makes the game's console if it has none
+    // (returns what happened, "" with *error if it couldn't).
+    bool runConsoleCommand(const QString& command, QString* error = nullptr);
+    QString unlockConsole(QString* error = nullptr);
 
 signals:
     void addPath(const mmod::PointerPath& path, mmod::ValueType type, int length, const QString& description);
@@ -95,6 +100,13 @@ private:
     mmod::Process* process_ = nullptr;
     mmod::ModuleMap modules_;
     std::shared_ptr<mmod::unreal::Reader> reader_;
+    bool prepareCalls(QString* error);  // finds ProcessEvent (once per game) and the helper
+    std::optional<mmod::unreal::ProcessEventInfo> processEvent_;
+    std::uint32_t processEventPid_ = 0;
+    std::unique_ptr<mmod::HelperConnection> helper_;
+    QLineEdit* consoleEdit_ = nullptr;
+    QPushButton* consoleRun_ = nullptr;
+    QPushButton* unlockConsole_ = nullptr;
     QFutureWatcher<AttachOutcome>* attachWatcher_ = nullptr;
     QFutureWatcher<std::vector<mmod::unreal::ObjectInfo>>* searchWatcher_ = nullptr;
     bool attaching_ = false;

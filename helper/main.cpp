@@ -32,10 +32,11 @@
 #include "main_thread.hpp"
 #include "mono.hpp"
 #include "speedhack.hpp"
+#include "unreal_call.hpp"
 
 namespace {
 
-constexpr int kProtocolVersion = 8;  // 8: scene requests (the Unity scene view)
+constexpr int kProtocolVersion = 9;  // 9: Unreal function calls (ue call)
 
 HMODULE g_module = nullptr;
 
@@ -77,6 +78,8 @@ std::string answer(const std::string& request, bool* unload) {
         if (!mono::present() && il2cpp::present()) return il2cpp::answer(request.substr(5));
         return mono::answer(request.substr(5));
     }
+    // Unreal Engine functions, through the engine's ProcessEvent (see unreal_call.hpp).
+    if (request.rfind("ue ", 0) == 0) return unreal_call::answer(request.substr(3));
     std::lock_guard lock(g_speedLock);
     if (request.rfind("speed ", 0) == 0) {
         char* end = nullptr;

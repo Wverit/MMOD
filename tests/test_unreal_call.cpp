@@ -1,0 +1,78 @@
+// Calling Unreal functions: on the practice program's fake Unreal, which has a stand-in for
+// ProcessEvent laid out like Unreal 5.4's (slot 77, FunctionFlags at 0xB0) and the two functions MMOD
+// calls. This tests finding them, the parameters, the helper's call and the console's put-back; it
+// can't test that the finder works on every real game (that was checked on a real one by hand).
+
+#include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers_string.hpp>
+
+#include <mmod/core/helper.hpp>
+#include <mmod/core/unreal.hpp>
+#include <mmod/core/unreal_call.hpp>
+
+#include <regex>
+#include <string>
+
+#include "test_target_process.hpp"
+
+using Catch::Matchers::ContainsSubstring;
+
+TEST_CASE("Unreal console commands and the in-game console, through ProcessEvent") {
+    TestTarget target;
+    auto process = mmod::Process::open(target.pid());
+    const mmod::ModuleMap modules(process.modules());
+    std::string error;
+    auto reader = mmod::unreal::Reader::attach(process, modules, &error);
+    INFO(error);
+    REQUIRE(reader);
+
+    const auto pe = mmod::unreal::find_process_event(*reader, process, &error);
+    INFO(error);
+    REQUIRE(pe);
+    CHECK(pe->slot == 77);
+    CHECK(pe->flags_offset == 0xB0);
+
+    // Online commands are never run.
+    std::string why;
+    CHECK(mmod::unreal::blocked_console_command("open 192.168.1.5", &why));
+    CHECK_THAT(why, ContainsSubstring("single-player"));
+    CHECK(mmod::unreal::blocked_console_command("  ServerTravel /Game/Map", nullptr));
+    CHECK(mmod::unreal::blocked_console_command("", nullptr));
+    CHECK_FALSE(mmod::unreal::blocked_console_command("stat fps", nullptr));
+    CHECK_FALSE(mmod::unreal::blocked_console_command("opengl", nullptr));
+
+    auto helper = mmod::HelperConnection::load(process, modules, MMOD_HELPER_PATH_W, &error);
+    INFO(error);
+    REQUIRE(helper);
+
+    // A command reaches the engine's ExecuteConsoleCommand with its text.
+    REQUIRE(mmod::unreal::run_console_command(*reader, process, *helper, *pe, "stat fps", &error));
+    const std::regex line(R"(unreal console command at 0x([0-9A-Fa-f]+))");
+    std::smatch m;
+    const std::string output = target.output();
+    REQUIRE(std::regex_search(output, m, line));
+    const auto at = static_cast<mmod::Address>(std::stoull(m[1].str(), nullptr, 16));
+    wchar_t ran[32] = {};
+    process.read(at, ran, sizeof(ran) - sizeof(wchar_t));
+    CHECK(std::wstring(ran) == L"stat fps");
+    CHECK_FALSE(mmod::unreal::run_console_command(*reader, process, *helper, *pe, "connect 1.2.3.4", &error));
+
+    // The game left its console out: it's made, given to the viewport, and not made twice.
+    auto state = mmod::unreal::console_state(*reader, process);
+    REQUIRE(state.engine);
+    REQUIRE(state.viewport);
+    CHECK_FALSE(state.console);
+    const auto made = mmod::unreal::unlock_console(*reader, process, *helper, *pe, &error);
+    INFO(error);
+    REQUIRE(made);
+    CHECK_THAT(*made, ContainsSubstring("Made the game's console"));
+    CHECK_THAT(*made, ContainsSubstring("No key"));
+    state = mmod::unreal::console_state(*reader, process);
+    REQUIRE(state.console);
+    CHECK(reader->is_a(state.console, "Console"));
+    CHECK(reader->outer_of(state.console) == state.viewport);
+    const auto again = mmod::unreal::unlock_console(*reader, process, *helper, *pe, &error);
+    REQUIRE(again);
+    CHECK_THAT(*again, ContainsSubstring("already has"));
+    CHECK(target.running());
+}

@@ -46,7 +46,8 @@ struct Change {
     // game's C# runtime (loads MMOD's helper). Call: run one of the game's static C# methods
     // (target: the method; arguments: one text each).
     // Scene: change a Unity object's active/position/scale (sceneId, sceneField; valueText new).
-    enum class Kind { Write, Freeze, Patch, Script, Lua, Helper, Clock, Mono, Call, Scene };
+    // Console: run an Unreal console command (target); ConsoleUnlock: make the game's console.
+    enum class Kind { Write, Freeze, Patch, Script, Lua, Helper, Clock, Mono, Call, Scene, Console, ConsoleUnlock };
     double speed = 1.0;     // Clock: the new speed
     Kind kind = Kind::Write;
     mmod::PointerPath path;

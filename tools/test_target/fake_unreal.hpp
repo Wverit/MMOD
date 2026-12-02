@@ -14,6 +14,8 @@ struct FakeUnreal {
     void* survival = nullptr;
     double* thirst = nullptr;
     void* update_thirst = nullptr;
+    // The last command the fake ExecuteConsoleCommand was given (64-bit builds).
+    wchar_t* last_console_command = nullptr;
 };
 
 const FakeUnreal& build_fake_unreal();

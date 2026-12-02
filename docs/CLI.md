@@ -480,6 +480,27 @@ Unity games (Mono or IL2CPP), after mono_connect. With a class name (Namespace.C
 | `max_fields` | integer | no | Default 150 |
 | `target` | string | yes | A class name or a mono: path |
 
+### unreal_console
+
+Unreal Engine games: runs a console command in the game, as if typed into its console (through the engine's ExecuteConsoleCommand on the game thread), e.g. 'stat fps' or 'slomo 0.5'. Shipping games leave many commands out; those do nothing. Commands that go online (open <address>, travel, connect) are refused. The user approves it first; undo can't take it back.
+
+`mmod-cli unreal_console <command> <reason>`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `command` | string | yes | The command, one line |
+| `reason` | string | yes | One sentence for the user |
+
+### unreal_unlock_console
+
+Unreal Engine games: says whether the game has its in-game console and which keys open it, and if the game left the console out, makes it (the user approves that first).
+
+`mmod-cli unreal_unlock_console <reason>`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `reason` | string | yes | One sentence for the user |
+
 ### unity_scene
 
 Unity games, after mono_connect: the loaded scenes' objects, like Unity's hierarchy. Without `object`: each scene's top-level objects; with an object's ID: that object and its children. Each line: ID, name, active or not, how many children, position and scale.

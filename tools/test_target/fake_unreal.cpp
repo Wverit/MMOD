@@ -4,6 +4,8 @@
 
 #include "fake_unreal.hpp"
 
+#include <windows.h>
+
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
@@ -146,6 +148,45 @@ std::uint8_t* object(const std::string& object_name, std::uint8_t* cls, std::uin
 
 std::uint8_t* g_class_class = nullptr;
 std::uint8_t* g_package = nullptr;
+
+// ---- A stand-in for UObject::ProcessEvent and two engine functions ----
+// Slot 77 of the objects' vtable, like Unreal 5.4's: code that starts by testing the function's
+// FunctionFlags (at 0xB0) for FUNC_Native, then jumps to fake_process_event.
+std::uint8_t* g_exec_command = nullptr;  // KismetSystemLibrary.ExecuteConsoleCommand
+std::uint8_t* g_spawn_object = nullptr;  // GameplayStatics.SpawnObject
+wchar_t g_last_command[128] = L"";
+constexpr int kProcessEventSlot = 77;
+
+void fake_process_event(void*, void* function, void* params) {
+    auto* p = static_cast<std::uint8_t*>(params);
+    if (function == g_exec_command) {
+        const auto s = get<FString>(p, 0x08);
+        wcsncpy_s(g_last_command, s.data ? s.data : L"", _TRUNCATE);
+    } else if (function == g_spawn_object) {
+        auto* cls = get<std::uint8_t*>(p, 0x00);
+        auto* outer = get<std::uint8_t*>(p, 0x08);
+        put<void*>(p, 0x10, object("Console_0", cls, outer, 0x80));
+    }
+}
+void fake_other_virtual() {}
+
+void** fake_vtable() {
+    static void** table = nullptr;
+    if (table) return table;
+    table = static_cast<void**>(std::calloc(kProcessEventSlot + 8, sizeof(void*)));
+    for (int i = 0; i < kProcessEventSlot + 4; ++i) table[i] = reinterpret_cast<void*>(&fake_other_virtual);
+    auto* code = static_cast<std::uint8_t*>(VirtualAlloc(nullptr, 64, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE));
+    const std::uint8_t test[] = {0xF7, 0x82, 0xB0, 0x00, 0x00, 0x00, 0x00, 0x04, 0x00, 0x00};  // test dword ptr [rdx+0xB0], 0x400
+    std::memcpy(code, test, sizeof(test));
+    code[10] = 0x48;  // mov rax, fake_process_event
+    code[11] = 0xB8;
+    const auto target = reinterpret_cast<std::uint64_t>(&fake_process_event);
+    std::memcpy(code + 12, &target, 8);
+    code[20] = 0xFF;  // jmp rax
+    code[21] = 0xE0;
+    table[kProcessEventSlot] = code;
+    return table;
+}
 
 std::uint8_t* make_class(const std::string& class_name, std::uint8_t* super, std::int32_t size) {
     std::uint8_t* c = object(class_name, g_class_class, g_package, 0x100);
@@ -399,6 +440,47 @@ const FakeUnreal& build_fake_unreal() {
     put<std::int32_t>(text_data, 0x08, 1);  // reference count
     put<FString>(text_data, 0x28, FString{title, 11, 11});
     put<void*>(pawn, 0x490, text_data);
+
+    // ProcessEvent's world (64-bit only, like MMOD's calls): Default__Object's vtable, the two
+    // functions MMOD calls, an engine whose viewport has no console, and a Console class.
+#if defined(_WIN64)
+    if (!g_fake_legacy) {
+        std::uint8_t* object_cdo = object("Default__Object", object_class, g_package, 0x40);
+        put<void*>(object_cdo, 0, fake_vtable());
+        auto native = [&](std::uint8_t* fn, std::int32_t size, std::int32_t ret) {
+            put<std::uint32_t>(fn, 0xB0, 0x04022403);  // Final | RequiredAPI | Native | Static | Public | BlueprintCallable
+            put<std::uint8_t>(fn, 0xB4, 3);
+            put<std::uint16_t>(fn, 0xB6, static_cast<std::uint16_t>(size));
+            put<std::uint16_t>(fn, 0xB8, static_cast<std::uint16_t>(ret));
+        };
+        std::uint8_t* kismet = make_class("KismetSystemLibrary", object_class, 0x28);
+        put<void*>(object("Default__KismetSystemLibrary", kismet, g_package, 0x40), 0, fake_vtable());
+        g_exec_command = object("ExecuteConsoleCommand", function_class, kismet, 0xE0);
+        native(g_exec_command, 0x20, 0xFFFF);
+        add_property(g_exec_command, "WorldContextObject", "ObjectProperty", 0x00, 8, object_class);
+        add_property(g_exec_command, "Command", "StrProperty", 0x08, 16);
+        add_property(g_exec_command, "SpecificPlayer", "ObjectProperty", 0x18, 8, controller_class);
+        std::uint8_t* statics = make_class("GameplayStatics", object_class, 0x28);
+        put<void*>(object("Default__GameplayStatics", statics, g_package, 0x40), 0, fake_vtable());
+        g_spawn_object = object("SpawnObject", function_class, statics, 0xE0);
+        native(g_spawn_object, 0x18, 0x10);
+        add_property(g_spawn_object, "ObjectClass", "ClassProperty", 0x00, 8, object_class);
+        add_property(g_spawn_object, "Outer", "ObjectProperty", 0x08, 8, object_class);
+        add_property(g_spawn_object, "ReturnValue", "ObjectProperty", 0x10, 8, object_class);
+
+        std::uint8_t* console_class = make_class("Console", object_class, 0x80);
+        std::uint8_t* viewport_class = make_class("GameViewportClient", object_class, 0x100);
+        add_property(viewport_class, "ViewportConsole", "ObjectProperty", 0x40, 8, console_class);
+        std::uint8_t* engine_class = make_class("GameEngine", object_class, 0x200);
+        add_property(engine_class, "GameViewport", "ObjectProperty", 0x100, 8, viewport_class);
+        add_property(engine_class, "ConsoleClass", "ClassProperty", 0x108, 8, g_class_class);
+        std::uint8_t* engine = object("GameEngine_0", engine_class, g_package, 0x200);
+        std::uint8_t* viewport = object("GameViewportClient_0", viewport_class, engine, 0x100);
+        put<void*>(engine, 0x100, viewport);
+        put<void*>(engine, 0x108, console_class);
+        g_fake.last_console_command = g_last_command;
+    }
+#endif
 
     g_fake_gworld = world;
 

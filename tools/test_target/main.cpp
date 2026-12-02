@@ -158,7 +158,7 @@ void start_fake_mono(bool il2cpp) {
     }, nullptr, 0, nullptr);
 }
 
-// With a fake C# runtime: a window of its own, handled on the main thread like a real game's, so
+// A window of its own, handled on the main thread like a real game's, so
 // MMOD can run the game's C# methods on its main thread (the helper reaches it through the window).
 // It's off-screen: nothing to see.
 void open_game_window() {
@@ -167,7 +167,7 @@ void open_game_window() {
     wc.hInstance = GetModuleHandleW(nullptr);
     wc.lpszClassName = L"MMODTestTargetGame";
     RegisterClassW(&wc);
-    CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, wc.lpszClassName, L"Fake Unity window", WS_POPUP | WS_VISIBLE,
+    CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, wc.lpszClassName, L"Fake game window", WS_POPUP | WS_VISIBLE,
                     -32000, -32000, 64, 64, nullptr, nullptr, wc.hInstance, nullptr);
 }
 
@@ -192,6 +192,10 @@ void print() {
     std::printf("  name    (text)    %-14s  at 0x%p\n", p.name, static_cast<const void*>(p.name));
 #ifdef MMOD_FAKE_ENGINES
     const FakeUnreal& ue = build_fake_unreal();
+    if (ue.last_console_command) {
+        std::printf("  unreal console command at 0x%p  (what the fake ExecuteConsoleCommand last ran)\n",
+                    static_cast<const void*>(ue.last_console_command));
+    }
     std::printf("  unreal health (float) %-10.2f  at 0x%p  (BP_TestCharacter_C_0.Health)\n", *ue.health,
                 static_cast<const void*>(ue.health));
 #endif
@@ -223,7 +227,7 @@ int main(int argc, char** argv) {
     const bool unity = argc > 1 && (std::strcmp(argv[1], "--mono") == 0 || std::strcmp(argv[1], "--il2cpp") == 0);
     if (argc > 1 && std::strcmp(argv[1], "--mono") == 0) start_fake_mono(false);
     if (argc > 1 && std::strcmp(argv[1], "--il2cpp") == 0) start_fake_mono(true);
-    if (unity) open_game_window();
+    open_game_window();  // every mode: MMOD runs game-thread calls through it (Unity, Unreal)
 #ifdef MMOD_FAKE_ENGINES
     if (argc > 1 && std::strcmp(argv[1], "--ue4") == 0) use_unreal4_layout();  // before anything builds it
     if (argc > 1 && std::strcmp(argv[1], "--ue4old") == 0) use_old_unreal4_layout();

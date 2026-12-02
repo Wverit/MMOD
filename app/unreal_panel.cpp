@@ -1,5 +1,6 @@
 #include "unreal_panel.hpp"
 
+#include <mmod/core/unreal_call.hpp>
 #include <mmod/core/unreal_path.hpp>
 
 #include <QHBoxLayout>
@@ -115,6 +116,61 @@ UnrealPanel::UnrealPanel(QWidget* parent) : QWidget(parent) {
     splitter->addWidget(tree_);
     splitter->setStretchFactor(1, 3);
     layout->addWidget(splitter, 1);
+
+    // The game's console: commands typed here run in the game (through the engine), and a console
+    // the game left out can be put back.
+    auto* consoleRow = new QHBoxLayout;
+    consoleRow->addWidget(new QLabel(tr("Console:")));
+    consoleEdit_ = new QLineEdit;
+    consoleEdit_->setObjectName(QStringLiteral("unrealConsoleEdit"));
+    consoleEdit_->setPlaceholderText(tr("A console command, e.g. stat fps, slomo 0.5, fov 100"));
+    consoleEdit_->setToolTip(tr("Runs in the game as if typed into its own console (through the engine's "
+                                "ExecuteConsoleCommand). Shipping games leave many commands out; those do nothing. "
+                                "Commands that go online are refused."));
+    consoleRun_ = new QPushButton(tr("Run"));
+    consoleRun_->setObjectName(QStringLiteral("unrealConsoleRun"));
+    unlockConsole_ = new QPushButton(tr("In-game console…"));
+    unlockConsole_->setObjectName(QStringLiteral("unrealUnlockConsole"));
+    unlockConsole_->setToolTip(tr("Says whether the game has its console and which keys open it; if the game left it "
+                                  "out, offers to make it"));
+    consoleRow->addWidget(consoleEdit_, 1);
+    consoleRow->addWidget(consoleRun_);
+    consoleRow->addWidget(unlockConsole_);
+    layout->addLayout(consoleRow);
+    connect(consoleEdit_, &QLineEdit::returnPressed, consoleRun_, &QPushButton::click);
+    connect(consoleRun_, &QPushButton::clicked, this, [this] {
+        QString error;
+        if (runConsoleCommand(consoleEdit_->text(), &error)) {
+            consoleEdit_->clear();
+        } else {
+            QMessageBox::warning(this, tr("Console"), error);
+        }
+    });
+    connect(unlockConsole_, &QPushButton::clicked, this, [this] {
+        if (!reader_ || !process_) return;
+        const auto state = mmod::unreal::console_state(*reader_, *process_);
+        QStringList keys;
+        for (const auto& k : state.keys) keys << QString::fromStdString(k);
+        if (state.console) {
+            QMessageBox::information(this, tr("In-game console"),
+                                     keys.isEmpty() ? tr("The game has its console, but no key opens it. Use the Console box "
+                                                         "here to run commands.")
+                                                    : tr("The game has its console: press %1 in the game to open it.")
+                                                          .arg(keys.join(tr(" or "))));
+            return;
+        }
+        const auto answer = QMessageBox::question(
+            this, tr("In-game console"),
+            tr("This game left its console out. MMOD can make it, the way the engine itself does (its helper calls "
+               "GameplayStatics.SpawnObject in the game and gives the console to the game's viewport).\n\n"
+               "This has been tested on games that have a console, not yet on one that left it out, so save your game "
+               "first. Only for single-player games.\n\nMake the console?"));
+        if (answer != QMessageBox::Yes) return;
+        QString error;
+        const QString done = unlockConsole(&error);
+        if (done.isEmpty()) QMessageBox::warning(this, tr("In-game console"), error);
+        else QMessageBox::information(this, tr("In-game console"), done);
+    });
 
     auto* bottom = new QHBoxLayout;
     auto* hint = new QLabel(tr("Expand objects, structs and arrays like folders. "
@@ -577,11 +633,72 @@ void UnrealPanel::addSelectedToList() {
     emit addPath(path, type->first, type->second, describe(item));
 }
 
+bool UnrealPanel::prepareCalls(QString* error) {
+    if (!reader_ || !process_) {
+        *error = tr("Attach to an Unreal Engine game first.");
+        return false;
+    }
+    std::string why;
+    if (!processEvent_ || processEventPid_ != process_->pid()) {
+        const auto pe = mmod::unreal::find_process_event(*reader_, *process_, &why);
+        if (!pe) {
+            *error = QString::fromStdString(why);
+            return false;
+        }
+        processEvent_ = *pe;
+        processEventPid_ = process_->pid();
+    }
+    helper_ = mmod::HelperConnection::load(*process_, mmod::ModuleMap(process_->modules()), mmod::default_helper_path(), &why);
+    if (!helper_) {
+        *error = tr("MMOD's helper couldn't go into the game: %1").arg(QString::fromStdString(why));
+        return false;
+    }
+    return true;
+}
+
+bool UnrealPanel::runConsoleCommand(const QString& command, QString* error) {
+    QString problem;
+    std::string why;
+    if (mmod::unreal::blocked_console_command(command.toStdString(), &why)) {
+        if (error) *error = QString::fromStdString(why);
+        return false;
+    }
+    if (!prepareCalls(&problem)) {
+        if (error) *error = problem;
+        return false;
+    }
+    if (!mmod::unreal::run_console_command(*reader_, *process_, *helper_, *processEvent_, command.trimmed().toStdString(), &why)) {
+        if (error) *error = QString::fromStdString(why);
+        return false;
+    }
+    emit logMessage(tr("Console: ran \"%1\" in the game.").arg(command.trimmed()));
+    return true;
+}
+
+QString UnrealPanel::unlockConsole(QString* error) {
+    QString problem;
+    if (!prepareCalls(&problem)) {
+        if (error) *error = problem;
+        return {};
+    }
+    std::string why;
+    const auto done = mmod::unreal::unlock_console(*reader_, *process_, *helper_, *processEvent_, &why);
+    if (!done) {
+        if (error) *error = QString::fromStdString(why);
+        return {};
+    }
+    emit logMessage(tr("Console: %1").arg(QString::fromStdString(*done)));
+    return QString::fromStdString(*done);
+}
+
 void UnrealPanel::updateControls() {
     const bool ready = reader_ != nullptr;
     playerButton_->setEnabled(ready && reader_->gworld());
     worldButton_->setEnabled(ready && reader_->gworld());
     searchEdit_->setEnabled(ready);
+    consoleEdit_->setEnabled(ready);
+    consoleRun_->setEnabled(ready);
+    unlockConsole_->setEnabled(ready);
     searchButton_->setEnabled(ready && !searching_);
     auto* item = tree_->currentItem();
     const auto it = item ? nodes_.find(item) : nodes_.end();

@@ -341,6 +341,17 @@ void CliTest::sessionAcrossCommands() {
     r = cli({"scan_first", "int32", "exact", "value=77"});  // back to the scan the next checks use
     QVERIFY2(r.exit == 0, qPrintable(r.out + r.err));
 
+    // Unreal console commands run through the engine; online ones are refused; the missing
+    // console is made (once).
+    r = cli({"unreal_console", "command=stat fps", "reason=Test the console"});
+    QVERIFY2(r.exit == 0 && r.out.contains("ran \"stat fps\""), qPrintable(r.out + r.err));
+    r = cli({"unreal_console", "command=open 10.0.0.1", "reason=Test the refusal"});
+    QVERIFY2(r.exit != 0 && (r.out + r.err).contains("single-player"), qPrintable(r.out + r.err));
+    r = cli({"unreal_unlock_console", "reason=Test making the console"});
+    QVERIFY2(r.exit == 0 && r.out.contains("Made the game's console"), qPrintable(r.out + r.err));
+    r = cli({"unreal_unlock_console", "reason=Again"});
+    QVERIFY2(r.exit == 0 && r.out.contains("has its console"), qPrintable(r.out + r.err));
+
     // Find the frozen ammo through the project file, then check the freeze holds.
     QTemporaryDir dir;
     {

@@ -7,9 +7,11 @@
 #include <cstdio>
 #include <string>
 
+#include <mmod/core/disasm.hpp>
 #include <mmod/core/pointer.hpp>
 #include <mmod/core/process.hpp>
 #include <mmod/core/unreal.hpp>
+#include <mmod/core/unreal_call.hpp>
 
 using mmod::Address;
 
@@ -124,6 +126,69 @@ int wmain(int argc, wchar_t** argv) {
             if (q.offset < 0xA0) continue;  // skip ActorComponent basics
             std::printf("    0x%04X %-40s %-20s %s\n", q.offset, q.name.c_str(), q.type.c_str(),
                         reader->format_value(obj, q).substr(0, 50).c_str());
+        }
+        return 0;
+    }
+    if (argc >= 3 && std::wstring(argv[2]) == L"plan") {
+        // What MMOD's console would call, worked out read-only.
+        std::string why;
+        const auto pe = mmod::unreal::find_process_event(*reader, process, &why);
+        if (!pe) {
+            std::printf("ProcessEvent: %s\n", why.c_str());
+            return 1;
+        }
+        std::printf("ProcessEvent: slot %d (0x%X), code %llX, FunctionFlags at 0x%X\n", pe->slot, pe->slot * 8,
+                    static_cast<unsigned long long>(pe->code), pe->flags_offset);
+        for (const char* fn : {"ExecuteConsoleCommand", "SpawnObject"}) {
+            for (const auto& o : reader->find_objects(fn, 20)) {
+                if (o.name != fn || o.class_name != "Function") continue;
+                std::printf("%s.%s: flags %X, parms %d, size 0x%X, return 0x%X\n",
+                            reader->object_name(reader->outer_of(o.address)).c_str(), fn,
+                            process.read<std::uint32_t>(o.address + pe->flags_offset).value_or(0),
+                            process.read<std::uint8_t>(o.address + pe->flags_offset + 4).value_or(0),
+                            process.read<std::uint16_t>(o.address + pe->flags_offset + 6).value_or(0),
+                            process.read<std::uint16_t>(o.address + pe->flags_offset + 8).value_or(0));
+                for (const auto& p : reader->own_properties(o.address)) {
+                    std::printf("    0x%02X %-22s %-16s size %d\n", p.offset, p.name.c_str(), p.type.c_str(), p.element_size);
+                }
+            }
+        }
+        const auto state = mmod::unreal::console_state(*reader, process);
+        std::printf("engine %llX, viewport %llX, console %llX, keys:", static_cast<unsigned long long>(state.engine),
+                    static_cast<unsigned long long>(state.viewport), static_cast<unsigned long long>(state.console));
+        for (const auto& k : state.keys) std::printf(" %s", k.c_str());
+        std::printf("\n");
+        return 0;
+    }
+    if (argc >= 3 && std::wstring(argv[2]) == L"pe") {
+        // ProcessEvent candidates in UObject's vtable: functions that test a UFunction's flags for
+        // FUNC_Native (0x400) and FUNC_HasOutParms (0x400000), the way ProcessEvent does.
+        Address cdo = 0;
+        for (const auto& o : reader->find_objects("Default__Object", 20, true)) {
+            if (o.name == "Default__Object") cdo = o.address;
+        }
+        if (!cdo) {
+            std::printf("no Default__Object\n");
+            return 1;
+        }
+        const Address vtable = process.read<Address>(cdo).value_or(0);
+        std::printf("Default__Object at %llX, vtable %llX\n", static_cast<unsigned long long>(cdo),
+                    static_cast<unsigned long long>(vtable));
+        for (int i = 0; i < 0x120; ++i) {
+            const Address fn = process.read<Address>(vtable + i * 8).value_or(0);
+            if (!fn) break;
+            const auto code = mmod::disassemble(process, fn, 160);
+            // Every flag test on memory in the function's first instructions (up to its first ret).
+            std::string tests;
+            int count = 0;
+            for (const auto& ins : code) {
+                if (ins.text.rfind("ret", 0) == 0) break;
+                if (ins.text.rfind("test ", 0) != 0 || ins.text.find("ptr [") == std::string::npos) continue;
+                tests += ins.text + " ; ";
+                ++count;
+            }
+            if (count >= 2) std::printf("  [%d] 0x%X: %llX  %s\n", i, i * 8, static_cast<unsigned long long>(fn), tests.c_str());
+            if (i == 0x11F) std::printf("(scanned %d entries)\n", i + 1);
         }
         return 0;
     }

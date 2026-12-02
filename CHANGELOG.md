@@ -2,9 +2,13 @@
 
 ## Next
 
+- **Unreal console** (Unreal tab): run console commands in the game through the engine's own
+  ExecuteConsoleCommand (online commands refused), and **In-game console…** to see which keys open
+  the game's console or make it if the game left it out (tested on the practice program only so
+  far). Agents: `unreal_console`, `unreal_unlock_console`.
 - **Unity scene view** (Unity tab > Scene): the loaded scenes' objects as a tree, like Unity's
   hierarchy, with each one's position and scale. Untick Active to hide an object, double-click a
-  position or scale to change it. Mono and IL2CPP games. Agents: `unity_scene` and
+  position or scale to change it. Tested on IL2CPP games (Mono games use the same code). Agents: `unity_scene` and
   `unity_scene_set` (approved first; undo puts the old value back).
 - **Share entries as text:** right-click address list entries > Copy to share gives a short text
   (a readable list plus one `mmod:v1:` line) for a forum post or chat; Paste entries adds them to

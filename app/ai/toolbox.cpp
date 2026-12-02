@@ -16,6 +16,7 @@
 #include <stdexcept>
 #include <vector>
 
+#include <mmod/core/unreal_call.hpp>
 #include <mmod/core/debugger.hpp>
 #include <mmod/core/disasm.hpp>
 #include <mmod/core/helper.hpp>
@@ -134,6 +135,13 @@ QString Change::summary() const {
         case Kind::Mono:
             return QObject::tr("Connect to %1's C# code (loads MMOD's helper into the game; it leaves when MMOD detaches)")
                 .arg(target);
+        case Kind::Console:
+            return QObject::tr("Run the console command \"%1\" in %2 (through the engine; undo can't take it back)")
+                .arg(target, currentText);
+        case Kind::ConsoleUnlock:
+            return QObject::tr("Make %1's in-game console (the game left it out; MMOD's helper calls the engine to create "
+                               "it)")
+                .arg(currentText);
         case Kind::Scene:
             return QObject::tr("Set %1's %2 to %3 (it's %4 now; undo puts it back)").arg(target, sceneField, valueText, currentText);
         case Kind::Call:
@@ -407,6 +415,18 @@ QJsonArray Toolbox::definitions() {
                               {"filter", stringProp("Only fields/methods whose name or type contains this (case-insensitive)")},
                               {"max_fields", intProp("Default 150")}},
                              {"target"})));
+    tools.append(tool("unreal_console",
+                      "Unreal Engine games: runs a console command in the game, as if typed into its console (through "
+                      "the engine's ExecuteConsoleCommand on the game thread), e.g. 'stat fps' or 'slomo 0.5'. Shipping "
+                      "games leave many commands out; those do nothing. Commands that go online (open <address>, "
+                      "travel, connect) are refused. The user approves it first; undo can't take it back.",
+                      schema({{"command", stringProp("The command, one line")},
+                              {"reason", stringProp("One sentence for the user")}},
+                             {"command", "reason"})));
+    tools.append(tool("unreal_unlock_console",
+                      "Unreal Engine games: says whether the game has its in-game console and which keys open it, and "
+                      "if the game left the console out, makes it (the user approves that first).",
+                      schema({{"reason", stringProp("One sentence for the user")}}, {"reason"})));
     tools.append(tool("unity_scene",
                       "Unity games, after mono_connect: the loaded scenes' objects, like Unity's hierarchy. Without "
                       "`object`: each scene's top-level objects; with an object's ID: that object and its children. "
@@ -535,7 +555,8 @@ bool Toolbox::needsApproval(const QString& name) {
            name == QLatin1String("set_game_speed") || name == QLatin1String("run_lua") ||
            name == QLatin1String("test_helper") || name == QLatin1String("mono_connect") ||
            name == QLatin1String("disable_instruction") || name == QLatin1String("mono_call") ||
-           name == QLatin1String("unity_scene_set");
+           name == QLatin1String("unity_scene_set") || name == QLatin1String("unreal_console") ||
+           name == QLatin1String("unreal_unlock_console");
 }
 
 bool Toolbox::runsInBackground(const QString& name) {
@@ -1602,6 +1623,32 @@ std::variant<ToolResult, Change> Toolbox::prepare(const ToolCall& call) {
         change.reason = call.input.value("reason").toString().trimmed();
         return change;
     }
+    if (call.name == "unreal_console" || call.name == "unreal_unlock_console") {
+        if (!reader_) return ToolResult{"This isn't an Unreal Engine game MMOD can read.", true};
+        Change change;
+        change.currentText = QString::fromStdWString(process_->name());
+        change.reason = call.input.value("reason").toString().trimmed();
+        if (call.name == "unreal_console") {
+            change.kind = Change::Kind::Console;
+            change.target = call.input.value("command").toString().trimmed();
+            std::string why;
+            if (mmod::unreal::blocked_console_command(change.target.toStdString(), &why)) {
+                return ToolResult{QString::fromStdString(why), true};
+            }
+            return change;
+        }
+        // Nothing to approve if the console is already there: just say so.
+        const auto state = mmod::unreal::console_state(*reader_, *process_);
+        if (state.console) {
+            QStringList keys;
+            for (const auto& k : state.keys) keys << QString::fromStdString(k);
+            return ToolResult{keys.isEmpty() ? QStringLiteral("The game has its console, but no key opens it; use unreal_console.")
+                                             : QStringLiteral("The game has its console: %1 opens it.").arg(keys.join(" or "))};
+        }
+        change.kind = Change::Kind::ConsoleUnlock;
+        change.target = QStringLiteral("console");
+        return change;
+    }
     if (call.name == "unity_scene_set") {
         const auto client = MonoLink::instance().client(process_->pid());
         if (!client) return ToolResult{"Not connected to the game's C# code yet: call mono_connect first.", true};
@@ -1803,6 +1850,23 @@ ToolResult Toolbox::apply(const Change& change) {
                                "classes are in Assembly-CSharp; use mono_find_classes next.")
                     .arg(QString::fromStdString(client->runtime()))
                     .arg(assemblies ? static_cast<int>(assemblies->size()) : 0)};
+    }
+    if (change.kind == Change::Kind::Console || change.kind == Change::Kind::ConsoleUnlock) {
+        if (!reader_) return {"This isn't an Unreal Engine game MMOD can read.", true};
+        std::string error;
+        const auto pe = mmod::unreal::find_process_event(*reader_, *process_, &error);
+        if (!pe) return {QString::fromStdString(error), true};
+        auto helper = mmod::HelperConnection::load(*process_, mmod::ModuleMap(process_->modules()), mmod::default_helper_path(), &error);
+        if (!helper) return {"MMOD's helper couldn't go into the game: " + QString::fromStdString(error), true};
+        if (change.kind == Change::Kind::Console) {
+            if (!mmod::unreal::run_console_command(*reader_, *process_, *helper, *pe, change.target.toStdString(), &error)) {
+                return {"The command didn't run: " + QString::fromStdString(error), true};
+            }
+            return {QStringLiteral("Approved and done: ran \"%1\" in the game's console (undo can't take it back).").arg(change.target)};
+        }
+        const auto done = mmod::unreal::unlock_console(*reader_, *process_, *helper, *pe, &error);
+        if (!done) return {"The console couldn't be made: " + QString::fromStdString(error), true};
+        return {QStringLiteral("Approved and done: ") + QString::fromStdString(*done)};
     }
     if (change.kind == Change::Kind::Scene) {
         const auto client = MonoLink::instance().client(process_->pid());

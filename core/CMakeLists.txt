@@ -54,6 +54,7 @@ add_library(mmod_core STATIC
     src/trainer.cpp
     src/godot.cpp
     src/unreal.cpp
+    src/unreal_call.cpp
     src/unreal_path.cpp
     src/value.cpp
 )

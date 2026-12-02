@@ -315,6 +315,17 @@ the source and how to contribute.
   In Unreal games each instruction also shows the **Blueprint function** that was running when
   it fired (found from the script interpreter's FFrame on the thread's stack), so a value that
   Blueprint script changes through engine code is traced to e.g. `BP_PlayerInventory_C.UpdateHunger`.
+- **Unreal console (Unreal tab):** type a console command (`stat fps`, `slomo 0.5`, `fov 100`) and
+  **Run**: it runs in the game as if typed into its own console, through the engine's
+  `ExecuteConsoleCommand` on the game thread. Shipping games leave many commands out (those do
+  nothing), and commands that go online (`open <address>`, `travel`, `connect`) are refused.
+  **In-game console…** says whether the game has its console and which keys open it; if the game
+  left it out, MMOD can make it the way the engine does (`GameplayStatics.SpawnObject`, given to the
+  viewport). MMOD first finds the engine's `ProcessEvent` read-only (it must find exactly one) and
+  checks each function against the engine's own description before calling it; a crash inside the
+  game is caught and stops further calls. 64-bit games. Making a missing console has so far been
+  tested only on MMOD's practice program, not on a real game that left it out: save first. Agents
+  get `unreal_console` and `unreal_unlock_console` (approved first).
 - **Game speed (Unreal games):** the toolbar's Game speed box sets the world's time dilation,
   like Unreal's `slomo` command: 2x runs everything twice as fast, 0.5x at half speed. It resets
   when a new map loads. Agents get `set_game_speed`. **Your character** in the same box speeds up
