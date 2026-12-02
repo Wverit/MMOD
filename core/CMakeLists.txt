@@ -42,6 +42,7 @@ add_library(mmod_core STATIC
     src/dissect.cpp
     src/dll.cpp
     src/stepper.cpp
+    src/symbols.cpp
     src/helper.cpp
     src/mono.cpp
     src/pe.cpp
@@ -59,6 +60,6 @@ add_library(mmod_core STATIC
 add_library(mmod::core ALIAS mmod_core)
 
 target_include_directories(mmod_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR}/include)
-target_link_libraries(mmod_core PRIVATE advapi32 bcrypt wintrust crypt32 Zydis asmtk)
+target_link_libraries(mmod_core PRIVATE advapi32 bcrypt wintrust crypt32 dbghelp Zydis asmtk)
 target_include_directories(mmod_core PRIVATE "${asmjit_SOURCE_DIR}/src" "${asmtk_SOURCE_DIR}/src")
 target_compile_definitions(mmod_core PRIVATE ASMJIT_STATIC ASMTK_STATIC)

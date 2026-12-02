@@ -6,6 +6,7 @@
 #include <QAction>
 #include <QCoreApplication>
 #include <QDir>
+#include <QFileInfo>
 #include <QLabel>
 #include <QLineEdit>
 #include <QPlainTextEdit>
@@ -179,6 +180,10 @@ void MemoryPanelTest::browseWatchAndDisable() {
     memory->showCode(hungerCode_);
     QVERIFY(code->item(0, 0)->text().startsWith(QStringLiteral("MMOD-TestTarget.exe+0x")));
     QVERIFY2(anyRowContains(code, 2, QStringLiteral("dword ptr [rcx]")), "the drain instruction is missing");
+    // The practice program's .pdb (next to it) names the function on its first line.
+    if (QFileInfo::exists(QStringLiteral(MMOD_TEST_TARGET_PATH).chopped(4) + QStringLiteral(".pdb"))) {
+        QVERIFY2(code->item(0, 2)->text().contains(QStringLiteral("drain_hunger:")), qPrintable(code->item(0, 2)->text()));
+    }
     screenshot(&window, QStringLiteral("memory-2-code"));
 
     auto drains = [&] {

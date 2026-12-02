@@ -1,4 +1,5 @@
 #include "mmod/core/pe.hpp"
+#include "mmod/core/symbols.hpp"
 
 #include <windows.h>
 
@@ -294,7 +295,11 @@ std::string module_symbol(const Process& process, const ModuleMap& modules, Addr
     if (!module) return {};
     const auto image = cachedImage(process, *module);
     if (!image) return {};
-    const std::string name = image->name_at(static_cast<std::uint32_t>(address - module->base));
+    std::string name = image->name_at(static_cast<std::uint32_t>(address - module->base));
+    if (name.empty()) {
+        // Debug symbols (.pdb next to the module), when the game ships them.
+        if (const auto symbol = pdb_symbol(*module, address); symbol && symbol->displacement == 0) name = symbol->name;
+    }
     if (name.empty() || name.find('!') != std::string::npos) return name;
     return std::string(module->name.begin(), module->name.end()) + "!" + name;
 }

@@ -2,6 +2,10 @@
 
 ## Next
 
+- **Debug symbols:** when a game ships .pdb files next to its EXE or DLLs (many Unreal games do),
+  the Memory tab and the decompiler show its function names (`UpdateHealth:` on a function's
+  first line, `UpdateHealth+0x1A` when hovering inside it). Only local files are read; nothing is
+  downloaded.
 - **Group scans:** Scan type > Group of values finds several values near each other in one scan
   (`4:100 4:30 f:1.5`, within 64 bytes by default); next scans follow the first value. Agents:
   `scan_first` with `scan_type` `group`.

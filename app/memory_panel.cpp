@@ -1,5 +1,7 @@
 #include "memory_panel.hpp"
 
+#include <mmod/core/symbols.hpp>
+
 #include <windows.h>
 
 #include <QApplication>
@@ -197,6 +199,16 @@ QString MemoryPanel::where(mmod::Address address) const {
     return formatAddress(address);
 }
 
+QString MemoryPanel::symbolText(mmod::Address address) const {
+    const auto* module = modules_.find(address);
+    if (!module) return {};
+    const auto symbol = mmod::pdb_symbol(*module, address);
+    if (!symbol) return {};
+    QString name = QString::fromStdString(symbol->name);
+    if (symbol->displacement) name += QStringLiteral("+0x") + QString::number(symbol->displacement, 16).toUpper();
+    return name;
+}
+
 std::optional<mmod::Address> MemoryPanel::resolve(const QString& text, QString* error) const {
     return resolveTargetText(text, process_, modules_, reader_.get(), error);
 }
@@ -257,10 +269,19 @@ void MemoryPanel::fillCode() {
         QString bytes;
         for (int b = 0; b < i.length; ++b) bytes += QStringLiteral("%1 ").arg(i.bytes[b], 2, 16, QLatin1Char('0')).toUpper();
         QString text = QString::fromStdString(i.text);
-        if (i.target) text += QStringLiteral("    ; %1").arg(where(*i.target));
+        if (i.target) {
+            text += QStringLiteral("    ; %1").arg(where(*i.target));
+            if (const QString name = symbolText(*i.target); !name.isEmpty()) text += QLatin1Char(' ') + name;
+        }
         auto* address = new QTableWidgetItem(where(i.address));
         address->setData(kAddressRole, static_cast<qulonglong>(i.address));
-        address->setToolTip(formatAddress(i.address));
+        const QString inside = symbolText(i.address);
+        address->setToolTip(inside.isEmpty() ? formatAddress(i.address)
+                                             : tr("%1\nin %2 (from the game's debug symbols)").arg(formatAddress(i.address), inside));
+        if (!inside.isEmpty() && !inside.contains(QLatin1Char('+'))) {
+            // The start of a named function: say so on its first line.
+            text = QStringLiteral("%1:    %2").arg(inside, text);
+        }
         auto* instruction = new QTableWidgetItem(text);
         // Disabled instructions show as NOPs; mark them so they're easy to spot.
         const bool disabled = patches_.contains(i.address);

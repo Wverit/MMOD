@@ -290,6 +290,12 @@ the source and how to contribute.
   Unreal paths like `player.PlayerInventory.CurrentHealth`. Double-click a byte to edit it;
   double-click a jump or call to follow it. Right-click an instruction to **disable** it
   (replace it with NOPs, so the game stops, say, draining hunger) and later restore it.
+- **Debug symbols (.pdb):** some games ship .pdb files next to their EXE or DLLs (many Unreal
+  games do). MMOD reads them with Windows' DbgHelp, so the Memory tab marks where a named function
+  starts (`APlayerCharacter::TakeDamage:`), shows the name of every call's target, and says which
+  function an address is in when you hover it; the decompiler uses the names too. Only the files
+  on your PC are read (next to the module, or where it says its .pdb is); MMOD never downloads
+  symbols.
 - **Debugger (step through code):** in the Memory tab, right-click an instruction > **Pause the
   game here**. When a game thread reaches it the game pauses, and the Debugger window shows the
   code around it and the registers (the ones that changed in bold). **Step into** (F7) runs one
