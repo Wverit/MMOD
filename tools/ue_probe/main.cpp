@@ -149,6 +149,22 @@ int wmain(int argc, wchar_t** argv) {
         }
         std::printf("%zu actors in %.2f s; x %.0f..%.0f, y %.0f..%.0f, z %.0f..%.0f\n", actors.size(), secs, lo[0], hi[0],
                     lo[1], hi[1], lo[2], hi[2]);
+        // Levels holding actors, and whether the map counted them as the world's.
+        {
+            const Address levelClass = reader->find_class("Level");
+            std::map<Address, int> onMap;
+            for (const auto& a : actors) ++onMap[reader->outer_of(a.actor)];
+            int levels = 0;
+            for (std::int32_t i = 0; i < reader->object_count(); ++i) {
+                const Address o = reader->object_at(i);
+                if (!o || reader->class_of(o) != levelClass) continue;
+                ++levels;
+                std::printf("  level %s in %s (outer %s): %d on the map\n", reader->object_name(o).c_str(),
+                            reader->object_name(reader->outer_of(reader->outer_of(o))).c_str(),
+                            reader->object_name(reader->outer_of(o)).c_str(), onMap[o]);
+                if (levels >= 40) break;
+            }
+        }
         std::vector<std::pair<int, std::string>> top;
         for (const auto& [n, c] : classes) top.emplace_back(c, n);
         std::sort(top.rbegin(), top.rend());
@@ -177,6 +193,9 @@ int wmain(int argc, wchar_t** argv) {
             const auto z = mmod::unreal::ground_height(*reader, process, *helper, *pe, at->x + dx, at->y, at->z + 5000, at->z - 20000, &why);
             if (z) std::printf("ground at +%.0f: %.1f\n", dx, *z);
             else std::printf("ground at +%.0f: %s\n", dx, why.c_str());
+        }
+        if (const auto feet = mmod::unreal::ground_height(*reader, process, *helper, *pe, at->x, at->y, at->z + 150, at->z - 20000, &why)) {
+            std::printf("floor from just above the player: %.1f\n", *feet);
         }
         if (argc >= 4 && std::wstring(argv[3]) == L"go") {
             // As the map's double-click does: onto the ground 20 m east, look, then back where we were.

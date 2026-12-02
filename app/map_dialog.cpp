@@ -302,7 +302,15 @@ bool MapDialog::goTo(double x, double y, bool keepHeight, QString* error) {
             }
         }
         QString why;
-        const auto ground = hooks_.ground(x, y, top + 5000, bottom - 20000, &why);
+        std::optional<double> ground;
+        // Indoors or underground (something solid well above the player's head), the floor at the
+        // player's level is meant, not the roof: look down from there first.
+        QString ignored;
+        const auto overPlayer = hooks_.ground(player->x, player->y, top + 5000, bottom - 20000, &ignored);
+        if (overPlayer && *overPlayer > player->z + 300) {
+            ground = hooks_.ground(x, y, player->z + 150, bottom - 20000, &why);
+        }
+        if (!ground) ground = hooks_.ground(x, y, top + 5000, bottom - 20000, &why);
         if (!ground) {
             if (error) *error = tr("Didn't go: %1 (Shift+double-click goes there at your height.)").arg(why);
             return false;

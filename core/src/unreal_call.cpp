@@ -658,6 +658,21 @@ std::vector<MapActor> actor_positions(const Reader& reader, const Process& proce
     const bool doubles = fields[0].type == "DoubleProperty";
     std::unordered_map<Address, bool> isActor;  // by class
     const Address world = reader.world();
+    // Whether a level belongs to the loaded world. A streamed-in level (a sublevel, a World Partition
+    // cell) lives in its own package, so its outer isn't the world; ULevel::OwningWorld says.
+    const Address levelClass = reader.find_class("Level");
+    const auto owningWorld = levelClass ? reader.find_property(levelClass, "OwningWorld") : std::nullopt;
+    std::unordered_map<Address, bool> inWorld;  // by level
+    auto ofWorld = [&](Address level) {
+        if (!world) return true;
+        auto known = inWorld.find(level);
+        if (known != inWorld.end()) return known->second;
+        bool yes = reader.outer_of(level) == world;
+        if (!yes && owningWorld) {
+            yes = process.read<Address>(level + static_cast<Address>(owningWorld->offset)).value_or(0) == world;
+        }
+        return inWorld.emplace(level, yes).first->second;
+    };
     const std::int32_t count = reader.object_count();
     for (std::int32_t i = 0; i < count && out.size() < max; ++i) {
         const Address object = reader.object_at(i);
@@ -672,7 +687,7 @@ std::vector<MapActor> actor_positions(const Reader& reader, const Process& proce
         if (!known->second) continue;
         // In a level of the loaded world (not a class default, not another world's).
         const Address level = reader.outer_of(object);
-        if (!level || (world && reader.outer_of(level) != world)) continue;
+        if (!level || !ofWorld(level)) continue;
         const Address component = process.read<Address>(object + static_cast<Address>(root->offset)).value_or(0);
         if (!component) continue;
         const Address at = component + static_cast<Address>(relative->offset);

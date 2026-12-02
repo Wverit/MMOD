@@ -165,7 +165,10 @@ TEST_CASE("overhead map: the world's actors, the player and the ground") {
     const auto actors = mmod::unreal::actor_positions(*reader, process);
     std::map<std::string, mmod::unreal::MapActor> byName;
     for (const auto& a : actors) byName[a.name] = a;
-    CHECK(byName.size() == 3);
+    CHECK(byName.size() == 4);
+    REQUIRE(byName.contains("BP_Chest_C_9"));  // in a streamed-in level the world owns
+    CHECK(byName["BP_Chest_C_9"].at.z == -500.0);
+    CHECK_FALSE(byName.contains("BP_Chest_C_10"));  // another world's
     REQUIRE(byName.contains("BP_Chest_C_1"));
     CHECK(byName["BP_Chest_C_1"].class_name == "BP_Chest_C");
     CHECK(byName["BP_Chest_C_1"].at.x == 1000.0);

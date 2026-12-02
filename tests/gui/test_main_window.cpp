@@ -1217,14 +1217,14 @@ void MainWindowTest::overheadMap() {
         return actors;
     };
     hooks.player = [&player]() -> std::optional<mmod::unreal::Position> { return player; };
+    // Two surfaces where x < 5000: a roof at 1000 over a floor at 40.
     hooks.ground = [&traced](double x, double y, double fromZ, double toZ, QString* why) -> std::optional<double> {
         traced.emplace_back(fromZ, toZ);
-        if (x > 5000) {
-            *why = QStringLiteral("Nothing solid below that spot.");
-            return std::nullopt;
-        }
         (void)y;
-        return 40.0;
+        if (x < 5000 && fromZ >= 1000 && toZ <= 1000) return 1000.0;
+        if (x < 5000 && fromZ >= 40 && toZ <= 40) return 40.0;
+        *why = QStringLiteral("Nothing solid below that spot.");
+        return std::nullopt;
     };
     hooks.teleport = [&player](const mmod::unreal::Position& to, QString*) {
         player = to;
@@ -1248,16 +1248,23 @@ void MainWindowTest::overheadMap() {
     dialog.findChild<QLineEdit*>(QStringLiteral("mapFind"))->setText(QStringLiteral("chest"));
     QCOMPARE(view->highlighted(), 1);
     QVERIFY(dialog.findChild<QLabel*>(QStringLiteral("mapStatus"))->text().contains(QStringLiteral("1 match")));
-    // Double-click on the map: onto the ground there, traced from above the highest actor nearby.
+    // Double-click on the map: onto the ground there. The player (at 500) is under the roof, so the
+    // floor at their level is meant, traced from just above them.
     QTest::mouseDClick(view, Qt::LeftButton, Qt::NoModifier, view->toWidget(2000, -1000).toPoint());
     QVERIFY(std::abs(player.x - 2000) < 20 && std::abs(player.y + 1000) < 20);
-    QCOMPARE(player.z, 160.0);  // ground 40 + standing height
+    QCOMPARE(player.z, 160.0);  // floor 40 + standing height
     QVERIFY(!traced.empty());
-    QCOMPARE(traced.back().first, 900.0 + 5000);
+    QCOMPARE(traced.back().first, 500.0 + 150);
+    // On the roof (nothing above), a double-click lands on the top surface there.
+    player.z = 1120;
+    QString why;
+    QVERIFY(dialog.goTo(1500, 0, false, &why));
+    QCOMPARE(player.z, 1120.0);
+    QCOMPARE(traced.back().first, 1120.0 + 5000);
     // Shift keeps the height.
     QString error;
     QVERIFY(dialog.goTo(-2000, 500, true, &error));
-    QCOMPARE(player.z, 160.0);
+    QCOMPARE(player.z, 1120.0);
     QCOMPARE(player.x, -2000.0);
     // No ground: nothing moves and it says why.
     QVERIFY(!dialog.goTo(9000, 0, false, &error));

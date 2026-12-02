@@ -613,6 +613,19 @@ const FakeUnreal& build_fake_unreal() {
         placed("StaticMeshActor_7", mesh_actor_class, level, 4000, -4000, 0);
         placed("GameManager_0", mesh_actor_class, level, 0, 0, 0);            // no place: left off the map
         placed("Default__BP_Chest_C", chest_class, g_package, 9, 9, 9);       // not in the world
+        // A streamed-in level: in its own package and world, but owned by the loaded world
+        // (ULevel::OwningWorld); and a level of a world that isn't loaded.
+        add_property(level_class, "OwningWorld", "ObjectProperty", 0x2B0, 8, world_class);
+        put<void*>(level, 0x2B0, world);
+        auto subLevel = [&](const std::string& map, std::uint8_t* owner) {
+            std::uint8_t* package = object("/Game/Maps/" + map, package_class, nullptr, 0x80);
+            std::uint8_t* sub_world = object(map, world_class, package, 0x900);
+            std::uint8_t* sub_level = object("PersistentLevel", level_class, sub_world, 0x400);
+            put<void*>(sub_level, 0x2B0, owner);
+            return sub_level;
+        };
+        placed("BP_Chest_C_9", chest_class, subLevel("TestMap_Cave", world), 2000, -2000, -500);
+        placed("BP_Chest_C_10", chest_class, subLevel("OtherMap", nullptr), 7, 7, 7);
         std::uint8_t* pawn_root = object("CollisionCylinder", scene_component, pawn, 0x200);
         put<void*>(pawn, 0x1A0, pawn_root);
         put<float>(pawn_root, 0x128, 100.0f);
