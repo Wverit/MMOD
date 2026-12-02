@@ -95,6 +95,7 @@ public:
     // Unity games: Lua's mono.* and "mono:" paths, through MMOD's helper (loaded when first needed,
     // as for game functions).
     mono::Client* monoClient(std::string* error) override;
+    std::filesystem::path helperDll() override { return helperPath_; }
     std::optional<Address> resolve(const std::string& text, std::string* error) override;
 
 private:

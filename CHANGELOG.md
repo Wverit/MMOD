@@ -2,6 +2,9 @@
 
 ## Next
 
+- **Lua:** `unreal.console`, `unreal.call`, `unreal.functions`, `unreal.position`, `unreal.teleport`,
+  `unreal.moveBy`, `unreal.fly`, and `unity.scene`, `unity.children`, `unity.position`,
+  `unity.setPosition`, `unity.setActive`. Trainers can use them in their Lua cheats too.
 - **Unity inspector:** in the Scene page, an object's components (the game's own scripts too);
   double-click one to see and change its fields. Agents: `unity_scene` lists them.
 - **Fly and through walls** (Unreal tab): the player flies where it looks, and can pass through walls.

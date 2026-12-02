@@ -383,7 +383,7 @@ QJsonArray Toolbox::definitions() {
                       "aobScan(pattern[, module]), autoAssemble(script[, disable]), assemble, disassemble, "
                       "scan.first/next/results, unreal.read(path)/unreal.write(path, value), unreal.object(path) "
                       "(fields by name, e.g. unreal.object('player').PlayerInventory.CurrentHunger = 100), "
-                      "unreal.find(name), unreal.setGameSpeed(x), mono.find(class)/mono.read(path)/mono.write(path, value)/"
+                      "unreal.find(name), unreal.setGameSpeed(x), unreal.console(cmd)/unreal.call(object, fn, args...)/unreal.position()/unreal.teleport(x, y, z)/unreal.fly(on), unity.scene()/unity.children(id)/unity.setPosition(id, x, y, z)/unity.setActive(id, on), mono.find(class)/mono.read(path)/mono.write(path, value)/"
                       "mono.instances(class)/mono.method('Class:Method')/mono.call('Class:Method', args...) (Unity Mono games; call runs a static C# method on the game's main thread), "
                       "addressList.get/getValue/setValue/setFrozen/add, "
                       "memory(addr):int32(off)/setFloat(off, v)/follow(off), createTimer(ms, fn), "

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <filesystem>
 #include <chrono>
 #include <cstdint>
 #include <functional>
@@ -11,6 +12,7 @@
 #include <string_view>
 #include <vector>
 
+#include <mmod/core/unreal_call.hpp>
 #include <mmod/core/autoassembler.hpp>
 #include <mmod/core/dissect.hpp>
 #include <mmod/core/process.hpp>
@@ -59,6 +61,9 @@ public:
     // A Unity game's C# runtime (Mono), connecting to it if needed (that loads MMOD's helper).
     // Null with *error when it isn't a Mono game or can't be reached.
     virtual mono::Client* monoClient(std::string* error);
+    // MMOD's helper DLL (for calling Unreal functions in the game): next to MMOD, or the copy a
+    // trainer carries.
+    virtual std::filesystem::path helperDll();
     // The function containing `address` as C (Ghidra's decompiler), or nullopt with *error.
     virtual std::optional<std::string> decompile(Address address, std::string* error);
     // A Mono game's C# source of a class (or one method), or nullopt with *error.
@@ -189,6 +194,9 @@ public:
     Process* process() const { return process_; }
     const ModuleMap& modules() const { return modules_; }
     unreal::Reader* reader() const { return reader_.get(); }
+    // For calling Unreal functions (unreal.call, .console, .teleport, .fly): the helper in the game
+    // and where ProcessEvent is, found the first time. Null with *error if it can't be had.
+    HelperConnection* unrealCalls(const unreal::ProcessEventInfo** pe, std::string* error);
     AutoAssembler* assembler() const { return assembler_.get(); }
     Scanner* scanner() const { return scanner_.get(); }
     const std::string& currentOwner() const { return current_; }
@@ -247,6 +255,9 @@ private:
     std::function<bool()> gameFocused_;
     Process* process_ = nullptr;
     ModuleMap modules_;
+    std::unique_ptr<HelperConnection> unrealHelper_;
+    std::optional<unreal::ProcessEventInfo> processEvent_;
+    std::uint32_t processEventPid_ = 0;
     std::shared_ptr<unreal::Reader> reader_;
     std::shared_ptr<AutoAssembler> assembler_;
     std::unique_ptr<Scanner> scanner_;

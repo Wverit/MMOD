@@ -102,6 +102,12 @@ Methods: `int8 int16 int32 int64 float double (offset)`, `setInt8 … setDouble 
 | `unreal.find(text [, max])` | `{ {name=, class=, path="object:N", address=}, ... }` |
 | `unreal.fields(pathOrObject)` | `{ {name=, type=, offset=}, ... }` |
 | `unreal.gameSpeed()`, `unreal.setGameSpeed(x)` | the world's time dilation, 0.01 to 20 |
+| `unreal.console(command)` | runs a console command in the game (`'stat fps'`); `true`, or `nil, reason` (online commands are refused) |
+| `unreal.call(object, name, args...)` | runs one of an object's functions through the engine; what it gave back as text (`"ReturnValue = 90"`), or `nil, reason`. `object` is a path, an `unreal.object()` or an address |
+| `unreal.functions(object)` | the object's functions' signatures (`"AddHealth(Float Amount) -> Float"`) |
+| `unreal.position()` | the player's `x, y, z` (centimetres; z is up) |
+| `unreal.teleport(x, y, z)`, `unreal.moveBy(dx, dy, dz)` | moves the player (as a teleport); `true`, or `nil, reason` |
+| `unreal.fly(on [, throughWalls])` | the player flies (or walks again), and passes through walls |
 | `unreal.characterSpeed()`, `unreal.setCharacterSpeed(x)` | only the player character's speed (its own time dilation, 0.01 to 20): it moves and animates faster, the world doesn't. nil, or `false, reason`, when there's no character (a menu, loading) |
 
 ```lua
@@ -157,6 +163,18 @@ print(mono.methodAt(mono.method("PlayerHealth:FixedUpdate")))         -- PlayerH
 ```
 
 In Auto Assembler scripts, write a method as a quoted name: `"mono:PlayerHealth:FixedUpdate"+1A:`.
+
+## Unity scenes
+
+After `mono.connect()` (or with the Unity tab connected): the loaded scenes' objects, like the
+Unity tab's Scene page. Objects are `{id=, name=, active=, children=, scene=}`.
+
+| Function | What it does |
+|---|---|
+| `unity.scene()` | the loaded scenes' top-level objects |
+| `unity.children(id)` | an object's children |
+| `unity.position(id)` | its world position `x, y, z` |
+| `unity.setPosition(id, x, y, z)`, `unity.setActive(id, on)` | moves it, or hides/shows it with its children; `true`, or `nil, reason` |
 
 ## Decompiling
 

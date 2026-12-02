@@ -596,3 +596,77 @@ TEST_CASE("Lua finds strings and the code that uses them") {
     CHECK(std::any_of(host.printed.begin(), host.printed.end(),
                       [](const auto& p) { return p.second.find("no module called NoSuchModule.dll") != std::string::npos; }));
 }
+
+TEST_CASE("Lua calls Unreal functions: console, call, position, teleport and fly") {
+    TestTarget target;
+    auto process = mmod::Process::open(target.pid());
+    mmod::ModuleMap modules;
+    std::shared_ptr<mmod::unreal::Reader> reader = attachUnreal(process, &modules);
+    TestHost host;
+    LuaEngine lua(host);
+    lua.setTarget(&process, modules, reader, nullptr);
+    auto r = lua.run(R"(
+        print(unreal.console('stat fps'))
+        print(unreal.call('player', 'AddHealth', 2.5))
+        print(unreal.read('player.Health'))
+        print(unreal.position())
+        print(unreal.teleport(10, 20, 30))
+        print(unreal.moveBy(0, 0, 5))
+        print(unreal.position())
+        print(unreal.fly(true, true), unreal.read('player.CharacterMovement.MovementMode'))
+        print(unreal.fly(false), unreal.read('player.CharacterMovement.MovementMode'))
+        print(#unreal.functions('player') >= 3)
+        print(unreal.console('open 1.2.3.4'))
+        print(pcall(unreal.call, 'player', 'NoSuchFunction'))
+    )", "Unreal calls");
+    INFO(r.error);
+    REQUIRE(r.ok);
+    REQUIRE(host.printed.size() == 12);
+    CHECK(host.printed[0].second == "true");
+    CHECK(host.printed[1].second == "ReturnValue = 90");  // 87.5 + 2.5
+    CHECK(host.printed[2].second == "90.0");
+    CHECK(host.printed[3].second == "100.0\t200.0\t300.0");
+    CHECK(host.printed[4].second == "true");
+    CHECK(host.printed[5].second == "true");
+    CHECK(host.printed[6].second == "10.0\t20.0\t35.0");
+    CHECK(host.printed[7].second == "true\t5");
+    CHECK(host.printed[8].second == "true\t1");
+    CHECK(host.printed[9].second == "true");
+    CHECK_THAT(host.printed[10].second, ContainsSubstring("single-player"));
+    CHECK_THAT(host.printed[11].second, ContainsSubstring("no function NoSuchFunction"));
+}
+
+TEST_CASE("Lua reads and changes a Unity game's scene (IL2CPP)") {
+    TestTarget target(L"--il2cpp");
+    auto process = mmod::Process::open(target.pid());
+    const mmod::ModuleMap modules(process.modules());
+    std::string error;
+    auto client = mmod::mono::Client::attach(process, modules, MMOD_HELPER_PATH_W, &error);
+    INFO(error);
+    REQUIRE(client);
+    struct UnityHost final : LuaHost {
+        mmod::mono::Client* client = nullptr;
+        std::vector<std::string> printed;
+        void print(const std::string&, const std::string& text) override { printed.push_back(text); }
+        mmod::mono::Client* monoClient(std::string*) override { return client; }
+    } host;
+    host.client = client.get();
+    LuaEngine lua(host);
+    lua.setTarget(&process, modules, nullptr, nullptr);
+    const auto r = lua.run(R"(
+        local s = unity.scene()
+        print(#s, s[1].scene, s[1].name, s[1].children, s[3].active)
+        print(unity.children(s[1].id)[1].name)
+        print(unity.position(s[1].id))
+        print(unity.setPosition(s[1].id, 4, 5, 6), unity.position(s[1].id))
+        print(unity.setActive(s[3].id, true), unity.scene()[3].active)
+    )", "Unity scene");
+    INFO(r.error);
+    REQUIRE(r.ok);
+    REQUIRE(host.printed.size() == 5);
+    CHECK(host.printed[0] == "3\tFakeLevel\tPlayer\t1\tfalse");
+    CHECK(host.printed[1] == "Hat");
+    CHECK(host.printed[2] == "1.5\t0.0\t-2.0");
+    CHECK(host.printed[3] == "true\t4.0\t5.0\t6.0");
+    CHECK(host.printed[4] == "true\ttrue");
+}

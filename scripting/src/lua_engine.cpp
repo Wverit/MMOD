@@ -1,5 +1,6 @@
 #include "mmod/scripting/lua_engine.hpp"
 
+#include <cstdio>
 #include <windows.h>
 
 #include <algorithm>
@@ -65,6 +66,10 @@ std::optional<std::string> LuaHost::renameCSharp(const std::string&, const std::
 std::optional<std::string> LuaHost::decompile(Address, std::string* error) {
     if (error) *error = "The decompiler isn't available here.";
     return std::nullopt;
+}
+
+std::filesystem::path LuaHost::helperDll() {
+    return default_helper_path();
 }
 
 mono::Client* LuaHost::monoClient(std::string* error) {
@@ -1511,6 +1516,267 @@ int l_unrealSetGameSpeed(lua_State* L) {
     return 1;
 }
 
+// ---- Unreal functions (through the engine's ProcessEvent) ----
+
+// The object a Lua argument names: an unreal.object(), an Unreal path ("player.PlayerInventory"),
+// or an address; a field that holds an object gives that object.
+Address unrealObjectArg(lua_State* L, int index) {
+    LuaEngine& e = engine(L);
+    unreal::Reader& reader = needReader(L);
+    std::string error;
+    std::optional<Address> at;
+    if (const char* path = proxyPath(L, index)) {
+        at = resolveText(e, path, &error);
+    } else if (lua_type(L, index) == LUA_TSTRING) {
+        at = resolveText(e, lua_tostring(L, index), &error);
+    } else {
+        at = addressArg(L, index);
+    }
+    if (!at) luaL_error(L, "%s", error.c_str());
+    if (reader.is_object(*at)) return *at;
+    const auto held = e.process()->read<Address>(*at);
+    if (held && *held && reader.is_object(*held)) return *held;
+    luaL_error(L, "That isn't an Unreal object.");
+    return 0;
+}
+
+struct UnrealCalls {
+    unreal::Reader* reader;
+    HelperConnection* helper;
+    const unreal::ProcessEventInfo* pe;
+};
+
+UnrealCalls needCalls(lua_State* L) {
+    LuaEngine& e = engine(L);
+    unreal::Reader& reader = needReader(L);
+    std::string error;
+    const unreal::ProcessEventInfo* pe = nullptr;
+    HelperConnection* helper = e.unrealCalls(&pe, &error);
+    if (!helper) luaL_error(L, "%s", error.c_str());
+    return {&reader, helper, pe};
+}
+
+Address playerArg(lua_State* L) {
+    const Address pawn = needReader(L).player_pawn();
+    if (!pawn) luaL_error(L, "There's no player right now (is a level loaded?).");
+    return pawn;
+}
+
+// unreal.console("stat fps"): runs a console command in the game. true, or nil and why.
+int l_unrealConsole(lua_State* L) {
+    LuaEngine& e = engine(L);
+    const std::string command = luaL_checkstring(L, 1);
+    const auto calls = needCalls(L);
+    std::string error;
+    const auto began = std::chrono::steady_clock::now();
+    const bool ok = unreal::run_console_command(*calls.reader, *e.process(), *calls.helper, *calls.pe, command, &error);
+    e.extendDeadline(std::chrono::steady_clock::now() - began);
+    if (!ok) {
+        lua_pushnil(L);
+        lua_pushlstring(L, error.data(), error.size());
+        return 2;
+    }
+    lua_pushboolean(L, true);
+    return 1;
+}
+
+// unreal.call(object, "Function", args...): what it gave back as text, or nil and why.
+int l_unrealCall(lua_State* L) {
+    LuaEngine& e = engine(L);
+    const Address object = unrealObjectArg(L, 1);
+    const std::string name = luaL_checkstring(L, 2);
+    const auto calls = needCalls(L);
+    const auto function = unreal::function_named(*calls.reader, *e.process(), *calls.pe, object, name);
+    if (!function) luaL_error(L, "That object has no function %s.", name.c_str());
+    std::vector<std::string> args;
+    for (int i = 3; i <= lua_gettop(L); ++i) {
+        if (lua_isnil(L, i)) {
+            args.emplace_back("null");
+        } else if (lua_isboolean(L, i)) {
+            args.emplace_back(lua_toboolean(L, i) ? "true" : "false");
+        } else {
+            std::size_t n = 0;
+            const char* s = luaL_tolstring(L, i, &n);
+            args.emplace_back(s, n);
+            lua_pop(L, 1);
+        }
+    }
+    std::string error;
+    const auto began = std::chrono::steady_clock::now();
+    const auto result = unreal::call_function(*calls.reader, *e.process(), *calls.helper, *calls.pe, object, *function, args, &error);
+    e.extendDeadline(std::chrono::steady_clock::now() - began);
+    if (!result) {
+        lua_pushnil(L);
+        lua_pushlstring(L, error.data(), error.size());
+        return 2;
+    }
+    lua_pushlstring(L, result->data(), result->size());
+    return 1;
+}
+
+// unreal.functions(object): a list of its functions' signatures.
+int l_unrealFunctions(lua_State* L) {
+    LuaEngine& e = engine(L);
+    const Address object = unrealObjectArg(L, 1);
+    const auto calls = needCalls(L);
+    lua_newtable(L);
+    int i = 0;
+    for (const auto& f : unreal::functions_of(*calls.reader, *e.process(), *calls.pe, object)) {
+        const std::string text = f.signature();
+        lua_pushlstring(L, text.data(), text.size());
+        lua_rawseti(L, -2, ++i);
+    }
+    return 1;
+}
+
+// unreal.position(): the player's x, y, z (centimetres; z is up).
+int l_unrealPosition(lua_State* L) {
+    LuaEngine& e = engine(L);
+    const Address pawn = playerArg(L);
+    const auto calls = needCalls(L);
+    std::string error;
+    const auto at = unreal::actor_location(*calls.reader, *e.process(), *calls.helper, *calls.pe, pawn, &error);
+    if (!at) luaL_error(L, "%s", error.c_str());
+    lua_pushnumber(L, at->x);
+    lua_pushnumber(L, at->y);
+    lua_pushnumber(L, at->z);
+    return 3;
+}
+
+int teleportTo(lua_State* L, const unreal::Position& to) {
+    LuaEngine& e = engine(L);
+    const Address pawn = playerArg(L);
+    const auto calls = needCalls(L);
+    std::string error;
+    if (!unreal::set_actor_location(*calls.reader, *e.process(), *calls.helper, *calls.pe, pawn, to, &error)) {
+        lua_pushnil(L);
+        lua_pushlstring(L, error.data(), error.size());
+        return 2;
+    }
+    lua_pushboolean(L, true);
+    return 1;
+}
+
+// unreal.teleport(x, y, z): moves the player there.
+int l_unrealTeleport(lua_State* L) {
+    return teleportTo(L, {luaL_checknumber(L, 1), luaL_checknumber(L, 2), luaL_checknumber(L, 3)});
+}
+
+// unreal.moveBy(dx, dy, dz): moves the player by that much.
+int l_unrealMoveBy(lua_State* L) {
+    LuaEngine& e = engine(L);
+    const Address pawn = playerArg(L);
+    const auto calls = needCalls(L);
+    std::string error;
+    auto at = unreal::actor_location(*calls.reader, *e.process(), *calls.helper, *calls.pe, pawn, &error);
+    if (!at) luaL_error(L, "%s", error.c_str());
+    at->x += luaL_checknumber(L, 1);
+    at->y += luaL_checknumber(L, 2);
+    at->z += luaL_checknumber(L, 3);
+    return teleportTo(L, *at);
+}
+
+// unreal.fly(on [, throughWalls]): the player flies (or walks again), optionally through walls.
+int l_unrealFly(lua_State* L) {
+    LuaEngine& e = engine(L);
+    const bool on = lua_toboolean(L, 1);
+    const bool walls = lua_toboolean(L, 2);
+    const Address pawn = playerArg(L);
+    const auto calls = needCalls(L);
+    std::string error;
+    if (!unreal::set_move_state(*calls.reader, *e.process(), *calls.helper, *calls.pe, pawn, {on, !walls}, &error)) {
+        lua_pushnil(L);
+        lua_pushlstring(L, error.data(), error.size());
+        return 2;
+    }
+    lua_pushboolean(L, true);
+    return 1;
+}
+
+// ---- Unity scenes ----
+
+mono::Client& needUnity(lua_State* L) {
+    std::string error;
+    mono::Client* client = engine(L).host().monoClient(&error);
+    if (!client) luaL_error(L, "%s", error.c_str());
+    return *client;
+}
+
+void pushSceneNode(lua_State* L, const mono::SceneNode& n) {
+    lua_newtable(L);
+    lua_pushinteger(L, n.id);
+    lua_setfield(L, -2, "id");
+    lua_pushlstring(L, n.name.data(), n.name.size());
+    lua_setfield(L, -2, "name");
+    lua_pushboolean(L, n.active);
+    lua_setfield(L, -2, "active");
+    lua_pushinteger(L, n.children);
+    lua_setfield(L, -2, "children");
+    lua_pushlstring(L, n.scene.data(), n.scene.size());
+    lua_setfield(L, -2, "scene");
+}
+
+int pushSceneNodes(lua_State* L, const std::optional<std::vector<mono::SceneNode>>& nodes, const std::string& error) {
+    if (!nodes) luaL_error(L, "%s", error.c_str());
+    lua_newtable(L);
+    int i = 0;
+    for (const auto& n : *nodes) {
+        pushSceneNode(L, n);
+        lua_rawseti(L, -2, ++i);
+    }
+    return 1;
+}
+
+// unity.scene(): the loaded scenes' top-level objects ({id=, name=, active=, children=, scene=}).
+int l_unityScene(lua_State* L) {
+    mono::Client& client = needUnity(L);
+    std::string error;
+    return pushSceneNodes(L, client.scene_roots(&error), error);
+}
+
+// unity.children(id): an object's children.
+int l_unityChildren(lua_State* L) {
+    mono::Client& client = needUnity(L);
+    std::string error;
+    return pushSceneNodes(L, client.scene_children(static_cast<std::int32_t>(luaL_checkinteger(L, 1)), &error), error);
+}
+
+// unity.position(id): x, y, z of an object.
+int l_unityPosition(lua_State* L) {
+    mono::Client& client = needUnity(L);
+    std::string error;
+    const auto node = client.scene_object(static_cast<std::int32_t>(luaL_checkinteger(L, 1)), &error);
+    if (!node) luaL_error(L, "%s", error.c_str());
+    double x = 0, y = 0, z = 0;
+    if (std::sscanf(node->position.c_str(), "%lf,%lf,%lf", &x, &y, &z) != 3) luaL_error(L, "Can't read its position.");
+    lua_pushnumber(L, x);
+    lua_pushnumber(L, y);
+    lua_pushnumber(L, z);
+    return 3;
+}
+
+int unitySet(lua_State* L, const std::string& field, const std::string& value) {
+    mono::Client& client = needUnity(L);
+    std::string error;
+    if (!client.scene_set(static_cast<std::int32_t>(luaL_checkinteger(L, 1)), field, value, &error)) {
+        lua_pushnil(L);
+        lua_pushlstring(L, error.data(), error.size());
+        return 2;
+    }
+    lua_pushboolean(L, true);
+    return 1;
+}
+
+// unity.setPosition(id, x, y, z) and unity.setActive(id, on).
+int l_unitySetPosition(lua_State* L) {
+    char text[96];
+    std::snprintf(text, sizeof text, "%.9g,%.9g,%.9g", luaL_checknumber(L, 2), luaL_checknumber(L, 3), luaL_checknumber(L, 4));
+    return unitySet(L, "position", text);
+}
+int l_unitySetActive(lua_State* L) {
+    return unitySet(L, "active", lua_toboolean(L, 2) ? "1" : "0");
+}
+
 int l_unrealCharacterSpeed(lua_State* L) {
     LuaEngine& e = engine(L);
     unreal::Reader& reader = needReader(L);
@@ -2013,6 +2279,25 @@ std::vector<int> parse_hotkey(std::string_view text, std::string* error) {
 
 // ---- LuaEngine ------------------------------------------------------------------------------
 
+HelperConnection* LuaEngine::unrealCalls(const unreal::ProcessEventInfo** pe, std::string* error) {
+    if (!process_ || !reader_) {
+        *error = "This isn't an Unreal Engine game (or MMOD hasn't recognised it yet).";
+        return nullptr;
+    }
+    if (!processEvent_ || processEventPid_ != process_->pid()) {
+        processEvent_ = unreal::find_process_event(*reader_, *process_, error);
+        if (!processEvent_) return nullptr;
+        processEventPid_ = process_->pid();
+        unrealHelper_.reset();
+    }
+    if (!unrealHelper_ || !unrealHelper_->ping()) {
+        unrealHelper_ = HelperConnection::load(*process_, modules_, host_.helperDll(), error);
+        if (!unrealHelper_) return nullptr;
+    }
+    *pe = &*processEvent_;
+    return unrealHelper_.get();
+}
+
 LuaEngine::LuaEngine(LuaHost& host) : host_(host) {
     static_assert(sizeof(Budget) == 2 * sizeof(std::size_t));
     L_ = lua_newstate(limitedAlloc, &budget_);
@@ -2120,9 +2405,18 @@ LuaEngine::LuaEngine(LuaHost& host) : host_(host) {
         {"object", safe<l_unrealObject>},     {"address", safe<l_unrealAddress>}, {"find", safe<l_unrealFind>},
         {"fields", safe<l_unrealFields>},     {"gameSpeed", safe<l_unrealGameSpeed>},
         {"setGameSpeed", safe<l_unrealSetGameSpeed>}, {"characterSpeed", safe<l_unrealCharacterSpeed>},
-        {"setCharacterSpeed", safe<l_unrealSetCharacterSpeed>}, {nullptr, nullptr}};
+        {"setCharacterSpeed", safe<l_unrealSetCharacterSpeed>}, {"console", safe<l_unrealConsole>},
+        {"call", safe<l_unrealCall>}, {"functions", safe<l_unrealFunctions>}, {"position", safe<l_unrealPosition>},
+        {"teleport", safe<l_unrealTeleport>}, {"moveBy", safe<l_unrealMoveBy>}, {"fly", safe<l_unrealFly>},
+        {nullptr, nullptr}};
     luaL_newlib(L_, unrealFunctions);
     lua_setglobal(L_, "unreal");
+
+    const luaL_Reg unityFunctions[] = {{"scene", safe<l_unityScene>},           {"children", safe<l_unityChildren>},
+                                       {"position", safe<l_unityPosition>},     {"setPosition", safe<l_unitySetPosition>},
+                                       {"setActive", safe<l_unitySetActive>},   {nullptr, nullptr}};
+    luaL_newlib(L_, unityFunctions);
+    lua_setglobal(L_, "unity");
 
     const luaL_Reg monoFunctions[] = {
         {"isMono", safe<l_monoIsMono>},       {"connect", safe<l_monoConnect>},   {"find", safe<l_monoFind>},
