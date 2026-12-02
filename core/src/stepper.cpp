@@ -154,7 +154,7 @@ void CodeStepper::pause(void* thread, std::uint32_t tid, const char* why) {
     context.setDr1(0);
     context.setDr7(context.dr7() & ~kSlot1Mask);
     context.setFlags(context.flags() & ~kTrapFlag);
-    stepping_ = false;
+    pending_.erase(tid);
 
     Command command = Command::None;
     {
@@ -178,15 +178,14 @@ void CodeStepper::pause(void* thread, std::uint32_t tid, const char* why) {
         if (!decoded.empty() && decoded.front().text.rfind("call", 0) == 0) {
             context.setDr1(context.ip() + decoded.front().length);
             context.setDr7((context.dr7() & ~kSlot1Mask) | kSlot1Execute);
-            stepThread_ = tid;
+            pending_[tid] = 'o';
         } else {
             command = Command::Into;
         }
     }
     if (command == Command::Into && !stop_) {
         context.setFlags(context.flags() | kTrapFlag);
-        stepThread_ = tid;
-        stepping_ = true;
+        pending_[tid] = 't';
     }
     context.resumeFlag();  // don't stop on the breakpoint at this same instruction again
     context.set(thread);
@@ -220,6 +219,7 @@ void CodeStepper::loop(std::uint32_t pid) {
                 break;
             case EXIT_THREAD_DEBUG_EVENT:
                 threads_.erase(event.dwThreadId);
+                pending_.erase(event.dwThreadId);
                 break;
             case LOAD_DLL_DEBUG_EVENT:
                 if (event.u.LoadDll.hFile) CloseHandle(event.u.LoadDll.hFile);
@@ -239,11 +239,18 @@ void CodeStepper::loop(std::uint32_t pid) {
                     Context context{wow64_};
                     const bool known = it != threads_.end() && context.get(it->second, false);
                     const DWORD64 dr6 = known ? context.dr6() : 0;
-                    const bool mine = event.dwThreadId == stepThread_;
+                    const auto step = pending_.find(event.dwThreadId);
                     if (known && (dr6 & kDr6Slot0)) {
                         pause(it->second, event.dwThreadId, "breakpoint");
-                    } else if (known && mine && ((dr6 & kDr6Slot1) || (stepping_ && (dr6 & kDr6SingleStep)))) {
+                    } else if (known && step != pending_.end() &&
+                               ((dr6 & kDr6Slot1) || (step->second == 't' && (dr6 & kDr6SingleStep)))) {
                         pause(it->second, event.dwThreadId, "step");
+                    } else if (known && (dr6 & kDr6Slot1)) {
+                        // The step-over breakpoint of a step that's no longer wanted: ours, never the game's.
+                        context.setDr6(0);
+                        context.setDr1(0);
+                        context.setDr7(context.dr7() & ~kSlot1Mask);
+                        context.set(it->second);
                     } else {
                         status = DBG_EXCEPTION_NOT_HANDLED;  // the game's own single-step
                     }

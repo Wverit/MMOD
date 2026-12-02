@@ -9,6 +9,7 @@
 
 #include <chrono>
 #include <filesystem>
+#include <set>
 #include <thread>
 
 #include "test_target_process.hpp"
@@ -125,4 +126,34 @@ TEST_CASE("stepping through a 32-bit game's code") {
     const std::wstring exe32 = MMOD_TEST_TARGET32_PATH_W;
     if (!std::filesystem::exists(exe32)) SKIP("the 32-bit practice program isn't built");
     stepping(exe32);
+}
+
+TEST_CASE("stepping while other threads reach the breakpoint doesn't hurt the game") {
+    // Four threads run the drain code: while one steps, others stop at the breakpoint first, and
+    // the step finishes later. Every step must end in a stop, never be handed to the game.
+    TestTarget target(L"--threads");
+    const Address code = target.address("hunger", true);
+    std::string error;
+    auto stepper = mmod::CodeStepper::start(target.pid(), code, &error);
+    INFO(error);
+    REQUIRE(stepper);
+    std::uint64_t pauses = 1;
+    REQUIRE(waitForPause(*stepper, pauses));
+    std::set<std::uint32_t> threads;
+    for (int i = 0; i < 60; ++i) {
+        threads.insert(stepper->state().thread);
+        if (i % 3 == 2) {
+            stepper->run();
+        } else if (i % 3 == 1) {
+            stepper->step_over();
+        } else {
+            stepper->step_into();
+        }
+        REQUIRE(waitForPause(*stepper, ++pauses));
+        REQUIRE(target.running());
+    }
+    CHECK(threads.size() >= 2);
+    stepper->stop();
+    std::this_thread::sleep_for(300ms);
+    CHECK(target.running());
 }

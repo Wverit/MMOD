@@ -231,6 +231,11 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--godot") == 0) build_fake_godot();
 #endif
     start_hunger_thread();
+    // --threads: three more threads run the same drain code (for the debugger's tests: steps on one
+    // thread while others reach the breakpoint).
+    if (argc > 1 && std::strcmp(argv[1], "--threads") == 0) {
+        for (int i = 0; i < 3; ++i) start_hunger_thread();
+    }
     start_clock_thread();
     print();
 #ifdef MMOD_FAKE_ENGINES

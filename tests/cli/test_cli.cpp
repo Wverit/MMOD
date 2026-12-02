@@ -331,8 +331,39 @@ void CliTest::sessionAcrossCommands() {
     r = cli({"scan_results", "max_results=3"});
     QVERIFY2(r.out.contains(" = 77"), qPrintable(r.out));
 
+    // Group scans: several values near each other; bad input is an error, not a crash.
+    r = cli({"scan_first", "int32", "group", "value=4:77 4:78", "within=64"});
+    QVERIFY2(r.exit == 0 && r.out.contains("matches"), qPrintable(r.out + r.err));
+    r = cli({"scan_first", "int32", "group", "value=x:1 4:2"});
+    QVERIFY2(r.exit != 0 && (r.out + r.err).contains("Unknown type"), qPrintable(r.out + r.err));
+    r = cli({"scan_first", "int32", "group", "value=4:77"});
+    QVERIFY2(r.exit != 0 && (r.out + r.err).contains("at least two"), qPrintable(r.out + r.err));
+    r = cli({"scan_first", "int32", "exact", "value=77"});  // back to the scan the next checks use
+    QVERIFY2(r.exit == 0, qPrintable(r.out + r.err));
+
     // Find the frozen ammo through the project file, then check the freeze holds.
     QTemporaryDir dir;
+    {
+        // A Cheat Engine table opens without MMOD's window too (values only; its scripts need the window).
+        const QString table = dir.filePath("game.ct");
+        QFile ct(table);
+        QVERIFY(ct.open(QIODevice::WriteOnly));
+        ct.write(R"(<CheatTable><CheatEntries>
+<CheatEntry><Description>"Gold"</Description><VariableType>4 Bytes</VariableType><Address>MMOD-TestTarget.exe+10</Address></CheatEntry>
+<CheatEntry><Description>"God mode"</Description><VariableType>Auto Assembler Script</VariableType><AssemblerScript>[ENABLE]
+[DISABLE]
+</AssemblerScript></CheatEntry>
+</CheatEntries></CheatTable>)");
+        ct.close();
+        auto opened = cli({"save_project", dir.filePath("before.mmod")});  // keep the list to put back
+        QVERIFY2(opened.exit == 0, qPrintable(opened.out + opened.err));
+        opened = cli({"open_project", table});
+        QVERIFY2(opened.exit == 0 && opened.out.contains("Cheat Engine table") && opened.out.contains("1 values"),
+                 qPrintable(opened.out + opened.err));
+        QVERIFY2(opened.out.contains("need MMOD's window"), qPrintable(opened.out));
+        opened = cli({"open_project", dir.filePath("before.mmod")});
+        QVERIFY2(opened.exit == 0, qPrintable(opened.out + opened.err));
+    }
     const QString file = dir.filePath("cli.mmod");
     r = cli({"save_project", file});
     QVERIFY2(r.exit == 0 && QFile::exists(file), qPrintable(r.out + r.err));

@@ -102,13 +102,13 @@ No arguments.
 
 ### open_project
 
-Loads an MMOD project file (.mmod) into the address list (as saved by MMOD's window or save_project).
+Loads an MMOD project file (.mmod) into the address list (as saved by MMOD's window or save_project), or a Cheat Engine table (.ct): its values and pointers, and (in MMOD's window) its Auto Assembler scripts, switched off. Nothing in a table runs on opening.
 
 `mmod-cli open_project <path>`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
-| `path` | string | yes | Path to a .mmod file |
+| `path` | string | yes | Path to a .mmod or .ct file |
 
 ### save_project
 

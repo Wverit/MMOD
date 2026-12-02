@@ -776,6 +776,14 @@ dealloc(newmem)
       </CheatEntries>
     </CheatEntry>
     <CheatEntry>
+      <ID>8</ID>
+      <Description>"Infinite health"</Description>
+      <VariableType>Auto Assembler Script</VariableType>
+      <AssemblerScript>[ENABLE]
+[DISABLE]
+</AssemblerScript>
+    </CheatEntry>
+    <CheatEntry>
       <ID>3</ID>
       <Description>"Player"</Description>
       <GroupHeader>1</GroupHeader>
@@ -828,8 +836,9 @@ dealloc(newmem)
     QCOMPARE(table.entries[2].type, mmod::ValueType::Text16);
     QCOMPARE(table.entries[2].length, 24);
     QCOMPARE(table.entries[2].offsets, (QList<qint64>{0x40}));
-    QCOMPARE(table.scripts.size(), 1);
+    QCOMPARE(table.scripts.size(), 2);
     QCOMPARE(table.scripts[0].name, QStringLiteral("Infinite health"));
+    QCOMPARE(table.scripts[1].name, QStringLiteral("Infinite health (2)"));  // repeated names stay apart
     QVERIFY(table.scripts[0].text.contains(QStringLiteral("registersymbol(pPlayer)")));
     QCOMPARE(table.skipped.size(), 3);  // the custom type, the calculation, the Lua script
     QVERIFY(table.skipped.join('\n').contains(QStringLiteral("Lua script")));

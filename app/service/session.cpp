@@ -1,3 +1,4 @@
+#include "cheat_table.hpp"
 #include "session.hpp"
 
 #include "../lua_runtime.hpp"
@@ -58,8 +59,10 @@ QJsonArray Session::sessionToolDefinitions() {
                               {"include_system", QJsonObject{{"type", "boolean"}, {"description", "Also list Windows components and services"}}}})));
     tools.append(tool("undo", "Reverts the most recent write_value or freeze_value made by agents in this session.", schema({})));
     tools.append(tool("open_project",
-                      "Loads an MMOD project file (.mmod) into the address list (as saved by MMOD's window or save_project).",
-                      schema({{"path", QJsonObject{{"type", "string"}, {"description", "Path to a .mmod file"}}}}, {"path"})));
+                      "Loads an MMOD project file (.mmod) into the address list (as saved by MMOD's window or save_project), "
+                      "or a Cheat Engine table (.ct): its values and pointers, and (in MMOD's window) its Auto Assembler "
+                      "scripts, switched off. Nothing in a table runs on opening.",
+                      schema({{"path", QJsonObject{{"type", "string"}, {"description", "Path to a .mmod or .ct file"}}}}, {"path"})));
     tools.append(tool("save_project", "Saves the address list to an MMOD project file (.mmod), which MMOD's window can open.",
                       schema({{"path", QJsonObject{{"type", "string"}, {"description", "Path to write, e.g. C:\\Mods\\game.mmod"}}}},
                              {"path"})));
@@ -347,6 +350,28 @@ ai::ToolResult Session::openProject(const QJsonObject& input) {
     const QString path = input.value("path").toString();
     if (path.isEmpty()) return {"Give a path.", true};
     if (host_) return host_->hostOpenProject(path);
+    if (path.endsWith(QLatin1String(".ct"), Qt::CaseInsensitive)) {
+        QFile file(path);
+        if (!file.open(QIODevice::ReadOnly)) return {QStringLiteral("Can't open %1: %2").arg(path, file.errorString()), true};
+        CheatTableImport table;
+        QString problem;
+        if (!readCheatTable(file.readAll(), &table, &problem)) return {problem, true};
+        QString ignored;
+        model_->fromJson(QJsonArray(), &ignored);
+        for (const auto& entry : table.entries) model_->addEntry(entry);
+        projectExtras_ = QJsonObject();
+        model_->refresh();
+        QStringList lines{QStringLiteral("Opened the Cheat Engine table %1: %2 values in the address list.")
+                              .arg(QFileInfo(path).fileName())
+                              .arg(table.entries.size())};
+        if (!table.scripts.isEmpty()) {
+            lines << QStringLiteral("Its %1 Auto Assembler script(s) need MMOD's window (open the table there).")
+                         .arg(table.scripts.size());
+        }
+        for (const auto& s : table.skipped) lines << QStringLiteral("Not brought over: ") + s;
+        for (const auto& n : table.notes) lines << n;
+        return {lines.join(QLatin1Char('\n'))};
+    }
     QString error;
     QString processName;
     if (!readProjectFile(path, model_, &processName, &error, &projectExtras_)) return {error, true};

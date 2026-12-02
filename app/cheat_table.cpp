@@ -210,7 +210,15 @@ void convert(const QList<Entry>& entries, const QString& group, CheatTableImport
         if (e.hotkeys) out->notes.append(QObject::tr("%1: its hotkeys weren't brought over.").arg(full));
 
         if (type == QLatin1String("Auto Assembler Script")) {
-            out->scripts.append({full, e.script});
+            // Script names must be unique (tables often repeat "Enable"): number the repeats.
+            QString name = full;
+            for (int n = 2;; ++n) {
+                bool taken = false;
+                for (const auto& s : out->scripts) taken = taken || s.name.compare(name, Qt::CaseInsensitive) == 0;
+                if (!taken) break;
+                name = QStringLiteral("%1 (%2)").arg(full).arg(n);
+            }
+            out->scripts.append({name, e.script});
             if (e.script.contains(QLatin1String("{$lua}"), Qt::CaseInsensitive)) {
                 out->notes.append(QObject::tr("%1: this script has Cheat Engine Lua in it ({$lua}), which MMOD doesn't "
                                               "run, so switching it on will stop with an error.").arg(full));

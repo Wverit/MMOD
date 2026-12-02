@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QSet>
 #include <QByteArray>
 #include <QList>
 #include <QMap>
@@ -68,6 +69,7 @@ private:
     // The name from the game's debug symbols (.pdb): "Function" at its start, "Function+0x1A"
     // inside it; "" without symbols.
     QString symbolText(mmod::Address address) const;
+    mutable QSet<QString> pdbLoading_;  // modules whose .pdb is being loaded in the background
 
     mmod::Process* process_ = nullptr;
     mmod::ModuleMap modules_;

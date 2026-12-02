@@ -296,7 +296,7 @@ the source and how to contribute.
   games do). MMOD reads them with Windows' DbgHelp, so the Memory tab marks where a named function
   starts (`APlayerCharacter::TakeDamage:`), shows the name of every call's target, and says which
   function an address is in when you hover it; the decompiler uses the names too. Only the files
-  on your PC are read (next to the module, or where it says its .pdb is); MMOD never downloads
+  on your PC are read (`<name>.pdb` in the same folder as the module); MMOD never downloads
   symbols.
 - **Debugger (step through code):** in the Memory tab, right-click an instruction > **Pause the
   game here**. When a game thread reaches it the game pauses, and the Debugger window shows the

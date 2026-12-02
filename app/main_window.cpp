@@ -965,6 +965,7 @@ ai::ToolResult MainWindow::hostOpenProject(const QString& path) {
     }
     QString error;
     if (!openProject(path, &error)) return {error, true};
+    if (!lastImportReport_.isEmpty()) return {lastImportReport_.join(QLatin1Char('\n'))};
     return {tr("Opened %1 in MMOD's window: %2 entries.")
                 .arg(QDir::toNativeSeparators(projectPath_))
                 .arg(addressPanel_->model()->rowCount())};
@@ -1077,6 +1078,11 @@ bool MainWindow::openCheatTable(const QString& path, QString* error) {
     QJsonArray scripts;
     for (const auto& s : table.scripts) scripts.append(QJsonObject{{"name", s.name}, {"text", s.text}});
     scriptsPanel_->loadScriptsJson(scripts);
+    // Nothing from the previous project carries over into this one.
+    QString layoutProblem;
+    dissectPanel_->loadLayoutsJson(QJsonArray(), &layoutProblem);
+    FunctionNotes::instance().fromJson(QJsonArray());
+    CSharpNames::instance().fromJson(QJsonObject());
     projectExtras_ = QJsonObject();
     lastProcessName_.clear();
     projectPath_.clear();  // saving asks where to keep it as an MMOD project

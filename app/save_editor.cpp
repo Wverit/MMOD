@@ -32,6 +32,7 @@ namespace {
 
 constexpr int kBytesPerRow = 16;
 constexpr int kMaxRowsShown = 2000;
+constexpr qsizetype kMaxResults = 1'000'000;
 
 struct TypeChoice {
     mmod::ValueType type;
@@ -274,7 +275,9 @@ SaveEditor::SaveEditor(QWidget* parent) : QDialog(parent) {
     connect(find, &QPushButton::clicked, this, [this, report] {
         QString error;
         const int n = this->find(value_->text(), currentType(), false, &error);
-        report(n >= 0, error, tr("Found %n place(s).", nullptr, n));
+        report(n >= 0, error,
+               n >= kMaxResults ? tr("Stopped at %L1 places: that value is all over this file. Try a rarer one.").arg(n)
+                                : tr("Found %n place(s).", nullptr, n));
     });
     connect(narrow, &QPushButton::clicked, this, [this, report] {
         QString error;
@@ -377,7 +380,9 @@ int SaveEditor::find(const QString& text, mmod::ValueType type, bool narrow, QSt
         results_.clear();
         for (qint64 at = 0; at + size <= data_.size(); ++at) {
             if (matches(value, data_.constData() + at)) results_.append(at);
+            if (results_.size() >= kMaxResults) break;
         }
+
     }
     resultType_ = type;
     resultLength_ = size;

@@ -2,6 +2,9 @@
 
 #include <mmod/core/symbols.hpp>
 
+#include <QFutureWatcher>
+#include <QtConcurrent/QtConcurrentRun>
+
 #include <windows.h>
 
 #include <QApplication>
@@ -202,7 +205,24 @@ QString MemoryPanel::where(mmod::Address address) const {
 QString MemoryPanel::symbolText(mmod::Address address) const {
     const auto* module = modules_.find(address);
     if (!module) return {};
-    const auto symbol = mmod::pdb_symbol(*module, address);
+    if (!mmod::pdb_tried(*module)) {
+        // Load its .pdb (if it has one) off the window's thread; large ones take a while. The code
+        // is filled again with names once it's there.
+        const QString key = QString::fromStdWString(module->path);
+        if (!pdbLoading_.contains(key)) {
+            pdbLoading_.insert(key);
+            const mmod::ModuleInfo copy = *module;
+            auto* self = const_cast<MemoryPanel*>(this);
+            auto* watcher = new QFutureWatcher<bool>(self);
+            connect(watcher, &QFutureWatcher<bool>::finished, self, [self, watcher] {
+                watcher->deleteLater();
+                if (watcher->result() && self->process_) self->fillCode();
+            });
+            watcher->setFuture(QtConcurrent::run([copy] { return mmod::has_pdb(copy); }));
+        }
+        return {};
+    }
+    const auto symbol = mmod::pdb_symbol(*module, address, false);
     if (!symbol) return {};
     QString name = QString::fromStdString(symbol->name);
     if (symbol->displacement) name += QStringLiteral("+0x") + QString::number(symbol->displacement, 16).toUpper();

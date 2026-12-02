@@ -70,8 +70,9 @@ private:
     std::atomic<bool> stop_{false};
     std::atomic<bool> running_{false};
     std::unordered_map<std::uint32_t, void*> threads_;  // debug loop thread only
-    std::uint32_t stepThread_ = 0;                       // debug loop thread only
-    bool stepping_ = false;                              // a single step is under way
+    // Steps under way, per thread (debug loop thread only): 't' a trap-flag step, 'o' a step over
+    // a call. Several threads can be part-way through one while another one stops.
+    std::unordered_map<std::uint32_t, char> pending_;
     mutable std::mutex mutex_;
     std::condition_variable wake_;
     Command command_ = Command::None;

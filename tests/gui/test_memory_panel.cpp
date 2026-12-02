@@ -182,7 +182,8 @@ void MemoryPanelTest::browseWatchAndDisable() {
     QVERIFY2(anyRowContains(code, 2, QStringLiteral("dword ptr [rcx]")), "the drain instruction is missing");
     // The practice program's .pdb (next to it) names the function on its first line.
     if (QFileInfo::exists(QStringLiteral(MMOD_TEST_TARGET_PATH).chopped(4) + QStringLiteral(".pdb"))) {
-        QVERIFY2(code->item(0, 2)->text().contains(QStringLiteral("drain_hunger:")), qPrintable(code->item(0, 2)->text()));
+        QTRY_VERIFY2_WITH_TIMEOUT(code->item(0, 2)->text().contains(QStringLiteral("drain_hunger:")),
+                                  qPrintable(code->item(0, 2)->text()), 10000);
     }
     screenshot(&window, QStringLiteral("memory-2-code"));
 
