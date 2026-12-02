@@ -94,6 +94,7 @@ public:
     // leave the entry as it is). Returns how many were updated.
     int updateSources(const std::function<std::optional<mmod::PointerPath>(const QString& source)>& find);
     const AddressEntry& entry(int row) const { return entries_.at(row); }
+    mmod::Process* process() const { return process_; }
     void setBackups(int row, const QList<mmod::PointerPath>& backups);
     // Gives the entry's chains (and its backups) code signatures, so they survive game updates.
     // How many chains got one; *error says why when none could.

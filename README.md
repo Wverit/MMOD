@@ -356,6 +356,9 @@ the source and how to contribute.
 - **Address list:** keep scan results with a description, edit values, change types and freeze
   values. Addresses inside a game file are kept as `Module.exe+offset` (shown in green), so they
   still work after a restart.
+- **Graph a value:** right-click a number in the address list > **Graph this value over time**.
+  A window draws the last minute (read 10 times a second) with the lowest, highest and current
+  value; Pause holds it. Useful for telling which of a few candidates really moves with the game.
 - **Projects:** save the address list as a `.mmod` file per game (File menu, recent projects).
 - **Cheat Engine tables:** File > Open also opens `.CT` files. Values and pointers go to the
   address list (groups become "Group / Name"), Auto Assembler scripts to the Scripts tab, switched

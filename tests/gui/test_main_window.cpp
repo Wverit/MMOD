@@ -47,6 +47,7 @@
 #include "inject_dll_dialog.hpp"
 #include "cheat_table.hpp"
 #include "debugger_dialog.hpp"
+#include "value_graph.hpp"
 #include "main_window.hpp"
 #include "pointer_scan_dialog.hpp"
 #include "theme.hpp"
@@ -67,6 +68,7 @@ private slots:
     void injectDll();
     void cheatTable();
     void debuggerWindow();
+    void valueGraph();
     void cleanupTestCase();
 
 private:
@@ -921,6 +923,46 @@ void MainWindowTest::debuggerWindow() {
     QTRY_VERIFY(dialog.isNull());
     QTest::qWait(200);
     QCOMPARE(game.state(), QProcess::Running);
+    game.kill();
+    game.waitForFinished(3000);
+}
+
+// Address list > Graph this value: 10 readings a second of the practice program's hunger, which
+// the game drains, so the line goes down.
+void MainWindowTest::valueGraph() {
+    QProcess game;
+    game.start(QStringLiteral(MMOD_TEST_TARGET_PATH), {});
+    QVERIFY(game.waitForStarted(5000));
+    const QRegularExpression hungerLine(QStringLiteral(R"(hunger\s+\(int32\)\s+-?\d+\s+at 0x([0-9A-Fa-f]+))"));
+    QString output;
+    for (int i = 0; i < 50 && !hungerLine.match(output).hasMatch(); ++i) {
+        game.waitForReadyRead(100);
+        output += QString::fromLocal8Bit(game.readAllStandardOutput());
+    }
+    const auto match = hungerLine.match(output);
+    QVERIFY2(match.hasMatch(), qPrintable(output));
+    auto process = mmod::Process::open(static_cast<std::uint32_t>(game.processId()));
+    mmod::app::AddressListModel model;
+    model.setProcess(&process, mmod::ModuleMap(process.modules()));
+    mmod::app::AddressEntry hunger;
+    hunger.description = QStringLiteral("Hunger");
+    hunger.offset = match.captured(1).toULongLong(nullptr, 16);
+    hunger.type = mmod::ValueType::Int32;
+    hunger.length = 4;
+
+    mmod::app::ValueGraphDialog dialog(&model, hunger);
+    dialog.setAttribute(Qt::WA_DeleteOnClose, false);
+    dialog.show();
+    QTRY_VERIFY_WITH_TIMEOUT(dialog.samples().size() >= 12, 5000);
+    QVERIFY(dialog.samples().front().value > dialog.samples().back().value);  // draining
+    QVERIFY(dialog.findChild<QLabel*>(QStringLiteral("valueGraphSummary"))->text().startsWith(QStringLiteral("Now:")));
+    screenshot(&dialog, QStringLiteral("value-graph"));
+
+    // Paused: no new readings.
+    dialog.findChild<QPushButton*>(QStringLiteral("valueGraphPause"))->click();
+    const auto count = dialog.samples().size();
+    QTest::qWait(400);
+    QCOMPARE(dialog.samples().size(), count);
     game.kill();
     game.waitForFinished(3000);
 }

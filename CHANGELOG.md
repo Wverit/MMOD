@@ -2,6 +2,8 @@
 
 ## Next
 
+- **Graph a value:** right-click a number in the address list > Graph this value over time: the
+  last minute, read 10 times a second, with the lowest, highest and current value.
 - **Step through code:** in the Memory tab, right-click an instruction > Pause the game here. When
   the game reaches it, the Debugger window shows the code and registers, with Step into (F7), Step
   over (F8) and Run (F9). Uses a hardware breakpoint, so the game's code isn't changed; closing the

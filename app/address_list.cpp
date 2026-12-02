@@ -1,4 +1,5 @@
 #include "address_list.hpp"
+#include "value_graph.hpp"
 
 #include <QApplication>
 #include <QClipboard>
@@ -769,6 +770,13 @@ void AddressListPanel::showContextMenu(const QPoint& position) {
                             frozen ? Qt::Unchecked : Qt::Checked, Qt::CheckStateRole);
         });
         menu.addAction(tr("Change value…"), this, [this, row] { changeValue(row); });
+        if (mmod::is_numeric(e.type)) {
+            auto* graph = menu.addAction(tr("Graph this value over time"), this, [this, row] {
+                auto* dialog = new ValueGraphDialog(model_, model_->entry(row), this);
+                dialog->show();
+            });
+            graph->setObjectName(QStringLiteral("graphValueAction"));
+        }
         menu.addAction(tr("Edit description"), this, [this, row] {
             view_->edit(model_->index(row, AddressListModel::DescriptionColumn));
         });
