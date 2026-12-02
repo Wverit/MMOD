@@ -143,6 +143,7 @@ private:
         std::string liveName;                   // its shared memory, "" if it isn't on
         std::unique_ptr<mmod::LiveView> live;
         std::uint64_t liveSeen = 0;             // the last picture taken from it
+        std::uint32_t drawings = 0;             // the camera's drawings asked for (each picture is marked)
         int liveMisses = 0;                     // pictures asked for that didn't come
         std::atomic<bool> liveOn{false};
     };

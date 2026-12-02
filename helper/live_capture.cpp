@@ -6,6 +6,7 @@
 
 #include <atomic>
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 
@@ -48,7 +49,13 @@ ID3D11Texture2D* g_texture = nullptr;  // the render target (a reference held)
 ID3D11Texture2D* g_staging[2] = {};
 bool g_pending[2] = {};
 int g_next = 0;
-ULONGLONG g_lastCopy = 0;
+// The pictures MMOD asks for: copied once the game has drawn two more frames (the camera's drawing
+// is done by then), each copy marked with the drawing it shows.
+std::atomic<std::uint32_t> g_want{0};
+std::atomic<std::uint64_t> g_wantAfter{0};
+std::uint32_t g_copiedWant = 0;   // the last want copied
+std::uint32_t g_stagingWant[2] = {};
+std::uint32_t g_writtenWant = 0;  // the last one in shared memory
 std::atomic<bool> g_isD3D11{false};
 // What happened, for "live status": presents seen, copies made, reads that waited for the card, failures.
 std::atomic<std::uint64_t> g_presents{0}, g_copies{0}, g_busy{0}, g_failed{0};
@@ -155,20 +162,22 @@ void copyOut(IDXGISwapChain* chain) {
             continue;
         }
         const UINT w = g_header->width, h = g_header->height;
-        if (w == desc.Width && h == desc.Height && mapped.RowPitch >= w * 4) {
+        if (w == desc.Width && h == desc.Height && mapped.RowPitch >= w * 4 && g_stagingWant[i] > g_writtenWant) {
+            g_writtenWant = g_stagingWant[i];
             InterlockedIncrement(reinterpret_cast<volatile LONG*>(&g_header->sequence));  // odd: writing
             for (UINT y = 0; y < h; ++y) {
                 std::memcpy(g_pixels + static_cast<std::size_t>(y) * w * 4, static_cast<const std::uint8_t*>(mapped.pData) + y * mapped.RowPitch, w * 4);
             }
             g_header->format = desc.Format;
+            g_header->drawing = g_stagingWant[i];
             g_header->frames = ++g_frames;
             InterlockedIncrement(reinterpret_cast<volatile LONG*>(&g_header->sequence));  // even: whole
         }
         context->Unmap(g_staging[i], 0);
     }
-    // A new copy, at most twenty a second.
-    const ULONGLONG now = GetTickCount64();
-    if (now - g_lastCopy >= 50) {
+    // A new copy when MMOD has asked for one and the game has drawn it.
+    const std::uint32_t want = g_want;
+    if (want > g_copiedWant && g_presents >= g_wantAfter) {
         const int i = g_next;
         if (!g_pending[i]) {
             if (!g_staging[i]) {
@@ -187,8 +196,9 @@ void copyOut(IDXGISwapChain* chain) {
                 context->CopySubresourceRegion(g_staging[i], 0, 0, 0, 0, g_texture, 0, nullptr);
                 ++g_copies;
                 g_pending[i] = true;
+                g_stagingWant[i] = want;
+                g_copiedWant = want;
                 g_next = 1 - i;
-                g_lastCopy = now;
             }
         }
     }
@@ -206,10 +216,15 @@ void copyOutGuarded(IDXGISwapChain* chain) {
     }
 }
 
+thread_local int t_presentDepth = 0;  // an overlay's Present calls the real one: one frame, not two
+
 HRESULT STDMETHODCALLTYPE presentHook(IDXGISwapChain* self, UINT sync, UINT flags) {
     Inside inside;
-    if (g_active) copyOutGuarded(self);
-    return g_present(self, sync, flags);
+    if (t_presentDepth == 0 && g_active) copyOutGuarded(self);
+    ++t_presentDepth;
+    const HRESULT hr = g_present(self, sync, flags);
+    --t_presentDepth;
+    return hr;
 }
 
 HRESULT STDMETHODCALLTYPE createTexture2DHook(ID3D11Device* self, const D3D11_TEXTURE2D_DESC* desc,
@@ -368,8 +383,12 @@ std::string answer(const std::string& request) {
         g_frames = 0;
         g_presents = g_copies = g_busy = g_failed = g_creates = 0;
         g_faulted = false;
-        g_lastCopy = 0;
         g_next = 0;
+        g_want = 0;
+        g_wantAfter = 0;
+        g_copiedWant = 0;
+        g_writtenWant = 0;
+        g_stagingWant[0] = g_stagingWant[1] = 0;
         g_present = reinterpret_cast<PresentFn>(*g_presentSlot);
         g_createHooks[0].original = *g_createHooks[0].slot;
         g_createHookCount = 1;
@@ -384,6 +403,12 @@ std::string answer(const std::string& request) {
         char name[80];
         std::snprintf(name, sizeof name, "ok Local\\MMOD-Live-%lu", GetCurrentProcessId());
         return name;
+    }
+    if (request.rfind("want ", 0) == 0) {
+        const auto n = static_cast<std::uint32_t>(std::strtoul(request.c_str() + 5, nullptr, 10));
+        g_wantAfter = g_presents + 2;
+        g_want = n;
+        return "ok";
     }
     if (request == "status") {
         char text[320];

@@ -12,7 +12,9 @@
 // Requests (after "live "):
 //   start <width> <height>  -> "ok <shared memory name>": the watching begins (before the render
 //                              target is made)
-//   status                  -> "ok <found 0|1> <frames copied> <d3d11 0|1>"
+//   want <n>                -> "ok": the camera has just drawn (its n-th picture): copy the target
+//                              once the game has finished drawing it (two frames on), marked n
+//   status                  -> "ok <found 0|1> <frames copied> <d3d11 0|1> ..."
 //   stop                    -> "ok": the hooks are taken out again and everything let go
 //
 // The shared memory starts with a Header; the picture (rows of width * 4 bytes, RGBA) follows.
@@ -29,7 +31,7 @@ struct Header {
     std::uint32_t sequence;  // odd while a picture is being written, even when it's whole
     std::uint64_t frames;    // pictures written so far
     std::uint32_t format;    // the texture's DXGI_FORMAT (87, 88, 90, 91: blue first, BGRA)
-    std::uint32_t reserved;
+    std::uint32_t drawing;   // the "want" this picture answers (0: none asked for)
 };
 constexpr std::uint32_t kMagic = 0x564C4D4D;  // "MMLV"
 

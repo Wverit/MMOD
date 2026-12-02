@@ -999,7 +999,7 @@ MapDialog* UnrealPanel::openMap(QString* error) {
     QDir().mkpath(QDir(QDir::tempPath()).filePath(QStringLiteral("MMOD")));
     hooks.frame = [reader = reader_, process = process_, pe = *processEvent_, shots = shots_,
                    folder = QDir::toNativeSeparators(QDir(QDir::tempPath()).filePath(QStringLiteral("MMOD"))).toStdString(),
-                   file = QStringLiteral("map-%1.png").arg(process_->pid()).toStdString()](MapDialog::Look look) -> QImage {
+                   file = QStringLiteral("map-%1.png").arg(process_->pid()).toStdString()](MapDialog::Look look) -> MapDialog::Picture {
         std::optional<mmod::unreal::OverheadCamera> camera;
         {
             std::lock_guard hold(shots->lock);
@@ -1030,8 +1030,16 @@ MapDialog* UnrealPanel::openMap(QString* error) {
             }
             if (!shots->live && !liveName.empty()) shots->live = mmod::LiveView::open(liveName, &e);
             if (shots->live && mmod::unreal::overhead_draw(*reader, *process, *shots->helper, pe, *camera, &e)) {
+                // This drawing's picture (marked by the helper), not an earlier one.
+                const std::uint32_t drawing = ++shots->drawings;
+                std::string ignored;
+                shots->helper->request("live want " + std::to_string(drawing), &ignored, std::chrono::seconds(5));
                 mmod::LiveView::Frame frame;
-                for (int wait = 0; wait < 60 && !shots->live->latest(shots->liveSeen, &frame); ++wait) Sleep(5);
+                for (int wait = 0; wait < 100; ++wait) {
+                    if (shots->live->latest(shots->liveSeen, &frame) && frame.drawing >= drawing) break;
+                    frame.number = 0;
+                    Sleep(3);
+                }
                 if (frame.number) {
                     shots->liveSeen = frame.number;
                     shots->liveMisses = 0;
@@ -1071,7 +1079,7 @@ MapDialog* UnrealPanel::openMap(QString* error) {
                     line[x] = qRgb(curve[qRed(line[x])], curve[qGreen(line[x])], curve[qBlue(line[x])]);
                 }
             }
-            return image;
+            return {image, camera->at};
         }
         double sum = 0;
         int n = 0;
@@ -1082,7 +1090,7 @@ MapDialog* UnrealPanel::openMap(QString* error) {
         const double mean = n ? sum / n : 110;
         const double step = mean < 2 ? 2.0 : std::clamp(std::log2(110 / mean), -2.0, 2.0) * 0.6;
         shots->exposure = std::clamp(shots->exposure + step, -6.0, 14.0);
-        return image;
+        return {image, camera->at};
     };
     hooks.live = [shots = shots_] { return shots->liveOn.load(); };
     mapDialog_ = new MapDialog(std::move(hooks), this);

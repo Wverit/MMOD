@@ -286,7 +286,6 @@ void GameView::wheelEvent(QWheelEvent* event) {
 void GameView::mousePressEvent(QMouseEvent* event) {
     if (event->button() != Qt::LeftButton) return;
     dragFrom_ = event->position();
-    dragStartShift_ = shift_;
     dragging_ = false;
 }
 
@@ -294,16 +293,13 @@ void GameView::mouseMoveEvent(QMouseEvent* event) {
     if (!dragFrom_ || !(event->buttons() & Qt::LeftButton)) return;
     const QPointF d = event->position() - *dragFrom_;
     if (!dragging_ && std::abs(d.x()) + std::abs(d.y()) < 6) return;  // not yet a drag (and not part of a double-click)
+    if (!dragging_) emit dragStarted();
     dragging_ = true;
-    setPreview(dragStartShift_ + d, zoom_);  // the picture follows the mouse at once
+    const QRectF r = pictureRect();
+    emit dragMoved(d.x() / (r.width() * zoom_), d.y() / (r.height() * zoom_));
 }
 
-void GameView::mouseReleaseEvent(QMouseEvent* event) {
-    if (dragFrom_ && dragging_) {
-        const QRectF r = pictureRect();
-        const QPointF d = event->position() - *dragFrom_;
-        emit dragFinished(d.x() / (r.width() * zoom_), d.y() / (r.height() * zoom_));
-    }
+void GameView::mouseReleaseEvent(QMouseEvent*) {
     dragFrom_.reset();
     dragging_ = false;
 }
@@ -412,22 +408,24 @@ MapDialog::MapDialog(Hooks hooks, QWidget* parent) : QDialog(parent), hooks_(std
         if (!goToPicked(u, v, &error)) status_->setText(error);
     });
     connect(game_, &GameView::wheeled, this, &MapDialog::zoomBy);
-    connect(game_, &GameView::dragFinished, this, [this](double du, double dv) {
-        if (!camera_) return;
+    connect(game_, &GameView::dragStarted, this, [this] {
+        dragStart_ = camera_;
         followBox_->setChecked(false);  // looking somewhere else now
-        // 90° across: the picture is twice the camera's height above the ground (the player's level) wide.
-        const double ground = player_ ? player_->z : camera_->z - kStartHeight;
-        const double across = 2 * std::max(camera_->z - ground, 100.0);
-        const double aspect = game_->frame().isNull() ? 16.0 / 9 : double(game_->frame().width()) / game_->frame().height();
-        QString error;
-        if (!moveCamera({camera_->x - du * across, camera_->y - dv * across / aspect, camera_->z}, &error)) {
-            status_->setText(error);
-        }
     });
-    zoomDelay_ = new QTimer(this);
-    zoomDelay_->setSingleShot(true);
-    zoomDelay_->setInterval(200);  // the wheel's turns, sent together when it stops
-    connect(zoomDelay_, &QTimer::timeout, this, &MapDialog::applyZoom);
+    connect(game_, &GameView::dragMoved, this, [this](double du, double dv) {
+        if (!camera_ || !dragStart_) return;
+        // The camera goes along as the mouse moves: 90° across, the picture is twice the camera's
+        // height above the ground (the player's level) wide.
+        const double ground = player_ ? player_->z : dragStart_->z - kStartHeight;
+        const double across = 2 * std::max(dragStart_->z - ground, 100.0);
+        const double aspect = game_->frame().isNull() ? 16.0 / 9 : double(game_->frame().width()) / game_->frame().height();
+        setCameraTarget({dragStart_->x - du * across, dragStart_->y - dv * across / aspect, dragStart_->z});
+    });
+    // The camera's place is sent to the game at most about thirty times a second.
+    sync_ = new QTimer(this);
+    sync_->setSingleShot(true);
+    sync_->setInterval(30);
+    connect(sync_, &QTimer::timeout, this, &MapDialog::syncCamera);
 
     loader_ = new QFutureWatcher<std::vector<mmod::unreal::MapActor>>(this);
     connect(loader_, &QFutureWatcher<std::vector<mmod::unreal::MapActor>>::finished, this, [this] {
@@ -442,13 +440,13 @@ MapDialog::MapDialog(Hooks hooks, QWidget* parent) : QDialog(parent), hooks_(std
                                   "your height.",
                                   nullptr, static_cast<int>(view_->actors().size())));
     });
-    grabber_ = new QFutureWatcher<QImage>(this);
-    connect(grabber_, &QFutureWatcher<QImage>::finished, this, [this] {
+    grabber_ = new QFutureWatcher<Picture>(this);
+    connect(grabber_, &QFutureWatcher<Picture>::finished, this, [this] {
         if (!camera_) return;
-        const QImage frame = grabber_->result();
-        if (frame.isNull()) return;
-        game_->setFrame(frame);
-        frameCamera_ = grabCamera_;
+        const Picture picture = grabber_->result();
+        if (picture.image.isNull()) return;
+        game_->setFrame(picture.image);
+        frameCamera_ = picture.from ? picture.from : grabCamera_;
         updatePreview();  // none, if the picture is from where the camera is now
         showPlayerInPicture();
     });
@@ -517,14 +515,12 @@ void MapDialog::follow() {
     const qint64 time = QDateTime::currentMSecsSinceEpoch();
     if (time - lastFollow_ < 100) return;
     lastFollow_ = time;
-    QString error;
-    if (!moveCamera({player_->x, player_->y, camera_->z}, &error)) status_->setText(error);
+    setCameraTarget({player_->x, player_->y, camera_->z});
 }
 
 void MapDialog::updatePreview() {
-    if (game_->dragging()) return;
     if (!camera_ || !frameCamera_ || game_->frame().isNull()) {
-        game_->setPreview({}, pendingZoom_);
+        game_->setPreview({}, 1);
         return;
     }
     // The picture was taken from frameCamera_; the camera is at camera_ now (and the wheel may want
@@ -532,7 +528,7 @@ void MapDialog::updatePreview() {
     const double ground = player_ ? player_->z : frameCamera_->z - kStartHeight;
     const double aboveThen = std::max(frameCamera_->z - ground, 1.0);
     const double aboveNow = std::max(camera_->z - ground, 1.0);
-    const double zoom = aboveThen / aboveNow * pendingZoom_;
+    const double zoom = aboveThen / aboveNow;
     const double perUnit = game_->pictureRect().width() / (2 * aboveThen) * zoom;  // pixels per world unit
     game_->setPreview(QPointF(-(camera_->x - frameCamera_->x) * perUnit, -(camera_->y - frameCamera_->y) * perUnit), zoom);
 }
@@ -542,37 +538,40 @@ void MapDialog::zoomBy(double factor) {
         view_->zoomBy(factor);
         return;
     }
-    // The picture scales at once; the camera follows when the wheel stops.
-    pendingZoom_ *= factor;
-    updatePreview();
-    zoomDelay_->start();
-}
-
-void MapDialog::applyZoom() {
-    if (!camera_ || pendingZoom_ == 1) return;
     // The camera nearer to the player or further away (between 3 m and 2 km above them).
     const double ground = player_ ? player_->z : camera_->z - kStartHeight;
-    const double above = std::clamp((camera_->z - ground) / pendingZoom_, 300.0, 200000.0);
-    pendingZoom_ = 1;
-    QString error;
-    if (!moveCamera({camera_->x, camera_->y, ground + above}, &error)) status_->setText(error);
+    const double above = std::clamp((camera_->z - ground) / factor, 300.0, 200000.0);
+    setCameraTarget({camera_->x, camera_->y, ground + above});
 }
 
-bool MapDialog::moveCamera(const mmod::unreal::Position& to, QString* error) {
-    if (!hooks_.cameraOn(to, {}, error)) return false;
+void MapDialog::setCameraTarget(const mmod::unreal::Position& to) {
+    // Where the camera should be: the picture shown moves there at once, the game's camera follows.
     camera_ = to;
-    stale_ = true;
     updatePreview();
+    if (!sync_->isActive()) sync_->start();
+}
+
+void MapDialog::syncCamera() {
+    if (!camera_ || (sentCamera_ && sentCamera_->x == camera_->x && sentCamera_->y == camera_->y && sentCamera_->z == camera_->z)) {
+        return;
+    }
+    QString error;
+    if (!hooks_.cameraOn(*camera_, {}, &error)) {
+        status_->setText(error);
+        return;
+    }
+    sentCamera_ = camera_;
+    stale_ = true;
     grabFrame();
-    return true;
 }
 
 bool MapDialog::setGameView(bool on, QString* error) {
     if (!on) {
         if (camera_) {
             camera_.reset();
+            sentCamera_.reset();
             frames_->stop();
-            zoomDelay_->stop();
+            sync_->stop();
             grabber_->waitForFinished();  // no picture being taken while the camera goes
             if (hooks_.cameraOff) hooks_.cameraOff();
         }
@@ -605,8 +604,8 @@ bool MapDialog::setGameView(bool on, QString* error) {
         return false;
     }
     camera_ = at;
+    sentCamera_ = at;
     frameCamera_.reset();
-    pendingZoom_ = 1;
     gameButton_->setChecked(true);
     effectsBox_->setVisible(true);
     followBox_->setVisible(true);
@@ -622,16 +621,16 @@ bool MapDialog::setGameView(bool on, QString* error) {
 }
 
 void MapDialog::grabFrame(bool now) {
-    if (!camera_ || grabber_->isRunning() || game_->dragging()) return;
+    if (!camera_ || grabber_->isRunning()) return;
     const qint64 time = QDateTime::currentMSecsSinceEpoch();
     // Live pictures cost the game next to nothing: one after another. Saved ones hold it up: at most
     // three a second while things move, otherwise one a second.
     const bool live = hooks_.live && hooks_.live();
     if (!now && !live && (stale_ ? time - lastPicture_ < 330 : time - lastPicture_ < 1000)) return;
-    if (!now && live && time - lastPicture_ < 40) return;
+    if (!now && live && time - lastPicture_ < 33) return;  // about thirty a second
     stale_ = false;
     lastPicture_ = time;
-    grabCamera_ = camera_;
+    grabCamera_ = sentCamera_;
     ++pictures_;
     grabber_->setFuture(QtConcurrent::run(hooks_.frame, look_));
 }

@@ -309,10 +309,12 @@ TEST_CASE("live view: the map camera's pictures straight off the graphics card")
     REQUIRE(view);
     // The camera draws; the picture comes out of the graphics card at the end of a frame.
     mmod::LiveView::Frame frame;
-    for (int i = 0; i < 100 && !frame.number; ++i) {
+    // Each drawing asked for by number: its picture comes marked with it (not an earlier one).
+    for (int i = 1; i <= 100 && !frame.number; ++i) {
         mmod::unreal::overhead_draw(*reader, process, *helper, *pe, *camera, &error);
-        Sleep(30);
-        view->latest(0, &frame);
+        helper->request("live want " + std::to_string(i), &error, std::chrono::seconds(5));
+        Sleep(60);
+        if (!view->latest(0, &frame) || frame.drawing != static_cast<std::uint32_t>(i)) frame.number = 0;
     }
     const auto status = helper->request("live status", &error, std::chrono::seconds(5));
     INFO(status.value_or(error));

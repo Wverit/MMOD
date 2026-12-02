@@ -16,7 +16,7 @@ struct Header {
     std::uint32_t sequence;
     std::uint64_t frames;
     std::uint32_t format;
-    std::uint32_t reserved;
+    std::uint32_t drawing;
 };
 constexpr std::uint32_t kMagic = 0x564C4D4D;
 
@@ -80,6 +80,7 @@ bool LiveView::latest(std::uint64_t after, Frame* out) const {
         if (number == 0 || number <= after) return false;
         const int w = static_cast<int>(h->width), height = static_cast<int>(h->height);
         const std::uint32_t format = h->format;
+        const std::uint32_t drawing = h->drawing;
         out->rgba.resize(static_cast<std::size_t>(w) * height * 4);
         std::memcpy(out->rgba.data(), view_ + sizeof(Header), out->rgba.size());
         std::atomic_thread_fence(std::memory_order_acquire);
@@ -90,6 +91,7 @@ bool LiveView::latest(std::uint64_t after, Frame* out) const {
         out->width = w;
         out->height = height;
         out->number = number;
+        out->drawing = drawing;
         return true;
     }
     return false;

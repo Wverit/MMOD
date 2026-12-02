@@ -1248,12 +1248,12 @@ void MainWindowTest::overheadMap() {
         picks.emplace_back(u, v);
         return mmod::unreal::Position{u * 8000 - 2000, v * 1000, 70};
     };
-    hooks.frame = [&frames, &lastEffects](mmod::app::MapDialog::Look look) {
+    hooks.frame = [&frames, &lastEffects, &camera](mmod::app::MapDialog::Look look) {
         ++frames;
         lastEffects = look.effects;
         QImage image(320, 180, QImage::Format_RGB32);
         image.fill(look.effects ? QColor(60, 90, 50) : QColor(90, 120, 80));
-        return image;
+        return mmod::app::MapDialog::Picture{image, camera};  // from where the camera was
     };
     mmod::app::MapDialog dialog(hooks);
     dialog.setAttribute(Qt::WA_DeleteOnClose, false);
@@ -1320,18 +1320,17 @@ void MainWindowTest::overheadMap() {
     QVERIFY(std::abs(player.x - 4000) < 30);  // the fake picture: x = 4000 at three quarters across
     QCOMPARE(player.z, 70.0 + 120);
     dialog.setFollow(false);  // (it would move the camera to the player too)
-    // Zoom: the picture scales at once, the camera follows once the wheel stops (one move).
+    // Zoom: the picture scales at once and the camera follows straight after (two clicks: a move or
+    // two, not one per step of the wheel).
     const double before = camera->z;
     int moves = cameraMoves;
     dialog.findChild<QPushButton*>(QStringLiteral("mapZoomIn"))->click();
     dialog.findChild<QPushButton*>(QStringLiteral("mapZoomIn"))->click();
     QVERIFY(dialog.gameView()->previewZoom() > 2.2);
-    QCOMPARE(cameraMoves, moves);
-    QTRY_COMPARE(cameraMoves, moves + 1);
-    QVERIFY(camera->z < before);  // lower: closer
+    QTRY_VERIFY(camera->z < before);  // lower: closer
+    QVERIFY(cameraMoves - moves <= 2);
     QTRY_COMPARE(dialog.gameView()->previewZoom(), 1.0);  // the new picture replaces the preview
-    // Drag: the picture follows the mouse; the camera moves once, when the mouse is let go.
-    moves = cameraMoves;
+    // Drag: the picture follows the mouse at once and the camera goes along while dragging.
     const double cameraX = camera->x;
     auto* gv = dialog.gameView();
     const QPoint from = gv->rect().center();
@@ -1341,11 +1340,11 @@ void MainWindowTest::overheadMap() {
                          Qt::NoButton, Qt::LeftButton, Qt::NoModifier);
         QApplication::sendEvent(gv, &move);
     }
-    QCOMPARE(gv->previewShift().x(), 100.0);
-    QCOMPARE(cameraMoves, moves);
+    QVERIFY2(std::abs(gv->previewShift().x() - 100.0) < 1 || camera->x < cameraX,
+             qPrintable(QString::number(gv->previewShift().x())));
+    QTRY_VERIFY(camera->x < cameraX);  // dragged right: the camera went left
     QTest::mouseRelease(gv, Qt::LeftButton, Qt::NoModifier, from + QPoint(100, 0));
-    QCOMPARE(cameraMoves, moves + 1);
-    QVERIFY(camera->x < cameraX);  // dragged right: the camera went left
+    QTRY_COMPARE(gv->previewShift(), QPointF());  // a picture from there replaces the preview
     QVERIFY(!dialog.following());  // dragging looks elsewhere: the camera stops following
     // Effects off: the raw map.
     QVERIFY(dialog.findChild<QCheckBox*>(QStringLiteral("mapEffects"))->isVisible());

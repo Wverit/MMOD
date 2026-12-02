@@ -90,7 +90,8 @@ public:
 
 signals:
     void picked(double u, double v);           // double-click: the point of the picture
-    void dragFinished(double du, double dv);   // dragged by this much (of the picture's width and height)
+    void dragStarted();
+    void dragMoved(double du, double dv);      // dragged this far so far (of the picture's width and height)
     void wheeled(double factor);               // > 1: closer
 
 protected:
@@ -105,7 +106,6 @@ private:
     QImage frame_;
     std::optional<QPointF> player_;
     std::optional<QPointF> dragFrom_;
-    QPointF dragStartShift_;
     bool dragging_ = false;
     QPointF shift_;
     double zoom_ = 1;
@@ -122,6 +122,11 @@ public:
         // particles or post processing).
         bool effects = true;
     };
+    // A picture and where the camera was when it was drawn.
+    struct Picture {
+        QImage image;
+        std::optional<mmod::unreal::Position> from;
+    };
     struct Hooks {
         std::function<std::vector<mmod::unreal::MapActor>()> actors;     // slow: run off the window's thread
         std::function<std::optional<mmod::unreal::Position>()> player;  // fast: read from memory
@@ -135,7 +140,7 @@ public:
         std::function<std::optional<mmod::unreal::Position>(double u, double v, double aspect,
                                                             const mmod::unreal::Position& from, QString* error)>
             pick;
-        std::function<QImage(Look look)> frame;  // a new picture; run off the window's thread
+        std::function<Picture(Look look)> frame;  // a new picture; run off the window's thread
         std::function<bool()> live;              // pictures come live (quick): take them all the time
     };
     MapDialog(Hooks hooks, QWidget* parent = nullptr);
@@ -164,10 +169,10 @@ protected:
     void closeEvent(QCloseEvent* event) override;
 
 private:
-    bool moveCamera(const mmod::unreal::Position& to, QString* error);
+    void setCameraTarget(const mmod::unreal::Position& to);  // where it should be; the game's camera follows
+    void syncCamera();
     void grabFrame(bool now = false);
     void showPlayerInPicture();
-    void applyZoom();
     void updatePreview();  // the picture shown moved and scaled to where the camera is now
     void follow();
 
@@ -183,16 +188,17 @@ private:
     QCheckBox* followBox_ = nullptr;
     QTimer* follow_ = nullptr;
     QTimer* frames_ = nullptr;
-    QTimer* zoomDelay_ = nullptr;
+    QTimer* sync_ = nullptr;
     QFutureWatcher<std::vector<mmod::unreal::MapActor>>* loader_ = nullptr;
-    QFutureWatcher<QImage>* grabber_ = nullptr;
+    QFutureWatcher<Picture>* grabber_ = nullptr;
     bool loading_ = false;
     Look look_;
-    std::optional<mmod::unreal::Position> camera_;       // the game view's camera, while it's on
+    std::optional<mmod::unreal::Position> camera_;       // where the game view's camera should be, while it's on
+    std::optional<mmod::unreal::Position> sentCamera_;   // where the game's camera is (last sent)
+    std::optional<mmod::unreal::Position> dragStart_;    // where it was when the drag began
     std::optional<mmod::unreal::Position> grabCamera_;   // where it was for the picture being taken
     std::optional<mmod::unreal::Position> frameCamera_;  // where it was for the picture shown
     std::optional<mmod::unreal::Position> player_;       // as last read
-    double pendingZoom_ = 1;  // wheel turns not yet sent to the camera
     bool stale_ = true;       // the picture shown is older than the camera's place or the look
     qint64 lastPicture_ = 0;  // when (ms since epoch) the last one was asked for
     qint64 lastFollow_ = 0;   // when the camera last moved after the player

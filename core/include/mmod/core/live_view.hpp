@@ -21,6 +21,7 @@ public:
     struct Frame {
         int width = 0, height = 0;
         std::uint64_t number = 0;          // how many pictures the helper has written so far
+        std::uint32_t drawing = 0;         // the "live want" it answers
         std::vector<std::uint8_t> rgba;    // width * height * 4, red first
     };
     // How many pictures there have been (0: none yet).

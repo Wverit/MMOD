@@ -270,9 +270,10 @@ int wmain(int argc, wchar_t** argv) {
                 for (int i = 0; i < 60; ++i) {
                     const auto t = std::chrono::steady_clock::now();
                     mmod::unreal::overhead_draw(*reader, process, *helper, *pe, *cam, &why);
+                    helper->request("live want " + std::to_string(i + 1), &why, std::chrono::seconds(5));
                     int waits = 0;
-                    while (waits < 60 && !view->latest(seen, &frame)) {
-                        Sleep(5);
+                    while (waits < 100 && !(view->latest(seen, &frame) && frame.drawing >= static_cast<std::uint32_t>(i + 1))) {
+                        Sleep(3);
                         ++waits;
                     }
                     if (frame.number > seen) {
