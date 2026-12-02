@@ -621,6 +621,62 @@ bool set_actor_location(const Reader& reader, const Process& process, HelperConn
     return true;
 }
 
+// ---- Fly and through walls ----
+
+namespace {
+
+constexpr int kMoveWalking = 1;
+constexpr int kMoveFlying = 5;
+
+Address movementOf(const Reader& reader, const Process& process, Address pawn) {
+    const auto p = reader.find_property(reader.class_of(pawn), "CharacterMovement");
+    if (!p) return 0;
+    return process.read<Address>(pawn + static_cast<Address>(p->offset)).value_or(0);
+}
+
+}  // namespace
+
+std::optional<MoveState> move_state(const Reader& reader, const Process& process, HelperConnection& helper,
+                                    const ProcessEventInfo& pe, Address pawn, std::string* error) {
+    const Address movement = movementOf(reader, process, pawn);
+    const auto mode = movement ? reader.find_property(reader.class_of(movement), "MovementMode") : std::nullopt;
+    if (!movement || !mode) {
+        *error = "The player isn't a Character with CharacterMovement (it can't fly this way).";
+        return std::nullopt;
+    }
+    MoveState s;
+    s.flying = process.read<std::uint8_t>(movement + static_cast<Address>(mode->offset)).value_or(0) == kMoveFlying;
+    if (const auto get = function_named(reader, process, pe, pawn, "GetActorEnableCollision")) {
+        const auto after = call_function_raw(reader, process, helper, pe, pawn, *get, {}, error);
+        if (!after) return std::nullopt;
+        for (const auto& p : get->params) {
+            if (p.returned) {
+                const std::uint8_t mask = p.property.bool_mask ? p.property.bool_mask : 0xFF;
+                s.collision = ((*after)[static_cast<std::size_t>(p.offset) + p.property.bool_byte_offset] & mask) != 0;
+            }
+        }
+    }
+    return s;
+}
+
+bool set_move_state(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
+                    Address pawn, const MoveState& state, std::string* error) {
+    const Address movement = movementOf(reader, process, pawn);
+    const auto setMode = movement ? function_named(reader, process, pe, movement, "SetMovementMode") : std::nullopt;
+    const auto setCollision = function_named(reader, process, pe, pawn, "SetActorEnableCollision");
+    if (!setMode || !setCollision) {
+        *error = "The player can't fly this way (no CharacterMovement.SetMovementMode or SetActorEnableCollision).";
+        return false;
+    }
+    std::vector<std::string> modeArgs;
+    for (const auto& p : setMode->params) {
+        if (p.input) modeArgs.push_back(modeArgs.empty() ? std::to_string(state.flying ? kMoveFlying : kMoveWalking) : "0");
+    }
+    if (!call_function_raw(reader, process, helper, pe, movement, *setMode, modeArgs, error)) return false;
+    return call_function_raw(reader, process, helper, pe, pawn, *setCollision, {state.collision ? "true" : "false"}, error)
+        .has_value();
+}
+
 std::optional<std::string> unlock_console(const Reader& reader, const Process& process, HelperConnection& helper,
                                           const ProcessEventInfo& pe, std::string* error) {
     const ConsoleState before = console_state(reader, process);

@@ -516,6 +516,18 @@ Unreal Engine games: moves the player (K2_SetActorLocation, as a teleport) to a 
 | `reason` | string | no | One sentence for the user (for a move) |
 | `to` | string | no | x,y,z to go to |
 
+### unreal_fly
+
+Unreal Engine games: lets the player fly (CharacterMovement's Flying mode; it flies where it looks) and/or walk through walls (no collision), or puts it back to walking. The user approves it first; undo puts the previous state back.
+
+`mmod-cli unreal_fly <fly> <reason> [through_walls=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `fly` | boolean | yes | Fly (true) or walk (false) |
+| `reason` | string | yes | One sentence for the user |
+| `through_walls` | boolean | no | Pass through walls |
+
 ### unreal_console
 
 Unreal Engine games: runs a console command in the game, as if typed into its console (through the engine's ExecuteConsoleCommand on the game thread), e.g. 'stat fps' or 'slomo 0.5'. Shipping games leave many commands out; those do nothing. Commands that go online (open <address>, travel, connect) are refused. The user approves it first; undo can't take it back.

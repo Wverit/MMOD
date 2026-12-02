@@ -14,6 +14,7 @@
 #include <mmod/core/pointer.hpp>
 #include <mmod/core/unreal.hpp>
 
+class QCheckBox;
 class QLabel;
 class QLineEdit;
 class QPushButton;
@@ -63,6 +64,8 @@ public:
     UnrealCallDialog* openCallDialog(mmod::Address object, QString* error = nullptr);
     // Teleport…: the player's position, saved spots and moving there (null with *error).
     TeleportDialog* openTeleport(QString* error = nullptr);
+    // The Fly and Through walls boxes.
+    bool setMovement(bool fly, bool throughWalls, QString* error = nullptr);
 
 signals:
     void addPath(const mmod::PointerPath& path, mmod::ValueType type, int length, const QString& description);
@@ -115,6 +118,8 @@ private:
     QPushButton* consoleRun_ = nullptr;
     QPushButton* unlockConsole_ = nullptr;
     QPushButton* teleport_ = nullptr;
+    QCheckBox* fly_ = nullptr;
+    QCheckBox* walls_ = nullptr;
     QFutureWatcher<AttachOutcome>* attachWatcher_ = nullptr;
     QFutureWatcher<std::vector<mmod::unreal::ObjectInfo>>* searchWatcher_ = nullptr;
     bool attaching_ = false;

@@ -157,7 +157,11 @@ std::uint8_t* g_spawn_object = nullptr;  // GameplayStatics.SpawnObject
 std::uint8_t* g_add_health = nullptr;
 std::uint8_t* g_get_location = nullptr;  // Actor.K2_GetActorLocation() -> Vector
 std::uint8_t* g_set_location = nullptr;  // Actor.K2_SetActorLocation(Vector, bool, bool) -> bool
-constexpr std::size_t kLocation = 0x4C0;  // where the fake keeps an actor's location (3 floats)    // BP_TestCharacter_C.AddHealth(float) -> float (a Blueprint function)
+constexpr std::size_t kLocation = 0x4C0;
+std::uint8_t* g_set_mode = nullptr;        // CharacterMovementComponent.SetMovementMode(byte, byte)
+std::uint8_t* g_get_collision = nullptr;   // Actor.GetActorEnableCollision() -> bool
+std::uint8_t* g_set_collision = nullptr;   // Actor.SetActorEnableCollision(bool)
+constexpr std::size_t kCollision = 0x4D8;  // where the fake keeps an actor's collision switch  // where the fake keeps an actor's location (3 floats)    // BP_TestCharacter_C.AddHealth(float) -> float (a Blueprint function)
 wchar_t g_last_command[128] = L"";
 constexpr int kProcessEventSlot = 77;
 
@@ -176,6 +180,12 @@ void fake_process_event(void* self_object, void* function, void* params) {
     } else if (function == g_set_location) {
         std::memcpy(static_cast<std::uint8_t*>(self_object) + kLocation, p, 12);
         put<std::uint8_t>(p, 0x0E, 1);  // ReturnValue = true
+    } else if (function == g_set_mode) {
+        put<std::uint8_t>(static_cast<std::uint8_t*>(self_object), 0x201, get<std::uint8_t>(p, 0));
+    } else if (function == g_get_collision) {
+        put<std::uint8_t>(p, 0, get<std::uint8_t>(static_cast<std::uint8_t*>(self_object), kCollision));
+    } else if (function == g_set_collision) {
+        put<std::uint8_t>(static_cast<std::uint8_t*>(self_object), kCollision, get<std::uint8_t>(p, 0) ? 1 : 0);
     } else if (function == g_spawn_object) {
         auto* cls = get<std::uint8_t*>(p, 0x00);
         auto* outer = get<std::uint8_t*>(p, 0x08);
@@ -534,6 +544,35 @@ const FakeUnreal& build_fake_unreal() {
         boolParam(g_set_location, "ReturnValue", 0x0E, 0x580);
         put<void*>(actor, kChildProperties - 8, g_get_location);
         put<void*>(g_get_location, 0x28, g_set_location);  // UField::Next
+        // Fly: the Character's CharacterMovement (MovementMode at 0x201) and collision on/off.
+        std::uint8_t* movement_class = make_class("CharacterMovementComponent", object_class, 0x600);
+        add_property(movement_class, "MovementMode", "ByteProperty", 0x201, 1);
+        add_property(character, "CharacterMovement", "ObjectProperty", 0x4D0, 8, movement_class);
+        std::uint8_t* movement = object("CharMoveComp", movement_class, pawn, 0x600);
+        put<void*>(movement, 0, fake_vtable());
+        put<std::uint8_t>(movement, 0x201, 1);  // Walking
+        put<void*>(pawn, 0x4D0, movement);
+        put<std::uint8_t>(pawn, kCollision, 1);
+        g_set_mode = object("SetMovementMode", function_class, movement_class, 0xE0);
+        put<std::uint32_t>(g_set_mode, 0xB0, 0x04020400);
+        put<std::uint16_t>(g_set_mode, 0xB6, 2);
+        put<std::uint16_t>(g_set_mode, 0xB8, 0xFFFF);
+        put<std::uint64_t>(add_property(g_set_mode, "NewMovementMode", "ByteProperty", 0x00, 1), 0x38, 0x80);
+        put<std::uint64_t>(add_property(g_set_mode, "NewCustomMode", "ByteProperty", 0x01, 1), 0x38, 0x80);
+        put<void*>(movement_class, kChildProperties - 8, g_set_mode);
+        g_get_collision = object("GetActorEnableCollision", function_class, actor, 0xE0);
+        put<std::uint32_t>(g_get_collision, 0xB0, 0x54020400);
+        put<std::uint16_t>(g_get_collision, 0xB6, 1);
+        put<std::uint16_t>(g_get_collision, 0xB8, 0);
+        boolParam(g_get_collision, "ReturnValue", 0x00, 0x580);
+        g_set_collision = object("SetActorEnableCollision", function_class, actor, 0xE0);
+        put<std::uint32_t>(g_set_collision, 0xB0, 0x04020400);
+        put<std::uint16_t>(g_set_collision, 0xB6, 1);
+        put<std::uint16_t>(g_set_collision, 0xB8, 0xFFFF);
+        boolParam(g_set_collision, "bNewActorEnableCollision", 0x00, 0x80);
+        put<void*>(g_set_location, 0x28, g_get_collision);
+        put<void*>(g_get_collision, 0x28, g_set_collision);
+
         put<float>(pawn, kLocation, 100.0f);
         put<float>(pawn, kLocation + 4, 200.0f);
         put<float>(pawn, kLocation + 8, 300.0f);

@@ -51,7 +51,7 @@ struct Change {
     // UnrealCall: call an Unreal function (target) on an object (on) with arguments.
     // Teleport: move the Unreal player to valueText ("x,y,z"; it's at currentText).
     enum class Kind { Write, Freeze, Patch, Script, Lua, Helper, Clock, Mono, Call, Scene, Console, ConsoleUnlock, UnrealCall,
-                      Teleport };
+                      Teleport, Fly };
     double speed = 1.0;     // Clock: the new speed
     Kind kind = Kind::Write;
     mmod::PointerPath path;
@@ -143,6 +143,7 @@ private:
         QString sceneField;
         QString previousText;
         std::optional<mmod::unreal::Position> teleportBack;  // a teleport: undo moves the player back here
+        std::optional<mmod::unreal::MoveState> moveBack;     // fly / through walls: undo sets this again
     };
 
     std::optional<Target> resolveTarget(const QJsonObject& input, QString* error) const;

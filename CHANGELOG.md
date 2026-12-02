@@ -2,6 +2,8 @@
 
 ## Next
 
+- **Fly and through walls** (Unreal tab): the player flies where it looks, and can pass through walls.
+  Agents: `unreal_fly` (undo puts it back).
 - **Teleport** (Unreal tab > Teleport…, or right-click an object in the Unity Scene page): where it is,
   spots saved per game, Go there and Move by. Agents: `unreal_teleport` (undo moves the player back).
 - **Call Unreal functions** (Unreal tab > right-click an object > Call a function…): any Blueprint or

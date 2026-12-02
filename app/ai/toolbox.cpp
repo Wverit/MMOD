@@ -136,6 +136,8 @@ QString Change::summary() const {
         case Kind::Mono:
             return QObject::tr("Connect to %1's C# code (loads MMOD's helper into the game; it leaves when MMOD detaches)")
                 .arg(target);
+        case Kind::Fly:
+            return QObject::tr("Set the player to %1 (undo puts it back)").arg(valueText);
         case Kind::Teleport:
             return QObject::tr("Move the player to %1 (it's at %2; undo moves it back)").arg(valueText, currentText);
         case Kind::UnrealCall:
@@ -448,6 +450,14 @@ QJsonArray Toolbox::definitions() {
                       schema({{"to", stringProp("x,y,z to go to")},
                               {"by", stringProp("x,y,z to move by, e.g. 0,0,500 for 5 m up")},
                               {"reason", stringProp("One sentence for the user (for a move)")}})));
+    tools.append(tool("unreal_fly",
+                      "Unreal Engine games: lets the player fly (CharacterMovement's Flying mode; it flies where it "
+                      "looks) and/or walk through walls (no collision), or puts it back to walking. The user approves it "
+                      "first; undo puts the previous state back.",
+                      schema({{"fly", QJsonObject{{"type", "boolean"}, {"description", "Fly (true) or walk (false)"}}},
+                              {"through_walls", QJsonObject{{"type", "boolean"}, {"description", "Pass through walls"}}},
+                              {"reason", stringProp("One sentence for the user")}},
+                             {"fly", "reason"})));
     tools.append(tool("unreal_console",
                       "Unreal Engine games: runs a console command in the game, as if typed into its console (through "
                       "the engine's ExecuteConsoleCommand on the game thread), e.g. 'stat fps' or 'slomo 0.5'. Shipping "
@@ -590,7 +600,7 @@ bool Toolbox::needsApproval(const QString& name) {
            name == QLatin1String("disable_instruction") || name == QLatin1String("mono_call") ||
            name == QLatin1String("unity_scene_set") || name == QLatin1String("unreal_console") ||
            name == QLatin1String("unreal_unlock_console") || name == QLatin1String("unreal_call") ||
-           name == QLatin1String("unreal_teleport");
+           name == QLatin1String("unreal_teleport") || name == QLatin1String("unreal_fly");
 }
 
 bool Toolbox::runsInBackground(const QString& name) {
@@ -1658,6 +1668,21 @@ std::variant<ToolResult, Change> Toolbox::prepare(const ToolCall& call) {
         change.reason = call.input.value("reason").toString().trimmed();
         return change;
     }
+    if (call.name == "unreal_fly") {
+        if (!reader_) return ToolResult{"This isn't an Unreal Engine game MMOD can read.", true};
+        if (!reader_->player_pawn()) return ToolResult{"There's no player right now (is a level loaded?).", true};
+        Change change;
+        change.kind = Change::Kind::Fly;
+        change.target = QStringLiteral("player");
+        const bool fly = call.input.value("fly").toBool();
+        const bool walls = call.input.value("through_walls").toBool();
+        change.enable = fly;
+        change.valueText = QStringLiteral("%1%2").arg(fly ? QStringLiteral("fly") : QStringLiteral("walk"),
+                                                      walls ? QStringLiteral(", through walls") : QString());
+        change.arguments = {walls ? QStringLiteral("1") : QStringLiteral("0")};
+        change.reason = call.input.value("reason").toString().trimmed();
+        return change;
+    }
     if (call.name == "unreal_teleport") {
         if (!reader_) return ToolResult{"This isn't an Unreal Engine game MMOD can read.", true};
         const mmod::Address pawn = reader_->player_pawn();
@@ -1939,6 +1964,26 @@ ToolResult Toolbox::apply(const Change& change) {
                                "classes are in Assembly-CSharp; use mono_find_classes next.")
                     .arg(QString::fromStdString(client->runtime()))
                     .arg(assemblies ? static_cast<int>(assemblies->size()) : 0)};
+    }
+    if (change.kind == Change::Kind::Fly) {
+        const mmod::Address pawn = reader_ ? reader_->player_pawn() : 0;
+        if (!pawn) return {"There's no player right now.", true};
+        std::string error;
+        const auto pe = mmod::unreal::find_process_event(*reader_, *process_, &error);
+        if (!pe) return {QString::fromStdString(error), true};
+        auto helper = mmod::HelperConnection::load(*process_, mmod::ModuleMap(process_->modules()), mmod::default_helper_path(), &error);
+        if (!helper) return {"MMOD's helper couldn't go into the game: " + QString::fromStdString(error), true};
+        const auto before = mmod::unreal::move_state(*reader_, *process_, *helper, *pe, pawn, &error);
+        if (!before) return {QString::fromStdString(error), true};
+        const mmod::unreal::MoveState want{change.enable, change.arguments.value(0) != QLatin1String("1")};
+        if (!mmod::unreal::set_move_state(*reader_, *process_, *helper, *pe, pawn, want, &error)) {
+            return {"It didn't work: " + QString::fromStdString(error), true};
+        }
+        UndoEntry entry;
+        entry.label = QStringLiteral("player: %1").arg(change.valueText);
+        entry.moveBack = *before;
+        undo_.push_back(entry);
+        return {QStringLiteral("Approved and done: the player can %1 now (undo puts it back).").arg(change.valueText)};
     }
     if (change.kind == Change::Kind::Teleport) {
         if (!reader_) return {"This isn't an Unreal Engine game MMOD can read.", true};
@@ -2627,6 +2672,15 @@ QString Toolbox::undoLast() {
         if (!clock_) return {};
         QString error;
         return clock_->setSpeed(*entry.clockSpeed, &error) ? entry.label : QString();
+    }
+    if (entry.moveBack) {
+        const mmod::Address pawn = reader_ ? reader_->player_pawn() : 0;
+        std::string error;
+        const auto pe = pawn ? mmod::unreal::find_process_event(*reader_, *process_, &error) : std::nullopt;
+        auto helper = pe ? mmod::HelperConnection::load(*process_, mmod::ModuleMap(process_->modules()), mmod::default_helper_path(), &error)
+                         : nullptr;
+        if (!helper || !mmod::unreal::set_move_state(*reader_, *process_, *helper, *pe, pawn, *entry.moveBack, &error)) return {};
+        return entry.label;
     }
     if (entry.teleportBack) {
         const mmod::Address pawn = reader_ ? reader_->player_pawn() : 0;

@@ -5,6 +5,7 @@
 #include <mmod/core/unreal_call.hpp>
 #include <mmod/core/unreal_path.hpp>
 
+#include <QCheckBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
@@ -142,6 +143,22 @@ UnrealPanel::UnrealPanel(QWidget* parent) : QWidget(parent) {
     teleport_->setObjectName(QStringLiteral("unrealTeleport"));
     teleport_->setToolTip(tr("Where the player is, saved spots for this game, and moving the player there"));
     consoleRow->addWidget(teleport_);
+    fly_ = new QCheckBox(tr("Fly"));
+    fly_->setObjectName(QStringLiteral("unrealFly"));
+    fly_->setToolTip(tr("The player flies where it looks (the engine's Flying movement); untick to walk again"));
+    walls_ = new QCheckBox(tr("Through walls"));
+    walls_->setObjectName(QStringLiteral("unrealThroughWalls"));
+    walls_->setToolTip(tr("The player passes through walls and floors (no collision); best with Fly"));
+    consoleRow->addWidget(fly_);
+    consoleRow->addWidget(walls_);
+    for (auto* box : {fly_, walls_}) {
+        connect(box, &QCheckBox::clicked, this, [this] {
+            QString error;
+            if (!setMovement(fly_->isChecked(), walls_->isChecked(), &error)) {
+                QMessageBox::warning(this, tr("Fly"), error);
+            }
+        });
+    }
     connect(teleport_, &QPushButton::clicked, this, [this] {
         QString error;
         if (!openTeleport(&error)) QMessageBox::warning(this, tr("Teleport"), error);
@@ -707,6 +724,26 @@ UnrealCallDialog* UnrealPanel::openCallDialog(mmod::Address object, QString* err
     return dialog;
 }
 
+bool UnrealPanel::setMovement(bool fly, bool throughWalls, QString* error) {
+    QString problem;
+    const mmod::Address pawn = reader_ ? reader_->player_pawn() : 0;
+    if (!pawn) {
+        if (error) *error = tr("There's no player right now (is a level loaded?).");
+        return false;
+    }
+    if (!prepareCalls(&problem)) {
+        if (error) *error = problem;
+        return false;
+    }
+    std::string why;
+    if (!mmod::unreal::set_move_state(*reader_, *process_, *helper_, *processEvent_, pawn, {fly, !throughWalls}, &why)) {
+        if (error) *error = QString::fromStdString(why);
+        return false;
+    }
+    emit logMessage(tr("The player %1%2.").arg(fly ? tr("flies") : tr("walks"), throughWalls ? tr(", through walls") : QString()));
+    return true;
+}
+
 TeleportDialog* UnrealPanel::openTeleport(QString* error) {
     QString problem;
     if (!prepareCalls(&problem)) {
@@ -791,6 +828,8 @@ void UnrealPanel::updateControls() {
     consoleRun_->setEnabled(ready);
     unlockConsole_->setEnabled(ready);
     teleport_->setEnabled(ready);
+    fly_->setEnabled(ready);
+    walls_->setEnabled(ready);
     searchButton_->setEnabled(ready && !searching_);
     auto* item = tree_->currentItem();
     const auto it = item ? nodes_.find(item) : nodes_.end();

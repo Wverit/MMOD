@@ -146,3 +146,32 @@ TEST_CASE("teleport: where an actor is, and moving it") {
     CHECK(set->owner == "Actor");
     CHECK(set->signature() == "K2_SetActorLocation(Struct NewLocation, Bool bSweep, Bool bTeleport) -> Bool");
 }
+
+TEST_CASE("fly and through walls") {
+    TestTarget target;
+    auto process = mmod::Process::open(target.pid());
+    const mmod::ModuleMap modules(process.modules());
+    std::string error;
+    auto reader = mmod::unreal::Reader::attach(process, modules, &error);
+    REQUIRE(reader);
+    const auto pe = mmod::unreal::find_process_event(*reader, process, &error);
+    REQUIRE(pe);
+    const mmod::Address pawn = reader->player_pawn();
+    auto helper = mmod::HelperConnection::load(process, modules, MMOD_HELPER_PATH_W, &error);
+    REQUIRE(helper);
+    auto state = mmod::unreal::move_state(*reader, process, *helper, *pe, pawn, &error);
+    INFO(error);
+    REQUIRE(state);
+    CHECK_FALSE(state->flying);
+    CHECK(state->collision);
+    REQUIRE(mmod::unreal::set_move_state(*reader, process, *helper, *pe, pawn, {true, false}, &error));
+    state = mmod::unreal::move_state(*reader, process, *helper, *pe, pawn, &error);
+    REQUIRE(state);
+    CHECK(state->flying);
+    CHECK_FALSE(state->collision);
+    REQUIRE(mmod::unreal::set_move_state(*reader, process, *helper, *pe, pawn, {false, true}, &error));
+    state = mmod::unreal::move_state(*reader, process, *helper, *pe, pawn, &error);
+    REQUIRE(state);
+    CHECK_FALSE(state->flying);
+    CHECK(state->collision);
+}

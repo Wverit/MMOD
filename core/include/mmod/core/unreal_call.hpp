@@ -106,6 +106,20 @@ std::optional<Position> actor_location(const Reader& reader, const Process& proc
 bool set_actor_location(const Reader& reader, const Process& process, HelperConnection& helper,
                         const ProcessEventInfo& pe, Address actor, const Position& to, std::string* error);
 
+// ---- Fly and through walls ----
+
+struct MoveState {
+    bool flying = false;     // CharacterMovement's MovementMode is Flying
+    bool collision = true;   // the actor collides (GetActorEnableCollision)
+};
+std::optional<MoveState> move_state(const Reader& reader, const Process& process, HelperConnection& helper,
+                                    const ProcessEventInfo& pe, Address pawn, std::string* error);
+// Fly (CharacterMovementComponent.SetMovementMode: Flying, or back to Walking) and walk through
+// walls (SetActorEnableCollision). The player keeps flying where it looks, like the engine's own
+// "fly" command.
+bool set_move_state(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
+                    Address pawn, const MoveState& state, std::string* error);
+
 // Creates the in-game console (GameplayStatics.SpawnObject of GEngine's ConsoleClass inside the
 // viewport) and makes it the viewport's console, if it has none. Returns what happened, for people.
 std::optional<std::string> unlock_console(const Reader& reader, const Process& process, HelperConnection& helper,

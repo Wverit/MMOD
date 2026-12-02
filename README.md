@@ -315,6 +315,10 @@ the source and how to contribute.
   In Unreal games each instruction also shows the **Blueprint function** that was running when
   it fired (found from the script interpreter's FFrame on the thread's stack), so a value that
   Blueprint script changes through engine code is traced to e.g. `BP_PlayerInventory_C.UpdateHunger`.
+- **Fly and through walls (Unreal):** the Unreal tab's **Fly** box puts the player in the engine's
+  Flying movement (it flies where it looks); **Through walls** switches its collision off. Untick to
+  walk again. It works through the engine's own functions, so it also works in games that left the
+  `fly` and `ghost` console commands out. Agents get `unreal_fly` (approved first; undo puts it back).
 - **Teleport:** **Teleport…** in the Unreal tab (the player), or right-click an object in the Unity
   tab's Scene page. It shows where it is now, keeps saved spots per game (**Save this spot**,
   **Go there**), and moves it by an amount. Unreal players move with the engine's
