@@ -221,6 +221,68 @@ int wmain(int argc, wchar_t** argv) {
         if (const auto feet = mmod::unreal::ground_height(*reader, process, *helper, *pe, at->x, at->y, at->z + 150, at->z - 20000, &why)) {
             std::printf("floor from just above the player: %.1f\n", *feet);
         }
+        if (argc >= 4 && std::wstring(argv[3]) == L"stutter") {
+            // The game's frame times: with no pictures, then with the live map's pictures at 30 a
+            // second (as MMOD takes them), at two sizes; then with the camera drawing every frame.
+            if (helper->unload(process, &why)) {
+                Sleep(500);
+                helper = mmod::HelperConnection::load(process, mmod::ModuleMap(process.modules()), mmod::default_helper_path(), &why);
+                if (!helper) return 1;
+            }
+            auto times = [&](const char* what) {
+                const auto t = helper->request("live times", &why, std::chrono::seconds(5));
+                std::printf("%-44s %s\n", what, t ? t->c_str() : why.c_str());
+            };
+            for (const int w : {801, 401}) {
+                const int h = w * 9 / 16 | 1;
+                const auto started = helper->request("live start " + std::to_string(w) + " " + std::to_string(h), &why, std::chrono::seconds(10));
+                if (!started || started->rfind("ok ", 0) != 0) return 1;
+                auto cam = mmod::unreal::start_overhead(*reader, process, *helper, *pe, {at->x, at->y, at->z + 3000}, w, h, &why);
+                if (!cam) return 1;
+                mmod::unreal::set_overhead_exposure(*reader, process, *cam, 3);
+                auto view = mmod::LiveView::open(started->substr(3), &why);
+                times("(reset)");
+                Sleep(3000);
+                times(("no pictures, camera " + std::to_string(w) + " wide").c_str());
+                std::uint64_t seen = 0;
+                std::uint32_t n = 0;
+                const auto start = std::chrono::steady_clock::now();
+                int got = 0;
+                bool firstWindow = true;
+                while (ms(start) < 9000) {
+                    if (firstWindow && ms(start) >= 3000) {
+                        times("30 a second, first 3 s");
+                        firstWindow = false;
+                    }
+                    const auto t = std::chrono::steady_clock::now();
+                    mmod::unreal::overhead_draw(*reader, process, *helper, *pe, *cam, &why);
+                    helper->request("live want " + std::to_string(++n), &why, std::chrono::seconds(5));
+                    mmod::LiveView::Frame frame;
+                    for (int k = 0; k < 100; ++k) {
+                        if (view && view->latest(seen, &frame) && frame.drawing >= n) {
+                            seen = frame.number;
+                            ++got;
+                            break;
+                        }
+                        Sleep(2);
+                    }
+                    const double used = ms(t);
+                    if (used < 33) Sleep(static_cast<DWORD>(33 - used));
+                }
+                times(("30 a second, " + std::to_string(w) + " wide (" + std::to_string(got) + " got)").c_str());
+                // Drawing alone (no copies), to tell the two apart.
+                const auto start2 = std::chrono::steady_clock::now();
+                while (ms(start2) < 3000) {
+                    mmod::unreal::overhead_draw(*reader, process, *helper, *pe, *cam, &why);
+                    Sleep(33);
+                }
+                times(("drawing only, 30 a second, " + std::to_string(w) + " wide").c_str());
+                mmod::unreal::stop_overhead(*reader, process, *helper, *pe, *cam, &why);
+                helper->request("live stop", &why, std::chrono::seconds(10));
+                Sleep(500);
+            }
+            return 0;
+        }
         if (argc >= 4 && std::wstring(argv[3]) == L"live") {
             // The live view: the helper watches for a render target of an unusual size, the camera
             // draws into it, and its pictures come out of the graphics card into shared memory.

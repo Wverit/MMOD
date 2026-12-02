@@ -957,6 +957,7 @@ MapDialog* UnrealPanel::openMap(QString* error) {
         }
         std::lock_guard hold(shots_->lock);
         shots_->camera = overhead_;
+        shots_->aim.reset();
         return true;
     };
     hooks.cameraOff = [this] {
@@ -1001,15 +1002,23 @@ MapDialog* UnrealPanel::openMap(QString* error) {
                    folder = QDir::toNativeSeparators(QDir(QDir::tempPath()).filePath(QStringLiteral("MMOD"))).toStdString(),
                    file = QStringLiteral("map-%1.png").arg(process_->pid()).toStdString()](MapDialog::Look look) -> MapDialog::Picture {
         std::optional<mmod::unreal::OverheadCamera> camera;
+        std::optional<mmod::unreal::Position> aim;
         {
             std::lock_guard hold(shots->lock);
             camera = shots->camera;
+            aim = shots->aim;
         }
         if (!camera) return {};
         std::string e;
         if (!shots->helper) {
             shots->helper = mmod::HelperConnection::load(*process, mmod::ModuleMap(process->modules()), mmod::default_helper_path(), &e);
             if (!shots->helper) return {};
+        }
+        // Where the window wants the camera: moved there first, so the picture is from there.
+        if (aim && (aim->x != camera->at.x || aim->y != camera->at.y || aim->z != camera->at.z) &&
+            mmod::unreal::move_overhead(*reader, *process, *shots->helper, pe, *camera, *aim, &e)) {
+            std::lock_guard hold(shots->lock);
+            if (shots->camera) shots->camera->at = camera->at;
         }
         // Effects off: the raw map (the surfaces' own colours: no lighting, fog or particles).
         if (look.effects != shots->effectsShown) {
@@ -1097,6 +1106,10 @@ MapDialog* UnrealPanel::openMap(QString* error) {
         return {image, camera->at};
     };
     hooks.live = [shots = shots_] { return shots->liveOn.load(); };
+    hooks.aim = [shots = shots_](const mmod::unreal::Position& to) {
+        std::lock_guard hold(shots->lock);
+        shots->aim = to;
+    };
     mapDialog_ = new MapDialog(std::move(hooks), this);
     mapDialog_->show();
     return mapDialog_;

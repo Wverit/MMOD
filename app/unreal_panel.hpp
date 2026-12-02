@@ -143,6 +143,7 @@ private:
         std::unique_ptr<mmod::LiveView> live;
         std::uint64_t liveSeen = 0;             // the last picture taken from it
         std::uint32_t drawings = 0;             // the camera's drawings asked for (each picture is marked)
+        std::optional<mmod::unreal::Position> aim;  // where the window wants the camera (moved before a picture)
         int liveMisses = 0;                     // pictures asked for that didn't come
         std::atomic<bool> liveOn{false};
     };

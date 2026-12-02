@@ -4,6 +4,8 @@
 
 #include <windows.h>
 
+#include <algorithm>
+#include <vector>
 #include <atomic>
 #include <cstdio>
 #include <cstdlib>
@@ -55,6 +57,7 @@ std::atomic<std::uint32_t> g_want{0};
 std::atomic<std::uint64_t> g_wantAfter{0};
 std::uint32_t g_copiedWant = 0;   // the last want copied
 std::uint32_t g_stagingWant[2] = {};
+std::uint64_t g_stagingFrame[2] = {};  // the frame each copy was made in: read two frames later
 std::uint32_t g_writtenWant = 0;  // the last one in shared memory
 int g_retries = 0;                // copies of the wanted picture that came out still black
 std::atomic<bool> g_isD3D11{false};
@@ -128,8 +131,45 @@ void watchGameDevice(IDXGISwapChain* chain) {
     g_gameDeviceSeen = true;
 }
 
+// The game's frame times (from one frame's end to the next), for "live times": the last 1024.
+std::mutex g_timesLock;
+float g_times[1024] = {};
+int g_timeCount = 0, g_timeNext = 0;
+LARGE_INTEGER g_lastPresent{};
+
+void noteFrame() {
+    LARGE_INTEGER now, freq;
+    QueryPerformanceCounter(&now);
+    QueryPerformanceFrequency(&freq);
+    std::lock_guard hold(g_timesLock);
+    if (g_lastPresent.QuadPart) {
+        g_times[g_timeNext] = static_cast<float>(double(now.QuadPart - g_lastPresent.QuadPart) * 1000.0 / double(freq.QuadPart));
+        g_timeNext = (g_timeNext + 1) % 1024;
+        if (g_timeCount < 1024) ++g_timeCount;
+    }
+    g_lastPresent = now;
+}
+
+// The game's own frames: those of the swap chain with the biggest picture (an overlay may present
+// from swap chains of its own, often many times a frame).
+IDXGISwapChain* g_mainChain = nullptr;
+UINT g_mainArea = 0;
+
+bool isMainChain(IDXGISwapChain* chain) {
+    if (chain == g_mainChain) return true;
+    DXGI_SWAP_CHAIN_DESC desc{};
+    if (FAILED(chain->GetDesc(&desc))) return false;
+    const UINT area = desc.BufferDesc.Width * desc.BufferDesc.Height;
+    if (area <= g_mainArea) return false;
+    g_mainChain = chain;  // a bigger one (the game's window, or after it was resized)
+    g_mainArea = area;
+    return true;
+}
+
 void copyOut(IDXGISwapChain* chain) {
+    if (!isMainChain(chain)) return;
     ++g_presents;
+    noteFrame();
     if (!g_gameDeviceSeen) watchGameDevice(chain);
     std::lock_guard hold(g_textureLock);
     if (!g_texture || !g_header) return;
@@ -150,6 +190,7 @@ void copyOut(IDXGISwapChain* chain) {
     // Earlier copies the graphics card has finished: into shared memory.
     for (int i = 0; i < 2; ++i) {
         if (!g_pending[i] || !g_staging[i]) continue;
+        if (g_presents < g_stagingFrame[i] + 2) continue;  // asking sooner can make the driver wait for the card
         D3D11_MAPPED_SUBRESOURCE mapped{};
         const HRESULT hr = context->Map(g_staging[i], 0, D3D11_MAP_READ, D3D11_MAP_FLAG_DO_NOT_WAIT, &mapped);
         if (hr == DXGI_ERROR_WAS_STILL_DRAWING) {
@@ -214,6 +255,7 @@ void copyOut(IDXGISwapChain* chain) {
                 ++g_copies;
                 g_pending[i] = true;
                 g_stagingWant[i] = want;
+                g_stagingFrame[i] = g_presents;
                 g_copiedWant = want;
                 g_next = 1 - i;
             }
@@ -224,9 +266,25 @@ void copyOut(IDXGISwapChain* chain) {
 }
 
 // Never take the game down over the map's picture: a fault stops the copying instead.
+std::atomic<double> g_copyMax{0};  // the longest copyOut (ms) since the last "times"
+
+double nowMs() {
+    LARGE_INTEGER t, f;
+    QueryPerformanceCounter(&t);
+    QueryPerformanceFrequency(&f);
+    return double(t.QuadPart) * 1000.0 / double(f.QuadPart);
+}
+
+void copyOutTimed(IDXGISwapChain* chain) {
+    const double start = nowMs();
+    copyOut(chain);
+    const double took = nowMs() - start;
+    if (took > g_copyMax) g_copyMax = took;
+}
+
 void copyOutGuarded(IDXGISwapChain* chain) {
     __try {
-        copyOut(chain);
+        copyOutTimed(chain);
     } __except (EXCEPTION_EXECUTE_HANDLER) {
         g_active = false;
         g_faulted = true;
@@ -268,6 +326,19 @@ HRESULT STDMETHODCALLTYPE createTexture2DHook(ID3D11Device* self, const D3D11_TE
         if (!g_texture) {
             g_texture = *out;
             g_texture->AddRef();
+            // The copies it's read through, made now (making them at the first picture is a hitch).
+            D3D11_TEXTURE2D_DESC s = *desc;
+            s.Usage = D3D11_USAGE_STAGING;
+            s.BindFlags = 0;
+            s.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+            s.MiscFlags = 0;
+            s.MipLevels = 1;
+            s.ArraySize = 1;
+            t_ours = true;
+            for (auto& staging : g_staging) {
+                if (!staging) self->CreateTexture2D(&s, nullptr, &staging);
+            }
+            t_ours = false;
         }
     }
     return hr;
@@ -411,6 +482,8 @@ std::string answer(const std::string& request) {
         g_height = h;
         g_frames = 0;
         g_presents = g_copies = g_busy = g_failed = g_creates = 0;
+        g_mainChain = nullptr;
+        g_mainArea = 0;
         g_faulted = false;
         g_next = 0;
         g_want = 0;
@@ -441,6 +514,25 @@ std::string answer(const std::string& request) {
         g_retries = 0;
         g_want = n;
         return "ok";
+    }
+    if (request == "times") {
+        // The frame times since the last "times": average, the slowest 1 in 100, the slowest.
+        std::vector<float> t;
+        {
+            std::lock_guard hold(g_timesLock);
+            for (int i = 0; i < g_timeCount; ++i) t.push_back(g_times[(g_timeNext - g_timeCount + i + 1024) % 1024]);
+            g_timeCount = 0;
+        }
+        if (t.empty()) return "ok 0";
+        double sum = 0;
+        for (const float v : t) sum += v;
+        std::sort(t.begin(), t.end());
+        char text[128];
+        int slow = 0;
+        for (const float v : t) slow += v > 3 * sum / t.size() ? 1 : 0;
+        std::snprintf(text, sizeof text, "ok %zu avg=%.2f p99=%.2f max=%.2f slow=%d ours=%.2f", t.size(), sum / t.size(),
+                      t[t.size() * 99 / 100], t.back(), slow, g_copyMax.exchange(0));
+        return text;
     }
     if (request == "status") {
         char text[320];

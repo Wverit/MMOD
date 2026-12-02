@@ -225,6 +225,7 @@ GameView::GameView(QWidget* parent) : QWidget(parent) {
 
 void GameView::setFrame(const QImage& frame) {
     frame_ = frame;
+    scaled_ = {};  // made again at the next paint, at the size it's shown
     update();
 }
 
@@ -261,13 +262,21 @@ void GameView::paintEvent(QPaintEvent*) {
         p.drawText(rect(), Qt::AlignCenter, tr("Waiting for the game's picture…"));
         return;
     }
-    p.setRenderHint(QPainter::SmoothPixmapTransform);
     const QRectF r = pictureRect();
+    // Scaled once per picture (and window size), then just placed: paints stay quick while the
+    // picture slides along with the camera.
+    const QSize size = r.size().toSize();
+    if (scaled_.size() != size) scaled_ = QPixmap::fromImage(frame_.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation));
     const QPointF c = r.center();
     p.translate(c + shift_);
     p.scale(zoom_, zoom_);
     p.translate(-c);
-    p.drawImage(r, frame_);
+    if (zoom_ == 1) {
+        p.drawPixmap(r.topLeft(), scaled_);
+    } else {
+        p.setRenderHint(QPainter::SmoothPixmapTransform);
+        p.drawPixmap(r, scaled_, QRectF(QPointF(), QSizeF(scaled_.size())));
+    }
     if (player_) {
         p.setRenderHint(QPainter::Antialiasing);
         const QPointF at(r.left() + player_->x() * r.width(), r.top() + player_->y() * r.height());
@@ -462,7 +471,7 @@ MapDialog::MapDialog(Hooks hooks, QWidget* parent) : QDialog(parent), hooks_(std
         if (camera_ && followBox_->isChecked()) follow();
         showPlayerInPicture();
     });
-    follow_->start(50);
+    follow_->start(16);  // the player's place read about sixty times a second (from memory)
     player_ = hooks_.player();
     view_->setPlayer(player_);
     resize(1000, 700);
@@ -508,13 +517,10 @@ bool MapDialog::following() const {
 
 void MapDialog::follow() {
     if (!camera_ || !player_ || game_->dragging()) return;
-    // Over the player again once they've moved a little (at most ten camera moves a second; the
-    // picture shown slides along at once and a new one follows).
+    // Over the player as they move: the picture shown slides along every tick (smoothly), the
+    // game's camera follows at most about thirty times a second, and a new picture after it.
     const double dx = player_->x - camera_->x, dy = player_->y - camera_->y;
-    if (dx * dx + dy * dy < 50.0 * 50.0) return;
-    const qint64 time = QDateTime::currentMSecsSinceEpoch();
-    if (time - lastFollow_ < 100) return;
-    lastFollow_ = time;
+    if (dx * dx + dy * dy < 1.0) return;
     setCameraTarget({player_->x, player_->y, camera_->z});
 }
 
@@ -555,10 +561,14 @@ void MapDialog::syncCamera() {
     if (!camera_ || (sentCamera_ && sentCamera_->x == camera_->x && sentCamera_->y == camera_->y && sentCamera_->z == camera_->z)) {
         return;
     }
-    QString error;
-    if (!hooks_.cameraOn(*camera_, {}, &error)) {
-        status_->setText(error);
-        return;
+    if (hooks_.aim) {
+        hooks_.aim(*camera_);  // the picture thread moves it, just before its next picture
+    } else {
+        QString error;
+        if (!hooks_.cameraOn(*camera_, {}, &error)) {
+            status_->setText(error);
+            return;
+        }
     }
     sentCamera_ = camera_;
     stale_ = true;

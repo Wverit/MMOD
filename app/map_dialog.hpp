@@ -2,6 +2,7 @@
 
 #include <QDialog>
 #include <QImage>
+#include <QPixmap>
 #include <QPointF>
 #include <QWidget>
 
@@ -104,6 +105,7 @@ protected:
 
 private:
     QImage frame_;
+    QPixmap scaled_;  // frame_ at the size it's shown
     std::optional<QPointF> player_;
     std::optional<QPointF> dragFrom_;
     bool dragging_ = false;
@@ -136,6 +138,9 @@ public:
         // cameraOn puts it there (the first time with pictures of that size) or moves it.
         std::function<bool(const mmod::unreal::Position& at, QSize picture, QString* error)> cameraOn;
         std::function<void()> cameraOff;  // the camera taken out again
+        // Optional: where the camera should be, moved there by `frame` before its next picture (off
+        // the window's thread, so the window never waits for the game). Without it, cameraOn moves it.
+        std::function<void(const mmod::unreal::Position& to)> aim;
         // What's at a point of a picture the camera took from `from`.
         std::function<std::optional<mmod::unreal::Position>(double u, double v, double aspect,
                                                             const mmod::unreal::Position& from, QString* error)>
@@ -201,7 +206,6 @@ private:
     std::optional<mmod::unreal::Position> player_;       // as last read
     bool stale_ = true;       // the picture shown is older than the camera's place or the look
     qint64 lastPicture_ = 0;  // when (ms since epoch) the last one was asked for
-    qint64 lastFollow_ = 0;   // when the camera last moved after the player
     int pictures_ = 0;
 };
 
