@@ -4,6 +4,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <mmod/core/unreal.hpp>
 #include <mmod/core/autoassembler.hpp>
 #include <mmod/core/helper.hpp>
 #include <mmod/core/mono.hpp>
@@ -924,4 +925,37 @@ TEST_CASE("a trainer works in 32-bit games: chains and game functions") {
     }
     CHECK_FALSE(mmod::helper_loaded(process));
     CHECK(target.running());
+}
+TEST_CASE("a trainer's ready-made Unreal cheats: fly through walls on and off") {
+    TestTarget target;
+    auto process = mmod::Process::open(target.pid());
+    const mmod::ModuleMap modules(process.modules());
+    std::string error;
+    auto reader = mmod::unreal::Reader::attach(process, modules, &error);
+    REQUIRE(reader);
+    const Address pawn = reader->player_pawn();
+    const Address movement = process.read<Address>(pawn + 0x4D0).value_or(0);
+    REQUIRE(movement);
+
+    Cheat fly;
+    fly.kind = Cheat::Kind::Lua;
+    fly.name = "Fly through walls";
+    fly.script = "assert(unreal.fly(true, true))\nfunction onDisable() unreal.fly(false) end\n";  // as Export Trainer writes it
+    Spec spec;
+    spec.title = "Unreal ready-made";
+    spec.process = exeName();
+    spec.cheats = {fly};
+    {
+        Runtime runtime(spec);
+        runtime.setKeysForTests([](int) { return false; });
+        runtime.setHelperPath(MMOD_HELPER_PATH_W);
+        runtime.setPidForTests(target.pid());
+        run(runtime, 50ms);
+        REQUIRE(runtime.state() == Runtime::State::Attached);
+        INFO(error);
+        REQUIRE(runtime.set(0, true, &error));
+        CHECK(process.read<std::uint8_t>(movement + 0x201) == 5);  // Flying
+        REQUIRE(runtime.set(0, false, &error));
+        CHECK(process.read<std::uint8_t>(movement + 0x201) == 1);  // Walking again
+    }
 }

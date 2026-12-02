@@ -44,6 +44,13 @@ public:
     // speedhack, ...), one line each; empty if nothing.
     QStringList unsupported() const;
 
+    // Ready-made cheats (Add a ready-made cheat…), as Lua cheats whose onDisable undoes them:
+    // a console command (and the one that turns it off), fly (optionally through walls), and
+    // teleporting the player to a spot. Unreal games.
+    void addConsoleCheat(const QString& name, const QString& command, const QString& offCommand);
+    void addFlyCheat(bool throughWalls);
+    void addTeleportCheat(const QString& name, double x, double y, double z);
+
     // What the Combine…, Separate and Choices… buttons do (the tests call these directly).
     // combine() gives the value rows one name, so they become one cheat (with the first row's
     // hotkey); separate() gives them back their own names.
@@ -109,6 +116,8 @@ private:
     QPushButton* separateButton_ = nullptr;
     QPushButton* choicesButton_ = nullptr;
     QPushButton* functionButton_ = nullptr;
+    QString processName_;
+    void addLuaCheat(const QString& name, const QString& script);
     QList<AddressEntry> entries_;  // copied: the address list may change while the dialog is open
     QList<Row> rows_;
     QLineEdit* title_ = nullptr;

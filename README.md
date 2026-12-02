@@ -137,6 +137,8 @@ the source and how to contribute.
   **Game function…** adds a cheat that runs one of a Unity game's own C# functions
   each time it's switched on, such as one of the game's debug commands, with its arguments or
   several sets of them to pick from (Give gold: 100 / 1000 / ...); **Try it** runs it once in
+  the game. **Add a ready-made cheat** adds Unreal cheats that need no address: a console command
+  (with one to turn it off), Fly, Fly through walls, or Teleport to a spot saved in Teleport….
   the game. What you set up in the dialog is kept in the project for the next export. Each cheat
   gets a hotkey (F1, F2, ... to
   start with; any key names such as `Ctrl+Shift+H` or `Numpad1`). The trainer is a single EXE (a

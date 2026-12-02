@@ -1594,6 +1594,26 @@ void MainWindowTest::exportTrainer() {
     QCOMPARE(back->process, std::wstring(L"Game.exe"));
     QCOMPARE(back->cheats.size(), std::size_t{3});
     QVERIFY(QFileInfo(out).size() > QFileInfo(mmod::app::ExportTrainerDialog::runtimePath()).size());
+
+    // Ready-made Unreal cheats (Add a ready-made cheat…) become Lua cheats that undo themselves.
+    {
+        mmod::app::ExportTrainerDialog ready(model, {}, QStringLiteral("Game.exe"));
+        ready.addFlyCheat(true);
+        ready.addConsoleCheat(QStringLiteral("FPS"), QStringLiteral("stat fps"), QStringLiteral("stat fps"));
+        ready.addTeleportCheat(QStringLiteral("Home"), 1.5, -2, 300);
+        QString why;
+        const auto made = ready.spec(&why);
+        QVERIFY2(made, qPrintable(why));
+        QStringList scriptsMade;
+        for (const auto& c : made->cheats) {
+            if (c.kind == mmod::trainer::Cheat::Kind::Lua) scriptsMade << QString::fromStdString(c.script);
+        }
+        QCOMPARE(scriptsMade.size(), 3);
+        QVERIFY(scriptsMade[0].contains(QStringLiteral("unreal.fly(true, true)")) && scriptsMade[0].contains(QStringLiteral("onDisable")));
+        QVERIFY(scriptsMade[1].contains(QStringLiteral("unreal.console(\"stat fps\")")));
+        QVERIFY(scriptsMade[2].contains(QStringLiteral("unreal.teleport(1.5, -2, 300)")));
+        QVERIFY(ready.unsupported().isEmpty());
+    }
 }
 
 void MainWindowTest::cleanupTestCase() {

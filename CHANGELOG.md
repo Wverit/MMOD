@@ -2,6 +2,8 @@
 
 ## Next
 
+- **Trainers:** Export Trainer > Add a ready-made cheat: a console command (and the one that turns it
+  off), Fly, Fly through walls, or Teleport to a saved spot (Unreal games), each with its own hotkey.
 - **Lua:** `unreal.console`, `unreal.call`, `unreal.functions`, `unreal.position`, `unreal.teleport`,
   `unreal.moveBy`, `unreal.fly`, and `unity.scene`, `unity.children`, `unity.position`,
   `unity.setPosition`, `unity.setActive`. Trainers can use them in their Lua cheats too.

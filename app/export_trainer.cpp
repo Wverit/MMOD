@@ -1,5 +1,9 @@
 #include "export_trainer.hpp"
 
+#include <QSettings>
+#include <QJsonObject>
+#include <QJsonDocument>
+#include <QMenu>
 #include <QCoreApplication>
 #include <QDialogButtonBox>
 #include <QDir>
@@ -79,7 +83,7 @@ QString ExportTrainerDialog::runtimePath() {
 
 ExportTrainerDialog::ExportTrainerDialog(const AddressListModel& entries, const QList<ScriptsPanel::Script>& scripts,
                                          const QString& processName, QWidget* parent)
-    : QDialog(parent) {
+    : QDialog(parent), processName_(processName) {
     for (int i = 0; i < entries.rowCount(); ++i) entries_.append(entries.entry(i));
     setObjectName(QStringLiteral("exportTrainerDialog"));
     setWindowTitle(tr("Export trainer"));
@@ -216,6 +220,41 @@ ExportTrainerDialog::ExportTrainerDialog(const AddressListModel& entries, const 
                                    "e.g. one of the game's debug commands. Select one to change it."));
     tools->addWidget(functionButton_);
     connect(functionButton_, &QPushButton::clicked, this, &ExportTrainerDialog::editGameFunction);
+    auto* readyMade = new QPushButton(tr("Add a ready-made cheat…"));
+    readyMade->setObjectName(QStringLiteral("readyMadeCheatButton"));
+    readyMade->setToolTip(tr("Unreal games: a console command, fly, or a teleport, as a cheat with a hotkey"));
+    auto* readyMenu = new QMenu(readyMade);
+    readyMenu->addAction(tr("Console command…"), this, [this] {
+        bool ok = false;
+        const QString command = QInputDialog::getText(this, tr("Console command"), tr("Command to run when it's switched on:"),
+                                                      QLineEdit::Normal, QStringLiteral("stat fps"), &ok);
+        if (!ok || command.trimmed().isEmpty()) return;
+        const QString off = QInputDialog::getText(this, tr("Console command"),
+                                                  tr("Command to run when it's switched off (empty: none):"), QLineEdit::Normal,
+                                                  command, &ok);
+        if (!ok) return;
+        addConsoleCheat(command.trimmed(), command.trimmed(), off.trimmed());
+    });
+    readyMenu->addAction(tr("Fly"), this, [this] { addFlyCheat(false); });
+    readyMenu->addAction(tr("Fly through walls"), this, [this] { addFlyCheat(true); });
+    readyMenu->addAction(tr("Teleport to a saved spot…"), this, [this] {
+        const auto spots = QJsonDocument::fromJson(QSettings().value("teleport/" + processName_).toByteArray()).array();
+        if (spots.isEmpty()) {
+            QMessageBox::information(this, tr("Teleport"), tr("Save spots for %1 first: Unreal tab > Teleport… > Save this spot.")
+                                                               .arg(processName_));
+            return;
+        }
+        QStringList names;
+        for (const auto& v : spots) names << v.toObject().value("name").toString();
+        bool ok = false;
+        const QString chosen = QInputDialog::getItem(this, tr("Teleport"), tr("Spot:"), names, 0, false, &ok);
+        if (!ok) return;
+        const QJsonObject spot = spots.at(names.indexOf(chosen)).toObject();
+        addTeleportCheat(tr("Teleport: %1").arg(chosen), spot.value("x").toDouble(), spot.value("y").toDouble(),
+                         spot.value("z").toDouble());
+    });
+    readyMade->setMenu(readyMenu);
+    tools->addWidget(readyMade);
     layout->addLayout(tools);
     connect(combineButton_, &QPushButton::clicked, this, [this] {
         const QList<int> rows = selectedRows();
@@ -421,6 +460,47 @@ int ExportTrainerDialog::setGameFunction(const GameFunction& function, int row) 
     r.function = function;
     addRow_(r, function.name, tr("Game function"), describeCall(function), true, {});
     return table_->rowCount() - 1;
+}
+
+void ExportTrainerDialog::addLuaCheat(const QString& name, const QString& script) {
+    Row row;
+    row.kind = Row::Kind::Lua;
+    row.script = {name, script, false, true, {}};
+    addRow_(row, name, tr("Lua script"), {}, true, {});
+    table_->resizeColumnsToContents();
+    table_->horizontalHeader()->setSectionResizeMode(NameColumn, QHeaderView::Stretch);
+    updateButtons();
+}
+
+namespace {
+
+QString luaText(const QString& text) {
+    QString t = text;
+    t.replace(QLatin1Char('\\'), QStringLiteral("\\\\")).replace(QLatin1Char('"'), QStringLiteral("\\\""));
+    return QLatin1Char('"') + t + QLatin1Char('"');
+}
+
+}  // namespace
+
+void ExportTrainerDialog::addConsoleCheat(const QString& name, const QString& command, const QString& offCommand) {
+    QString script = QStringLiteral("assert(unreal.console(%1))\n").arg(luaText(command));
+    if (!offCommand.isEmpty()) {
+        script += QStringLiteral("function onDisable() unreal.console(%1) end\n").arg(luaText(offCommand));
+    }
+    addLuaCheat(name, script);
+}
+
+void ExportTrainerDialog::addFlyCheat(bool throughWalls) {
+    addLuaCheat(throughWalls ? tr("Fly through walls") : tr("Fly"),
+                QStringLiteral("assert(unreal.fly(true%1))\nfunction onDisable() unreal.fly(false) end\n")
+                    .arg(throughWalls ? QStringLiteral(", true") : QString()));
+}
+
+void ExportTrainerDialog::addTeleportCheat(const QString& name, double x, double y, double z) {
+    addLuaCheat(name, QStringLiteral("assert(unreal.teleport(%1, %2, %3))\n")
+                          .arg(x, 0, 'g', 17)
+                          .arg(y, 0, 'g', 17)
+                          .arg(z, 0, 'g', 17));
 }
 
 void ExportTrainerDialog::editGameFunction() {
