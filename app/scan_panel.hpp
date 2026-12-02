@@ -28,6 +28,7 @@ class ScanPanel final : public QWidget {
 
 public:
     static constexpr int kGroupScan = -1;  // "Group of values" in the scan type list
+    static constexpr int kAllTypes = -2;   // "All number types" in the value type list
     explicit ScanPanel(QWidget* parent = nullptr);
     ~ScanPanel() override;
 
@@ -77,7 +78,17 @@ private:
     void editValue(int row);
     mmod::ValueType valueType() const;
     mmod::ScanType scanType() const;
-    bool groupScan() const;  // "Group of values" is chosen (a first scan)
+    bool groupScan() const;
+    // "All number types": one scanner per type (2, 4 and 8-byte whole numbers, float, double),
+    // scanned and narrowed together; their results share the table.
+    struct Lane {
+        mmod::ValueType type;
+        std::shared_ptr<mmod::Scanner> scanner;
+    };
+    QList<Lane> lanes_;
+    bool allTypes() const { return !lanes_.isEmpty(); }
+    bool hasResults() const;
+    mmod::ValueType rowType(int row) const;  // "Group of values" is chosen (a first scan)
 
     mmod::Process* process_ = nullptr;
     mmod::ModuleMap modules_;

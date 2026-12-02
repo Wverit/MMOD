@@ -75,6 +75,7 @@ private slots:
     void debuggerWindow();
     void valueGraph();
     void groupScan();
+    void allTypesScan();
     void updateCheck();
     void saveEditor();
     void shareEntries();
@@ -1187,6 +1188,65 @@ void MainWindowTest::teleportWindow() {
     QVERIFY(again.goTo(1, &error));
     QCOMPARE(where.z, 503.0);
     QSettings().remove(QStringLiteral("teleport/TestGame.exe"));
+}
+
+// Scanner tab > Value type: All number types: the number is found however it's stored (here a
+// 4-byte number and a double, in this test's own memory), each row with its type; next scans
+// narrow every type together, and rows go to the address list with their own type.
+void MainWindowTest::allTypesScan() {
+    struct Values {
+        std::int32_t asInt = 73'519'864;
+        std::int32_t pad = 0;
+        double asDouble = 73'519'864.0;
+    };
+    auto values = std::make_unique<Values>();
+    auto process = mmod::Process::open(static_cast<std::uint32_t>(QCoreApplication::applicationPid()));
+    mmod::app::ScanPanel panel;
+    panel.setProcess(&process);
+    panel.show();
+    auto* type = panel.findChild<QComboBox*>(QStringLiteral("valueTypeCombo"));
+    const int all = type->findData(mmod::app::ScanPanel::kAllTypes);
+    QVERIFY(all >= 0);
+    type->setCurrentIndex(all);
+    panel.findChild<QLineEdit*>(QStringLiteral("scanValueEdit"))->setText(QStringLiteral("73519864"));
+    panel.findChild<QPushButton*>(QStringLiteral("firstScanButton"))->click();
+    auto* results = panel.findChild<QTableWidget*>(QStringLiteral("scanResultsTable"));
+    // The row for an address read as a type (the int is also an 8-byte number: the zeros follow it).
+    auto rowFor = [&](const void* p, const QString& type = QString()) {
+        for (int r = 0; r < results->rowCount(); ++r) {
+            if (results->item(r, 0) && results->item(r, 0)->data(Qt::UserRole + 1).toULongLong() == reinterpret_cast<quintptr>(p) &&
+                results->item(r, 0)->text().contains(type)) {
+                return r;
+            }
+        }
+        return -1;
+    };
+    QTRY_VERIFY_WITH_TIMEOUT(rowFor(&values->asInt, QStringLiteral("(4 Bytes)")) >= 0 && rowFor(&values->asDouble, QStringLiteral("(Double)")) >= 0, 30000);
+    QVERIFY(results->item(rowFor(&values->asInt, QStringLiteral("(4 Bytes)")), 0)->text().contains(QStringLiteral("(4 Bytes)")));
+    QVERIFY(results->item(rowFor(&values->asDouble, QStringLiteral("(Double)")), 0)->text().contains(QStringLiteral("(Double)")));
+
+    // Next scan: both changed the same way are kept.
+    values->asInt = 73'519'000;
+    values->asDouble = 73'519'000.0;
+    auto* scanType = panel.findChild<QComboBox*>(QStringLiteral("scanTypeCombo"));
+    scanType->setCurrentIndex(scanType->findData(static_cast<int>(mmod::ScanType::Decreased)));
+    panel.findChild<QPushButton*>(QStringLiteral("nextScanButton"))->click();
+    QTRY_VERIFY_WITH_TIMEOUT(panel.findChild<QPushButton*>(QStringLiteral("nextScanButton"))->isEnabled(), 30000);
+    QVERIFY(rowFor(&values->asInt, QStringLiteral("(4 Bytes)")) >= 0);
+    QVERIFY(rowFor(&values->asDouble, QStringLiteral("(Double)")) >= 0);
+
+    // Added to the address list with their own types.
+    QList<QPair<int, int>> added;  // type, length
+    connect(&panel, &mmod::app::ScanPanel::addToAddressList, this,
+            [&added](const QList<quint64>&, mmod::ValueType t, int length) { added.append({static_cast<int>(t), length}); });
+    results->clearSelection();
+    results->setSelectionMode(QAbstractItemView::MultiSelection);
+    results->selectRow(rowFor(&values->asInt, QStringLiteral("(4 Bytes)")));
+    results->selectRow(rowFor(&values->asDouble, QStringLiteral("(Double)")));
+    panel.findChild<QPushButton*>(QStringLiteral("addToListButton"))->click();
+    QCOMPARE(added.size(), 2);
+    QVERIFY(added.contains(qMakePair(static_cast<int>(mmod::ValueType::Int32), 4)));
+    QVERIFY(added.contains(qMakePair(static_cast<int>(mmod::ValueType::Double), 8)));
 }
 
 void MainWindowTest::godotTab() {

@@ -1,5 +1,7 @@
 #include "scan_panel.hpp"
 
+#include <QMap>
+#include <QCoreApplication>
 #include <QApplication>
 #include <QCheckBox>
 #include <QClipboard>
@@ -70,6 +72,15 @@ const ValueTypeInfo kValueTypes[] = {
     {mmod::ValueType::Text16, QT_TRANSLATE_NOOP("ScanPanel", "Text (UTF-16)")},
     {mmod::ValueType::Bytes, QT_TRANSLATE_NOOP("ScanPanel", "Array of bytes")},
 };
+
+constexpr int kTypeRole = Qt::UserRole + 7;  // a result's type (All number types)
+
+QString typeName(mmod::ValueType type) {
+    for (const auto& info : kValueTypes) {
+        if (info.type == type) return QCoreApplication::translate("ScanPanel", info.label);
+    }
+    return {};
+}
 
 QString formatValue(mmod::ValueType type, const std::vector<std::byte>& bytes) {
     return QString::fromStdString(mmod::format_value(type, bytes));
@@ -153,6 +164,11 @@ ScanPanel::ScanPanel(QWidget* parent) : QWidget(parent) {
     for (const auto& info : kValueTypes) {
         valueTypeCombo_->addItem(tr(info.label), static_cast<int>(info.type));
     }
+    valueTypeCombo_->addItem(tr("All number types"), kAllTypes);
+    valueTypeCombo_->setItemData(valueTypeCombo_->count() - 1,
+                                 tr("Looks for the number as a 2, 4 or 8-byte whole number, a float and a double at "
+                                    "once, for when you don't know how the game keeps it"),
+                                 Qt::ToolTipRole);
     valueTypeCombo_->setCurrentIndex(valueTypeCombo_->findData(static_cast<int>(mmod::ValueType::Int32)));
     form_->addRow(tr("Value:"), valueEdit_);
     form_->addRow(tr("and:"), value2Edit_);
@@ -212,7 +228,7 @@ ScanPanel::ScanPanel(QWidget* parent) : QWidget(parent) {
     connect(valueEdit_, &QLineEdit::returnPressed, this, [this] {
         if (nextButton_->isEnabled()) {
             startScan(false);
-        } else if (firstButton_->isEnabled() && !(scanner_ && scanner_->has_results())) {
+        } else if (firstButton_->isEnabled() && !hasResults()) {
             startScan(true);
         }
     });
@@ -296,14 +312,18 @@ void ScanPanel::setModules(const mmod::ModuleMap& modules) {
 }
 
 void ScanPanel::addSelectedToList() {
-    if (!scanner_ || !scanner_->has_results()) return;
-    QList<quint64> addresses;
+    if (!hasResults()) return;
+    // Grouped by type (All number types: each row has its own).
+    QMap<int, QList<quint64>> byType;
     for (const auto& index : results_->selectionModel()->selectedRows()) {
-        addresses.append(results_->item(index.row(), 0)->data(kAddressRole).toULongLong());
+        byType[static_cast<int>(rowType(index.row()))].append(results_->item(index.row(), 0)->data(kAddressRole).toULongLong());
     }
-    std::sort(addresses.begin(), addresses.end());
-    if (!addresses.isEmpty()) {
-        emit addToAddressList(addresses, scanner_->value_type(), static_cast<int>(scanner_->value_size()));
+    for (auto it = byType.begin(); it != byType.end(); ++it) {
+        auto addresses = it.value();
+        std::sort(addresses.begin(), addresses.end());
+        const auto type = static_cast<mmod::ValueType>(it.key());
+        const std::size_t size = mmod::fixed_size(type) ? mmod::fixed_size(type) : (scanner_ ? scanner_->value_size() : 4);
+        emit addToAddressList(addresses, type, static_cast<int>(size));
     }
 }
 
@@ -320,7 +340,8 @@ void ScanPanel::showContextMenu(const QPoint& position) {
     });
     menu.addSeparator();
     const quint64 at = results_->item(row, 0)->data(kAddressRole).toULongLong();
-    const int size = static_cast<int>(std::clamp<std::size_t>(scanner_ ? scanner_->value_size() : 4, 1, 8));
+    const int size = static_cast<int>(std::clamp<std::size_t>(
+        mmod::fixed_size(rowType(row)) ? mmod::fixed_size(rowType(row)) : (scanner_ ? scanner_->value_size() : 4), 1, 8));
     menu.addAction(tr("Browse memory here"), this, [this, at] { emit browseMemoryRequested(at); });
     menu.addAction(tr("Find out what writes to this address"), this,
                    [this, at, size] { emit watchRequested(at, size, mmod::WatchKind::Writes); });
@@ -330,7 +351,24 @@ void ScanPanel::showContextMenu(const QPoint& position) {
 }
 
 mmod::ValueType ScanPanel::valueType() const {
-    return static_cast<mmod::ValueType>(valueTypeCombo_->currentData().toInt());
+    const int data = valueTypeCombo_->currentData().toInt();
+    return data == kAllTypes ? mmod::ValueType::Int32 : static_cast<mmod::ValueType>(data);
+}
+
+bool ScanPanel::hasResults() const {
+    if (allTypes()) {
+        for (const auto& lane : lanes_) {
+            if (lane.scanner->has_results()) return true;
+        }
+        return false;
+    }
+    return scanner_ && scanner_->has_results();
+}
+
+mmod::ValueType ScanPanel::rowType(int row) const {
+    const QVariant type = row >= 0 && results_->item(row, 0) ? results_->item(row, 0)->data(kTypeRole) : QVariant();
+    if (type.isValid()) return static_cast<mmod::ValueType>(type.toInt());
+    return scanner_ ? scanner_->value_type() : mmod::ValueType::Int32;
 }
 
 mmod::ScanType ScanPanel::scanType() const {
@@ -344,9 +382,10 @@ bool ScanPanel::groupScan() const {
 }
 
 void ScanPanel::firstOrNewScan() {
-    if (scanner_ && scanner_->has_results()) {
+    if (hasResults()) {
         // "New Scan": forget the results and start over.
         scanner_->reset();
+        lanes_.clear();
         statsLabel_->clear();
         fillResults();
         updateScanTypes();
@@ -367,6 +406,15 @@ void ScanPanel::startScan(bool first) {
     options.include_mapped = mappedCheck_->isChecked();
     const mmod::ValueType type = valueType();
     const bool group = first && groupScan();
+    // All number types: a scanner per type (a first scan), or the ones already going (next scans).
+    if (first) lanes_.clear();
+    if (first && valueTypeCombo_->currentData().toInt() == kAllTypes && !group) {
+        for (const auto t : {mmod::ValueType::Int16, mmod::ValueType::Int32, mmod::ValueType::Int64, mmod::ValueType::Float,
+                             mmod::ValueType::Double}) {
+            lanes_.append({t, std::make_shared<mmod::Scanner>(*process_)});
+        }
+    }
+    const QList<Lane> lanes = lanes_;
     const std::string groupText = valueEdit_->text().toStdString();
     const std::size_t within = static_cast<std::size_t>(groupWithin_->value());
 
@@ -386,6 +434,30 @@ void ScanPanel::startScan(bool first) {
     watcher_->setFuture(QtConcurrent::run([=]() -> Outcome {
         Outcome outcome;
         try {
+            if (!lanes.isEmpty()) {
+                // Each type on its own; a value that doesn't fit a type (1.5 as a whole number)
+                // just leaves that type out.
+                QString lastError;
+                bool any = false;
+                for (const auto& lane : lanes) {
+                    if (progress->cancel) break;
+                    if (!first && !lane.scanner->has_results()) continue;
+                    try {
+                        const auto s = first ? lane.scanner->first_scan(lane.type, request, options, progress)
+                                             : lane.scanner->next_scan(request, progress);
+                        outcome.stats.matches += s.matches;
+                        outcome.stats.bytes_scanned += s.bytes_scanned;
+                        outcome.stats.seconds += s.seconds;
+                        outcome.stats.cancelled = outcome.stats.cancelled || s.cancelled;
+                        any = true;
+                    } catch (const std::invalid_argument& e) {
+                        lastError = QString::fromUtf8(e.what());
+                        lane.scanner->reset();
+                    }
+                }
+                if (!any) outcome.error = lastError;
+                return outcome;
+            }
             outcome.stats = group   ? scanner->group_scan(groupText, within, options, progress)
                             : first ? scanner->first_scan(type, request, options, progress)
                                     : scanner->next_scan(request, progress);
@@ -427,7 +499,7 @@ void ScanPanel::finishScan() {
                             .arg(scanTypeCombo_->currentText(), valueTypeCombo_->currentText(), summary));
     }
     // A group scan's results are the first value of the group: show its type.
-    if (scanner_ && scanner_->has_results()) {
+    if (!allTypes() && scanner_ && scanner_->has_results()) {
         const int index = valueTypeCombo_->findData(static_cast<int>(scanner_->value_type()));
         if (index >= 0) valueTypeCombo_->setCurrentIndex(index);
     }
@@ -436,8 +508,8 @@ void ScanPanel::finishScan() {
 }
 
 void ScanPanel::updateScanTypes() {
-    const bool next = scanner_ && scanner_->has_results();
-    const mmod::ValueType type = next ? scanner_->value_type() : valueType();
+    const bool next = hasResults();
+    const mmod::ValueType type = next && !allTypes() ? scanner_->value_type() : valueType();
     const QVariant keep = scanTypeCombo_->currentData();
 
     scanTypeCombo_->blockSignals(true);
@@ -457,7 +529,7 @@ void ScanPanel::updateScanTypes() {
 
 void ScanPanel::updateControls() {
     const bool attached = process_ != nullptr;
-    const bool hasResults = scanner_ && scanner_->has_results();
+    const bool hasResults = this->hasResults();
     const bool idle = attached && !scanning_ && !externalBusy_;
     const mmod::ScanType type = scanType();
 
@@ -488,8 +560,12 @@ void ScanPanel::updateControls() {
 
 void ScanPanel::fillResults() {
     results_->setRowCount(0);
-    const quint64 total = scanner_ ? scanner_->count() : 0;
-    if (!scanner_ || !scanner_->has_results()) {
+    quint64 total = scanner_ ? scanner_->count() : 0;
+    if (allTypes()) {
+        total = 0;
+        for (const auto& lane : lanes_) total += lane.scanner->has_results() ? lane.scanner->count() : 0;
+    }
+    if (!hasResults()) {
         countLabel_->setText(process_ ? tr("Enter a value and press First Scan.") : QString());
         return;
     }
@@ -497,11 +573,25 @@ void ScanPanel::fillResults() {
                              ? tr("Found: %L1 (showing the first %L2)").arg(total).arg(kMaxShown)
                              : tr("Found: %L1").arg(total));
 
-    const auto type = scanner_->value_type();
-    const auto hits = scanner_->results(kMaxShown);
+    // Each result with its type (All number types: from every type's scanner, the few-result types
+    // first, since those are the likely ones).
+    std::vector<std::pair<mmod::ValueType, mmod::ScanHit>> hits;
+    if (allTypes()) {
+        auto lanes = lanes_;
+        std::sort(lanes.begin(), lanes.end(), [](const Lane& a, const Lane& b) {
+            return (a.scanner->has_results() ? a.scanner->count() : ~0ull) < (b.scanner->has_results() ? b.scanner->count() : ~0ull);
+        });
+        for (const auto& lane : lanes) {
+            if (!lane.scanner->has_results() || hits.size() >= kMaxShown) continue;
+            for (auto& h : lane.scanner->results(kMaxShown - hits.size())) hits.emplace_back(lane.type, std::move(h));
+        }
+    } else {
+        for (auto& h : scanner_->results(kMaxShown)) hits.emplace_back(scanner_->value_type(), std::move(h));
+    }
     results_->setRowCount(static_cast<int>(hits.size()));
     for (int row = 0; row < static_cast<int>(hits.size()); ++row) {
-        const auto& hit = hits[static_cast<std::size_t>(row)];
+        const auto type = hits[static_cast<std::size_t>(row)].first;
+        const auto& hit = hits[static_cast<std::size_t>(row)].second;
         auto* address = new QTableWidgetItem(formatAddress(hit.address));
         address->setData(kAddressRole, static_cast<qulonglong>(hit.address));
         if (const auto* module = modules_.find(hit.address)) {
@@ -511,6 +601,8 @@ void ScanPanel::fillResults() {
             address->setForeground(staticAddressColor(palette()));
             address->setToolTip(formatAddress(hit.address));
         }
+        address->setData(kTypeRole, static_cast<int>(type));
+        if (allTypes()) address->setText(address->text() + QStringLiteral("  (%1)").arg(typeName(type)));
         auto* previous = new QTableWidgetItem(formatValue(type, hit.previous));
         previous->setData(kPreviousRole, toByteArray(hit.previous));
         results_->setItem(row, 0, address);
@@ -523,7 +615,7 @@ void ScanPanel::fillResults() {
 }
 
 void ScanPanel::refreshValues() {
-    if (!process_ || !scanner_ || !scanner_->has_results() || results_->rowCount() == 0) return;
+    if (!process_ || !hasResults() || results_->rowCount() == 0) return;
 
     // Only the rows on screen.
     int first = results_->rowAt(0);
@@ -531,10 +623,10 @@ void ScanPanel::refreshValues() {
     if (first < 0) first = 0;
     if (last < 0) last = results_->rowCount() - 1;
 
-    const auto type = scanner_->value_type();
-    const std::size_t size = scanner_->value_size();
-    std::vector<std::byte> bytes(size);
     for (int row = first; row <= last; ++row) {
+        const auto type = rowType(row);
+        const std::size_t size = mmod::fixed_size(type) ? mmod::fixed_size(type) : scanner_->value_size();
+        std::vector<std::byte> bytes(size);
         const auto address = static_cast<mmod::Address>(results_->item(row, 0)->data(kAddressRole).toULongLong());
         auto* cell = results_->item(row, 1);
         QString text = QStringLiteral("??");
@@ -550,9 +642,9 @@ void ScanPanel::refreshValues() {
 }
 
 void ScanPanel::editValue(int row) {
-    if (!process_ || !scanner_ || !scanner_->has_results()) return;
+    if (!process_ || !hasResults()) return;
     const auto address = static_cast<mmod::Address>(results_->item(row, 0)->data(kAddressRole).toULongLong());
-    const auto type = scanner_->value_type();
+    const auto type = rowType(row);
 
     bool ok = false;
     const QString text = QInputDialog::getText(

@@ -389,6 +389,10 @@ the source and how to contribute.
   increased/decreased (by), changed/unchanged next scans, for 1/2/4/8-byte integers, floats,
   doubles, text, UTF-16 text and byte patterns with `??` wildcards. Uses every CPU core (about
   10 GB/s on the development PC).
+- **All number types:** Value type > **All number types** looks for the number as a 2, 4 and 8-byte
+  whole number, a float and a double at once, for when you don't know how the game keeps it. Each
+  result shows its type (`(Float)`); next scans narrow every type together, and results go to the
+  address list with their own type.
 - **Group scans:** Scan type > **Group of values (near each other)** finds several values that sit
   together, like a player's health, ammo and speed: type `4:100 4:30 f:1.5` (each value with its
   type: `1:` `2:` `4:` `8:` whole numbers of that many bytes, `f:` float, `d:` double) and how many

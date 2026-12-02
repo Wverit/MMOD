@@ -2,6 +2,8 @@
 
 ## Next
 
+- **All number types** scans (Scanner tab > Value type): a number as every whole-number size, float
+  and double at once, each result with its type.
 - **Trainers:** Export Trainer > Add a ready-made cheat: a console command (and the one that turns it
   off), Fly, Fly through walls, or Teleport to a saved spot (Unreal games), each with its own hotkey.
 - **Lua:** `unreal.console`, `unreal.call`, `unreal.functions`, `unreal.position`, `unreal.teleport`,
