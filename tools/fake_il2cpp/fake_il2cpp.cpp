@@ -118,6 +118,37 @@ struct ObfObject {
     std::int32_t prop;  // 0x14: a property's backing field
     ObfObject* self;    // 0x18
 };
+// A tiny Unity scene (UnityEngine.GameObject / Transform and the methods MMOD's scene view calls).
+struct TransformObject;
+struct GameObjectObject {
+    void* klass;
+    void* monitor;
+    std::int32_t id;
+    const wchar_t* name;
+    std::uint8_t active;
+    TransformObject* transform;
+};
+struct TransformObject {
+    void* klass;
+    void* monitor;
+    GameObjectObject* owner;
+    TransformObject* parent;
+    std::vector<TransformObject*>* children;
+    float position[3];
+    float scale[3];
+};
+struct ArrayObject {  // {class, monitor, bounds, length, items...}
+    void* klass;
+    void* monitor;
+    void* bounds;
+    std::uintptr_t length;
+    void* items[16];
+};
+struct Vector3Box {
+    void* klass;
+    void* monitor;
+    float v[3];
+};
 #define OBF_NS "\xE0\xB4\xA0\xE0\xB4\xA1"
 #define OBF_CLASS "\xE0\xB4\xA2\xE0\xB4\xA3"
 #define OBF_VALUE "\xE0\xB4\xA4"
@@ -168,11 +199,29 @@ void* callVec2Sum(void* self, void**, void**);
 void* callToString(void* self, void**, void**);
 void* callInt32ToString(void* self, void**, void**);
 void* callTakeDamage(void* self, void** params, void**);
+void* sceneCount(void*, void**, void**);
+void* sceneAt(void*, void** params, void**);
+void* sceneName(void* self, void**, void**);
+void* sceneRoots(void* self, void**, void**);
+void* objectFromId(void*, void** params, void**);
+void* objectId(void* self, void**, void**);
+void* objectName(void* self, void**, void**);
+void* goTransform(void* self, void**, void**);
+void* goActive(void* self, void**, void**);
+void* goSetActive(void* self, void** params, void**);
+void* tChildCount(void* self, void**, void**);
+void* tChild(void* self, void** params, void** exception);
+void* tOwner(void* self, void**, void**);
+void* tPosition(void* self, void**, void**);
+void* tSetPosition(void* self, void** params, void**);
+void* tScale(void* self, void**, void**);
+void* tSetScale(void* self, void** params, void**);
 
 struct World {
     Image corlib{"mscorlib.dll", "mscorlib.dll"};
     Image game{"Assembly-CSharp.dll", "Assembly-CSharp.dll"};
-    std::vector<Assembly> assemblies{{&corlib}, {&game}};
+    Image unity{"UnityEngine.CoreModule.dll", "UnityEngine.CoreModule.dll"};
+    std::vector<Assembly> assemblies{{&corlib}, {&game}, {&unity}};
     std::vector<void*> assemblyList;
     Class object{"System", "Object", &corlib, 0x02000002, nullptr, nullptr, kHeader, false, nullptr, {}, {}};
     Class string{"System", "String", &corlib, 0x02000003, &object, nullptr, kHeader + 4, false, nullptr, {}, {}};
@@ -184,6 +233,16 @@ struct World {
     Class obf{OBF_NS, OBF_CLASS, &game, 0x02000007, &object, nullptr, sizeof(ObfObject), false, nullptr, {}, {}};
     Class int32_box{"System", "Int32", &corlib, 0x02000004, &object, nullptr, kHeader + 4, true, nullptr, {}, {}};
     Class vec2{"Game", "Vec2", &game, 0x02000008, nullptr, nullptr, kHeader + 8, true, nullptr, {}, {}};
+    Class uobject{"UnityEngine", "Object", &unity, 0x02000002, &object, nullptr, kHeader + 8, false, nullptr, {}, {}};
+    Class gameObject{"UnityEngine", "GameObject", &unity, 0x02000003, &uobject, nullptr, sizeof(GameObjectObject), false, nullptr, {}, {}};
+    Class component{"UnityEngine", "Component", &unity, 0x02000004, &uobject, nullptr, kHeader + 8, false, nullptr, {}, {}};
+    Class transform{"UnityEngine", "Transform", &unity, 0x02000005, &component, nullptr, sizeof(TransformObject), false, nullptr, {}, {}};
+    Class vector3{"UnityEngine", "Vector3", &unity, 0x02000006, nullptr, nullptr, kHeader + 12, true, nullptr, {}, {}};
+    Class sceneStruct{"UnityEngine.SceneManagement", "Scene", &unity, 0x02000007, nullptr, nullptr, kHeader + 4, true, nullptr, {}, {}};
+    Class sceneManager{"UnityEngine.SceneManagement", "SceneManager", &unity, 0x02000008, &object, nullptr, kHeader, false, nullptr, {}, {}};
+    Class array{"System", "Array", &corlib, 0x02000005, &object, nullptr, kHeader, false, nullptr, {}, {}};
+    std::vector<GameObjectObject*> sceneObjects;  // every object in the fake scene
+    std::vector<TransformObject*> sceneRootList;
     Type single{0x0C, "System.Single"};
     Type int32{0x08, "System.Int32"};
     Type float64{0x0D, "System.Double"};
@@ -196,7 +255,8 @@ struct World {
     ObfObject* the_obf = nullptr;
 
     World() {
-        for (Class* c : {&object, &string, &player, &inventory, &manager, &difficulty, &settings, &obf, &int32_box, &vec2}) {
+        for (Class* c : {&object, &string, &player, &inventory, &manager, &difficulty, &settings, &obf, &int32_box, &vec2,
+                         &uobject, &gameObject, &component, &transform, &vector3, &sceneStruct, &sceneManager, &array}) {
             c->type = {c->value_type ? 0x11 : 0x12, nullptr, c};
         }
         object.type.name = "System.Object";
@@ -210,7 +270,56 @@ struct World {
         difficulty.enum_base = &int32;
         difficulty.flags = 0x101;
         settings.flags = 0x100002;
-        corlib.classes = {&object, &string, &int32_box};
+        corlib.classes = {&object, &string, &int32_box, &array};
+        unity.classes = {&uobject, &gameObject, &component, &transform, &vector3, &sceneStruct, &sceneManager};
+        uobject.type.name = "UnityEngine.Object";
+        gameObject.type.name = "UnityEngine.GameObject";
+        component.type.name = "UnityEngine.Component";
+        transform.type.name = "UnityEngine.Transform";
+        vector3.type.name = "UnityEngine.Vector3";
+        sceneStruct.type.name = "UnityEngine.SceneManagement.Scene";
+        sceneManager.type.name = "UnityEngine.SceneManagement.SceneManager";
+        array.type.name = "UnityEngine.GameObject[]";
+        vector3.flags = sceneStruct.flags = 0x109;
+        vector3.fields = {{"x", &single, kHeader, 0x06}, {"y", &single, kHeader + 4, 0x06}, {"z", &single, kHeader + 8, 0x06}};
+        sceneStruct.fields = {{"m_Handle", &int32, kHeader, 0x01}};
+        {
+            // Unity's own methods (what MMOD's scene view calls). 0x96: public static; 0x86: public.
+            auto m = [](Class& c, const char* n, Type* returns, std::vector<Type*> params, std::uint32_t flags, auto* fn) {
+                c.methods.push_back({reinterpret_cast<void*>(fn), n, &c, returns, std::move(params), flags, {}, fn});
+            };
+            m(sceneManager, "get_sceneCount", &int32, {}, 0x96, &sceneCount);
+            m(sceneManager, "GetSceneAt", &sceneStruct.type, {&int32}, 0x96, &sceneAt);
+            m(sceneStruct, "get_name", &string.type, {}, 0x86, &sceneName);
+            m(sceneStruct, "GetRootGameObjects", &array.type, {}, 0x86, &sceneRoots);
+            m(uobject, "FindObjectFromInstanceID", &uobject.type, {&int32}, 0x96, &objectFromId);
+            m(uobject, "GetInstanceID", &int32, {}, 0x86, &objectId);
+            m(uobject, "get_name", &string.type, {}, 0x86, &objectName);
+            m(gameObject, "get_transform", &transform.type, {}, 0x86, &goTransform);
+            m(gameObject, "get_activeSelf", &boolean, {}, 0x86, &goActive);
+            m(gameObject, "SetActive", &nothing, {&boolean}, 0x86, &goSetActive);
+            m(component, "get_gameObject", &gameObject.type, {}, 0x86, &tOwner);
+            m(transform, "get_childCount", &int32, {}, 0x86, &tChildCount);
+            m(transform, "GetChild", &transform.type, {&int32}, 0x86, &tChild);
+            m(transform, "get_position", &vector3.type, {}, 0x86, &tPosition);
+            m(transform, "set_position", &nothing, {&vector3.type}, 0x86, &tSetPosition);
+            m(transform, "get_localScale", &vector3.type, {}, 0x86, &tScale);
+            m(transform, "set_localScale", &nothing, {&vector3.type}, 0x86, &tSetScale);
+        }
+        // The scene: Player (with a Hat), Light, and Secret (switched off).
+        auto add = [&](std::int32_t id, const wchar_t* n, bool active, TransformObject* parent, float x, float y, float z) {
+            auto* go = new GameObjectObject{&gameObject, nullptr, id, n, static_cast<std::uint8_t>(active ? 1 : 0), nullptr};
+            auto* t = new TransformObject{&transform, nullptr, go, parent, new std::vector<TransformObject*>, {x, y, z}, {1, 1, 1}};
+            go->transform = t;
+            if (parent) parent->children->push_back(t);
+            else sceneRootList.push_back(t);
+            sceneObjects.push_back(go);
+            return t;
+        };
+        TransformObject* hero = add(-1001, L"Player", true, nullptr, 1.5f, 0.0f, -2.0f);
+        add(-1002, L"Hat", true, hero, 1.5f, 1.8f, -2.0f);
+        add(-1003, L"Light", true, nullptr, 0.0f, 10.0f, 0.0f);
+        add(-1004, L"Secret", false, nullptr, 5.0f, 0.0f, 5.0f);
         game.classes = {&player, &inventory, &manager, &difficulty, &settings, &obf, &vec2};
         vec2.type.name = "Game.Vec2";
         vec2.flags = 0x109;  // public sealed sequential
@@ -295,6 +404,63 @@ StringObject* newString(const std::wstring& text) {
     s->length = static_cast<std::int32_t>(std::wcslen(s->chars));
     return s;
 }
+// ---- The fake Unity scene's methods ----
+Vector3Box* vector(const float* v) { return new Vector3Box{&world().vector3, nullptr, {v[0], v[1], v[2]}}; }
+GameObjectObject* byId(std::int32_t id) {
+    for (auto* go : world().sceneObjects) {
+        if (go->id == id) return go;
+    }
+    return nullptr;
+}
+void* sceneCount(void*, void**, void**) { return new BoxObject{&world().int32_box, nullptr, 1}; }
+void* sceneAt(void*, void** params, void**) {
+    return new BoxObject{&world().sceneStruct, nullptr, 7 + *static_cast<std::int32_t*>(params[0])};  // a Scene: its handle
+}
+void* sceneName(void* self, void**, void**) {
+    return newString(*static_cast<std::int32_t*>(self) == 7 ? L"FakeLevel" : L"?");
+}
+void* sceneRoots(void*, void**, void**) {
+    auto* a = new ArrayObject{&world().array, nullptr, nullptr, 0, {}};
+    for (auto* t : world().sceneRootList) a->items[a->length++] = t->owner;
+    return a;
+}
+void* objectFromId(void*, void** params, void**) { return byId(*static_cast<std::int32_t*>(params[0])); }
+void* objectId(void* self, void**, void**) {
+    return new BoxObject{&world().int32_box, nullptr, static_cast<GameObjectObject*>(self)->id};
+}
+void* objectName(void* self, void**, void**) { return newString(static_cast<GameObjectObject*>(self)->name); }
+void* goTransform(void* self, void**, void**) { return static_cast<GameObjectObject*>(self)->transform; }
+void* goActive(void* self, void**, void**) {
+    return new BoxObject{&world().int32_box, nullptr, static_cast<GameObjectObject*>(self)->active};
+}
+void* goSetActive(void* self, void** params, void**) {
+    static_cast<GameObjectObject*>(self)->active = *static_cast<std::uint8_t*>(params[0]);
+    return nullptr;
+}
+void* tChildCount(void* self, void**, void**) {
+    return new BoxObject{&world().int32_box, nullptr, static_cast<std::int32_t>(static_cast<TransformObject*>(self)->children->size())};
+}
+void* tChild(void* self, void** params, void** exception) {
+    auto* t = static_cast<TransformObject*>(self);
+    const auto i = *static_cast<std::int32_t*>(params[0]);
+    if (i < 0 || i >= static_cast<std::int32_t>(t->children->size())) {
+        *exception = newString(L"UnityException: Transform child out of bounds");
+        return nullptr;
+    }
+    return (*t->children)[static_cast<std::size_t>(i)];
+}
+void* tOwner(void* self, void**, void**) { return static_cast<TransformObject*>(self)->owner; }
+void* tPosition(void* self, void**, void**) { return vector(static_cast<TransformObject*>(self)->position); }
+void* tSetPosition(void* self, void** params, void**) {
+    std::memcpy(static_cast<TransformObject*>(self)->position, params[0], 12);
+    return nullptr;
+}
+void* tScale(void* self, void**, void**) { return vector(static_cast<TransformObject*>(self)->scale); }
+void* tSetScale(void* self, void** params, void**) {
+    std::memcpy(static_cast<TransformObject*>(self)->scale, params[0], 12);
+    return nullptr;
+}
+
 void* callVec2Sum(void* self, void**, void**) {
     const auto* v = static_cast<const float*>(self);
     return new BoxObject{&world().int32_box, nullptr, static_cast<std::int32_t>(v[0] + v[1])};
@@ -462,7 +628,9 @@ EXPORT bool il2cpp_class_is_subclass_of(void* klass, void* parent, bool) {
 }
 EXPORT void* il2cpp_class_get_type(void* klass) { return &static_cast<Class*>(klass)->type; }
 EXPORT void* il2cpp_type_get_object(void* type) { return type; }
-EXPORT std::uint32_t il2cpp_array_length(void*) { return 0; }
+EXPORT std::uint32_t il2cpp_array_length(void* array) {
+    return static_cast<std::uint32_t>(*reinterpret_cast<std::uintptr_t*>(static_cast<char*>(array) + 3 * sizeof(void*)));
+}
 EXPORT void* il2cpp_object_get_class(void* object) { return *static_cast<void**>(object); }
 
 BOOL APIENTRY DllMain(HMODULE, DWORD, LPVOID) {

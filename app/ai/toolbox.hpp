@@ -45,7 +45,8 @@ struct Change {
     // Clock: the speedhack (the game's clocks through MMOD's helper). Mono: connect to a Unity
     // game's C# runtime (loads MMOD's helper). Call: run one of the game's static C# methods
     // (target: the method; arguments: one text each).
-    enum class Kind { Write, Freeze, Patch, Script, Lua, Helper, Clock, Mono, Call };
+    // Scene: change a Unity object's active/position/scale (sceneId, sceneField; valueText new).
+    enum class Kind { Write, Freeze, Patch, Script, Lua, Helper, Clock, Mono, Call, Scene };
     double speed = 1.0;     // Clock: the new speed
     Kind kind = Kind::Write;
     mmod::PointerPath path;
@@ -61,6 +62,8 @@ struct Change {
     bool enable = true;
     QStringList arguments;  // Call
     QString on;             // Call: the object to call it on ("" for static methods)
+    std::int32_t sceneId = 0;  // Scene: the object's instance ID
+    QString sceneField;        // Scene: "active", "position" or "scale"
     QString summary() const;
 };
 
@@ -131,10 +134,14 @@ private:
         bool scriptEnabled = false;
         QString luaOwner;    // a Lua script run: undo stops it and puts back what it wrote
         std::optional<double> clockSpeed;  // a speedhack change: undo sets this speed again
+        std::optional<std::int32_t> sceneId;  // a scene change: undo sets sceneField back to previousText
+        QString sceneField;
+        QString previousText;
     };
 
     std::optional<Target> resolveTarget(const QJsonObject& input, QString* error) const;
     ToolResult pointerScan(const QJsonObject& input, bool rescan);
+    ToolResult unityScene(const QJsonObject& input);
     std::vector<mmod::PointerPath> pointerResults_;  // the last pointer scan's chains (pointer_rescan narrows them)
     // Any address: an Unreal path (object or field of any type) or an address text.
     std::optional<mmod::Address> resolveAddress(const QString& text, QString* error) const;

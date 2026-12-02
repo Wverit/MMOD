@@ -559,6 +559,80 @@ std::optional<std::string> Client::ask(const std::string& request, std::string* 
     return std::nullopt;
 }
 
+namespace {
+
+// "N\t<id>\t<name>\t<active>\t<children>\t<position>\t<scale>" lines (and "S\t<scene>", "+\t<more>").
+std::vector<SceneNode> sceneNodes(const std::string& text, int* more) {
+    std::vector<SceneNode> out;
+    std::string scene;
+    std::size_t at = 0;
+    while (at < text.size()) {
+        auto end = text.find('\n', at);
+        if (end == std::string::npos) end = text.size();
+        const std::string line = text.substr(at, end - at);
+        at = end + 1;
+        std::vector<std::string> f;
+        for (std::size_t p = 0;;) {
+            const auto tab = line.find('\t', p);
+            f.push_back(line.substr(p, tab == std::string::npos ? std::string::npos : tab - p));
+            if (tab == std::string::npos) break;
+            p = tab + 1;
+        }
+        if (f[0] == "S" && f.size() >= 2) {
+            scene = f[1];
+        } else if (f[0] == "+" && f.size() >= 2) {
+            if (more) *more = std::atoi(f[1].c_str());
+        } else if (f[0] == "N" && f.size() >= 7) {
+            SceneNode n;
+            n.id = static_cast<std::int32_t>(std::strtol(f[1].c_str(), nullptr, 10));
+            n.name = f[2];
+            n.active = f[3] == "1";
+            n.children = std::atoi(f[4].c_str());
+            n.position = f[5] == "-" ? std::string() : f[5];
+            n.scale = f[6] == "-" ? std::string() : f[6];
+            n.scene = scene;
+            out.push_back(std::move(n));
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
+std::optional<std::vector<SceneNode>> Client::scene_roots(std::string* error, int* more) {
+    if (more) *more = 0;
+    const auto reply = ask("scene roots", error);
+    if (!reply) return std::nullopt;
+    return sceneNodes(*reply, more);
+}
+
+std::optional<std::vector<SceneNode>> Client::scene_children(std::int32_t id, std::string* error) {
+    const auto reply = ask("scene children\t" + std::to_string(id), error);
+    if (!reply) return std::nullopt;
+    return sceneNodes(*reply, nullptr);
+}
+
+std::optional<SceneNode> Client::scene_object(std::int32_t id, std::string* error) {
+    const auto reply = ask("scene get\t" + std::to_string(id), error);
+    if (!reply) return std::nullopt;
+    auto nodes = sceneNodes(*reply, nullptr);
+    if (nodes.empty()) {
+        if (error) *error = "That object can't be read.";
+        return std::nullopt;
+    }
+    return nodes.front();
+}
+
+std::optional<std::string> Client::scene_set(std::int32_t id, std::string_view field, std::string_view value,
+                                             std::string* error) {
+    const auto plain = [](std::string_view t) { return !t.empty() && t.find_first_of("\t\r\n") == std::string_view::npos; };
+    if (!plain(field) || !plain(value)) {
+        if (error) *error = "Give a field and a value.";
+        return std::nullopt;
+    }
+    return ask("scene set\t" + std::to_string(id) + "\t" + std::string(field) + "\t" + std::string(value), error);
+}
+
 std::optional<std::vector<Assembly>> Client::assemblies(std::string* error) {
     if (assemblies_) return assemblies_;
     const auto reply = ask("assemblies", error);

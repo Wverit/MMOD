@@ -1,0 +1,50 @@
+#pragma once
+
+#include <QWidget>
+
+#include <memory>
+
+namespace mmod::mono {
+class Client;
+}
+
+class QLabel;
+class QPushButton;
+class QTreeWidget;
+class QTreeWidgetItem;
+
+namespace mmod::app {
+
+// The Unity tab's Scene page: the loaded scenes' objects as a tree, like Unity's hierarchy, with
+// each one's position and scale. Tick or untick Active to show or hide an object (with its
+// children); double-click a position or scale to change it. Children are read when a branch is
+// opened. Everything goes through MMOD's helper on the game's main thread.
+class UnitySceneView final : public QWidget {
+    Q_OBJECT
+
+public:
+    explicit UnitySceneView(QWidget* parent = nullptr);
+
+    void setClient(std::shared_ptr<mmod::mono::Client> client);  // null: not connected
+    void refresh();  // reads the scenes' top-level objects again
+    // Changes an object (as the Active box and the position/scale editing do): field "active"
+    // ("0"/"1"), "position" or "scale" ("x,y,z"). False with *error.
+    bool setValue(qint32 id, const QString& field, const QString& value, QString* error = nullptr);
+
+signals:
+    void logMessage(const QString& message);
+
+private:
+    void expand(QTreeWidgetItem* item);
+    void fill(QTreeWidgetItem* item, const void* node);  // node: a mono::SceneNode
+    void edit(QTreeWidgetItem* item, int column);
+    QTreeWidgetItem* findItem(qint32 id) const;
+
+    std::shared_ptr<mmod::mono::Client> client_;
+    QLabel* status_ = nullptr;
+    QPushButton* refresh_ = nullptr;
+    QTreeWidget* tree_ = nullptr;
+    bool filling_ = false;
+};
+
+}  // namespace mmod::app

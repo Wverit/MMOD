@@ -480,6 +480,29 @@ Unity games (Mono or IL2CPP), after mono_connect. With a class name (Namespace.C
 | `max_fields` | integer | no | Default 150 |
 | `target` | string | yes | A class name or a mono: path |
 
+### unity_scene
+
+Unity games, after mono_connect: the loaded scenes' objects, like Unity's hierarchy. Without `object`: each scene's top-level objects; with an object's ID: that object and its children. Each line: ID, name, active or not, how many children, position and scale.
+
+`mmod-cli unity_scene [object=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `object` | integer | no | An object's ID (from an earlier unity_scene) to list its children |
+
+### unity_scene_set
+
+Unity games, after mono_connect: changes an object in the scene (from unity_scene) on the game's main thread: `active` (true/false hides or shows it with its children), `position` (world, x,y,z) or `scale` (local, x,y,z). The user approves it first; undo puts the old value back.
+
+`mmod-cli unity_scene_set <object> <field> <value> <reason>`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `field` | string: active, position, scale | yes | What to change |
+| `object` | integer | yes | The object's ID, from unity_scene |
+| `reason` | string | yes | One sentence for the user |
+| `value` | string | yes | true/false for active; x,y,z for position and scale |
+
 ### mono_find_objects
 
 Unity games (Mono or IL2CPP), after mono_connect. Lists the objects of a C# class in the game's memory, as mono:object:<hex> paths (use them with mono_describe, read_value, write_value, add_to_address_list; they're valid until the object goes away).

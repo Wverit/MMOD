@@ -35,7 +35,7 @@
 
 namespace {
 
-constexpr int kProtocolVersion = 7;  // 7: struct: objects for call-on (and 0.6.0's fixes)
+constexpr int kProtocolVersion = 8;  // 8: scene requests (the Unity scene view)
 
 HMODULE g_module = nullptr;
 

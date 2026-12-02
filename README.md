@@ -374,6 +374,12 @@ the source and how to contribute.
   `mmod:v1:` line holding the entries (pointer chains, types, update signatures). Post it anywhere;
   others right-click their address list > **Paste entries** (text around it doesn't matter).
   Pasted entries never come in frozen, so pasting doesn't change the game.
+- **Unity scene view:** the Unity tab's **Scene** page lists the loaded scenes' objects as a tree,
+  like Unity's own hierarchy, with each object's position and scale. Open an object to see its
+  children; untick **Active** to hide an object (with everything under it); double-click a position
+  or scale to change it. It all runs through MMOD's helper on the game's main thread, using
+  Unity's own functions. Agents get `unity_scene` (read-only) and `unity_scene_set` (approved first;
+  undo puts the old value back).
 - **Save file editor:** Tools > **Edit a save file** opens a game's save in a hex view. Find a
   value (any number type or text); save again in the game with a different value and press
   **Reload and narrow** to keep only the places that changed to it; or **Compare with** another

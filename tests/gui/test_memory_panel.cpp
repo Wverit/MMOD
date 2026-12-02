@@ -48,6 +48,7 @@
 #include "game_clock.hpp"
 #include "decompile_panel.hpp"
 #include "unity_panel.hpp"
+#include "unity_scene_view.hpp"
 #include "lua_runtime.hpp"
 #include "main_window.hpp"
 #include "memory_panel.hpp"
@@ -65,6 +66,7 @@ private slots:
     void inGameHelper();
     void gameClockSpeed();
     void unityPanel();
+    void unitySceneView();
     void decompileTab();
     void screenshots();
     void liveGame();
@@ -652,6 +654,65 @@ void MemoryPanelTest::inGameHelper() {
 // The Unity tab on the practice program's fake Unity game: connect, browse classes and objects,
 // change a value, add a field to the address list by its Mono path, and find it again after the
 // game restarts. Detaching takes the helper out of the game.
+// Unity tab > Scene: the loaded scene's objects (the fake IL2CPP game's), opened like folders, and
+// changed from the window.
+void MemoryPanelTest::unitySceneView() {
+    QProcess game;
+    game.start(QStringLiteral(MMOD_TEST_TARGET_PATH), {QStringLiteral("--il2cpp")});
+    QVERIFY(game.waitForStarted(5000));
+    QString output;
+    for (int i = 0; i < 50 && !output.contains(QStringLiteral("[q] quit")); ++i) {
+        game.waitForReadyRead(100);
+        output += QString::fromLocal8Bit(game.readAllStandardOutput());
+    }
+    mmod::app::MainWindow window;
+    window.resize(1440, 900);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    window.findChild<QAction*>(QStringLiteral("refreshProcessesAction"))->trigger();
+    window.findChild<QLineEdit*>(QStringLiteral("searchBox"))->setText(QStringLiteral("MMOD-TestTarget"));
+    auto* processes = window.findChild<QTableView*>(QStringLiteral("processView"));
+    for (int r = 0; r < processes->model()->rowCount(); ++r) {
+        if (processes->model()->index(r, 1).data().toString() == QString::number(game.processId())) processes->selectRow(r);
+    }
+    window.findChild<QAction*>(QStringLiteral("attachAction"))->trigger();
+    auto* panel = window.findChild<mmod::app::UnityPanel*>(QStringLiteral("unityPanel"));
+    QVERIFY(panel && panel->isUnityGame());
+    QString error;
+    QVERIFY2(panel->connectToGame(&error), qPrintable(error));
+
+    auto* pages = panel->findChild<QTabWidget*>(QStringLiteral("unityPages"));
+    auto* view = panel->findChild<mmod::app::UnitySceneView*>(QStringLiteral("unitySceneView"));
+    QVERIFY(pages && view);
+    pages->setCurrentWidget(view);  // the first look reads the scene
+    auto* tree = view->findChild<QTreeWidget*>(QStringLiteral("unitySceneTree"));
+    QTRY_COMPARE_WITH_TIMEOUT(tree->topLevelItemCount(), 1, 5000);
+    QTreeWidgetItem* scene = tree->topLevelItem(0);
+    QCOMPARE(scene->text(0), QStringLiteral("Scene: FakeLevel"));
+    QCOMPARE(scene->childCount(), 3);  // Player, Light, Secret
+    QTreeWidgetItem* player = scene->child(0);
+    QCOMPARE(player->text(0), QStringLiteral("Player"));
+    QCOMPARE(player->checkState(1), Qt::Checked);
+    QCOMPARE(player->text(2), QStringLiteral("1.5, 0, -2"));
+    QCOMPARE(scene->child(2)->checkState(1), Qt::Unchecked);  // Secret is switched off
+    player->setExpanded(true);
+    QTRY_COMPARE_WITH_TIMEOUT(player->childCount(), 1, 5000);
+    QCOMPARE(player->child(0)->text(0), QStringLiteral("Hat"));
+    screenshot(&window, QStringLiteral("unity-scene"));
+
+    // Changes go to the game and show in the tree.
+    QVERIFY2(view->setValue(-1001, QStringLiteral("position"), QStringLiteral("2,3,4"), &error), qPrintable(error));
+    QCOMPARE(player->text(2), QStringLiteral("2, 3, 4"));
+    scene->child(2)->setCheckState(1, Qt::Checked);  // show Secret: through the Active box
+    view->refresh();
+    QCOMPARE(tree->topLevelItem(0)->child(2)->checkState(1), Qt::Checked);
+    QCOMPARE(tree->topLevelItem(0)->child(0)->text(2), QStringLiteral("2, 3, 4"));
+    QVERIFY(!view->setValue(99999, QStringLiteral("position"), QStringLiteral("1,1,1"), &error));
+    QVERIFY(error.contains(QStringLiteral("no object with that ID")));
+    game.kill();
+    game.waitForFinished(3000);
+}
+
 void MemoryPanelTest::unityPanel() {
     auto startGame = [](QProcess& game) {
         game.start(QStringLiteral(MMOD_TEST_TARGET_PATH), {QStringLiteral("--mono")});

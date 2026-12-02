@@ -473,6 +473,9 @@ public:
         void* own = g_api.object_get_virtual_method ? g_api.object_get_virtual_method(object, method) : nullptr;
         return own ? own : method;
     }
+    void* unbox(void* boxed) override {
+        return g_api.object_unbox ? g_api.object_unbox(boxed) : static_cast<char*>(boxed) + 2 * sizeof(void*);
+    }
 
     // typeCode() without remembering anything.
     static int plainTypeCode(void* type, void** klassOut) {
@@ -685,7 +688,68 @@ bool present() {
     return false;
 }
 
+struct SceneRequest {
+    call::SceneMethods methods;
+    std::vector<std::string> request;
+    MonoCalls runtime;
+    std::string reply;
+};
+
+void sceneOnMainThread(void* context) {
+    auto* s = static_cast<SceneRequest*>(context);
+    s->reply = call::scene(s->runtime, s->methods, s->request);
+}
+
+void findSceneMethods(call::SceneMethods* m, MonoCalls* runtime) {
+    std::string why;
+    auto need = [&](const char* text, std::size_t arguments, bool optional = false) -> void* {
+        void* method = findMethod(text, arguments, &why);
+        if (!method && !optional && m->missing.empty()) m->missing = text;
+        return method;
+    };
+    m->gameObject = findClass("UnityEngine", "GameObject");
+    if (!m->gameObject) m->missing = "UnityEngine.GameObject";
+    m->sceneCount = need("UnityEngine.SceneManagement.SceneManager:get_sceneCount", 0);
+    m->sceneAt = need("UnityEngine.SceneManagement.SceneManager:GetSceneAt", 1);
+    m->sceneName = need("UnityEngine.SceneManagement.Scene:get_name", 0);
+    m->sceneRoots = need("UnityEngine.SceneManagement.Scene:GetRootGameObjects()", 0);
+    m->fromId = need("UnityEngine.Object:FindObjectFromInstanceID", 1);
+    m->instanceId = need("UnityEngine.Object:GetInstanceID", 0);
+    m->transform = need("UnityEngine.GameObject:get_transform", 0);
+    m->childCount = need("UnityEngine.Transform:get_childCount", 0);
+    m->child = need("UnityEngine.Transform:GetChild", 1);
+    m->ownerObject = need("UnityEngine.Component:get_gameObject", 0);
+    m->activeSelf = need("UnityEngine.GameObject:get_activeSelf", 0);
+    m->setActive = need("UnityEngine.GameObject:SetActive", 1);
+    m->position = need("UnityEngine.Transform:get_position", 0);
+    m->setPosition = need("UnityEngine.Transform:set_position", 1);
+    m->scale = need("UnityEngine.Transform:get_localScale", 0, true);
+    m->setScale = need("UnityEngine.Transform:set_localScale", 1, true);
+    runtime->getName = need("UnityEngine.Object:get_name", 0);
+}
+
 std::string answer(const std::string& request) {
+    if (request.rfind("scene ", 0) == 0) {
+        SceneRequest s;
+        {
+            std::lock_guard lock(g_lock);
+            try {
+                std::string error;
+                if (!load(&error)) return "error " + error;
+                if (!g_api.runtime_invoke || !g_api.class_is_subclass_of || !g_api.array_length ||
+                    !g_api.string_to_utf8 || !g_api.object_get_class) {
+                    return "error " + g_api.module_name + " can't call methods";
+                }
+                findSceneMethods(&s.methods, &s.runtime);
+                s.request = split(request.substr(6));
+            } catch (...) {
+                return "error Mono failed on that request";
+            }
+        }
+        std::string error;
+        if (!main_thread::run(&sceneOnMainThread, &s, 2500, &error)) return "error " + error;
+        return s.reply.empty() ? "error the scene request didn't finish" : s.reply;
+    }
     const bool on = request.rfind("call-on", 0) == 0 && (request.size() == 7 || request[7] == ' ');
     if (on || (request.rfind("call", 0) == 0 && (request.size() == 4 || request[4] == ' '))) {
         // Checked and found under the lock; run on the game's main thread without it (that thread

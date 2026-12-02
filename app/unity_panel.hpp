@@ -11,6 +11,7 @@
 #include <mmod/core/process.hpp>
 
 class QCheckBox;
+class QTabWidget;
 class QComboBox;
 class QLabel;
 class QLineEdit;
@@ -20,6 +21,8 @@ class QTreeWidget;
 class QTreeWidgetItem;
 
 namespace mmod::app {
+
+class UnitySceneView;
 
 // Browses a Unity game's C# code (games that use Mono): its classes, their fields (with live
 // values for static fields and for objects found in memory) and methods. Fields added to the
@@ -94,6 +97,10 @@ private:
     mmod::ModuleMap modules_;
     bool mono_ = false;
     std::shared_ptr<mmod::mono::Client> client_;
+    QTabWidget* pages_ = nullptr;
+    UnitySceneView* sceneView_ = nullptr;
+    bool sceneRead_ = false;
+    QWidget* classBar_ = nullptr;  // the Classes page's buttons
     std::optional<mmod::mono::ClassInfo> shown_;
     std::unordered_map<QTreeWidgetItem*, Node> nodes_;
     QTreeWidgetItem* objectsGroup_ = nullptr;

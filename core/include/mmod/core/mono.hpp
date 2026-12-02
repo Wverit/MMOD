@@ -177,6 +177,17 @@ struct MethodAt {
     std::string label() const;
 };
 
+// One GameObject in a Unity game's loaded scenes (the Unity tab's scene view).
+struct SceneNode {
+    std::int32_t id = 0;     // its instance ID: how MMOD finds it again
+    std::string name;
+    bool active = false;     // activeSelf
+    std::int32_t children = 0;
+    std::string position;    // "x,y,z" (world position)
+    std::string scale;       // "x,y,z" (local scale), "" if the game can't say
+    std::string scene;       // the scene it's in (top-level objects only)
+};
+
 class Client {
 public:
     // Loads MMOD's helper into the game (refused if anti-cheat runs there) and checks the game's
@@ -242,6 +253,16 @@ public:
     // left unknown (method_at() knows it).
     std::optional<MethodAt> method_named(std::string_view text, std::string* error = nullptr);
     std::optional<MethodAt> method_at(Address code, std::string* error = nullptr);
+
+    // ---- The scene view (Unity games) ----
+    // The loaded scenes' top-level objects (in scene order; *more: how many were left out).
+    std::optional<std::vector<SceneNode>> scene_roots(std::string* error = nullptr, int* more = nullptr);
+    std::optional<std::vector<SceneNode>> scene_children(std::int32_t id, std::string* error = nullptr);
+    std::optional<SceneNode> scene_object(std::int32_t id, std::string* error = nullptr);
+    // Changes "active" ("0"/"1"), "position" or "scale" ("x,y,z") of an object, on the game's main
+    // thread; returns the value it had, for undo.
+    std::optional<std::string> scene_set(std::int32_t id, std::string_view field, std::string_view value,
+                                         std::string* error = nullptr);
 
     HelperConnection& helper() { return *helper_; }
 

@@ -580,7 +580,32 @@ void CliTest::unityIl2cppGame() {
     QVERIFY(cli({"attach", QString::number(pid)}).exit == 0);
     QVERIFY2(cli({"get_context"}).out.contains("Unity game (IL2CPP): call mono_connect"), qPrintable(cli({"get_context"}).out));
     Run r = cli({"mono_connect", "Testing the Unity tools on IL2CPP"});
-    QVERIFY2(r.exit == 0 && r.out.contains("(GameAssembly.dll, 2 assemblies)"), qPrintable(r.out + r.err));
+    QVERIFY2(r.exit == 0 && r.out.contains("(GameAssembly.dll, 3 assemblies)"), qPrintable(r.out + r.err));
+
+    // The scene view: the loaded scene's objects, their children, and changes that undo puts back.
+    r = cli({"unity_scene"});
+    QVERIFY2(r.exit == 0 && r.out.contains("Scene FakeLevel:") && r.out.contains("-1001  Player  children 1  position 1.5,0,-2") &&
+                 r.out.contains("-1004  Secret (inactive)"),
+             qPrintable(r.out + r.err));
+    r = cli({"unity_scene", "object=-1001"});
+    QVERIFY2(r.exit == 0 && r.out.contains("Children:") && r.out.contains("-1002  Hat  children 0  position 1.5,1.79999995"),
+             qPrintable(r.out + r.err));
+    r = cli({"unity_scene", "object=12345"});
+    QVERIFY2(r.exit != 0 && (r.out + r.err).contains("no object with that ID"), qPrintable(r.out + r.err));
+    r = cli({"unity_scene_set", "object=-1001", "field=position", "value=3,4.25,-5", "reason=Test moving the player"});
+    QVERIFY2(r.exit == 0 && r.out.contains("was 1.5,0,-2"), qPrintable(r.out + r.err));
+    QVERIFY2(cli({"unity_scene", "object=-1001"}).out.contains("position 3,4.25,-5"), "the player didn't move");
+    r = cli({"unity_scene_set", "object=-1004", "field=active", "value=true", "reason=Test showing a hidden object"});
+    QVERIFY2(r.exit == 0, qPrintable(r.out + r.err));
+    QVERIFY(!cli({"unity_scene"}).out.contains("Secret (inactive)"));
+    r = cli({"unity_scene_set", "object=-1003", "field=scale", "value=2,2", "reason=Bad value"});
+    QVERIFY2(r.exit != 0, qPrintable(r.out + r.err));
+    QVERIFY(cli({"undo"}).exit == 0);  // shows Secret again -> hidden
+    QVERIFY(cli({"undo"}).exit == 0);  // the player's position
+    r = cli({"unity_scene"});
+    QVERIFY2(r.out.contains("-1001  Player  children 1  position 1.5,0,-2") && r.out.contains("Secret (inactive)"),
+             qPrintable(r.out));
+
     r = cli({"mono_describe", "Game.GameManager"});
     QVERIFY2(r.exit == 0 && r.out.contains("(il2cpp:Game.GameManager.instance)") && r.out.contains("difficulty: Game.Difficulty = 2"),
              qPrintable(r.out + r.err));

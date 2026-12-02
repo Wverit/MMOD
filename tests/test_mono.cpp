@@ -89,7 +89,7 @@ TEST_CASE("Unity (Mono and IL2CPP): assemblies, classes, fields and methods") {
     std::string error;
     const auto assemblies = game.client->assemblies(&error);
     REQUIRE(assemblies);
-    REQUIRE(assemblies->size() == 2);
+    REQUIRE(assemblies->size() == (il2cpp ? 3u : 2u));  // the fake IL2CPP game also has UnityEngine.CoreModule
     CHECK((*assemblies)[0].name == "Assembly-CSharp");  // the game's own code first
     const auto types = game.client->types((*assemblies)[0].image, &error);
     REQUIRE(types);

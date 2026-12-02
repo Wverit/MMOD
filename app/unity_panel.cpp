@@ -1,4 +1,5 @@
 #include "unity_panel.hpp"
+#include "unity_scene_view.hpp"
 
 #include "csharp_names.hpp"
 
@@ -18,6 +19,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QSplitter>
+#include <QTabWidget>
 #include <QTimer>
 #include <QTreeWidget>
 #include <QVBoxLayout>
@@ -120,9 +122,27 @@ UnityPanel::UnityPanel(QWidget* parent) : QWidget(parent) {
     splitter->addWidget(left);
     splitter->addWidget(right);
     splitter->setStretchFactor(1, 3);
-    layout->addWidget(splitter, 1);
+    // Two pages: the C# classes, and the scene's objects.
+    pages_ = new QTabWidget(this);
+    pages_->setObjectName(QStringLiteral("unityPages"));
+    pages_->setDocumentMode(true);
+    pages_->addTab(splitter, tr("Classes"));
+    sceneView_ = new UnitySceneView(pages_);
+    pages_->addTab(sceneView_, tr("Scene"));
+    connect(sceneView_, &UnitySceneView::logMessage, this, &UnityPanel::logMessage);
+    connect(pages_, &QTabWidget::currentChanged, this, [this](int index) {
+        // The first look at the Scene page reads it.
+        classBar_->setVisible(pages_->widget(index) != sceneView_);  // the Classes page's buttons
+        if (pages_->widget(index) == sceneView_ && client_ && !sceneRead_) {
+            sceneRead_ = true;
+            sceneView_->refresh();
+        }
+    });
+    layout->addWidget(pages_, 1);
 
-    auto* bottom = new QHBoxLayout;
+    classBar_ = new QWidget(this);
+    auto* bottom = new QHBoxLayout(classBar_);
+    bottom->setContentsMargins(0, 0, 0, 0);
     auto* hint = new QLabel(tr("Static fields show their values; Find objects lists the class's objects in the game. "
                                "Expand objects, structs and lists like folders."));
     hint->setForegroundRole(QPalette::PlaceholderText);
@@ -143,7 +163,7 @@ UnityPanel::UnityPanel(QWidget* parent) : QWidget(parent) {
     bottom->addWidget(suggestButton_);
     bottom->addWidget(findObjectsButton_);
     bottom->addWidget(addButton_);
-    layout->addLayout(bottom);
+    layout->addWidget(classBar_);
 
     refreshTimer_ = new QTimer(this);
     refreshTimer_->setInterval(500);
@@ -187,6 +207,8 @@ void UnityPanel::setProcess(mmod::Process* process, const mmod::ModuleMap& modul
     process_ = process;
     modules_ = modules;
     client_.reset();
+    sceneView_->setClient(nullptr);
+    sceneRead_ = false;
     shown_.reset();
     nodes_.clear();
     objectsGroup_ = nullptr;
@@ -203,6 +225,7 @@ void UnityPanel::setProcess(mmod::Process* process, const mmod::ModuleMap& modul
                                                            : tr("A Unity game (IL2CPP). Connect to browse its C# classes."));
         if (auto existing = MonoLink::instance().client(process->pid())) {
             client_ = existing;
+            sceneView_->setClient(client_);
             finishConnect();
         }
     } else {
@@ -231,6 +254,7 @@ bool UnityPanel::connectToGame(QString* error) {
     if (client_ && client_->helper().ping()) return true;
     QApplication::setOverrideCursor(Qt::WaitCursor);
     client_ = MonoLink::instance().connect(*process_, error);
+    sceneView_->setClient(client_);
     QApplication::restoreOverrideCursor();
     if (!client_) {
         emit logMessage(tr("Couldn't connect to the game's C# code: %1").arg(error ? *error : QString()));

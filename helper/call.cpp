@@ -5,6 +5,8 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <cmath>
+#include <cstdio>
 #include <cctype>
 #include <cstdint>
 #include <cstdlib>
@@ -266,6 +268,197 @@ std::string run(Runtime& r, void* method, void* klass, const std::string& selfTe
     bool threw = false;
     const std::string text = r.toText(result, &threw);
     return threw ? "ok (it returned something that can't be shown as text)" : "ok " + text;
+}
+
+// ---- The Unity scene view ----------------------------------------------------------------------
+
+namespace {
+
+// Calls a method; false if it threw. Results live in the caller's locals (on the stack, where the
+// garbage collector sees them).
+bool invokeOk(Runtime& r, void* method, void* self, void** params, void** result) {
+    void* exception = nullptr;
+    *result = r.invoke(method, self, params, &exception);
+    return exception == nullptr;
+}
+
+bool intResult(Runtime& r, void* method, void* self, std::int32_t* out) {
+    void* boxed = nullptr;
+    if (!method || !invokeOk(r, method, self, nullptr, &boxed) || !boxed) return false;
+    *out = *static_cast<std::int32_t*>(r.unbox(boxed));
+    return true;
+}
+
+std::string vector3(Runtime& r, void* method, void* self) {
+    void* boxed = nullptr;
+    if (!method || !invokeOk(r, method, self, nullptr, &boxed) || !boxed) return "-";
+    const auto* v = static_cast<const float*>(r.unbox(boxed));
+    char text[96];
+    std::snprintf(text, sizeof(text), "%.9g,%.9g,%.9g", v[0], v[1], v[2]);
+    return text;
+}
+
+bool readVector3(const std::string& text, float out[3]) {
+    char* end = nullptr;
+    const char* p = text.c_str();
+    for (int i = 0; i < 3; ++i) {
+        out[i] = std::strtof(p, &end);
+        if (end == p) return false;
+        p = end;
+        if (i < 2) {
+            if (*p != ',') return false;
+            ++p;
+        }
+    }
+    return *p == 0 && std::isfinite(out[0]) && std::isfinite(out[1]) && std::isfinite(out[2]);
+}
+
+std::string oneLine(std::string text) {
+    for (char& c : text) {
+        if (c == '\t' || c == '\n' || c == '\r') c = ' ';
+    }
+    return text;
+}
+
+// "N\t<id>\t<name>\t<active>\t<children>\t<position>\t<scale>" for a GameObject.
+std::string node(Runtime& r, const SceneMethods& m, void* go) {
+    std::int32_t id = 0;
+    if (!intResult(r, m.instanceId, go, &id)) return {};
+    void* nameObject = nullptr;
+    std::string name;
+    if (r.getName && invokeOk(r, r.getName, go, nullptr, &nameObject) && nameObject) name = r.stringText(nameObject);
+    void* activeBoxed = nullptr;
+    const bool active = invokeOk(r, m.activeSelf, go, nullptr, &activeBoxed) && activeBoxed &&
+                        *static_cast<std::uint8_t*>(r.unbox(activeBoxed)) != 0;
+    void* t = nullptr;
+    std::int32_t children = 0;
+    std::string position = "-";
+    std::string scale = "-";
+    if (invokeOk(r, m.transform, go, nullptr, &t) && t) {
+        intResult(r, m.childCount, t, &children);
+        position = vector3(r, m.position, t);
+        if (m.scale) scale = vector3(r, m.scale, t);
+    }
+    return "N\t" + std::to_string(id) + "\t" + oneLine(name) + "\t" + (active ? "1" : "0") + "\t" +
+           std::to_string(children) + "\t" + position + "\t" + scale + "\n";
+}
+
+// The GameObject with this instance ID, or null with *error.
+void* gameObjectById(Runtime& r, const SceneMethods& m, const std::string& text, std::string* error) {
+    char* end = nullptr;
+    std::int32_t id = static_cast<std::int32_t>(std::strtol(text.c_str(), &end, 10));
+    if (text.empty() || *end) {
+        *error = "that isn't an object's ID";
+        return nullptr;
+    }
+    void* params[1] = {&id};
+    void* object = nullptr;
+    if (!invokeOk(r, m.fromId, nullptr, params, &object) || !object) {
+        *error = "there's no object with that ID any more (the scene may have changed)";
+        return nullptr;
+    }
+    void* klass = r.classOf(object);
+    if (!klass || !r.isSubclass(klass, m.gameObject)) {
+        *error = "that ID isn't a GameObject";
+        return nullptr;
+    }
+    return object;
+}
+
+}  // namespace
+
+std::string scene(Runtime& r, const SceneMethods& m, const std::vector<std::string>& request) {
+    if (!m.missing.empty()) return "error this game's Unity has no " + m.missing + " (it was left out of the build)";
+    if (request.empty()) return "error scene needs a request";
+    const std::string& what = request[0];
+    std::string error;
+    if (what == "roots") {
+        std::int32_t count = 0;
+        if (!intResult(r, m.sceneCount, nullptr, &count)) return "error Unity couldn't say which scenes are loaded";
+        std::string out = "ok\n";
+        int shown = 0;
+        int more = 0;
+        for (std::int32_t i = 0; i < count && i < 64; ++i) {
+            std::int32_t index = i;
+            void* params[1] = {&index};
+            void* boxedScene = nullptr;
+            if (!invokeOk(r, m.sceneAt, nullptr, params, &boxedScene) || !boxedScene) continue;
+            alignas(16) std::uint8_t sceneValue[64] = {};
+            std::memcpy(sceneValue, r.unbox(boxedScene), sizeof(std::int32_t));  // a Scene is its handle
+            void* nameObject = nullptr;
+            std::string name;
+            if (invokeOk(r, m.sceneName, sceneValue, nullptr, &nameObject) && nameObject) name = r.stringText(nameObject);
+            out += "S\t" + oneLine(name) + "\n";
+            void* roots = nullptr;
+            if (!invokeOk(r, m.sceneRoots, sceneValue, nullptr, &roots) || !roots) continue;
+            const std::size_t n = r.arrayLength(roots);
+            for (std::size_t k = 0; k < n; ++k) {
+                if (shown >= kMaxSceneNodes) {
+                    ++more;
+                    continue;
+                }
+                void* go = r.arrayItem(roots, k);
+                if (!go) continue;
+                out += node(r, m, go);
+                ++shown;
+            }
+        }
+        if (more) out += "+\t" + std::to_string(more) + "\n";
+        return out;
+    }
+    if (request.size() < 2) return "error say which object (its ID)";
+    void* go = gameObjectById(r, m, request[1], &error);
+    if (!go) return "error " + error;
+    if (what == "get") return "ok\n" + node(r, m, go);
+    void* t = nullptr;
+    if (!invokeOk(r, m.transform, go, nullptr, &t) || !t) return "error that object has no Transform";
+    if (what == "children") {
+        std::int32_t count = 0;
+        intResult(r, m.childCount, t, &count);
+        std::string out = "ok\n";
+        for (std::int32_t i = 0; i < count; ++i) {
+            if (i >= kMaxSceneNodes) {
+                out += "+\t" + std::to_string(count - i) + "\n";
+                break;
+            }
+            std::int32_t index = i;
+            void* params[1] = {&index};
+            void* childTransform = nullptr;
+            if (!invokeOk(r, m.child, t, params, &childTransform) || !childTransform) continue;
+            void* childObject = nullptr;
+            if (!invokeOk(r, m.ownerObject, childTransform, nullptr, &childObject) || !childObject) continue;
+            out += node(r, m, childObject);
+        }
+        return out;
+    }
+    if (what == "set" && request.size() == 4) {
+        const std::string& field = request[2];
+        const std::string& value = request[3];
+        void* ignored = nullptr;
+        if (field == "active") {
+            if (value != "0" && value != "1") return "error active is 0 or 1";
+            void* activeBoxed = nullptr;
+            const bool was = invokeOk(r, m.activeSelf, go, nullptr, &activeBoxed) && activeBoxed &&
+                             *static_cast<std::uint8_t*>(r.unbox(activeBoxed)) != 0;
+            std::uint8_t on = value == "1" ? 1 : 0;
+            void* params[1] = {&on};
+            if (!invokeOk(r, m.setActive, go, params, &ignored)) return "error the game's code refused (it threw)";
+            return std::string("ok ") + (was ? "1" : "0");
+        }
+        if (field == "position" || field == "scale") {
+            void* getter = field == "position" ? m.position : m.scale;
+            void* setter = field == "position" ? m.setPosition : m.setScale;
+            if (!getter || !setter) return "error this game's Unity can't change the " + field;
+            alignas(16) float v[4] = {};
+            if (!readVector3(value, v)) return "error give the " + field + " as x,y,z";
+            const std::string old = vector3(r, getter, t);
+            void* params[1] = {v};
+            if (!invokeOk(r, setter, t, params, &ignored)) return "error the game's code refused (it threw)";
+            return "ok " + old;
+        }
+        return "error MMOD can change active, position or scale";
+    }
+    return "error unknown scene request: " + what;
 }
 
 }  // namespace call

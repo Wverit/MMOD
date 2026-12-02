@@ -54,6 +54,8 @@ public:
     virtual void* arrayItem(void* array, std::size_t index) = 0;
     // The method `object` actually runs for `method` (its override, for virtual methods).
     virtual void* virtualMethod(void* object, void* method) = 0;
+    // A boxed struct's (or number's) data.
+    virtual void* unbox(void* boxed) = 0;
 
     // Found beforehand (under the runtime's lock), for Unity objects by name; null outside Unity.
     void* unityObject = nullptr;  // the class UnityEngine.Object
@@ -82,5 +84,42 @@ struct MethodText {
     std::string parameters;
 };
 bool parse_method(const std::string& text, MethodText* out, std::string* error);
+
+// ---- The Unity scene view ----------------------------------------------------------------------
+//
+// Unity's own methods for walking the loaded scenes, found beforehand by each runtime (under its
+// lock). Objects are named by their instance ID (GameObject.GetInstanceID), found again with
+// Object.FindObjectFromInstanceID on every request, so nothing is held between requests.
+struct SceneMethods {
+    void* gameObject = nullptr;   // the class UnityEngine.GameObject
+    void* sceneCount = nullptr;   // SceneManager:get_sceneCount()
+    void* sceneAt = nullptr;      // SceneManager:GetSceneAt(int)
+    void* sceneName = nullptr;    // Scene:get_name()
+    void* sceneRoots = nullptr;   // Scene:GetRootGameObjects()
+    void* fromId = nullptr;       // Object:FindObjectFromInstanceID(int)
+    void* instanceId = nullptr;   // Object:GetInstanceID()
+    void* transform = nullptr;    // GameObject:get_transform()
+    void* childCount = nullptr;   // Transform:get_childCount()
+    void* child = nullptr;        // Transform:GetChild(int)
+    void* ownerObject = nullptr;  // Component:get_gameObject()
+    void* activeSelf = nullptr;   // GameObject:get_activeSelf()
+    void* setActive = nullptr;    // GameObject:SetActive(bool)
+    void* position = nullptr;     // Transform:get_position()
+    void* setPosition = nullptr;  // Transform:set_position(Vector3)
+    void* scale = nullptr;        // Transform:get_localScale()     (optional)
+    void* setScale = nullptr;     // Transform:set_localScale(Vector3) (optional)
+    std::string missing;          // a needed one the game doesn't have ("" if all are there)
+};
+
+// Runs a scene request on the game's main thread. Requests (tab-separated) and replies:
+//   roots                  -> "ok\n" + per scene "S\t<scene name>\n", then its top-level objects
+//   children <id>          -> "ok\n" + the object's children
+//   get <id>               -> "ok\n" + the object
+//   set <id> active <0|1>  -> "ok <old value>"
+//   set <id> position|scale <x,y,z> -> "ok <old x,y,z>"
+// An object is "N\t<id>\t<name>\t<active 0/1>\t<children>\t<x,y,z position>\t<x,y,z scale or ->".
+// Long lists stop at kMaxSceneNodes ("+\t<how many more>" says so).
+constexpr int kMaxSceneNodes = 3000;
+std::string scene(Runtime& runtime, const SceneMethods& methods, const std::vector<std::string>& request);
 
 }  // namespace call

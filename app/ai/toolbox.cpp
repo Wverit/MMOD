@@ -134,6 +134,8 @@ QString Change::summary() const {
         case Kind::Mono:
             return QObject::tr("Connect to %1's C# code (loads MMOD's helper into the game; it leaves when MMOD detaches)")
                 .arg(target);
+        case Kind::Scene:
+            return QObject::tr("Set %1's %2 to %3 (it's %4 now; undo puts it back)").arg(target, sceneField, valueText, currentText);
         case Kind::Call:
             if (on.isEmpty()) {
                 return QObject::tr("Run the game's C# method %1(%2) on its main thread (undo can't take this back)")
@@ -405,6 +407,20 @@ QJsonArray Toolbox::definitions() {
                               {"filter", stringProp("Only fields/methods whose name or type contains this (case-insensitive)")},
                               {"max_fields", intProp("Default 150")}},
                              {"target"})));
+    tools.append(tool("unity_scene",
+                      "Unity games, after mono_connect: the loaded scenes' objects, like Unity's hierarchy. Without "
+                      "`object`: each scene's top-level objects; with an object's ID: that object and its children. "
+                      "Each line: ID, name, active or not, how many children, position and scale.",
+                      schema({{"object", intProp("An object's ID (from an earlier unity_scene) to list its children")}})));
+    tools.append(tool("unity_scene_set",
+                      "Unity games, after mono_connect: changes an object in the scene (from unity_scene) on the game's "
+                      "main thread: `active` (true/false hides or shows it with its children), `position` (world, "
+                      "x,y,z) or `scale` (local, x,y,z). The user approves it first; undo puts the old value back.",
+                      schema({{"object", intProp("The object's ID, from unity_scene")},
+                              {"field", enumProp({"active", "position", "scale"}, "What to change")},
+                              {"value", stringProp("true/false for active; x,y,z for position and scale")},
+                              {"reason", stringProp("One sentence for the user")}},
+                             {"object", "field", "value", "reason"})));
     tools.append(tool("mono_find_objects",
                       "Unity games (Mono or IL2CPP), after mono_connect. Lists the objects of a C# class in the game's memory, "
                       "as mono:object:<hex> paths (use them with mono_describe, read_value, write_value, "
@@ -518,7 +534,8 @@ bool Toolbox::needsApproval(const QString& name) {
     return name == QLatin1String("write_value") || name == QLatin1String("freeze_value") || name == QLatin1String("run_script") ||
            name == QLatin1String("set_game_speed") || name == QLatin1String("run_lua") ||
            name == QLatin1String("test_helper") || name == QLatin1String("mono_connect") ||
-           name == QLatin1String("disable_instruction") || name == QLatin1String("mono_call");
+           name == QLatin1String("disable_instruction") || name == QLatin1String("mono_call") ||
+           name == QLatin1String("unity_scene_set");
 }
 
 bool Toolbox::runsInBackground(const QString& name) {
@@ -566,6 +583,7 @@ ToolResult Toolbox::run(const ToolCall& call) {
         if (n == "mono_find_classes") return monoFindClasses(call.input);
         if (n == "mono_describe") return monoDescribe(call.input);
         if (n == "mono_find_objects") return monoFindObjects(call.input);
+        if (n == "unity_scene") return unityScene(call.input);
         if (n == "mono_method") return monoMethod(call.input);
         if (n == "rename_csharp") return renameCSharp(call.input);
         if (n == "godot_tree") return godotTree(call.input);
@@ -1584,6 +1602,32 @@ std::variant<ToolResult, Change> Toolbox::prepare(const ToolCall& call) {
         change.reason = call.input.value("reason").toString().trimmed();
         return change;
     }
+    if (call.name == "unity_scene_set") {
+        const auto client = MonoLink::instance().client(process_->pid());
+        if (!client) return ToolResult{"Not connected to the game's C# code yet: call mono_connect first.", true};
+        Change change;
+        change.kind = Change::Kind::Scene;
+        change.sceneId = call.input.value("object").toInt();
+        change.sceneField = call.input.value("field").toString();
+        QString value = call.input.value("value").toVariant().toString().trimmed();
+        if (change.sceneField == "active") {
+            if (value == "true" || value == "1") value = "1";
+            else if (value == "false" || value == "0") value = "0";
+            else return ToolResult{"active is true or false.", true};
+        } else if (change.sceneField != "position" && change.sceneField != "scale") {
+            return ToolResult{"field is active, position or scale.", true};
+        }
+        std::string why;
+        const auto node = client->scene_object(change.sceneId, &why);
+        if (!node) return ToolResult{QString::fromStdString(why), true};
+        change.target = QStringLiteral("%1 (ID %2)").arg(QString::fromStdString(node->name)).arg(node->id);
+        change.currentText = change.sceneField == "active" ? (node->active ? "1" : "0")
+                             : change.sceneField == "position" ? QString::fromStdString(node->position)
+                                                               : QString::fromStdString(node->scale);
+        change.valueText = value;
+        change.reason = call.input.value("reason").toString().trimmed();
+        return change;
+    }
     if (call.name == "mono_call") {
         const auto client = MonoLink::instance().client(process_->pid());
         if (!client) return ToolResult{"Not connected to the game's C# code yet: call mono_connect first.", true};
@@ -1759,6 +1803,21 @@ ToolResult Toolbox::apply(const Change& change) {
                                "classes are in Assembly-CSharp; use mono_find_classes next.")
                     .arg(QString::fromStdString(client->runtime()))
                     .arg(assemblies ? static_cast<int>(assemblies->size()) : 0)};
+    }
+    if (change.kind == Change::Kind::Scene) {
+        const auto client = MonoLink::instance().client(process_->pid());
+        if (!client) return {"Not connected to the game's C# code any more: call mono_connect again.", true};
+        std::string error;
+        const auto old = client->scene_set(change.sceneId, change.sceneField.toStdString(), change.valueText.toStdString(), &error);
+        if (!old) return {"The change didn't work: " + QString::fromStdString(error), true};
+        UndoEntry entry;
+        entry.label = QStringLiteral("%1's %2").arg(change.target, change.sceneField);
+        entry.sceneId = change.sceneId;
+        entry.sceneField = change.sceneField;
+        entry.previousText = QString::fromStdString(*old);
+        undo_.push_back(entry);
+        return {QStringLiteral("Approved and done: %1's %2 is %3 (it was %4; undo puts it back).")
+                    .arg(change.target, change.sceneField, change.valueText, entry.previousText)};
     }
     if (change.kind == Change::Kind::Call) {
         const auto client = MonoLink::instance().client(process_->pid());
@@ -2285,6 +2344,46 @@ ToolResult Toolbox::suggestCSharpNames(const QJsonObject& input) const {
     return {lines.join('\n')};
 }
 
+ToolResult Toolbox::unityScene(const QJsonObject& input) {
+    const auto client = process_ ? MonoLink::instance().client(process_->pid()) : nullptr;
+    if (!client) return {"Not connected to the game's C# code yet: call mono_connect first.", true};
+    auto line = [](const mmod::mono::SceneNode& n) {
+        return QStringLiteral("  %1  %2%3  children %4  position %5  scale %6")
+            .arg(n.id)
+            .arg(QString::fromStdString(n.name), n.active ? QString() : QStringLiteral(" (inactive)"))
+            .arg(n.children)
+            .arg(QString::fromStdString(n.position.empty() ? "?" : n.position),
+                 QString::fromStdString(n.scale.empty() ? "?" : n.scale));
+    };
+    std::string error;
+    QStringList out;
+    if (!input.contains("object")) {
+        int more = 0;
+        const auto roots = client->scene_roots(&error, &more);
+        if (!roots) return {QString::fromStdString(error), true};
+        std::string scene = "\x01";
+        for (const auto& n : *roots) {
+            if (n.scene != scene) {
+                scene = n.scene;
+                out << QStringLiteral("Scene %1:").arg(QString::fromStdString(scene));
+            }
+            out << line(n);
+        }
+        if (more) out << QStringLiteral("  ...and %1 more").arg(more);
+        if (out.isEmpty()) out << QStringLiteral("No scene objects are loaded.");
+        return {out.join('\n')};
+    }
+    const std::int32_t id = input.value("object").toInt();
+    const auto self = client->scene_object(id, &error);
+    if (!self) return {QString::fromStdString(error), true};
+    out << line(*self).trimmed();
+    const auto children = client->scene_children(id, &error);
+    if (!children) return {QString::fromStdString(error), true};
+    if (!children->empty()) out << QStringLiteral("Children:");
+    for (const auto& n : *children) out << line(n);
+    return {out.join('\n')};
+}
+
 QString Toolbox::undoLast() {
     if (undo_.empty() || !process_) return {};
     const UndoEntry entry = undo_.back();
@@ -2293,6 +2392,14 @@ QString Toolbox::undoLast() {
         if (!clock_) return {};
         QString error;
         return clock_->setSpeed(*entry.clockSpeed, &error) ? entry.label : QString();
+    }
+    if (entry.sceneId) {
+        const auto client = MonoLink::instance().client(process_->pid());
+        std::string error;
+        if (!client || !client->scene_set(*entry.sceneId, entry.sceneField.toStdString(), entry.previousText.toStdString(), &error)) {
+            return {};
+        }
+        return entry.label;
     }
     if (!entry.luaOwner.isEmpty()) {
         if (!lua_) return {};

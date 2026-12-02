@@ -66,6 +66,8 @@ qt_add_library(mmod_app STATIC
     update_check.hpp
     save_editor.cpp
     save_editor.hpp
+    unity_scene_view.cpp
+    unity_scene_view.hpp
     inject_dll_dialog.hpp
     pointer_scan_dialog.cpp
     pointer_scan_dialog.hpp
