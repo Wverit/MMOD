@@ -93,6 +93,15 @@ public:
     ScanStats first_scan(ValueType type, const ScanRequest& request, const ScanOptions& options = {},
                          ScanProgress* progress = nullptr);
 
+    // A group scan (a first scan): several values that sit near each other, like a player's
+    // health, ammo and position. `values` is e.g. "4:100 4:50 f:1.5" (1:, 2:, 4:, 8: whole numbers
+    // of that many bytes, f: float, d: double; no prefix: 4 bytes). The results are where the
+    // first value is, with every other one within `within` bytes of it (before or after, in any
+    // order). Next scans then narrow them by the first value. Throws std::invalid_argument for
+    // unusable input.
+    ScanStats group_scan(std::string_view values, std::size_t within, const ScanOptions& options = {},
+                         ScanProgress* progress = nullptr);
+
     // Narrows the current results. Throws std::invalid_argument for unusable input.
     // If cancelled, the previous results are kept.
     ScanStats next_scan(const ScanRequest& request, ScanProgress* progress = nullptr);

@@ -174,16 +174,17 @@ Reads a value right now. Either an Unreal path (player.PlayerInventory.CurrentHe
 
 ### scan_first
 
-Starts a new memory scan of the game's writable memory (replaces earlier results). Use it to find a value shown on screen when there's no Unreal path. 'unknown' remembers everything to compare later. Returns the match count and the first matches.
+Starts a new memory scan of the game's writable memory (replaces earlier results). Use it to find a value shown on screen when there's no Unreal path. 'unknown' remembers everything to compare later. 'group' finds several values that sit near each other (e.g. health 100, ammo 30 and speed 1.5 as value "4:100 4:30 f:1.5"): the results are where the first one is. Returns the match count and the first matches.
 
-`mmod-cli scan_first <value_type> <scan_type> [value=…] [value2=…]`
+`mmod-cli scan_first <value_type> <scan_type> [value=…] [value2=…] [within=…]`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
-| `scan_type` | string: exact, bigger, smaller, between, unknown | yes | How to compare |
-| `value` | string | no | The value (not needed for unknown) |
+| `scan_type` | string: exact, bigger, smaller, between, unknown, group | yes | How to compare |
+| `value` | string | no | The value (not needed for unknown). Group: values with a type prefix each, 1: 2: 4: 8: f: d:, separated by spaces |
 | `value2` | string | no | Upper bound for between |
-| `value_type` | string: int8, int16, int32, int64, float, double, text, text16, bytes | yes | How the value is stored; games mostly use int32 or float |
+| `value_type` | string: int8, int16, int32, int64, float, double, text, text16, bytes | yes | How the value is stored; games mostly use int32 or float (group: ignored) |
+| `within` | integer | no | Group: how many bytes apart the values may be, default 64 |
 
 ### scan_next
 

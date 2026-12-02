@@ -176,11 +176,15 @@ QJsonArray Toolbox::definitions() {
     tools.append(tool("scan_first",
                       "Starts a new memory scan of the game's writable memory (replaces earlier results). Use it to "
                       "find a value shown on screen when there's no Unreal path. 'unknown' remembers everything to "
-                      "compare later. Returns the match count and the first matches.",
-                      schema({{"value_type", enumProp(kScanValueTypes, "How the value is stored; games mostly use int32 or float")},
-                              {"scan_type", enumProp({"exact", "bigger", "smaller", "between", "unknown"}, "How to compare")},
-                              {"value", stringProp("The value (not needed for unknown)")},
-                              {"value2", stringProp("Upper bound for between")}},
+                      "compare later. 'group' finds several values that sit near each other (e.g. health 100, ammo "
+                      "30 and speed 1.5 as value \"4:100 4:30 f:1.5\"): the results are where the first one is. "
+                      "Returns the match count and the first matches.",
+                      schema({{"value_type", enumProp(kScanValueTypes, "How the value is stored; games mostly use int32 or float (group: ignored)")},
+                              {"scan_type", enumProp({"exact", "bigger", "smaller", "between", "unknown", "group"}, "How to compare")},
+                              {"value", stringProp("The value (not needed for unknown). Group: values with a type prefix "
+                                                   "each, 1: 2: 4: 8: f: d:, separated by spaces")},
+                              {"value2", stringProp("Upper bound for between")},
+                              {"within", intProp("Group: how many bytes apart the values may be, default 64")}},
                              {"value_type", "scan_type"})));
     tools.append(tool("scan_next",
                       "Narrows the current scan after the value changed in the game. Ask the user to change it first "
@@ -917,7 +921,8 @@ QString Toolbox::formatHits(std::size_t max) const {
 }
 
 ToolResult Toolbox::scan(const QJsonObject& input, bool first) {
-    const auto scanType = scanTypeFrom(input.value("scan_type").toString());
+    const bool group = first && input.value("scan_type").toString() == QLatin1String("group");
+    const auto scanType = group ? std::optional(mmod::ScanType::Exact) : scanTypeFrom(input.value("scan_type").toString());
     if (!scanType) return {"Unknown scan_type.", true};
     if (scanBusy_) {
         if (const QString why = scanBusy_(); !why.isEmpty()) return {why, true};
@@ -926,7 +931,10 @@ ToolResult Toolbox::scan(const QJsonObject& input, bool first) {
                               input.value("value2").toString().toStdString()};
     scanProgress_.cancel = false;
     mmod::ScanStats stats;
-    if (first) {
+    if (group) {
+        stats = scanner_->group_scan(input.value("value").toString().toStdString(),
+                                     static_cast<std::size_t>(input.value("within").toInt(64)), {}, &scanProgress_);
+    } else if (first) {
         const auto type = mmod::value_type_from_string(input.value("value_type").toString().toStdString());
         if (!type) return {"Unknown value_type.", true};
         stats = scanner_->first_scan(*type, request, {}, &scanProgress_);

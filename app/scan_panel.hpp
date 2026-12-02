@@ -11,6 +11,7 @@
 
 class QCheckBox;
 class QComboBox;
+class QSpinBox;
 class QFormLayout;
 class QLabel;
 class QLineEdit;
@@ -26,6 +27,7 @@ class ScanPanel final : public QWidget {
     Q_OBJECT
 
 public:
+    static constexpr int kGroupScan = -1;  // "Group of values" in the scan type list
     explicit ScanPanel(QWidget* parent = nullptr);
     ~ScanPanel() override;
 
@@ -75,6 +77,7 @@ private:
     void editValue(int row);
     mmod::ValueType valueType() const;
     mmod::ScanType scanType() const;
+    bool groupScan() const;  // "Group of values" is chosen (a first scan)
 
     mmod::Process* process_ = nullptr;
     mmod::ModuleMap modules_;
@@ -96,6 +99,7 @@ private:
     QLineEdit* value2Edit_ = nullptr;
     QComboBox* scanTypeCombo_ = nullptr;
     QComboBox* valueTypeCombo_ = nullptr;
+    QSpinBox* groupWithin_ = nullptr;
     QCheckBox* alignedCheck_ = nullptr;
     QCheckBox* writableCheck_ = nullptr;
     QCheckBox* mappedCheck_ = nullptr;

@@ -7,6 +7,7 @@
 #include <windows.h>
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <cstring>
@@ -298,4 +299,40 @@ TEST_CASE("scan speed over 1 GB", "[.][benchmark]") {
     WARN("changed next scan over 1 GB: " << next.bytes_scanned / 1e9 / next.seconds << " GB/s, "
                                          << next.matches << " matches");
     CHECK(next.matches == 1);
+}
+
+TEST_CASE("group scan finds values that sit near each other") {
+    auto process = Process::open(GetCurrentProcessId());
+    auto t = std::make_unique<Target>();
+    // A decoy: the same health on its own, with no stamina nearby.
+    auto decoy = std::make_unique<std::array<std::int32_t, 512>>();
+    decoy->fill(0);
+    (*decoy)[256] = t->health;
+    Scanner scanner(process);
+
+    // Health, stamina and gold, in any order, within 64 bytes: only the target matches.
+    ScanOptions options;
+    options.aligned = false;  // the packed struct has unaligned fields
+    auto stats = scanner.group_scan("4:1357911 f:75.4 d:1234.5", 64, options);
+    CHECK(contains(scanner, &t->health));
+    CHECK_FALSE(contains(scanner, &(*decoy)[256]));
+    CHECK(scanner.value_type() == ValueType::Int32);
+    CHECK(stats.matches >= 1);
+    CHECK(scanner.group_scan("d:1234.5 4:1357911", 64, options).matches >= 1);  // order doesn't matter
+    CHECK(contains(scanner, &t->gold));
+
+    // Too far apart for an 8-byte window: health and xp are 16 bytes apart.
+    scanner.group_scan("4:1357911 8:9000000000", 8, options);
+    CHECK_FALSE(contains(scanner, &t->health));
+    scanner.group_scan("4:1357911 8:9000000000", 16, options);
+    CHECK(contains(scanner, &t->health));
+
+    // Next scans follow the first value.
+    t->health = 1'357'000;
+    scanner.next_scan(request(ScanType::Decreased));
+    CHECK(contains(scanner, &t->health));
+
+    CHECK_THROWS_AS(scanner.group_scan("4:100", 64), std::invalid_argument);
+    CHECK_THROWS_AS(scanner.group_scan("x:1 4:2", 64), std::invalid_argument);
+    CHECK_THROWS_AS(scanner.group_scan("4:1 4:2", 1'000'000), std::invalid_argument);
 }

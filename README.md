@@ -353,6 +353,11 @@ the source and how to contribute.
   increased/decreased (by), changed/unchanged next scans, for 1/2/4/8-byte integers, floats,
   doubles, text, UTF-16 text and byte patterns with `??` wildcards. Uses every CPU core (about
   10 GB/s on the development PC).
+- **Group scans:** Scan type > **Group of values (near each other)** finds several values that sit
+  together, like a player's health, ammo and speed: type `4:100 4:30 f:1.5` (each value with its
+  type: `1:` `2:` `4:` `8:` whole numbers of that many bytes, `f:` float, `d:` double) and how many
+  bytes apart they may be (64 by default). The results are where the first value is; next scans
+  narrow them as usual. Agents get it as `scan_first` with `scan_type` `group`.
 - **Address list:** keep scan results with a description, edit values, change types and freeze
   values. Addresses inside a game file are kept as `Module.exe+offset` (shown in green), so they
   still work after a restart.

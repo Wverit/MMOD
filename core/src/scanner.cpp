@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <bit>
+#include <cctype>
 #include <chrono>
 #include <cmath>
 #include <cstring>
@@ -503,6 +504,192 @@ ScanStats Scanner::first_scan(ValueType type, const ScanRequest& request, const 
 
     auto state = std::make_unique<State>();
     state->type = type;
+    state->size = size;
+    state->step = step;
+    for (auto& block : found) {
+        if (!block) continue;
+        state->count += block->count;
+        state->blocks.push_back(std::move(*block));
+    }
+    stats.matches = state->count;
+    state_ = std::move(state);
+    stats.seconds = seconds_since(start);
+    return stats;
+}
+
+namespace {
+
+struct GroupItem {
+    ValueType type = ValueType::Int32;
+    ParsedValue value;
+    std::size_t size = 4;
+};
+
+std::vector<GroupItem> parse_group(std::string_view text) {
+    std::vector<GroupItem> items;
+    std::size_t i = 0;
+    while (i < text.size()) {
+        while (i < text.size() && std::isspace(static_cast<unsigned char>(text[i]))) ++i;
+        std::size_t end = i;
+        while (end < text.size() && !std::isspace(static_cast<unsigned char>(text[end]))) ++end;
+        if (end == i) break;
+        std::string_view token = text.substr(i, end - i);
+        i = end;
+        GroupItem item;
+        if (const auto colon = token.find(':'); colon != std::string_view::npos) {
+            const std::string_view prefix = token.substr(0, colon);
+            token = token.substr(colon + 1);
+            if (prefix == "1") item.type = ValueType::Int8;
+            else if (prefix == "2") item.type = ValueType::Int16;
+            else if (prefix == "4") item.type = ValueType::Int32;
+            else if (prefix == "8") item.type = ValueType::Int64;
+            else if (prefix == "f" || prefix == "F") item.type = ValueType::Float;
+            else if (prefix == "d" || prefix == "D") item.type = ValueType::Double;
+            else fail("Unknown type '" + std::string(prefix) + ":' in the group. Use 1: 2: 4: 8: f: or d:.");
+        }
+        try {
+            item.value = parse_value(item.type, token);
+        } catch (const std::invalid_argument& e) {
+            fail("'" + std::string(token) + "': " + e.what());
+        }
+        item.size = fixed_size(item.type);
+        items.push_back(std::move(item));
+    }
+    if (items.size() < 2) fail("A group scan needs at least two values, e.g. 4:100 4:50 f:1.5");
+    if (items.size() > 16) fail("A group scan takes up to 16 values.");
+    return items;
+}
+
+bool group_match(const GroupItem& item, const std::byte* p) {
+    if (item.type == ValueType::Float) {
+        float v;
+        std::memcpy(&v, p, sizeof(v));
+        return std::abs(static_cast<double>(v) - item.value.real) <= item.value.tolerance;
+    }
+    if (item.type == ValueType::Double) {
+        double v;
+        std::memcpy(&v, p, sizeof(v));
+        return std::abs(v - item.value.real) <= item.value.tolerance;
+    }
+    return std::memcmp(p, item.value.bytes.data(), item.size) == 0;
+}
+
+}  // namespace
+
+ScanStats Scanner::group_scan(std::string_view values, std::size_t within, const ScanOptions& options,
+                              ScanProgress* progress) {
+    if (!process_->is_open()) fail("Attach to a process first.");
+    const auto items = parse_group(values);
+    if (within < 8 || within > 4096) fail("Keep the values within 8 to 4096 bytes of each other.");
+    const GroupItem& first = items.front();
+    const std::size_t size = first.size;
+    const std::size_t step = options.aligned ? natural_alignment(first.type) : 1;
+    std::size_t largest = 0;
+    for (const auto& item : items) largest = std::max(largest, item.size);
+
+    // Chunks like a normal scan, but each read reaches `within` bytes beyond it on both sides
+    // (inside the same region), so values just across a chunk edge are seen.
+    struct GroupChunk {
+        Address base = 0;
+        std::size_t span = 0;
+        Address low = 0;  // the region's bounds
+        Address high = 0;
+    };
+    std::vector<GroupChunk> chunks;
+    for (const auto& region : process_->regions()) {
+        if (!region.readable()) continue;
+        if (options.writable_only && !region.writable()) continue;
+        if (!options.include_mapped && region.type == MEM_MAPPED) continue;
+        const Address low = std::max(region.base, options.start);
+        const Address high = std::min(region.base + region.size, options.end);
+        for (Address at = low; at < high; at += kChunkSize) {
+            chunks.push_back({at, std::min<std::size_t>(kChunkSize, high - at), region.base, region.base + region.size});
+        }
+    }
+    std::uint64_t total = 0;
+    for (const auto& c : chunks) total += c.span;
+    if (progress) progress->total = total;
+
+    const auto start = std::chrono::steady_clock::now();
+    std::vector<std::optional<ScanBlock>> found(chunks.size());
+    std::atomic<std::uint64_t> scanned{0};
+    parallel_for(chunks.size(), options.threads, [&](std::size_t c) {
+        if (progress && progress->cancel) return;
+        const GroupChunk& chunk = chunks[c];
+        const Address readFrom = chunk.base - std::min<Address>(within, chunk.base - chunk.low);
+        const Address readTo = std::min<Address>(chunk.high, chunk.base + chunk.span + within + largest);
+        std::vector<std::byte> memory(readTo - readFrom);
+        // Windows reads all or nothing: if a page in the range can't be read (memory being
+        // freed while the scan runs), read page by page and leave out only the pages that fail.
+        constexpr std::size_t kPage = 4096;
+        std::vector<std::uint8_t> bad;  // per page from readFrom (empty: all read)
+        if (process_->read(readFrom, memory.data(), memory.size()) != memory.size()) {
+            bad.assign((memory.size() + kPage - 1) / kPage + 1, 0);
+            Address at = readFrom;
+            while (at < readTo) {
+                const Address next = std::min<Address>((at / kPage + 1) * kPage, readTo);
+                if (process_->read(at, memory.data() + (at - readFrom), next - at) != next - at) {
+                    bad[(at - readFrom) / kPage] = 1;
+                    if ((at - readFrom) % kPage) bad[(at - readFrom) / kPage + 1] = 1;
+                }
+                at = next;
+            }
+        }
+        auto readable = [&](Address a, std::size_t n) {
+            if (bad.empty()) return true;
+            for (std::size_t p = (a - readFrom) / kPage; p <= (a + n - 1 - readFrom) / kPage; ++p) {
+                if (bad[p]) return false;
+            }
+            return true;
+        };
+        const Address end = readTo;
+        std::vector<std::uint32_t> hits;
+        for (std::size_t o = 0; o < chunk.span; o += step) {
+            const Address at = chunk.base + o;
+            if (at + size > end) break;
+            if (!readable(at, size) || !group_match(first, memory.data() + (at - readFrom))) continue;
+            bool all = true;
+            for (std::size_t k = 1; k < items.size() && all; ++k) {
+                const GroupItem& item = items[k];
+                const std::size_t align = options.aligned ? natural_alignment(item.type) : 1;
+                Address from = at > readFrom + within ? at - within : readFrom;
+                from = (from + align - 1) / align * align;
+                if (end < item.size) {
+                    all = false;
+                    break;
+                }
+                const Address to = std::min<Address>(at + within, end - item.size);
+                bool seen = false;
+                for (Address a = from; a <= to && !seen; a += align) {
+                    if (a == at) continue;  // the first value's own place
+                    seen = readable(a, item.size) && group_match(item, memory.data() + (a - readFrom));
+                }
+                all = seen;
+            }
+            if (all) hits.push_back(static_cast<std::uint32_t>(o));
+        }
+        if (!hits.empty()) {
+            // The block keeps memory from its own base.
+            const std::size_t skip = chunk.base - readFrom;
+            const std::size_t keep = std::min(memory.size(), skip + chunk.span + size - 1);
+            std::vector<std::byte> own(memory.begin() + static_cast<std::ptrdiff_t>(skip),
+                                       memory.begin() + static_cast<std::ptrdiff_t>(keep));
+            found[c] = make_block(chunk.base, chunk.span, std::move(own), std::move(hits), size, step);
+        }
+        scanned += chunk.span;
+        if (progress) progress->done += chunk.span;
+    });
+
+    ScanStats stats;
+    stats.bytes_scanned = scanned;
+    if (progress && progress->cancel) {
+        reset();
+        stats.cancelled = true;
+        stats.seconds = seconds_since(start);
+        return stats;
+    }
+    auto state = std::make_unique<State>();
+    state->type = first.type;
     state->size = size;
     state->step = step;
     for (auto& block : found) {

@@ -48,6 +48,7 @@
 #include "cheat_table.hpp"
 #include "debugger_dialog.hpp"
 #include "value_graph.hpp"
+#include "scan_panel.hpp"
 #include "main_window.hpp"
 #include "pointer_scan_dialog.hpp"
 #include "theme.hpp"
@@ -69,6 +70,7 @@ private slots:
     void cheatTable();
     void debuggerWindow();
     void valueGraph();
+    void groupScan();
     void cleanupTestCase();
 
 private:
@@ -965,6 +967,44 @@ void MainWindowTest::valueGraph() {
     QCOMPARE(dialog.samples().size(), count);
     game.kill();
     game.waitForFinished(3000);
+}
+
+// Scanner tab > Group of values: finds where values sit together (here in this test's own memory).
+void MainWindowTest::groupScan() {
+    struct Player {
+        std::int32_t health = 24'680'135;
+        std::int32_t pad[5] = {};
+        float speed = 3.25f;
+    };
+    auto player = std::make_unique<Player>();
+    auto process = mmod::Process::open(static_cast<std::uint32_t>(QCoreApplication::applicationPid()));
+    mmod::app::ScanPanel panel;
+    panel.setProcess(&process);
+    panel.show();
+    auto* type = panel.findChild<QComboBox*>(QStringLiteral("scanTypeCombo"));
+    const int group = type->findData(mmod::app::ScanPanel::kGroupScan);
+    QVERIFY(group >= 0);
+    type->setCurrentIndex(group);
+    auto* within = panel.findChild<QSpinBox*>(QStringLiteral("scanGroupWithin"));
+    QVERIFY(within->isVisibleTo(&panel));
+    QVERIFY(!panel.findChild<QComboBox*>(QStringLiteral("valueTypeCombo"))->isEnabled());
+    panel.findChild<QLineEdit*>(QStringLiteral("scanValueEdit"))->setText(QStringLiteral("4:24680135 f:3.25"));
+    panel.findChild<QPushButton*>(QStringLiteral("firstScanButton"))->click();
+    auto* results = panel.findChild<QTableWidget*>(QStringLiteral("scanResultsTable"));
+    const QString where = QStringLiteral("%1").arg(reinterpret_cast<quintptr>(&player->health), 0, 16).toUpper();
+    QTRY_VERIFY_WITH_TIMEOUT(
+        [&] {
+            for (int r = 0; r < results->rowCount(); ++r) {
+                if (results->item(r, 0) && results->item(r, 0)->text().toUpper().contains(where)) return true;
+            }
+            return false;
+        }(),
+        20000);
+    // After a group scan the scan narrows by the first value (4 bytes), like any other scan.
+    QCOMPARE(panel.findChild<QComboBox*>(QStringLiteral("valueTypeCombo"))->currentData().toInt(),
+             static_cast<int>(mmod::ValueType::Int32));
+    QCOMPARE(type->findData(mmod::app::ScanPanel::kGroupScan), -1);
+    QVERIFY(!within->isVisibleTo(&panel));
 }
 
 void MainWindowTest::godotTab() {

@@ -2,6 +2,9 @@
 
 ## Next
 
+- **Group scans:** Scan type > Group of values finds several values near each other in one scan
+  (`4:100 4:30 f:1.5`, within 64 bytes by default); next scans follow the first value. Agents:
+  `scan_first` with `scan_type` `group`.
 - **Graph a value:** right-click a number in the address list > Graph this value over time: the
   last minute, read 10 times a second, with the lowest, highest and current value.
 - **Step through code:** in the Memory tab, right-click an instruction > Pause the game here. When

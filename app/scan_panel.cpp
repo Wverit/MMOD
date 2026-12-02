@@ -12,6 +12,7 @@
 #include <QInputDialog>
 #include <QLabel>
 #include <QLineEdit>
+#include <QSpinBox>
 #include <QMessageBox>
 #include <QProgressBar>
 #include <QPushButton>
@@ -157,6 +158,13 @@ ScanPanel::ScanPanel(QWidget* parent) : QWidget(parent) {
     form_->addRow(tr("and:"), value2Edit_);
     form_->addRow(tr("Scan type:"), scanTypeCombo_);
     form_->addRow(tr("Value type:"), valueTypeCombo_);
+    groupWithin_ = new QSpinBox;
+    groupWithin_->setObjectName(QStringLiteral("scanGroupWithin"));
+    groupWithin_->setRange(8, 4096);
+    groupWithin_->setValue(64);
+    groupWithin_->setSuffix(tr(" bytes"));
+    groupWithin_->setToolTip(tr("How far apart the values may be (before or after the first one, in any order)"));
+    form_->addRow(tr("Within:"), groupWithin_);
     column->addLayout(form_);
 
     auto* options = new QGroupBox(tr("Memory to scan"));
@@ -327,7 +335,12 @@ mmod::ValueType ScanPanel::valueType() const {
 
 mmod::ScanType ScanPanel::scanType() const {
     const QVariant selected = scanTypeCombo_->currentData();
-    return selected.isValid() ? static_cast<mmod::ScanType>(selected.toInt()) : mmod::ScanType::Exact;
+    if (!selected.isValid() || selected.toInt() == kGroupScan) return mmod::ScanType::Exact;
+    return static_cast<mmod::ScanType>(selected.toInt());
+}
+
+bool ScanPanel::groupScan() const {
+    return scanTypeCombo_->currentData().toInt() == kGroupScan && scanTypeCombo_->currentData().isValid();
 }
 
 void ScanPanel::firstOrNewScan() {
@@ -353,6 +366,9 @@ void ScanPanel::startScan(bool first) {
     options.writable_only = writableCheck_->isChecked();
     options.include_mapped = mappedCheck_->isChecked();
     const mmod::ValueType type = valueType();
+    const bool group = first && groupScan();
+    const std::string groupText = valueEdit_->text().toStdString();
+    const std::size_t within = static_cast<std::size_t>(groupWithin_->value());
 
     progress_.done = 0;
     progress_.total = 0;
@@ -370,8 +386,9 @@ void ScanPanel::startScan(bool first) {
     watcher_->setFuture(QtConcurrent::run([=]() -> Outcome {
         Outcome outcome;
         try {
-            outcome.stats = first ? scanner->first_scan(type, request, options, progress)
-                                  : scanner->next_scan(request, progress);
+            outcome.stats = group   ? scanner->group_scan(groupText, within, options, progress)
+                            : first ? scanner->first_scan(type, request, options, progress)
+                                    : scanner->next_scan(request, progress);
         } catch (const std::exception& e) {
             outcome.error = QString::fromUtf8(e.what());
         }
@@ -409,6 +426,11 @@ void ScanPanel::finishScan() {
         emit logMessage(tr("Scan (%1, %2): %3")
                             .arg(scanTypeCombo_->currentText(), valueTypeCombo_->currentText(), summary));
     }
+    // A group scan's results are the first value of the group: show its type.
+    if (scanner_ && scanner_->has_results()) {
+        const int index = valueTypeCombo_->findData(static_cast<int>(scanner_->value_type()));
+        if (index >= 0) valueTypeCombo_->setCurrentIndex(index);
+    }
     fillResults();
     updateScanTypes();
 }
@@ -426,6 +448,7 @@ void ScanPanel::updateScanTypes() {
                              mmod::allowed_for_type(type, info.type);
         if (allowed) scanTypeCombo_->addItem(tr(info.label), static_cast<int>(info.type));
     }
+    if (!next) scanTypeCombo_->addItem(tr("Group of values (near each other)"), kGroupScan);
     const int index = scanTypeCombo_->findData(keep);
     scanTypeCombo_->setCurrentIndex(index >= 0 ? index : 0);
     scanTypeCombo_->blockSignals(false);
@@ -444,10 +467,18 @@ void ScanPanel::updateControls() {
     nextButton_->setEnabled(idle && hasResults);
     valueEdit_->setEnabled(idle && mmod::needs_value(type));
     form_->setRowVisible(1, mmod::needs_second_value(type));
+    const bool group = !hasResults && groupScan();
+    form_->setRowVisible(4, group);
+    groupWithin_->setEnabled(idle);
+    valueEdit_->setPlaceholderText(group ? tr("e.g. 4:100 4:30 f:1.5") : tr("e.g. 100"));
+    valueEdit_->setToolTip(group ? tr("Values near each other, separated by spaces, each with its type: 1: 2: 4: 8: "
+                                      "(whole numbers of that many bytes), f: (float) or d: (double). The results "
+                                      "are where the first one is.")
+                                 : QString());
     value2Edit_->setEnabled(idle);
     scanTypeCombo_->setEnabled(idle);
     // The value type and memory options are fixed for a scan session, as in other scanners.
-    valueTypeCombo_->setEnabled(idle && !hasResults);
+    valueTypeCombo_->setEnabled(idle && !hasResults && !group);
     alignedCheck_->setEnabled(idle && !hasResults);
     writableCheck_->setEnabled(idle && !hasResults);
     mappedCheck_->setEnabled(idle && !hasResults);
