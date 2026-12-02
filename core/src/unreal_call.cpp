@@ -1269,6 +1269,133 @@ bool set_move_state(const Reader& reader, const Process& process, HelperConnecti
         .has_value();
 }
 
+std::optional<FreeCamera> start_free_camera(const Reader& reader, const Process& process, HelperConnection& helper,
+                                            const ProcessEventInfo& pe, std::string* error) {
+    FreeCamera cam;
+    cam.pawn = reader.player_pawn();
+    const auto controllerField = cam.pawn ? reader.find_property(reader.class_of(cam.pawn), "Controller") : std::nullopt;
+    cam.controller = controllerField ? process.read<Address>(cam.pawn + static_cast<Address>(controllerField->offset)).value_or(0) : 0;
+    if (!cam.pawn || !cam.controller) {
+        *error = "There's no player right now (is a level loaded?).";
+        return std::nullopt;
+    }
+    const auto here = actor_location(reader, process, helper, pe, cam.pawn, error);
+    if (!here) return std::nullopt;
+    const Address cameraClass = reader.find_class("CameraActor");
+    const Address statics = reader.find_class("GameplayStatics");
+    const auto begin = statics ? function_named(reader, process, pe, statics, "BeginDeferredActorSpawnFromClass") : std::nullopt;
+    const auto finish = statics ? function_named(reader, process, pe, statics, "FinishSpawningActor") : std::nullopt;
+    const auto view = function_named(reader, process, pe, cam.controller, "SetViewTargetWithBlend");
+    const FunctionParam* transformParam = nullptr;
+    if (begin) {
+        for (const auto& p : begin->params) {
+            if (p.name == "SpawnTransform") transformParam = &p;
+        }
+    }
+    if (!cameraClass || !begin || !finish || !view || !transformParam || !transformParam->property.struct_type) {
+        *error = "This game can't have a camera put in it this way (no CameraActor, spawning or SetViewTargetWithBlend).";
+        return std::nullopt;
+    }
+    std::vector<std::uint8_t> transform(static_cast<std::size_t>(transformParam->size), 0);
+    const Address ts = transformParam->property.struct_type;
+    const auto rotation = reader.find_property(ts, "Rotation");
+    const auto translation = reader.find_property(ts, "Translation");
+    const auto scale = reader.find_property(ts, "Scale3D");
+    if (!rotation || !translation || !scale) {
+        *error = "This game's Transform isn't one MMOD knows.";
+        return std::nullopt;
+    }
+    cam.at = {here->x, here->y, here->z + 60};  // about eye height
+    putNumbers(reader, *rotation, transform.data() + rotation->offset, {0, 0, 0, 1});
+    putNumbers(reader, *translation, transform.data() + translation->offset, {cam.at.x, cam.at.y, cam.at.z});
+    putNumbers(reader, *scale, transform.data() + scale->offset, {1, 1, 1});
+    const std::string transformArg = hexBytes(transform);
+    const auto spawned = callNamed(reader, process, helper, pe, statics, *begin,
+                                   {{"WorldContextObject", hex(reader.world())}, {"ActorClass", hex(cameraClass)},
+                                    {"SpawnTransform", transformArg}, {"CollisionHandlingOverride", "1"}},
+                                   error);
+    if (!spawned) return std::nullopt;
+    cam.camera = returnedObject(*begin, *spawned);
+    if (!cam.camera) {
+        *error = "The game didn't make the camera.";
+        return std::nullopt;
+    }
+    auto fail = [&](const std::string& why) -> std::optional<FreeCamera> {
+        std::string ignored;
+        stop_free_camera(reader, process, helper, pe, cam, &ignored);
+        if (!why.empty()) *error = why;
+        return std::nullopt;
+    };
+    if (!callNamed(reader, process, helper, pe, statics, *finish, {{"Actor", hex(cam.camera)}, {"SpawnTransform", transformArg}}, error)) {
+        return fail("");
+    }
+    // The player holds still meanwhile (its movement set to None), if it moves the standard way.
+    cam.movement = movementOf(reader, process, cam.pawn);
+    if (cam.movement) {
+        const auto mode = reader.find_property(reader.class_of(cam.movement), "MovementMode");
+        const auto setMode = function_named(reader, process, pe, cam.movement, "SetMovementMode");
+        if (mode && setMode) {
+            cam.movement_mode = process.read<std::uint8_t>(cam.movement + static_cast<Address>(mode->offset)).value_or(kMoveWalking);
+            callNamed(reader, process, helper, pe, cam.movement, *setMode, {{"NewMovementMode", "0"}}, error);  // MOVE_None
+        }
+    }
+    const auto rot = view_rotation(reader, process, cam).value_or(Position{0, 0, 0});
+    if (!move_free_camera(reader, process, helper, pe, cam, cam.at, rot, error) ||
+        !callNamed(reader, process, helper, pe, cam.controller, *view, {{"NewViewTarget", hex(cam.camera)}}, error)) {
+        return fail("");
+    }
+    return cam;
+}
+
+std::optional<Position> view_rotation(const Reader& reader, const Process& process, const FreeCamera& cam) {
+    const auto field = reader.find_property(reader.class_of(cam.controller), "ControlRotation");
+    if (!field || !field->struct_type) return std::nullopt;
+    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(std::max(field->element_size, 24)));
+    if (process.read(cam.controller + static_cast<Address>(field->offset), bytes.data(), bytes.size()) != bytes.size()) {
+        return std::nullopt;
+    }
+    return readVector(reader, *field, bytes.data());  // Pitch, Yaw, Roll
+}
+
+bool move_free_camera(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
+                      FreeCamera& cam, const Position& at, const Position& rotation, std::string* error) {
+    const auto set = function_named(reader, process, pe, cam.camera, "K2_SetActorLocationAndRotation");
+    if (!set) {
+        *error = "The camera can't be moved.";
+        return false;
+    }
+    if (!callNamed(reader, process, helper, pe, cam.camera, *set,
+                   {{"NewLocation", at.text()}, {"NewRotation", rotation.text()}, {"bTeleport", "true"}}, error)) {
+        return false;
+    }
+    cam.at = at;
+    return true;
+}
+
+bool stop_free_camera(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
+                      const FreeCamera& cam, std::string* error) {
+    bool ok = true;
+    if (cam.controller && reader.is_object(cam.controller)) {
+        if (const auto view = function_named(reader, process, pe, cam.controller, "SetViewTargetWithBlend")) {
+            const Address pawn = reader.player_pawn() ? reader.player_pawn() : cam.pawn;
+            ok = callNamed(reader, process, helper, pe, cam.controller, *view, {{"NewViewTarget", hex(pawn)}}, error).has_value();
+        }
+    }
+    if (cam.movement && cam.movement_mode >= 0 && reader.is_object(cam.movement)) {
+        if (const auto setMode = function_named(reader, process, pe, cam.movement, "SetMovementMode")) {
+            std::string ignored;
+            callNamed(reader, process, helper, pe, cam.movement, *setMode, {{"NewMovementMode", std::to_string(cam.movement_mode)}}, &ignored);
+        }
+    }
+    if (cam.camera && reader.is_object(cam.camera)) {
+        if (const auto destroy = function_named(reader, process, pe, cam.camera, "K2_DestroyActor")) {
+            std::string ignored;
+            callNamed(reader, process, helper, pe, cam.camera, *destroy, {}, &ignored);
+        }
+    }
+    return ok;
+}
+
 std::optional<std::string> unlock_console(const Reader& reader, const Process& process, HelperConnection& helper,
                                           const ProcessEventInfo& pe, std::string* error) {
     const ConsoleState before = console_state(reader, process);

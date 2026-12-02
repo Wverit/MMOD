@@ -7,6 +7,7 @@
 #include <atomic>
 #include <mutex>
 #include <memory>
+#include <thread>
 #include <optional>
 #include <string>
 #include <unordered_map>
@@ -77,6 +78,10 @@ public:
     QDialog* openChanges(QString* error = nullptr);
     // The Fly and Through walls boxes.
     bool setMovement(bool fly, bool throughWalls, QString* error = nullptr);
+    // Free camera: the game shown through a camera WASD, Space and Ctrl move (Shift: faster) while
+    // the player holds still; off puts the player's own view back.
+    bool setFreeCamera(bool on, QString* error = nullptr);
+    bool freeCameraOn() const { return freeCamera_.has_value(); }
 
 signals:
     void addPath(const mmod::PointerPath& path, mmod::ValueType type, int length, const QString& description);
@@ -166,6 +171,10 @@ private:
     QPointer<MapDialog> mapDialog_;
     QCheckBox* fly_ = nullptr;
     QCheckBox* walls_ = nullptr;
+    QCheckBox* freeCam_ = nullptr;
+    std::optional<mmod::unreal::FreeCamera> freeCamera_;
+    std::thread freeCamThread_;
+    std::atomic<bool> freeCamRun_{false};
     QFutureWatcher<AttachOutcome>* attachWatcher_ = nullptr;
     QFutureWatcher<std::vector<mmod::unreal::ObjectInfo>>* searchWatcher_ = nullptr;
     bool attaching_ = false;

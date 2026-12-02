@@ -174,6 +174,19 @@ UnrealPanel::UnrealPanel(QWidget* parent) : QWidget(parent) {
     walls_->setToolTip(tr("The player passes through walls and floors (no collision); best with Fly"));
     consoleRow->addWidget(fly_);
     consoleRow->addWidget(walls_);
+    freeCam_ = new QCheckBox(tr("Free camera"));
+    freeCam_->setObjectName(QStringLiteral("unrealFreeCamera"));
+    freeCam_->setToolTip(tr("Photo mode: the game is shown through a camera you fly around with WASD, Space and Ctrl "
+                            "(Shift: faster; the mouse looks around), while your character holds still. Untick to "
+                            "get your own view back."));
+    consoleRow->addWidget(freeCam_);
+    connect(freeCam_, &QCheckBox::clicked, this, [this](bool on) {
+        QString error;
+        if (!setFreeCamera(on, &error)) {
+            QMessageBox::warning(this, tr("Free camera"), error);
+            freeCam_->setChecked(freeCameraOn());
+        }
+    });
     fly_->setToolTip(tr("The player flies where it looks (the engine's Flying movement); hold Space to go up and Ctrl "
                         "to go down while the game is in front. Untick to walk again"));
     flyKeys_ = new QTimer(this);
@@ -329,6 +342,7 @@ UnrealPanel::UnrealPanel(QWidget* parent) : QWidget(parent) {
 }
 
 UnrealPanel::~UnrealPanel() {
+    setFreeCamera(false);
     // The map first, while the game's reader is still here (it puts the player's view back).
     if (mapDialog_) {
         mapDialog_->waitForLoad();
@@ -346,6 +360,7 @@ void UnrealPanel::setProcess(mmod::Process* process, const mmod::ModuleMap& modu
         mapDialog_->waitForLoad();
         mapDialog_->close();  // it's about the old game
     }
+    setFreeCamera(false);  // the player's own view back, while the old game's reader is still here
     attaching_ = false;
     searching_ = false;
     reader_.reset();
@@ -355,6 +370,7 @@ void UnrealPanel::setProcess(mmod::Process* process, const mmod::ModuleMap& modu
     overhead_.reset();
     shots_ = std::make_shared<OverheadShots>();
     if (flyKeys_) flyKeys_->stop();
+    if (freeCam_) freeCam_->setChecked(false);
     if (fly_) fly_->setChecked(false);
     if (walls_) walls_->setChecked(false);
     tree_->clear();
@@ -968,6 +984,68 @@ QDialog* UnrealPanel::openChanges(QString* error) {
     return dialog;
 }
 
+bool UnrealPanel::setFreeCamera(bool on, QString* error) {
+    if (!on) {
+        if (freeCamThread_.joinable()) {
+            freeCamRun_ = false;
+            freeCamThread_.join();
+        }
+        if (freeCamera_ && reader_ && process_) {
+            QString problem;
+            std::string e;
+            if (prepareCalls(&problem)) mmod::unreal::stop_free_camera(*reader_, *process_, *helper_, *processEvent_, *freeCamera_, &e);
+            emit logMessage(tr("Free camera off: the player's own view is back."));
+        }
+        freeCamera_.reset();
+        return true;
+    }
+    if (freeCamera_) return true;
+    if (!prepareCalls(error)) return false;
+    std::string e;
+    freeCamera_ = mmod::unreal::start_free_camera(*reader_, *process_, *helper_, *processEvent_, &e);
+    if (!freeCamera_) {
+        if (error) *error = QString::fromStdString(e);
+        return false;
+    }
+    emit logMessage(tr("Free camera on: WASD, Space and Ctrl move it while the game is in front (Shift: faster)."));
+    // Moving it: keys read while the game is in front, the camera moved about sixty times a second
+    // (its own helper connection, off the window's thread).
+    freeCamRun_ = true;
+    freeCamThread_ = std::thread([this, reader = reader_, process = process_, pe = *processEvent_, cam = *freeCamera_]() mutable {
+        std::string e;
+        auto helper = mmod::HelperConnection::load(*process, mmod::ModuleMap(process->modules()), mmod::default_helper_path(), &e);
+        if (!helper) return;
+        auto held = [](int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; };
+        auto last = std::chrono::steady_clock::now();
+        while (freeCamRun_) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(16));
+            const auto now = std::chrono::steady_clock::now();
+            const double dt = std::min(std::chrono::duration<double>(now - last).count(), 0.1);
+            last = now;
+            const auto rot = mmod::unreal::view_rotation(*reader, *process, cam);
+            if (!rot) continue;
+            DWORD front = 0;
+            GetWindowThreadProcessId(GetForegroundWindow(), &front);
+            mmod::unreal::Position at = cam.at;
+            if (front == process->pid()) {
+                // Where the view looks (pitch, yaw in degrees): forward, right and up.
+                const double p = rot->x * 3.14159265358979 / 180, y = rot->y * 3.14159265358979 / 180;
+                const double fx = std::cos(p) * std::cos(y), fy = std::cos(p) * std::sin(y), fz = std::sin(p);
+                const double rx = -std::sin(y), ry = std::cos(y);
+                const double ahead = (held('W') ? 1 : 0) - (held('S') ? 1 : 0);
+                const double side = (held('D') ? 1 : 0) - (held('A') ? 1 : 0);
+                const double up = (held(VK_SPACE) ? 1 : 0) - (held(VK_CONTROL) ? 1 : 0);
+                const double speed = (held(VK_SHIFT) ? 4000.0 : 1000.0) * dt;  // 10 m/s, 40 with Shift
+                at.x += (fx * ahead + rx * side) * speed;
+                at.y += (fy * ahead + ry * side) * speed;
+                at.z += (fz * ahead + up) * speed;
+            }
+            mmod::unreal::move_free_camera(*reader, *process, *helper, pe, cam, at, *rot, &e);
+        }
+    });
+    return true;
+}
+
 MapDialog* UnrealPanel::openMap(QString* error) {
     if (!reader_ || !process_) {
         if (error) *error = tr("Attach to an Unreal Engine game first.");
@@ -1284,6 +1362,7 @@ void UnrealPanel::updateControls() {
     changes_->setEnabled(ready);
     fly_->setEnabled(ready);
     walls_->setEnabled(ready);
+    freeCam_->setEnabled(ready);
     searchButton_->setEnabled(ready && !searching_);
     auto* item = tree_->currentItem();
     const auto it = item ? nodes_.find(item) : nodes_.end();

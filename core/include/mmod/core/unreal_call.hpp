@@ -193,6 +193,29 @@ std::optional<Position> pick_overhead(const Reader& reader, const Process& proce
                                       const ProcessEventInfo& pe, const GroundTrace& trace, const OverheadCamera& camera,
                                       double u, double v, double aspect, std::string* error);
 
+// ---- The free camera (photo mode) ----
+
+// A camera MMOD puts in the world where the player is, which the game is shown through while the
+// player holds still (its movement set to None); turned with the mouse as the player's view is
+// (the controller's ControlRotation), moved with move_free_camera. stop_free_camera puts the
+// player's own view and movement back and removes the camera.
+struct FreeCamera {
+    Address camera = 0;      // the CameraActor
+    Address controller = 0;  // the player's controller
+    Address pawn = 0;
+    Address movement = 0;    // its CharacterMovementComponent (0: none)
+    int movement_mode = -1;  // what it was (-1: not changed)
+    Position at;
+};
+std::optional<FreeCamera> start_free_camera(const Reader& reader, const Process& process, HelperConnection& helper,
+                                            const ProcessEventInfo& pe, std::string* error);
+// Where the player looks now (the controller's ControlRotation: pitch, yaw, roll in degrees).
+std::optional<Position> view_rotation(const Reader& reader, const Process& process, const FreeCamera& camera);
+bool move_free_camera(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
+                      FreeCamera& camera, const Position& at, const Position& rotation, std::string* error);
+bool stop_free_camera(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
+                      const FreeCamera& camera, std::string* error);
+
 // ---- Fly and through walls ----
 
 struct MoveState {

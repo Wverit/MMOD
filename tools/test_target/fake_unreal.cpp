@@ -181,6 +181,7 @@ std::uint8_t* g_release_target = nullptr; // KismetRenderingLibrary.ReleaseRende
 std::uint8_t* g_camera_class = nullptr;   // SceneCapture2D
 std::uint8_t* g_camera_component_class = nullptr;
 std::uint8_t* g_target_class = nullptr;
+std::uint8_t* g_plain_camera_class = nullptr;  // CameraActor (the free camera)
 std::uint8_t* g_hide_component = nullptr;  // SceneCaptureComponent.HideComponent (counted at +0x208)
 std::uint8_t* g_clear_hidden = nullptr;    // SceneCaptureComponent.ClearHiddenComponents
 int g_targets = 0;
@@ -248,6 +249,13 @@ void fake_process_event(void* self_object, void* function, void* params) {
             put<void*>(camera, 0, fake_vtable());
             put<void*>(a, 0x1A0, root);
             put<void*>(a, 0x2A8, camera);
+            std::memcpy(root + 0x128, p + 0x10 + 0x10, 12);
+            put<void*>(p, 0x50, a);
+        } else if (get<std::uint8_t*>(p, 0x08) == g_plain_camera_class) {
+            std::uint8_t* a = object("CameraActor_" + std::to_string(g_cameras++), g_plain_camera_class, g_level, 0x500);
+            put<void*>(a, 0, fake_vtable());
+            std::uint8_t* root = object("SceneComponent", g_scene_component_class, a, 0x200);
+            put<void*>(a, 0x1A0, root);
             std::memcpy(root + 0x128, p + 0x10 + 0x10, 12);
             put<void*>(p, 0x50, a);
         }
@@ -857,6 +865,11 @@ const FakeUnreal& build_fake_unreal() {
         add_property(rotator_struct, "Pitch", "FloatProperty", 0x0, 4);
         add_property(rotator_struct, "Yaw", "FloatProperty", 0x4, 4);
         add_property(rotator_struct, "Roll", "FloatProperty", 0x8, 4);
+        // The free camera: a plain CameraActor, and where the player looks (ControlRotation).
+        g_plain_camera_class = make_class("CameraActor", actor, 0x500);
+        add_property(controller_class, "ControlRotation", "StructProperty", 0x520, 12, rotator_struct);
+        put<float>(controller, 0x520, -10.0f);
+        put<float>(controller, 0x524, 45.0f);
         g_begin_spawn = fn("BeginDeferredActorSpawnFromClass", statics, 0x04422401, 0x58, 0x50);
         param(g_begin_spawn, "WorldContextObject", "ObjectProperty", 0x00, 8, 0x80, object_class);
         param(g_begin_spawn, "ActorClass", "ClassProperty", 0x08, 8, 0x80, g_class_class);

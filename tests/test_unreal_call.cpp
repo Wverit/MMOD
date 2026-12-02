@@ -335,6 +335,41 @@ TEST_CASE("live view: the map camera's pictures straight off the graphics card")
     CHECK(target.running());
 }
 
+TEST_CASE("free camera: the game seen through a camera while the player holds still") {
+    TestTarget target;
+    auto process = mmod::Process::open(target.pid());
+    const mmod::ModuleMap modules(process.modules());
+    std::string error;
+    auto reader = mmod::unreal::Reader::attach(process, modules, &error);
+    REQUIRE(reader);
+    const auto pe = mmod::unreal::find_process_event(*reader, process, &error);
+    REQUIRE(pe);
+    auto helper = mmod::HelperConnection::load(process, modules, MMOD_HELPER_PATH_W, &error);
+    REQUIRE(helper);
+    const mmod::Address pawn = reader->player_pawn();
+    const auto movementField = reader->find_property(reader->class_of(pawn), "CharacterMovement");
+    const mmod::Address movement = process.read<mmod::Address>(pawn + movementField->offset).value_or(0);
+    auto camera = mmod::unreal::start_free_camera(*reader, process, *helper, *pe, &error);
+    INFO(error);
+    REQUIRE(camera);
+    const auto viewField = reader->find_property(reader->class_of(camera->controller), "ViewTargetForTests");
+    REQUIRE(viewField);
+    CHECK(process.read<mmod::Address>(camera->controller + viewField->offset).value_or(0) == camera->camera);
+    CHECK(reader->class_name(camera->camera) == "CameraActor");
+    CHECK(process.read<std::uint8_t>(movement + 0x201).value_or(9) == 0);  // the player holds still (MOVE_None)
+    const auto look = mmod::unreal::view_rotation(*reader, process, *camera);
+    REQUIRE(look);
+    CHECK(look->x == -10.0);  // pitch
+    CHECK(look->y == 45.0);   // yaw
+    REQUIRE(mmod::unreal::move_free_camera(*reader, process, *helper, *pe, *camera, {500, 600, 700}, *look, &error));
+    CHECK(mmod::unreal::fast_location(*reader, process, camera->camera)->x == 500.0);
+    CHECK(process.read<float>(camera->camera + 0x4F0 + 4).value_or(0) == 45.0f);  // turned as the player looks
+    REQUIRE(mmod::unreal::stop_free_camera(*reader, process, *helper, *pe, *camera, &error));
+    CHECK(process.read<mmod::Address>(camera->controller + viewField->offset).value_or(0) == pawn);
+    CHECK(process.read<std::uint8_t>(movement + 0x201).value_or(0) == 1);  // walking again
+    CHECK(process.read<std::uint8_t>(camera->camera + 0x4FC).value_or(0) == 1);  // gone
+}
+
 TEST_CASE("fly: going up and down (the movement's velocity)") {
     TestTarget target;
     auto process = mmod::Process::open(target.pid());

@@ -2,6 +2,9 @@
 
 ## Next
 
+- **Free camera** (Unreal tab): photo mode. The game is shown through a camera you fly with WASD,
+  Space and Ctrl (Shift: faster; the mouse looks around) while your character holds still; untick
+  to get your own view back.
 - **Map:** a **Nearby** list beside it (the world's objects nearest to you first, narrowed by the
   Highlight box; double-click one to go next to it), your saved Teleport spots as pins (double-click
   one to go there exactly) and a trail of where you've been.

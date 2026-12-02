@@ -126,6 +126,10 @@ the source and how to contribute.
 
 ## Features in detail
 
+- **Free camera (Unreal tab):** photo mode. MMOD puts a camera where you stand and the game is shown
+  through it; fly it with **WASD**, **Space** and **Ctrl** (**Shift**: faster) while the game is in
+  front, and look around with the mouse as usual. Your character holds still meanwhile (its
+  movement is set to none). Untick it (or detach) and your own view and movement come back.
 - **What changed? (Unreal tab):** **Take snapshot** reads every number and bool of the player and of
   what its fields hold, two steps on (inventory, components, controller, stats); do something in
   the game (fire a shot, pick something up) and **Compare** lists the ones that changed by name,
