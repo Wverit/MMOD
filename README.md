@@ -319,7 +319,9 @@ the source and how to contribute.
   Blueprint script changes through engine code is traced to e.g. `BP_PlayerInventory_C.UpdateHunger`.
 - **Fly and through walls (Unreal):** the Unreal tab's **Fly** box puts the player in the engine's
   Flying movement (it flies where it looks); **Through walls** switches its collision off (and flies
-  too: walking without collision would drop through the floor). Untick to walk again. It works through the engine's own functions, so it also works in games that left the
+  too: walking without collision would drop through the floor). While flying, hold **Space** to go
+  up and **Ctrl** to go down (MMOD reads the keys only while the game is in front), for games whose
+  flying only follows the camera sideways. Untick to walk again. It works through the engine's own functions, so it also works in games that left the
   `fly` and `ghost` console commands out. Agents get `unreal_fly` (approved first; undo puts it back).
 - **Teleport:** **Teleport…** in the Unreal tab (the player), or right-click an object in the Unity
   tab's Scene page. It shows where it is now, keeps saved spots per game (**Save this spot**,
@@ -331,7 +333,10 @@ the source and how to contribute.
   grid and a scale bar. Scroll to zoom, drag to move, type in the box to highlight things by name or
   class (Chest, Door, Item). **Double-click** a spot to go there: MMOD asks the engine where the
   ground is there (its own line trace, `LineTraceSingle`) and puts you on it; **Shift+double-click**
-  keeps your height. The actors are read from memory; only the trace and the move run in the game.
+  keeps your height. Indoors or underground you land on the floor at your level, not on the roof.
+  **3D** switches to a perspective view from above at an angle (right-drag or Ctrl+drag to turn and
+  tilt it); **+** and **−** zoom in either view. The actors are read from memory; only the trace and
+  the move run in the game, and a double-click takes a few milliseconds.
 - **Call Unreal functions:** in the Unreal tab, right-click an object (or a field holding one) >
   **Call a function…** lists its functions, Blueprint and C++ (`IncreaseHealth(Int Amount)`,
   `AddItem(...)`), with a box for each parameter, and shows what the call gave back. Numbers,

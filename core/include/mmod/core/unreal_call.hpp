@@ -125,6 +125,17 @@ std::optional<Position> fast_location(const Reader& reader, const Process& proce
 std::optional<double> ground_height(const Reader& reader, const Process& process, HelperConnection& helper,
                                     const ProcessEventInfo& pe, double x, double y, double from_z, double to_z,
                                     std::string* error);
+// The trace function, found once (slow: it means looking through every object; safe to do off the
+// window's thread) and then used for each ground_height (fast).
+struct GroundTrace {
+    Address library = 0;  // KismetSystemLibrary
+    UFunctionInfo function;
+};
+std::optional<GroundTrace> find_ground_trace(const Reader& reader, const Process& process, const ProcessEventInfo& pe,
+                                             std::string* error);
+std::optional<double> ground_height(const Reader& reader, const Process& process, HelperConnection& helper,
+                                    const ProcessEventInfo& pe, const GroundTrace& trace, double x, double y,
+                                    double from_z, double to_z, std::string* error);
 
 // ---- Fly and through walls ----
 
@@ -140,6 +151,11 @@ std::optional<MoveState> move_state(const Reader& reader, const Process& process
 // floor).
 bool set_move_state(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
                     Address pawn, const MoveState& state, std::string* error);
+// Up or down while flying, for games whose flying only goes where the player walks (not where it
+// looks): sets the vertical part of CharacterMovement's Velocity to direction (-1..1) times its
+// MaxFlySpeed, written in memory (nothing runs in the game). Called again and again while a key
+// is held; the engine's own movement still sweeps, so walls and floors still stop the player.
+bool push_vertical(const Reader& reader, Process& process, Address pawn, double direction, std::string* error);
 
 // Creates the in-game console (GameplayStatics.SpawnObject of GEngine's ConsoleClass inside the
 // viewport) and makes it the viewport's console, if it has none. Returns what happened, for people.

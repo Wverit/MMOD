@@ -14,6 +14,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <numbers>
 
 namespace mmod::app {
 namespace {
@@ -35,7 +36,56 @@ double percentile(std::vector<double> v, double p) {
     return v[k];
 }
 
+struct Vec {
+    double x = 0, y = 0, z = 0;
+    Vec operator+(const Vec& o) const { return {x + o.x, y + o.y, z + o.z}; }
+    Vec operator-(const Vec& o) const { return {x - o.x, y - o.y, z - o.z}; }
+    Vec operator*(double k) const { return {x * k, y * k, z * k}; }
+    double dot(const Vec& o) const { return x * o.x + y * o.y + z * o.z; }
+    Vec cross(const Vec& o) const { return {y * o.z - z * o.y, z * o.x - x * o.z, x * o.y - y * o.x}; }
+    Vec unit() const {
+        const double n = std::sqrt(dot(*this));
+        return n > 0 ? *this * (1 / n) : *this;
+    }
+};
+
+double radians(double degrees) {
+    return degrees * std::numbers::pi / 180;
+}
+
 }  // namespace
+
+// The 3D view's camera: at `distance` from the view's centre, turned by yaw and tilted down by
+// pitch; at the centre's distance one world unit is scale_ pixels.
+struct MapView::Camera {
+    Vec eye, forward, right, up;
+    double focal = 1, distance = 1, width = 1, height = 1;
+
+    // Camera space: across, up, depth.
+    Vec toCamera(const Vec& p) const {
+        const Vec d = p - eye;
+        return {d.dot(right), d.dot(up), d.dot(forward)};
+    }
+    QPointF screen(const Vec& c) const {
+        return {width / 2 + focal * c.x / c.z, height / 2 - focal * c.y / c.z};
+    }
+    double nearest() const { return distance * 0.01; }
+};
+
+MapView::Camera MapView::camera() const {
+    Camera c;
+    c.width = std::max(width(), 1);
+    c.height = std::max(height(), 1);
+    c.focal = c.height / (2 * std::tan(radians(30)));  // a 60° view
+    c.distance = c.focal / scale_;
+    const double p = radians(pitch_), y = radians(yaw_);
+    const Vec out{-std::cos(p) * std::sin(y), std::cos(p) * std::cos(y), std::sin(p)};  // from the centre to the eye
+    c.eye = Vec{centerX_, centerY_, centerZ_} + out * c.distance;
+    c.forward = (out * -1).unit();
+    c.right = Vec{0, 0, 1}.cross(c.forward).unit();
+    c.up = c.forward.cross(c.right).unit();
+    return c;
+}
 
 // ---- MapView ----
 
@@ -57,25 +107,45 @@ void MapView::setPlayer(std::optional<mmod::unreal::Position> player) {
     update();
 }
 
+bool MapView::lit(const mmod::unreal::MapActor& a) const {
+    return !highlight_.isEmpty() && (QString::fromStdString(a.name).contains(highlight_, Qt::CaseInsensitive) ||
+                                     QString::fromStdString(a.class_name).contains(highlight_, Qt::CaseInsensitive));
+}
+
 void MapView::setHighlight(const QString& text) {
     highlight_ = text.trimmed();
     highlighted_ = 0;
     if (!highlight_.isEmpty()) {
-        for (const auto& a : actors_) {
-            if (QString::fromStdString(a.name).contains(highlight_, Qt::CaseInsensitive) ||
-                QString::fromStdString(a.class_name).contains(highlight_, Qt::CaseInsensitive)) {
-                ++highlighted_;
-            }
-        }
+        for (const auto& a : actors_) highlighted_ += lit(a) ? 1 : 0;
     }
     update();
 }
 
 QPointF MapView::toWorld(QPointF w) const {
-    return {centerX_ + (w.x() - width() / 2.0) / scale_, centerY_ + (w.y() - height() / 2.0) / scale_};
+    if (!perspective_) {
+        return {centerX_ + (w.x() - width() / 2.0) / scale_, centerY_ + (w.y() - height() / 2.0) / scale_};
+    }
+    // Where the ray through that pixel meets the level of the view's centre.
+    const Camera c = camera();
+    const Vec ray = c.forward + c.right * ((w.x() - c.width / 2) / c.focal) + c.up * ((c.height / 2 - w.y()) / c.focal);
+    if (ray.z >= -1e-6) {  // at or above the horizon: as far as the view goes, that way
+        const Vec flat = Vec{ray.x, ray.y, 0}.unit() * (c.distance * 20);
+        return {c.eye.x + flat.x, c.eye.y + flat.y};
+    }
+    const double t = std::min((centerZ_ - c.eye.z) / ray.z, c.distance * 20);
+    return {c.eye.x + ray.x * t, c.eye.y + ray.y * t};
+}
+
+std::optional<QPointF> MapView::toWidget(double x, double y, double z) const {
+    if (!perspective_) return toWidget(x, y);
+    const Camera c = camera();
+    const Vec cam = c.toCamera({x, y, z});
+    if (cam.z < c.nearest()) return std::nullopt;
+    return c.screen(cam);
 }
 
 QPointF MapView::toWidget(double x, double y) const {
+    if (perspective_) return toWidget(x, y, centerZ_).value_or(QPointF(-1e6, -1e6));
     return {width() / 2.0 + (x - centerX_) * scale_, height() / 2.0 + (y - centerY_) * scale_};
 }
 
@@ -84,16 +154,18 @@ void MapView::fitToActors() {
         if (player_) centerOnPlayer();
         return;
     }
-    std::vector<double> xs, ys;
+    std::vector<double> xs, ys, zs;
     for (const auto& a : actors_) {
         xs.push_back(a.at.x);
         ys.push_back(a.at.y);
+        zs.push_back(a.at.z);
     }
     // Most of them: a few far-off actors (sky boxes, kill zones) would shrink everything else.
     const double x0 = percentile(xs, 0.03), x1 = percentile(xs, 0.97);
     const double y0 = percentile(ys, 0.03), y1 = percentile(ys, 0.97);
     centerX_ = (x0 + x1) / 2;
     centerY_ = (y0 + y1) / 2;
+    centerZ_ = percentile(zs, 0.5);
     const double spanX = std::max(x1 - x0, 1000.0), spanY = std::max(y1 - y0, 1000.0);
     scale_ = 0.9 * std::min(width() / spanX, height() / spanY);
     update();
@@ -103,6 +175,25 @@ void MapView::centerOnPlayer() {
     if (!player_) return;
     centerX_ = player_->x;
     centerY_ = player_->y;
+    centerZ_ = player_->z;
+    update();
+}
+
+void MapView::zoomBy(double factor) {
+    scale_ = std::clamp(scale_ * factor, 1e-6, 5.0);
+    update();
+}
+
+void MapView::setPerspective(bool on) {
+    if (on == perspective_) return;
+    perspective_ = on;
+    if (on) centerZ_ = player_ ? player_->z : centerZ_;
+    update();
+}
+
+void MapView::setAngles(double yawDegrees, double pitchDegrees) {
+    yaw_ = std::fmod(yawDegrees, 360.0);
+    pitch_ = std::clamp(pitchDegrees, 15.0, 89.0);
     update();
 }
 
@@ -110,8 +201,9 @@ const mmod::unreal::MapActor* MapView::nearest(QPointF w, double maxPixels) cons
     const mmod::unreal::MapActor* best = nullptr;
     double bestDistance = maxPixels * maxPixels;
     for (const auto& a : actors_) {
-        const QPointF p = toWidget(a.at.x, a.at.y);
-        const double d = (p.x() - w.x()) * (p.x() - w.x()) + (p.y() - w.y()) * (p.y() - w.y());
+        const auto p = toWidget(a.at.x, a.at.y, a.at.z);
+        if (!p) continue;
+        const double d = (p->x() - w.x()) * (p->x() - w.x()) + (p->y() - w.y()) * (p->y() - w.y());
         if (d < bestDistance) {
             bestDistance = d;
             best = &a;
@@ -127,6 +219,14 @@ void MapView::paintEvent(QPaintEvent*) {
     // A grid every 10 m (or 100 m when zoomed out), so distances can be judged.
     double step = 1000;  // centimetres
     while (step * scale_ < 40) step *= 10;
+    if (perspective_) {
+        paint3d(p, step);
+    } else {
+        paintTop(p, step);
+    }
+}
+
+void MapView::paintTop(QPainter& p, double step) {
     p.setPen(QColor(255, 255, 255, 18));
     const QPointF topLeft = toWorld({0, 0}), bottomRight = toWorld({double(width()), double(height())});
     for (double x = std::floor(topLeft.x() / step) * step; x <= bottomRight.x(); x += step) {
@@ -142,10 +242,9 @@ void MapView::paintEvent(QPaintEvent*) {
     for (const auto& a : actors_) {
         const QPointF w = toWidget(a.at.x, a.at.y);
         if (w.x() < -10 || w.y() < -10 || w.x() > width() + 10 || w.y() > height() + 10) continue;
-        const bool lit = !highlight_.isEmpty() && (QString::fromStdString(a.name).contains(highlight_, Qt::CaseInsensitive) ||
-                                                   QString::fromStdString(a.class_name).contains(highlight_, Qt::CaseInsensitive));
-        p.setBrush(lit ? QColor(255, 220, 60) : classColor(a.class_name));
-        const double r = lit ? dot + 2.5 : dot;
+        const bool on = lit(a);
+        p.setBrush(on ? QColor(255, 220, 60) : classColor(a.class_name));
+        const double r = on ? dot + 2.5 : dot;
         p.drawEllipse(w, r, r);
     }
     if (player_) {
@@ -161,10 +260,79 @@ void MapView::paintEvent(QPaintEvent*) {
     p.drawText(QPointF(16 + bar, height() - 10), step >= 100000 ? tr("%1 km").arg(step / 100000) : tr("%1 m").arg(step / 100));
 }
 
+void MapView::paint3d(QPainter& p, double step) {
+    const Camera c = camera();
+    // The grid on the level of the view's centre, its lines cut where they pass behind the camera.
+    auto segment = [&](const Vec& a, const Vec& b) {
+        Vec ca = c.toCamera(a), cb = c.toCamera(b);
+        const double n = c.nearest();
+        if (ca.z < n && cb.z < n) return;
+        if (ca.z < n) ca = ca + (cb - ca) * ((n - ca.z) / (cb.z - ca.z));
+        if (cb.z < n) cb = cb + (ca - cb) * ((n - cb.z) / (ca.z - cb.z));
+        p.drawLine(c.screen(ca), c.screen(cb));
+    };
+    const int lines = 30;
+    const double gx = std::floor(centerX_ / step) * step, gy = std::floor(centerY_ / step) * step;
+    const double reach = lines * step;
+    p.setPen(QColor(255, 255, 255, 22));
+    for (int i = -lines; i <= lines; ++i) {
+        segment({gx + i * step, gy - reach, centerZ_}, {gx + i * step, gy + reach, centerZ_});
+        segment({gx - reach, gy + i * step, centerZ_}, {gx + reach, gy + i * step, centerZ_});
+    }
+    // The actors, the furthest first, smaller with distance.
+    struct Drawn {
+        QPointF at;
+        double depth;
+        const mmod::unreal::MapActor* actor;
+    };
+    std::vector<Drawn> drawn;
+    drawn.reserve(actors_.size());
+    for (const auto& a : actors_) {
+        const Vec cam = c.toCamera({a.at.x, a.at.y, a.at.z});
+        if (cam.z < c.nearest()) continue;
+        const QPointF w = c.screen(cam);
+        if (w.x() < -20 || w.y() < -20 || w.x() > width() + 20 || w.y() > height() + 20) continue;
+        drawn.push_back({w, cam.z, &a});
+    }
+    std::sort(drawn.begin(), drawn.end(), [](const Drawn& a, const Drawn& b) { return a.depth > b.depth; });
+    const double dot = std::clamp(scale_ * 120, 1.5, 5.0);
+    for (const auto& d : drawn) {
+        const bool on = lit(*d.actor);
+        const double r = std::clamp((on ? dot + 2.5 : dot) * c.distance / d.depth, 1.0, 9.0);
+        if (on) {
+            // A stem down (or up) to the grid shows how high it is.
+            p.setPen(QColor(255, 220, 60, 120));
+            if (const auto foot = toWidget(d.actor->at.x, d.actor->at.y, centerZ_)) p.drawLine(d.at, *foot);
+        }
+        p.setPen(Qt::NoPen);
+        QColor color = on ? QColor(255, 220, 60) : classColor(d.actor->class_name);
+        color.setAlphaF(std::clamp(1.6 - d.depth / (c.distance * 3), 0.35, 1.0));  // fading into the distance
+        p.setBrush(color);
+        p.drawEllipse(d.at, r, r);
+    }
+    if (player_) {
+        if (const auto w = toWidget(player_->x, player_->y, player_->z)) {
+            if (const auto foot = toWidget(player_->x, player_->y, centerZ_)) {
+                p.setPen(QPen(QColor(235, 60, 60, 160), 2));
+                p.drawLine(*w, *foot);
+            }
+            p.setBrush(QColor(235, 60, 60));
+            p.setPen(QPen(Qt::white, 2));
+            p.drawEllipse(*w, 7, 7);
+        }
+    }
+    p.setPen(QColor(200, 200, 200));
+    p.drawText(QPointF(12, height() - 10), tr("3D: right-drag to turn and tilt, drag to move, wheel or +/- to zoom"));
+}
+
 void MapView::wheelEvent(QWheelEvent* event) {
+    const double factor = std::pow(1.0015, event->angleDelta().y());
+    if (perspective_) {
+        zoomBy(factor);
+        return;
+    }
     const QPointF before = toWorld(event->position());
-    scale_ *= std::pow(1.0015, event->angleDelta().y());
-    scale_ = std::clamp(scale_, 1e-6, 5.0);
+    zoomBy(factor);
     // Keep the point under the mouse where it is.
     const QPointF after = toWorld(event->position());
     centerX_ += before.x() - after.x();
@@ -173,21 +341,44 @@ void MapView::wheelEvent(QWheelEvent* event) {
 }
 
 void MapView::mousePressEvent(QMouseEvent* event) {
-    if (event->button() == Qt::LeftButton) dragFrom_ = event->position();
+    if (event->button() == Qt::LeftButton || event->button() == Qt::RightButton) {
+        dragFrom_ = event->position();
+        turning_ = perspective_ && (event->button() == Qt::RightButton || (event->modifiers() & Qt::ControlModifier));
+    }
 }
 
 void MapView::mouseMoveEvent(QMouseEvent* event) {
-    if (dragFrom_ && (event->buttons() & Qt::LeftButton)) {
+    if (dragFrom_ && (event->buttons() & (Qt::LeftButton | Qt::RightButton))) {
         const QPointF d = event->position() - *dragFrom_;
-        centerX_ -= d.x() / scale_;
-        centerY_ -= d.y() / scale_;
         dragFrom_ = event->position();
-        update();
+        if (turning_) {
+            setAngles(yaw_ + d.x() * 0.4, pitch_ + d.y() * 0.3);
+            return;
+        }
+        if (event->buttons() & Qt::LeftButton) {
+            if (perspective_) {
+                // Along the ground, as the view is turned.
+                const Camera c = camera();
+                const Vec right = Vec{c.right.x, c.right.y, 0}.unit();
+                const Vec ahead = Vec{c.forward.x, c.forward.y, 0}.unit();
+                const Vec move = right * (-d.x() / scale_) + ahead * (d.y() / (scale_ * std::sin(radians(pitch_))));
+                centerX_ += move.x;
+                centerY_ += move.y;
+            } else {
+                centerX_ -= d.x() / scale_;
+                centerY_ -= d.y() / scale_;
+            }
+            update();
+        }
         return;
     }
-    const QPointF w = toWorld(event->position());
-    QString text = tr("x %1, y %2").arg(w.x(), 0, 'f', 0).arg(w.y(), 0, 'f', 0);
+    QString text;
+    if (!perspective_) {
+        const QPointF w = toWorld(event->position());
+        text = tr("x %1, y %2").arg(w.x(), 0, 'f', 0).arg(w.y(), 0, 'f', 0);
+    }
     if (const auto* a = nearest(event->position(), 8)) {
+        if (perspective_) text = tr("x %1, y %2, height %3").arg(a->at.x, 0, 'f', 0).arg(a->at.y, 0, 'f', 0).arg(a->at.z, 0, 'f', 0);
         text += QStringLiteral("   ") + QString::fromStdString(a->name) +
                 (a->class_name != a->name ? QStringLiteral(" (%1)").arg(QString::fromStdString(a->class_name)) : QString());
     }
@@ -196,10 +387,16 @@ void MapView::mouseMoveEvent(QMouseEvent* event) {
 
 void MapView::mouseReleaseEvent(QMouseEvent*) {
     dragFrom_.reset();
+    turning_ = false;
 }
 
 void MapView::mouseDoubleClickEvent(QMouseEvent* event) {
-    const QPointF w = toWorld(event->position());
+    if (event->button() != Qt::LeftButton) return;
+    QPointF w = toWorld(event->position());
+    // In 3D a click on a dot means that thing (the ground under the cursor may be far behind it).
+    if (perspective_) {
+        if (const auto* a = nearest(event->position(), 10)) w = {a->at.x, a->at.y};
+    }
     emit goRequested(w.x(), w.y(), event->modifiers() & Qt::ShiftModifier);
 }
 
@@ -215,6 +412,17 @@ MapDialog::MapDialog(Hooks hooks, QWidget* parent) : QDialog(parent), hooks_(std
     find_->setObjectName(QStringLiteral("mapFind"));
     find_->setPlaceholderText(tr("Highlight, e.g. Item, Door, Chest"));
     find_->setClearButtonEnabled(true);
+    threeD_ = new QPushButton(tr("3D"));
+    threeD_->setObjectName(QStringLiteral("map3d"));
+    threeD_->setCheckable(true);
+    threeD_->setToolTip(tr("Switch between the flat map and a 3D view from above at an angle (right-drag to turn it)"));
+    auto* zoomIn = new QPushButton(tr("+"));
+    zoomIn->setObjectName(QStringLiteral("mapZoomIn"));
+    zoomIn->setToolTip(tr("Zoom in"));
+    auto* zoomOut = new QPushButton(tr("−"));
+    zoomOut->setObjectName(QStringLiteral("mapZoomOut"));
+    zoomOut->setToolTip(tr("Zoom out"));
+    for (auto* b : {zoomIn, zoomOut}) b->setFixedWidth(b->fontMetrics().height() * 2);
     auto* me = new QPushButton(tr("Me"));
     me->setToolTip(tr("Center on the player"));
     auto* all = new QPushButton(tr("Fit"));
@@ -222,6 +430,9 @@ MapDialog::MapDialog(Hooks hooks, QWidget* parent) : QDialog(parent), hooks_(std
     auto* refresh = new QPushButton(tr("Refresh"));
     refresh->setToolTip(tr("Read the world's actors again (after loading another area)"));
     top->addWidget(find_, 1);
+    top->addWidget(threeD_);
+    top->addWidget(zoomIn);
+    top->addWidget(zoomOut);
     top->addWidget(me);
     top->addWidget(all);
     top->addWidget(refresh);
@@ -241,6 +452,9 @@ MapDialog::MapDialog(Hooks hooks, QWidget* parent) : QDialog(parent), hooks_(std
         view_->setHighlight(text);
         if (!text.trimmed().isEmpty()) status_->setText(tr("%n match(es), in yellow.", nullptr, view_->highlighted()));
     });
+    connect(threeD_, &QPushButton::toggled, view_, &MapView::setPerspective);
+    connect(zoomIn, &QPushButton::clicked, this, [this] { view_->zoomBy(1.5); });
+    connect(zoomOut, &QPushButton::clicked, this, [this] { view_->zoomBy(1 / 1.5); });
     connect(me, &QPushButton::clicked, view_, &MapView::centerOnPlayer);
     connect(all, &QPushButton::clicked, view_, &MapView::fitToActors);
     connect(refresh, &QPushButton::clicked, this, &MapDialog::reload);
@@ -263,7 +477,7 @@ MapDialog::MapDialog(Hooks hooks, QWidget* parent) : QDialog(parent), hooks_(std
     });
     follow_ = new QTimer(this);
     connect(follow_, &QTimer::timeout, this, [this] { view_->setPlayer(hooks_.player()); });
-    follow_->start(300);
+    follow_->start(100);
     view_->setPlayer(hooks_.player());
     resize(900, 760);
     QTimer::singleShot(0, this, &MapDialog::reload);

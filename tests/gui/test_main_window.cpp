@@ -1273,6 +1273,32 @@ void MainWindowTest::overheadMap() {
     // The player marker follows.
     player = {300, 300, 160};
     QTRY_VERIFY(view->rect().contains(view->toWidget(300, 300).toPoint()));
+    // Zoom buttons.
+    const QPointF a = view->toWidget(0, 0), b = view->toWidget(1000, 0);
+    dialog.findChild<QPushButton*>(QStringLiteral("mapZoomIn"))->click();
+    QVERIFY(view->toWidget(1000, 0).x() - view->toWidget(0, 0).x() > (b.x() - a.x()) * 1.4);
+    dialog.findChild<QPushButton*>(QStringLiteral("mapZoomOut"))->click();
+    QVERIFY(std::abs((view->toWidget(1000, 0).x() - view->toWidget(0, 0).x()) - (b.x() - a.x())) < 0.01);
+    // 3D: a perspective view from above at an angle, centred on the player's height; points still
+    // map back and forth, nearer things are bigger, and double-click still goes there.
+    dialog.findChild<QPushButton*>(QStringLiteral("map3d"))->click();
+    QVERIFY(view->perspective());
+    view->centerOnPlayer();
+    view->setAngles(30, 50);
+    const QPointF p3 = view->toWidget(800, -400);
+    const QPointF back3 = view->toWorld(p3);
+    QVERIFY2(std::abs(back3.x() - 800) < 0.5 && std::abs(back3.y() + 400) < 0.5,
+             qPrintable(QStringLiteral("%1, %2").arg(back3.x()).arg(back3.y())));
+    QVERIFY(view->rect().contains(view->toWidget(300, 300).toPoint()));  // the player, in the middle
+    const auto high = view->toWidget(300, 300, 160 + 2000), low = view->toWidget(300, 300, 160);
+    QVERIFY(high && low && high->y() < low->y());  // higher things are drawn higher up
+    screenshot(&dialog, QStringLiteral("map-3d"));
+    QTest::mouseDClick(view, Qt::LeftButton, Qt::NoModifier, view->toWidget(1200, 300).toPoint());
+    QVERIFY2(std::abs(player.x - 1200) < 30 && std::abs(player.y - 300) < 30,
+             qPrintable(QStringLiteral("%1, %2").arg(player.x).arg(player.y)));
+    // Back to the flat map.
+    dialog.findChild<QPushButton*>(QStringLiteral("map3d"))->click();
+    QVERIFY(!view->perspective());
     dialog.close();
 }
 

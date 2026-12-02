@@ -6,6 +6,7 @@
 #include <cctype>
 #include <cstdio>
 #include <cstring>
+#include <mutex>
 #include <regex>
 #include <set>
 
@@ -24,9 +25,22 @@ std::string hex(std::uint64_t v) {
 }
 
 // An object by its exact name (Default__ objects too).
+// An object by its exact name. Finding one looks through every object (more than half a second in
+// a big game), so what was found is kept, and checked to still be that object before it's used again.
 Address objectNamed(const Reader& reader, const std::string& name) {
+    static std::mutex lock;
+    static std::unordered_map<std::string, Address> found;
+    {
+        std::lock_guard hold(lock);
+        const auto it = found.find(name);
+        if (it != found.end() && reader.is_object(it->second) && reader.object_name(it->second) == name) return it->second;
+    }
     for (const auto& o : reader.find_objects(name, 20, true)) {
-        if (o.name == name) return o.address;
+        if (o.name == name) {
+            std::lock_guard hold(lock);
+            found[name] = o.address;
+            return o.address;
+        }
     }
     return 0;
 }
@@ -393,8 +407,12 @@ std::string UFunctionInfo::signature() const {
     return name + "(" + in + ")" + (out.empty() ? "" : " -> " + out);
 }
 
-std::vector<UFunctionInfo> functions_of(const Reader& reader, const Process& process, const ProcessEventInfo& pe,
-                                        Address object_or_class) {
+namespace {
+
+// The functions of a class and its parents (or only the one named `only`, lower case: the others'
+// parameters aren't read, which matters for libraries with hundreds of functions).
+std::vector<UFunctionInfo> collectFunctions(const Reader& reader, const Process& process, const ProcessEventInfo& pe,
+                                            Address object_or_class, const std::string* only) {
     std::vector<UFunctionInfo> out;
     Address cls = reader.is_a(object_or_class, "Class") ? object_or_class : reader.class_of(object_or_class);
     const std::size_t children = reader.layout().struct_properties - 8;  // UStruct::Children
@@ -408,6 +426,7 @@ std::vector<UFunctionInfo> functions_of(const Reader& reader, const Process& pro
             UFunctionInfo info;
             info.function = f;
             info.name = reader.object_name(f);
+            if (only && lower(info.name) != *only) continue;
             if (seen.count(lower(info.name))) continue;
             seen.insert(lower(info.name));
             info.owner = reader.object_name(cls);
@@ -429,18 +448,25 @@ std::vector<UFunctionInfo> functions_of(const Reader& reader, const Process& pro
                 info.params.push_back(std::move(param));
             }
             out.push_back(std::move(info));
+            if (only) return out;  // the nearest one (an override hides its parent's)
         }
     }
     return out;
 }
 
+}  // namespace
+
+std::vector<UFunctionInfo> functions_of(const Reader& reader, const Process& process, const ProcessEventInfo& pe,
+                                        Address object_or_class) {
+    return collectFunctions(reader, process, pe, object_or_class, nullptr);
+}
+
 std::optional<UFunctionInfo> function_named(const Reader& reader, const Process& process, const ProcessEventInfo& pe,
                                             Address object_or_class, std::string_view name) {
     const std::string wanted = lower(name);
-    for (auto& f : functions_of(reader, process, pe, object_or_class)) {
-        if (lower(f.name) == wanted) return f;
-    }
-    return std::nullopt;
+    auto found = collectFunctions(reader, process, pe, object_or_class, &wanted);
+    if (found.empty()) return std::nullopt;
+    return std::move(found.front());
 }
 
 std::optional<std::vector<std::uint8_t>> call_function_raw(const Reader& reader, const Process& process,
@@ -722,18 +748,35 @@ std::optional<Position> fast_location(const Reader& reader, const Process& proce
     return readVector(reader, *relative, bytes.data());
 }
 
-std::optional<double> ground_height(const Reader& reader, const Process& process, HelperConnection& helper,
-                                    const ProcessEventInfo& pe, double x, double y, double from_z, double to_z,
-                                    std::string* error) {
-    Address kismet = 0;
-    for (const auto& o : reader.find_objects("KismetSystemLibrary", 5)) {
-        if (o.class_name == "Class") kismet = o.address;
-    }
-    const auto trace = kismet ? function_named(reader, process, pe, kismet, "LineTraceSingle") : std::nullopt;
+std::optional<GroundTrace> find_ground_trace(const Reader& reader, const Process& process, const ProcessEventInfo& pe,
+                                             std::string* error) {
+    const Address kismet = reader.find_class("KismetSystemLibrary");
+    auto trace = kismet ? function_named(reader, process, pe, kismet, "LineTraceSingle") : std::nullopt;
     if (!trace) {
         *error = "This game has no KismetSystemLibrary.LineTraceSingle to find the ground with.";
         return std::nullopt;
     }
+    // A static function: it's called on the library's default object (found now, kept for the calls).
+    if (trace->is_static && !objectNamed(reader, "Default__" + trace->owner)) {
+        *error = "Can't find Default__" + trace->owner + " to trace with.";
+        return std::nullopt;
+    }
+    return GroundTrace{kismet, std::move(*trace)};
+}
+
+std::optional<double> ground_height(const Reader& reader, const Process& process, HelperConnection& helper,
+                                    const ProcessEventInfo& pe, double x, double y, double from_z, double to_z,
+                                    std::string* error) {
+    const auto found = find_ground_trace(reader, process, pe, error);
+    if (!found) return std::nullopt;
+    return ground_height(reader, process, helper, pe, *found, x, y, from_z, to_z, error);
+}
+
+std::optional<double> ground_height(const Reader& reader, const Process& process, HelperConnection& helper,
+                                    const ProcessEventInfo& pe, const GroundTrace& found, double x, double y,
+                                    double from_z, double to_z, std::string* error) {
+    const Address kismet = found.library;
+    const UFunctionInfo* trace = &found.function;
     std::vector<std::string> args;
     const FunctionParam* hit = nullptr;
     const FunctionParam* ok = nullptr;
@@ -791,6 +834,31 @@ Address movementOf(const Reader& reader, const Process& process, Address pawn) {
 }
 
 }  // namespace
+
+bool push_vertical(const Reader& reader, Process& process, Address pawn, double direction, std::string* error) {
+    const Address movement = movementOf(reader, process, pawn);
+    const Address cls = movement ? reader.class_of(movement) : 0;
+    const auto velocity = cls ? reader.find_property(cls, "Velocity") : std::nullopt;
+    if (!velocity || !velocity->struct_type) {
+        *error = "The player isn't a Character with CharacterMovement.Velocity.";
+        return false;
+    }
+    const auto fields = numberFields(reader, velocity->struct_type);
+    if (fields.size() != 3) {
+        *error = "The player's Velocity isn't a vector MMOD knows.";
+        return false;
+    }
+    double speed = 600;  // the engine's default MaxFlySpeed
+    if (const auto max = reader.find_property(cls, "MaxFlySpeed")) {
+        const float v = process.read<float>(movement + static_cast<Address>(max->offset)).value_or(0);
+        if (v > 1 && v < 100000) speed = v;
+    }
+    const double z = std::clamp(direction, -1.0, 1.0) * speed;
+    const Address at = movement + static_cast<Address>(velocity->offset + fields[2].offset);
+    const bool ok = fields[2].type == "DoubleProperty" ? process.write(at, z) : process.write(at, static_cast<float>(z));
+    if (!ok) *error = "The player's velocity couldn't be written.";
+    return ok;
+}
 
 std::optional<MoveState> move_state(const Reader& reader, const Process& process, HelperConnection& helper,
                                     const ProcessEventInfo& pe, Address pawn, std::string* error) {

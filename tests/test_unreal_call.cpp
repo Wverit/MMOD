@@ -197,12 +197,40 @@ TEST_CASE("overhead map: the world's actors, the player and the ground") {
     const auto trace = mmod::unreal::function_named(*reader, process, *pe, reader->find_class("KismetSystemLibrary"), "LineTraceSingle");
     REQUIRE(trace);
     CHECK(trace->signature().find("-> Bool, out Struct OutHit") != std::string::npos);
+    // Found once, then used for each trace.
+    const auto found = mmod::unreal::find_ground_trace(*reader, process, *pe, &error);
+    REQUIRE(found);
+    const auto again = mmod::unreal::ground_height(*reader, process, *helper, *pe, *found, -3000, 0, 5000, -20000, &error);
+    REQUIRE(again);
+    CHECK(*again == 50.0);
     // Moving the player shows on the map at once (it reads the same place).
     REQUIRE(mmod::unreal::set_actor_location(*reader, process, *helper, *pe, pawn, {1000, 2000, *ground + 120}, &error));
     const auto moved = mmod::unreal::fast_location(*reader, process, pawn);
     REQUIRE(moved);
     CHECK(moved->x == 1000.0);
     CHECK(moved->z == 170.0);
+}
+
+TEST_CASE("fly: going up and down (the movement's velocity)") {
+    TestTarget target;
+    auto process = mmod::Process::open(target.pid());
+    const mmod::ModuleMap modules(process.modules());
+    std::string error;
+    auto reader = mmod::unreal::Reader::attach(process, modules, &error);
+    REQUIRE(reader);
+    const mmod::Address pawn = reader->player_pawn();
+    const auto movementField = reader->find_property(reader->class_of(pawn), "CharacterMovement");
+    REQUIRE(movementField);
+    const mmod::Address movement = process.read<mmod::Address>(pawn + movementField->offset).value_or(0);
+    REQUIRE(movement);
+    REQUIRE(mmod::unreal::push_vertical(*reader, process, pawn, 1.0, &error));
+    CHECK(process.read<float>(movement + 0x100 + 8).value_or(0) == 800.0f);  // Velocity.Z = MaxFlySpeed
+    REQUIRE(mmod::unreal::push_vertical(*reader, process, pawn, -1.0, &error));
+    CHECK(process.read<float>(movement + 0x100 + 8).value_or(0) == -800.0f);
+    CHECK(process.read<float>(movement + 0x100).value_or(1) == 0.0f);  // sideways untouched
+    REQUIRE(mmod::unreal::push_vertical(*reader, process, pawn, 0.0, &error));
+    // Something that isn't a Character can't.
+    CHECK_FALSE(mmod::unreal::push_vertical(*reader, process, reader->world(), 1.0, &error));
 }
 
 TEST_CASE("fly and through walls") {

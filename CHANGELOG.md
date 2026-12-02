@@ -4,7 +4,13 @@
 
 - **Overhead map** (Unreal tab > Map…): the world from above with every actor and you on it; zoom,
   pan, highlight by name, and double-click a spot to teleport there, onto the ground (found with the
-  engine's own line trace) or, with Shift, at your height.
+  engine's own line trace) or, with Shift, at your height. **3D** shows it in perspective from above
+  at an angle (right-drag to turn and tilt), and **+**/**−** zoom.
+- **Fly:** hold Space to go up and Ctrl to go down while flying, in games where flying only follows
+  the camera sideways.
+- Calls into Unreal games are much faster: the engine's static functions (the console, the map's
+  ground trace) no longer look through every object each time.
+- Save backups made in the same millisecond no longer overwrite each other.
 - Call a function: the return value is shown with the out parameters, and empty lists can be passed.
 - **Save backups** (Tools menu): watched save folders are copied automatically after each save (the
   newest 20 kept), and any copy can be put back.

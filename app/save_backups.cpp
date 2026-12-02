@@ -172,7 +172,11 @@ QString SaveBackups::backUp(const QString& folder, bool always, QString* error) 
     const QString key = QStringLiteral("saveBackups/last/") + QString(QCryptographicHash::hash(folder.toLower().toUtf8(),
                                                                                                  QCryptographicHash::Sha1).toHex());
     if (!always && settings.value(key).toString() == now) return {};  // nothing changed
-    const QString copy = QDir(backupsOf(folder)).filePath(QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH-mm-ss-zzz")));
+    // Named by when it was made; two in the same millisecond (a restore right after a copy) get a
+    // number, so the first isn't overwritten.
+    const QString stamp = QDateTime::currentDateTime().toString(QStringLiteral("yyyy-MM-dd HH-mm-ss-zzz"));
+    QString copy = QDir(backupsOf(folder)).filePath(stamp);
+    for (int n = 2; QFileInfo::exists(copy); ++n) copy = QDir(backupsOf(folder)).filePath(stamp + QStringLiteral("-%1").arg(n));
     if (!QDir().mkpath(copy) || !copyFolder(folder, copy, error)) {
         QDir(copy).removeRecursively();
         return {};

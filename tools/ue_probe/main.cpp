@@ -189,13 +189,58 @@ int wmain(int argc, wchar_t** argv) {
             return 1;
         }
         std::printf("player at %.1f, %.1f, %.1f\n", at->x, at->y, at->z);
+        auto ms = [](auto since) {
+            return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - since).count();
+        };
+        {
+            auto t = std::chrono::steady_clock::now();
+            auto again = mmod::HelperConnection::load(process, mmod::ModuleMap(process.modules()), mmod::default_helper_path(), &why);
+            std::printf("helper load again: %.1f ms\n", ms(t));
+            t = std::chrono::steady_clock::now();
+            (void)mmod::unreal::actor_location(*reader, process, *helper, *pe, reader->player_pawn(), &why);
+            std::printf("actor_location: %.1f ms\n", ms(t));
+            t = std::chrono::steady_clock::now();
+            (void)reader->find_objects("KismetSystemLibrary", 5);
+            std::printf("find KismetSystemLibrary: %.1f ms\n", ms(t));
+        }
+        auto t0 = std::chrono::steady_clock::now();
+        const auto found = mmod::unreal::find_ground_trace(*reader, process, *pe, &why);
+        std::printf("find_ground_trace: %.1f ms\n", ms(t0));
+        if (!found) return 1;
+        t0 = std::chrono::steady_clock::now();
+        (void)mmod::unreal::set_actor_location(*reader, process, *helper, *pe, reader->player_pawn(), *at, &why);
+        std::printf("set_actor_location (to where it is): %.1f ms\n", ms(t0));
         for (const double dx : {0.0, 500.0, 2000.0}) {
-            const auto z = mmod::unreal::ground_height(*reader, process, *helper, *pe, at->x + dx, at->y, at->z + 5000, at->z - 20000, &why);
+            const auto t = std::chrono::steady_clock::now();
+            const auto z = mmod::unreal::ground_height(*reader, process, *helper, *pe, *found, at->x + dx, at->y, at->z + 5000, at->z - 20000, &why);
+            std::printf("  (%.1f ms) ", ms(t));
             if (z) std::printf("ground at +%.0f: %.1f\n", dx, *z);
             else std::printf("ground at +%.0f: %s\n", dx, why.c_str());
         }
         if (const auto feet = mmod::unreal::ground_height(*reader, process, *helper, *pe, at->x, at->y, at->z + 150, at->z - 20000, &why)) {
             std::printf("floor from just above the player: %.1f\n", *feet);
+        }
+        if (argc >= 4 && std::wstring(argv[3]) == L"up") {
+            // Fly, hold "up" for a second (as Space does in MMOD), then walk and go back.
+            const Address pawn = reader->player_pawn();
+            if (!mmod::unreal::set_move_state(*reader, process, *helper, *pe, pawn, {true, true}, &why)) {
+                std::printf("fly: %s\n", why.c_str());
+                return 1;
+            }
+            for (int i = 0; i < 66; ++i) {
+                mmod::unreal::push_vertical(*reader, process, pawn, 1.0, &why);
+                Sleep(15);
+            }
+            if (const auto now = mmod::unreal::fast_location(*reader, process, pawn)) {
+                std::printf("after 1 s of up: %.1f, %.1f, %.1f (%+.1f)\n", now->x, now->y, now->z, now->z - at->z);
+            }
+            mmod::unreal::push_vertical(*reader, process, pawn, 0.0, &why);
+            mmod::unreal::set_move_state(*reader, process, *helper, *pe, pawn, {false, true}, &why);
+            mmod::unreal::set_actor_location(*reader, process, *helper, *pe, pawn, *at, &why);
+            Sleep(500);
+            if (const auto now = mmod::unreal::fast_location(*reader, process, pawn)) {
+                std::printf("back at %.1f, %.1f, %.1f\n", now->x, now->y, now->z);
+            }
         }
         if (argc >= 4 && std::wstring(argv[3]) == L"go") {
             // As the map's double-click does: onto the ground 20 m east, look, then back where we were.

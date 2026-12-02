@@ -567,10 +567,13 @@ const FakeUnreal& build_fake_unreal() {
         // Fly: the Character's CharacterMovement (MovementMode at 0x201) and collision on/off.
         std::uint8_t* movement_class = make_class("CharacterMovementComponent", object_class, 0x600);
         add_property(movement_class, "MovementMode", "ByteProperty", 0x201, 1);
+        add_property(movement_class, "Velocity", "StructProperty", 0x100, 12, vector_struct);
+        add_property(movement_class, "MaxFlySpeed", "FloatProperty", 0x210, 4);
         add_property(character, "CharacterMovement", "ObjectProperty", 0x4D0, 8, movement_class);
         std::uint8_t* movement = object("CharMoveComp", movement_class, pawn, 0x600);
         put<void*>(movement, 0, fake_vtable());
         put<std::uint8_t>(movement, 0x201, 1);  // Walking
+        put<float>(movement, 0x210, 800.0f);   // MaxFlySpeed
         put<void*>(pawn, 0x4D0, movement);
         put<std::uint8_t>(pawn, kCollision, 1);
         g_set_mode = object("SetMovementMode", function_class, movement_class, 0xE0);

@@ -4,6 +4,7 @@
 #include <QFutureWatcher>
 #include <QWidget>
 
+#include <mutex>
 #include <memory>
 #include <optional>
 #include <string>
@@ -117,6 +118,17 @@ private:
     bool prepareCalls(QString* error);  // finds ProcessEvent (once per game) and the helper
     std::optional<mmod::unreal::ProcessEventInfo> processEvent_;
     std::uint32_t processEventPid_ = 0;
+    // The map's ground trace, found in the background when the map opens (it means looking through
+    // every object), so double-clicks are quick.
+    struct SharedTrace {
+        std::mutex lock;
+        std::optional<mmod::unreal::GroundTrace> trace;
+    };
+    std::shared_ptr<SharedTrace> groundTrace_ = std::make_shared<SharedTrace>();
+    // Fly: Space goes up and Ctrl down while the game is in front (for games whose flying only
+    // follows the camera sideways).
+    QTimer* flyKeys_ = nullptr;
+    void flyTick();
     std::unique_ptr<mmod::HelperConnection> helper_;
     QLineEdit* consoleEdit_ = nullptr;
     QPushButton* consoleRun_ = nullptr;

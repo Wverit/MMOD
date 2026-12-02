@@ -24,6 +24,8 @@
 
 #include <algorithm>
 
+#include <windows.h>
+
 #include "format.hpp"
 #include "theme.hpp"
 
@@ -150,12 +152,16 @@ UnrealPanel::UnrealPanel(QWidget* parent) : QWidget(parent) {
     consoleRow->addWidget(map_);
     fly_ = new QCheckBox(tr("Fly"));
     fly_->setObjectName(QStringLiteral("unrealFly"));
-    fly_->setToolTip(tr("The player flies where it looks (the engine's Flying movement); untick to walk again"));
     walls_ = new QCheckBox(tr("Through walls"));
     walls_->setObjectName(QStringLiteral("unrealThroughWalls"));
     walls_->setToolTip(tr("The player passes through walls and floors (no collision); best with Fly"));
     consoleRow->addWidget(fly_);
     consoleRow->addWidget(walls_);
+    fly_->setToolTip(tr("The player flies where it looks (the engine's Flying movement); hold Space to go up and Ctrl "
+                        "to go down while the game is in front. Untick to walk again"));
+    flyKeys_ = new QTimer(this);
+    flyKeys_->setInterval(15);
+    connect(flyKeys_, &QTimer::timeout, this, &UnrealPanel::flyTick);
     for (auto* box : {fly_, walls_}) {
         connect(box, &QCheckBox::clicked, this, [this, box] {
             // Through walls needs flying (walking without collision falls through the floor).
@@ -165,6 +171,8 @@ UnrealPanel::UnrealPanel(QWidget* parent) : QWidget(parent) {
             if (!setMovement(fly_->isChecked(), walls_->isChecked(), &error)) {
                 QMessageBox::warning(this, tr("Fly"), error);
             }
+            if (fly_->isChecked()) flyKeys_->start();
+            else flyKeys_->stop();
         });
     }
     connect(map_, &QPushButton::clicked, this, [this] {
@@ -322,6 +330,8 @@ void UnrealPanel::setProcess(mmod::Process* process, const mmod::ModuleMap& modu
     reader_.reset();
     helper_.reset();  // the game's helper connection (MMOD's detach decides whether the helper stays)
     processEvent_.reset();
+    groundTrace_ = std::make_shared<SharedTrace>();
+    if (flyKeys_) flyKeys_->stop();
     if (fly_) fly_->setChecked(false);
     if (walls_) walls_->setChecked(false);
     tree_->clear();
@@ -808,6 +818,23 @@ TeleportDialog* UnrealPanel::openTeleport(QString* error) {
     return dialog;
 }
 
+void UnrealPanel::flyTick() {
+    if (!reader_ || !process_ || !fly_->isChecked()) {
+        flyKeys_->stop();
+        return;
+    }
+    // Only while the game is the window in front: the keys are the player's in-game keys then.
+    DWORD front = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &front);
+    if (front != process_->pid()) return;
+    const bool up = GetAsyncKeyState(VK_SPACE) & 0x8000;
+    const bool down = (GetAsyncKeyState(VK_LCONTROL) & 0x8000) || (GetAsyncKeyState(VK_RCONTROL) & 0x8000);
+    if (up == down) return;
+    const mmod::Address pawn = reader_->player_pawn();
+    std::string why;
+    if (pawn) mmod::unreal::push_vertical(*reader_, *process_, pawn, up ? 1.0 : -1.0, &why);
+}
+
 MapDialog* UnrealPanel::openMap(QString* error) {
     if (!reader_ || !process_) {
         if (error) *error = tr("Attach to an Unreal Engine game first.");
@@ -820,7 +847,24 @@ MapDialog* UnrealPanel::openMap(QString* error) {
     }
     MapDialog::Hooks hooks;
     // Read from memory, off the window's thread (the reader is safe to share; setProcess waits for it).
-    hooks.actors = [reader = reader_, process = process_] { return mmod::unreal::actor_positions(*reader, *process); };
+    // ProcessEvent is found from memory (nothing goes into the game yet), so the ground trace can be
+    // got ready with the actors.
+    if (!processEvent_ || processEventPid_ != process_->pid()) {
+        std::string why;
+        if (const auto pe = mmod::unreal::find_process_event(*reader_, *process_, &why)) {
+            processEvent_ = *pe;
+            processEventPid_ = process_->pid();
+        }
+    }
+    hooks.actors = [reader = reader_, process = process_, pe = processEvent_, shared = groundTrace_] {
+        if (pe) {
+            std::string ignored;
+            auto trace = mmod::unreal::find_ground_trace(*reader, *process, *pe, &ignored);
+            std::lock_guard hold(shared->lock);
+            if (!shared->trace) shared->trace = std::move(trace);
+        }
+        return mmod::unreal::actor_positions(*reader, *process);
+    };
     hooks.player = [this]() -> std::optional<mmod::unreal::Position> {
         const mmod::Address pawn = reader_ ? reader_->player_pawn() : 0;
         if (!pawn) return std::nullopt;
@@ -829,7 +873,21 @@ MapDialog* UnrealPanel::openMap(QString* error) {
     hooks.ground = [this](double x, double y, double fromZ, double toZ, QString* why) -> std::optional<double> {
         if (!prepareCalls(why)) return std::nullopt;
         std::string e;
-        const auto z = mmod::unreal::ground_height(*reader_, *process_, *helper_, *processEvent_, x, y, fromZ, toZ, &e);
+        std::optional<mmod::unreal::GroundTrace> trace;
+        {
+            std::lock_guard hold(groundTrace_->lock);
+            trace = groundTrace_->trace;
+        }
+        if (!trace) {
+            trace = mmod::unreal::find_ground_trace(*reader_, *process_, *processEvent_, &e);
+            if (!trace) {
+                *why = QString::fromStdString(e);
+                return std::nullopt;
+            }
+            std::lock_guard hold(groundTrace_->lock);
+            groundTrace_->trace = trace;
+        }
+        const auto z = mmod::unreal::ground_height(*reader_, *process_, *helper_, *processEvent_, *trace, x, y, fromZ, toZ, &e);
         if (!z) *why = QString::fromStdString(e);
         return z;
     };
