@@ -265,12 +265,12 @@ int wmain(int argc, wchar_t** argv) {
             } else {
                 mmod::LiveView::Frame frame;
                 std::uint64_t seen = 0;
-                int got = 0;
+                int got = 0, black = 0;
                 const auto start = std::chrono::steady_clock::now();
                 for (int i = 0; i < 60; ++i) {
                     const auto t = std::chrono::steady_clock::now();
                     mmod::unreal::overhead_draw(*reader, process, *helper, *pe, *cam, &why);
-                    helper->request("live want " + std::to_string(i + 1), &why, std::chrono::seconds(5));
+                    helper->request("live want " + std::to_string(i + 1) + " " + (argc >= 5 ? std::to_string(_wtoi(argv[4])) : std::string("4")), &why, std::chrono::seconds(5));
                     int waits = 0;
                     while (waits < 100 && !(view->latest(seen, &frame) && frame.drawing >= static_cast<std::uint32_t>(i + 1))) {
                         Sleep(3);
@@ -279,10 +279,14 @@ int wmain(int argc, wchar_t** argv) {
                     if (frame.number > seen) {
                         seen = frame.number;
                         ++got;
+                        bool lit = false;
+                        for (std::size_t k = 0; k + 3 < frame.rgba.size() && !lit; k += 4 * 97) lit = frame.rgba[k] || frame.rgba[k + 1] || frame.rgba[k + 2];
+                        black += lit ? 0 : 1;
+                        std::printf("%c", lit ? '.' : 'B');
                     }
                     if (i % 15 == 0) std::printf("picture %d after %.1f ms\n", i, ms(t));
                 }
-                std::printf("%d pictures in %.0f ms (%dx%d)\n", got, ms(start), frame.width, frame.height);
+                std::printf("%d pictures in %.0f ms (%dx%d), %d all black\n", got, ms(start), frame.width, frame.height, black);
                 std::printf("game: %.0f frames a second with them\n", (presents() - presentsBefore) / (ms(start) / 1000));
                 char path[MAX_PATH];
                 GetTempPathA(MAX_PATH, path);

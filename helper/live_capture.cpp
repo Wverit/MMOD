@@ -56,6 +56,7 @@ std::atomic<std::uint64_t> g_wantAfter{0};
 std::uint32_t g_copiedWant = 0;   // the last want copied
 std::uint32_t g_stagingWant[2] = {};
 std::uint32_t g_writtenWant = 0;  // the last one in shared memory
+int g_retries = 0;                // copies of the wanted picture that came out still black
 std::atomic<bool> g_isD3D11{false};
 // What happened, for "live status": presents seen, copies made, reads that waited for the card, failures.
 std::atomic<std::uint64_t> g_presents{0}, g_copies{0}, g_busy{0}, g_failed{0};
@@ -162,6 +163,22 @@ void copyOut(IDXGISwapChain* chain) {
             continue;
         }
         const UINT w = g_header->width, h = g_header->height;
+        // Still black (the target's clear colour: the game hasn't drawn into it yet)? Copied again
+        // a frame later, a few times, rather than handed over.
+        if (w == desc.Width && h == desc.Height && g_stagingWant[i] > g_writtenWant && g_stagingWant[i] == g_want &&
+            g_retries < 8) {
+            bool drawn = false;
+            for (UINT y = 0; y < h && !drawn; y += 7) {
+                const auto* row = static_cast<const std::uint8_t*>(mapped.pData) + static_cast<std::size_t>(y) * mapped.RowPitch;
+                for (UINT x = 0; x < w && !drawn; x += 13) drawn = row[x * 4] || row[x * 4 + 1] || row[x * 4 + 2];
+            }
+            if (!drawn) {
+                ++g_retries;
+                g_copiedWant = g_stagingWant[i] - 1;  // again at the next frame
+                context->Unmap(g_staging[i], 0);
+                continue;
+            }
+        }
         if (w == desc.Width && h == desc.Height && mapped.RowPitch >= w * 4 && g_stagingWant[i] > g_writtenWant) {
             g_writtenWant = g_stagingWant[i];
             InterlockedIncrement(reinterpret_cast<volatile LONG*>(&g_header->sequence));  // odd: writing
@@ -417,8 +434,11 @@ std::string answer(const std::string& request) {
         return name;
     }
     if (request.rfind("want ", 0) == 0) {
-        const auto n = static_cast<std::uint32_t>(std::strtoul(request.c_str() + 5, nullptr, 10));
-        g_wantAfter = g_presents + 2;
+        char* end = nullptr;
+        const auto n = static_cast<std::uint32_t>(std::strtoul(request.c_str() + 5, &end, 10));
+        const unsigned long frames = end && *end ? std::strtoul(end, nullptr, 10) : 3;  // (optional: how many frames on)
+        g_wantAfter = g_presents + (frames ? frames : 3);  // the game draws a frame or two behind: past that
+        g_retries = 0;
         g_want = n;
         return "ok";
     }

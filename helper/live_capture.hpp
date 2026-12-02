@@ -13,7 +13,7 @@
 //   start <width> <height>  -> "ok <shared memory name>": the watching begins (before the render
 //                              target is made)
 //   want <n>                -> "ok": the camera has just drawn (its n-th picture): copy the target
-//                              once the game has finished drawing it (two frames on), marked n
+//                              once the game has finished drawing it (three frames on; again if it is still black), marked n
 //   status                  -> "ok <found 0|1> <frames copied> <d3d11 0|1> ..."
 //   stop                    -> "ok": the hooks are taken out again and everything let go
 //

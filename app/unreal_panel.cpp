@@ -1038,8 +1038,14 @@ MapDialog* UnrealPanel::openMap(QString* error) {
                     frame.number = 0;
                     Sleep(3);
                 }
-                if (frame.number) {
-                    shots->liveSeen = frame.number;
+                // A picture copied before the game drew into it is all black (the target's clear
+                // colour): not shown, and not taken for how bright the scene is.
+                bool drawn = false;
+                for (std::size_t i = 0; i + 3 < frame.rgba.size() && !drawn; i += 4 * 97) {
+                    drawn = frame.rgba[i] || frame.rgba[i + 1] || frame.rgba[i + 2];
+                }
+                if (frame.number) shots->liveSeen = frame.number;
+                if (frame.number && drawn) {
                     shots->liveMisses = 0;
                     image = QImage(frame.rgba.data(), frame.width, frame.height, frame.width * 4, QImage::Format_RGBA8888)
                                 .convertToFormat(QImage::Format_RGB32);

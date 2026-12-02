@@ -307,8 +307,11 @@ TEST_CASE("live view: the map camera's pictures straight off the graphics card")
     for (int i = 1; i <= 100 && !frame.number; ++i) {
         mmod::unreal::overhead_draw(*reader, process, *helper, *pe, *camera, &error);
         helper->request("live want " + std::to_string(i), &error, std::chrono::seconds(5));
-        Sleep(60);
-        if (!view->latest(0, &frame) || frame.drawing != static_cast<std::uint32_t>(i)) frame.number = 0;
+        for (int wait = 0; wait < 30; ++wait) {  // a few frames on (the fake draws every 16 ms)
+            Sleep(20);
+            if (view->latest(0, &frame) && frame.drawing == static_cast<std::uint32_t>(i)) break;
+            frame.number = 0;
+        }
     }
     const auto status = helper->request("live status", &error, std::chrono::seconds(5));
     INFO(status.value_or(error));
