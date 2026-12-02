@@ -31,6 +31,7 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QSpinBox>
+#include <QSettings>
 #include <QTabWidget>
 #include <QTemporaryDir>
 #include <QTreeWidget>
@@ -51,6 +52,7 @@
 #include "scan_panel.hpp"
 #include "update_check.hpp"
 #include "save_editor.hpp"
+#include "teleport_dialog.hpp"
 #include "main_window.hpp"
 #include "pointer_scan_dialog.hpp"
 #include "theme.hpp"
@@ -76,6 +78,7 @@ private slots:
     void updateCheck();
     void saveEditor();
     void shareEntries();
+    void teleportWindow();
     void cleanupTestCase();
 
 private:
@@ -1145,6 +1148,45 @@ void MainWindowTest::shareEntries() {
     QVERIFY(error.contains(QStringLiteral("mmod:v1:")));
     QCOMPARE(to.pasteShared(QStringLiteral("mmod:v1:@@@"), &error), -1);
     QCOMPARE(to.rowCount(), 2);
+}
+
+// The Teleport window: saving spots (kept per game), going there and moving by an amount, on a
+// stand-in for the game's player.
+void MainWindowTest::teleportWindow() {
+    QSettings().remove(QStringLiteral("teleport/TestGame.exe"));
+    mmod::unreal::Position where{1, 2, 3};
+    auto mover = [&where] {
+        mmod::app::TeleportDialog::Mover m;
+        m.what = QStringLiteral("the player");
+        m.gameKey = QStringLiteral("TestGame.exe");
+        m.get = [&where](QString*) -> std::optional<mmod::unreal::Position> { return where; };
+        m.set = [&where](const mmod::unreal::Position& to, QString*) {
+            where = to;
+            return true;
+        };
+        return m;
+    };
+    {
+        mmod::app::TeleportDialog dialog(mover());
+        dialog.setAttribute(Qt::WA_DeleteOnClose, false);
+        QVERIFY(dialog.findChild<QLabel*>(QStringLiteral("teleportNow"))->text().contains(QStringLiteral("1.0, 2.0, 3.0")));
+        QString error;
+        QVERIFY(dialog.saveHere(QStringLiteral("Start"), &error));
+        QVERIFY(dialog.moveBy(0, 0, 500, &error));
+        QCOMPARE(where.z, 503.0);
+        QVERIFY(dialog.saveHere(QStringLiteral("Up high"), &error));
+        QVERIFY(dialog.goTo(0, &error));
+        QCOMPARE(where.z, 3.0);
+        QVERIFY(!dialog.goTo(7, &error));
+    }
+    // The spots are kept for the next time (for this game).
+    mmod::app::TeleportDialog again(mover());
+    again.setAttribute(Qt::WA_DeleteOnClose, false);
+    QCOMPARE(again.spotCount(), 2);
+    QString error;
+    QVERIFY(again.goTo(1, &error));
+    QCOMPARE(where.z, 503.0);
+    QSettings().remove(QStringLiteral("teleport/TestGame.exe"));
 }
 
 void MainWindowTest::godotTab() {

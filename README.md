@@ -315,6 +315,11 @@ the source and how to contribute.
   In Unreal games each instruction also shows the **Blueprint function** that was running when
   it fired (found from the script interpreter's FFrame on the thread's stack), so a value that
   Blueprint script changes through engine code is traced to e.g. `BP_PlayerInventory_C.UpdateHunger`.
+- **Teleport:** **Teleport…** in the Unreal tab (the player), or right-click an object in the Unity
+  tab's Scene page. It shows where it is now, keeps saved spots per game (**Save this spot**,
+  **Go there**), and moves it by an amount. Unreal players move with the engine's
+  `K2_SetActorLocation` as a teleport. Agents get `unreal_teleport` (approved first; undo moves the
+  player back) and `unity_scene_set` for Unity objects.
 - **Call Unreal functions:** in the Unreal tab, right-click an object (or a field holding one) >
   **Call a function…** lists its functions, Blueprint and C++ (`IncreaseHealth(Int Amount)`,
   `AddItem(...)`), with a box for each parameter, and shows what the call gave back. Numbers,

@@ -1,9 +1,12 @@
 #include "unity_scene_view.hpp"
+#include "teleport_dialog.hpp"
 
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QInputDialog>
 #include <QLabel>
+#include <QMenu>
+#include <cstdio>
 #include <QMessageBox>
 #include <QPushButton>
 #include <QRegularExpression>
@@ -52,6 +55,15 @@ UnitySceneView::UnitySceneView(QWidget* parent) : QWidget(parent) {
     hint->setWordWrap(true);
     layout->addWidget(hint);
 
+    tree_->setContextMenuPolicy(Qt::CustomContextMenu);
+    connect(tree_, &QTreeWidget::customContextMenuRequested, this, [this](const QPoint& pos) {
+        auto* item = tree_->itemAt(pos);
+        if (!item || !item->data(NameColumn, kIdRole).isValid()) return;
+        const qint32 id = item->data(NameColumn, kIdRole).toInt();
+        QMenu menu(this);
+        menu.addAction(tr("Teleport…"), this, [this, id, item] { openTeleport(id, item->text(NameColumn)); });
+        menu.exec(tree_->viewport()->mapToGlobal(pos));
+    });
     connect(refresh_, &QPushButton::clicked, this, &UnitySceneView::refresh);
     connect(tree_, &QTreeWidget::itemExpanded, this, &UnitySceneView::expand);
     connect(tree_, &QTreeWidget::itemDoubleClicked, this, &UnitySceneView::edit);
@@ -137,6 +149,33 @@ void UnitySceneView::expand(QTreeWidgetItem* item) {
         return;
     }
     for (const auto& n : *children) fill(new QTreeWidgetItem(item), &n);
+}
+
+TeleportDialog* UnitySceneView::openTeleport(qint32 id, const QString& name) {
+    if (!client_) return nullptr;
+    TeleportDialog::Mover mover;
+    mover.what = tr("%1 (ID %2)").arg(name).arg(id);
+    mover.gameKey = gameKey_ + QStringLiteral("/") + name;  // spots per object
+    mover.units = tr("Unity's units are usually metres; Y is up.");
+    mover.get = [this, id](QString* why) -> std::optional<mmod::unreal::Position> {
+        std::string e;
+        const auto node = client_ ? client_->scene_object(id, &e) : std::nullopt;
+        if (!node || node->position.empty()) {
+            *why = e.empty() ? tr("Can't read where it is.") : QString::fromStdString(e);
+            return std::nullopt;
+        }
+        mmod::unreal::Position p;
+        if (std::sscanf(node->position.c_str(), "%lf,%lf,%lf", &p.x, &p.y, &p.z) != 3) return std::nullopt;
+        return p;
+    };
+    mover.set = [this, id](const mmod::unreal::Position& to, QString* why) {
+        char text[96];
+        std::snprintf(text, sizeof text, "%.9g,%.9g,%.9g", to.x, to.y, to.z);
+        return setValue(id, QStringLiteral("position"), QString::fromLatin1(text), why);
+    };
+    auto* dialog = new TeleportDialog(std::move(mover), this);
+    dialog->show();
+    return dialog;
 }
 
 QTreeWidgetItem* UnitySceneView::findItem(qint32 id) const {

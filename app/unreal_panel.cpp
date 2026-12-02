@@ -1,5 +1,6 @@
 #include "unreal_panel.hpp"
 #include "unreal_call_dialog.hpp"
+#include "teleport_dialog.hpp"
 
 #include <mmod/core/unreal_call.hpp>
 #include <mmod/core/unreal_path.hpp>
@@ -137,6 +138,14 @@ UnrealPanel::UnrealPanel(QWidget* parent) : QWidget(parent) {
     consoleRow->addWidget(consoleEdit_, 1);
     consoleRow->addWidget(consoleRun_);
     consoleRow->addWidget(unlockConsole_);
+    teleport_ = new QPushButton(tr("Teleport…"));
+    teleport_->setObjectName(QStringLiteral("unrealTeleport"));
+    teleport_->setToolTip(tr("Where the player is, saved spots for this game, and moving the player there"));
+    consoleRow->addWidget(teleport_);
+    connect(teleport_, &QPushButton::clicked, this, [this] {
+        QString error;
+        if (!openTeleport(&error)) QMessageBox::warning(this, tr("Teleport"), error);
+    });
     layout->addLayout(consoleRow);
     connect(consoleEdit_, &QLineEdit::returnPressed, consoleRun_, &QPushButton::click);
     connect(consoleRun_, &QPushButton::clicked, this, [this] {
@@ -698,6 +707,46 @@ UnrealCallDialog* UnrealPanel::openCallDialog(mmod::Address object, QString* err
     return dialog;
 }
 
+TeleportDialog* UnrealPanel::openTeleport(QString* error) {
+    QString problem;
+    if (!prepareCalls(&problem)) {
+        if (error) *error = problem;
+        return nullptr;
+    }
+    TeleportDialog::Mover mover;
+    mover.what = tr("the player");
+    mover.gameKey = QString::fromStdWString(process_->name());
+    mover.units = tr("Unreal units are centimetres; Z is up.");
+    // The player as it is now (it changes when the game loads a level or respawns).
+    auto player = [this](QString* why) -> mmod::Address {
+        const mmod::Address pawn = reader_ ? reader_->player_pawn() : 0;
+        if (!pawn) *why = tr("There's no player right now (is a level loaded?).");
+        return pawn;
+    };
+    mover.get = [this, player](QString* why) -> std::optional<mmod::unreal::Position> {
+        const mmod::Address pawn = player(why);
+        if (!pawn || !prepareCalls(why)) return std::nullopt;
+        std::string e;
+        const auto at = mmod::unreal::actor_location(*reader_, *process_, *helper_, *processEvent_, pawn, &e);
+        if (!at) *why = QString::fromStdString(e);
+        return at;
+    };
+    mover.set = [this, player](const mmod::unreal::Position& to, QString* why) {
+        const mmod::Address pawn = player(why);
+        if (!pawn || !prepareCalls(why)) return false;
+        std::string e;
+        if (!mmod::unreal::set_actor_location(*reader_, *process_, *helper_, *processEvent_, pawn, to, &e)) {
+            *why = QString::fromStdString(e);
+            return false;
+        }
+        emit logMessage(tr("Teleported the player to %1.").arg(QString::fromStdString(to.text())));
+        return true;
+    };
+    auto* dialog = new TeleportDialog(std::move(mover), this);
+    dialog->show();
+    return dialog;
+}
+
 bool UnrealPanel::runConsoleCommand(const QString& command, QString* error) {
     QString problem;
     std::string why;
@@ -741,6 +790,7 @@ void UnrealPanel::updateControls() {
     consoleEdit_->setEnabled(ready);
     consoleRun_->setEnabled(ready);
     unlockConsole_->setEnabled(ready);
+    teleport_->setEnabled(ready);
     searchButton_->setEnabled(ready && !searching_);
     auto* item = tree_->currentItem();
     const auto it = item ? nodes_.find(item) : nodes_.end();

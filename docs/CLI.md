@@ -504,6 +504,18 @@ Unreal Engine games: calls one of an object's functions (from unreal_functions) 
 | `reason` | string | yes | One sentence for the user |
 | `target` | string | yes | The object to call it on (static functions: anything) |
 
+### unreal_teleport
+
+Unreal Engine games: moves the player (K2_SetActorLocation, as a teleport) to a place (`to`, x,y,z) or by an amount (`by`, x,y,z; Unreal units are centimetres, Z is up). Without either it just says where the player is. The user approves a move first; undo moves the player back.
+
+`mmod-cli unreal_teleport [by=…] [reason=…] [to=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `by` | string | no | x,y,z to move by, e.g. 0,0,500 for 5 m up |
+| `reason` | string | no | One sentence for the user (for a move) |
+| `to` | string | no | x,y,z to go to |
+
 ### unreal_console
 
 Unreal Engine games: runs a console command in the game, as if typed into its console (through the engine's ExecuteConsoleCommand on the game thread), e.g. 'stat fps' or 'slomo 0.5'. Shipping games leave many commands out; those do nothing. Commands that go online (open <address>, travel, connect) are refused. The user approves it first; undo can't take it back.

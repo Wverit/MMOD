@@ -425,9 +425,10 @@ std::optional<UFunctionInfo> function_named(const Reader& reader, const Process&
     return std::nullopt;
 }
 
-std::optional<std::string> call_function(const Reader& reader, const Process& process, HelperConnection& helper,
-                                         const ProcessEventInfo& pe, Address object, const UFunctionInfo& function,
-                                         const std::vector<std::string>& arguments, std::string* error) {
+std::optional<std::vector<std::uint8_t>> call_function_raw(const Reader& reader, const Process& process,
+                                                           HelperConnection& helper, const ProcessEventInfo& pe,
+                                                           Address object, const UFunctionInfo& function,
+                                                           const std::vector<std::string>& arguments, std::string* error) {
     if (function.parms_size < 0 || function.parms_size > 4096) {
         *error = "That function's parameters are too big for MMOD to pass.";
         return std::nullopt;
@@ -528,12 +529,96 @@ std::optional<std::string> call_function(const Reader& reader, const Process& pr
         after.push_back(static_cast<std::uint8_t>(std::strtoul(bytes.substr(i, 2).c_str(), nullptr, 16)));
     }
     if (after.size() != params.size()) after = params;
+    return after;
+}
+
+std::optional<std::string> call_function(const Reader& reader, const Process& process, HelperConnection& helper,
+                                         const ProcessEventInfo& pe, Address object, const UFunctionInfo& function,
+                                         const std::vector<std::string>& arguments, std::string* error) {
+    const auto after = call_function_raw(reader, process, helper, pe, object, function, arguments, error);
+    if (!after) return std::nullopt;
     std::string out;
     for (const auto& p : function.params) {
         if (!p.output) continue;
-        out += (out.empty() ? "" : ", ") + p.name + " = " + formatParam(reader, process, p.property, after.data() + p.offset);
+        out += (out.empty() ? "" : ", ") + p.name + " = " + formatParam(reader, process, p.property, after->data() + p.offset);
     }
     return out;
+}
+
+// ---- Positions ----
+
+namespace {
+
+// A Vector's X, Y, Z (doubles in Unreal 5, floats in 4) at `at`, by its struct's own fields.
+std::optional<Position> readVector(const Reader& reader, const Property& vector, const std::uint8_t* at) {
+    if (!vector.struct_type) return std::nullopt;
+    const auto fields = numberFields(reader, vector.struct_type);
+    if (fields.size() != 3) return std::nullopt;
+    Position out;
+    double* xyz[3] = {&out.x, &out.y, &out.z};
+    for (int i = 0; i < 3; ++i) {
+        const auto& f = fields[static_cast<std::size_t>(i)];
+        if (f.type == "DoubleProperty") {
+            std::memcpy(xyz[i], at + f.offset, 8);
+        } else {
+            float v;
+            std::memcpy(&v, at + f.offset, 4);
+            *xyz[i] = v;
+        }
+    }
+    return out;
+}
+
+}  // namespace
+
+std::string Position::text() const {
+    char t[96];
+    std::snprintf(t, sizeof t, "%.17g,%.17g,%.17g", x, y, z);
+    return t;
+}
+
+std::optional<Position> actor_location(const Reader& reader, const Process& process, HelperConnection& helper,
+                                       const ProcessEventInfo& pe, Address actor, std::string* error) {
+    const auto get = function_named(reader, process, pe, actor, "K2_GetActorLocation");
+    if (!get || get->params.empty() || !get->params.back().returned) {
+        *error = "This actor has no K2_GetActorLocation.";
+        return std::nullopt;
+    }
+    const auto after = call_function_raw(reader, process, helper, pe, actor, *get, {}, error);
+    if (!after) return std::nullopt;
+    const auto& ret = get->params.back();
+    const auto pos = readVector(reader, ret.property, after->data() + ret.offset);
+    if (!pos) *error = "The location didn't come back as a Vector.";
+    return pos;
+}
+
+bool set_actor_location(const Reader& reader, const Process& process, HelperConnection& helper,
+                        const ProcessEventInfo& pe, Address actor, const Position& to, std::string* error) {
+    const auto set = function_named(reader, process, pe, actor, "K2_SetActorLocation");
+    if (!set) {
+        *error = "This actor has no K2_SetActorLocation.";
+        return false;
+    }
+    // NewLocation, bSweep = false (go straight there), bTeleport = true (no physics in between).
+    std::vector<std::string> args;
+    for (const auto& p : set->params) {
+        if (!p.input) continue;
+        if (p.type == "StructProperty") args.push_back(to.text());
+        else if (p.name == "bSweep") args.push_back("false");
+        else if (p.name == "bTeleport") args.push_back("true");
+        else args.push_back("0");
+    }
+    const auto after = call_function_raw(reader, process, helper, pe, actor, *set, args, error);
+    if (!after) return false;
+    for (const auto& p : set->params) {
+        if (!p.returned || p.type != "BoolProperty") continue;
+        const std::uint8_t mask = p.property.bool_mask ? p.property.bool_mask : 0xFF;
+        if (!((*after)[static_cast<std::size_t>(p.offset) + p.property.bool_byte_offset] & mask)) {
+            *error = "The game didn't move it (something may be in the way, or the game holds it in place).";
+            return false;
+        }
+    }
+    return true;
 }
 
 std::optional<std::string> unlock_console(const Reader& reader, const Process& process, HelperConnection& helper,

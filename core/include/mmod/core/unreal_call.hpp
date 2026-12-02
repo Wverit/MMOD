@@ -87,6 +87,25 @@ std::optional<std::string> call_function(const Reader& reader, const Process& pr
                                          const ProcessEventInfo& pe, Address object, const UFunctionInfo& function,
                                          const std::vector<std::string>& arguments, std::string* error);
 
+// The same, giving back the parameter block after the call (for code that reads the results).
+std::optional<std::vector<std::uint8_t>> call_function_raw(const Reader& reader, const Process& process,
+                                                           HelperConnection& helper, const ProcessEventInfo& pe,
+                                                           Address object, const UFunctionInfo& function,
+                                                           const std::vector<std::string>& arguments, std::string* error);
+
+// ---- Positions (teleport) ----
+
+struct Position {
+    double x = 0, y = 0, z = 0;
+    std::string text() const;  // "x,y,z" with full precision
+};
+// Where an actor is (K2_GetActorLocation), and moving it (K2_SetActorLocation, as a teleport: no
+// sweep, no physics in between).
+std::optional<Position> actor_location(const Reader& reader, const Process& process, HelperConnection& helper,
+                                       const ProcessEventInfo& pe, Address actor, std::string* error);
+bool set_actor_location(const Reader& reader, const Process& process, HelperConnection& helper,
+                        const ProcessEventInfo& pe, Address actor, const Position& to, std::string* error);
+
 // Creates the in-game console (GameplayStatics.SpawnObject of GEngine's ConsoleClass inside the
 // viewport) and makes it the viewport's console, if it has none. Returns what happened, for people.
 std::optional<std::string> unlock_console(const Reader& reader, const Process& process, HelperConnection& helper,

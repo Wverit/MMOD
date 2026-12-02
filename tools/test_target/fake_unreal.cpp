@@ -154,7 +154,10 @@ std::uint8_t* g_package = nullptr;
 // FunctionFlags (at 0xB0) for FUNC_Native, then jumps to fake_process_event.
 std::uint8_t* g_exec_command = nullptr;  // KismetSystemLibrary.ExecuteConsoleCommand
 std::uint8_t* g_spawn_object = nullptr;  // GameplayStatics.SpawnObject
-std::uint8_t* g_add_health = nullptr;    // BP_TestCharacter_C.AddHealth(float) -> float (a Blueprint function)
+std::uint8_t* g_add_health = nullptr;
+std::uint8_t* g_get_location = nullptr;  // Actor.K2_GetActorLocation() -> Vector
+std::uint8_t* g_set_location = nullptr;  // Actor.K2_SetActorLocation(Vector, bool, bool) -> bool
+constexpr std::size_t kLocation = 0x4C0;  // where the fake keeps an actor's location (3 floats)    // BP_TestCharacter_C.AddHealth(float) -> float (a Blueprint function)
 wchar_t g_last_command[128] = L"";
 constexpr int kProcessEventSlot = 77;
 
@@ -168,6 +171,11 @@ void fake_process_event(void* self_object, void* function, void* params) {
         const float health = get<float>(self, 0x400) + get<float>(p, 0x00);
         put<float>(self, 0x400, health);
         put<float>(p, 0x04, health);
+    } else if (function == g_get_location) {
+        std::memcpy(p, static_cast<std::uint8_t*>(self_object) + kLocation, 12);
+    } else if (function == g_set_location) {
+        std::memcpy(static_cast<std::uint8_t*>(self_object) + kLocation, p, 12);
+        put<std::uint8_t>(p, 0x0E, 1);  // ReturnValue = true
     } else if (function == g_spawn_object) {
         auto* cls = get<std::uint8_t*>(p, 0x00);
         auto* outer = get<std::uint8_t*>(p, 0x08);
@@ -499,6 +507,36 @@ const FakeUnreal& build_fake_unreal() {
         put<std::uint64_t>(add_property(g_add_health, "Temp_Local", "FloatProperty", 0x08, 4), 0x38, 0x200);  // not a parameter
         put<void*>(character, kChildProperties - 8, g_add_health);
         put<void*>(pawn, 0, fake_vtable());  // real objects start with their vtable
+
+        // Actor.K2_GetActorLocation / K2_SetActorLocation (the player starts at 100, 200, 300).
+        auto boolParam = [&](std::uint8_t* fn, const char* n, std::int32_t at, std::uint64_t flags) {
+            std::uint8_t* b = add_property(fn, n, "BoolProperty", at, 1);
+            put<std::uint64_t>(b, 0x38, flags);
+            put<std::uint8_t>(b, kExtra, 1);      // FieldSize
+            put<std::uint8_t>(b, kExtra + 1, 0);  // ByteOffset
+            put<std::uint8_t>(b, kExtra + 2, 1);  // ByteMask
+            put<std::uint8_t>(b, kExtra + 3, 0xFF);
+        };
+        g_get_location = object("K2_GetActorLocation", function_class, actor, 0xE0);
+        put<std::uint32_t>(g_get_location, 0xB0, 0x54820400);
+        put<std::uint8_t>(g_get_location, 0xB4, 1);
+        put<std::uint16_t>(g_get_location, 0xB6, 12);
+        put<std::uint16_t>(g_get_location, 0xB8, 0);
+        put<std::uint64_t>(add_property(g_get_location, "ReturnValue", "StructProperty", 0x00, 12, vector_struct), 0x38, 0x580);
+        g_set_location = object("K2_SetActorLocation", function_class, actor, 0xE0);
+        put<std::uint32_t>(g_set_location, 0xB0, 0x04C20400);
+        put<std::uint8_t>(g_set_location, 0xB4, 4);
+        put<std::uint16_t>(g_set_location, 0xB6, 0x10);
+        put<std::uint16_t>(g_set_location, 0xB8, 0x0E);
+        put<std::uint64_t>(add_property(g_set_location, "NewLocation", "StructProperty", 0x00, 12, vector_struct), 0x38, 0x80);
+        boolParam(g_set_location, "bSweep", 0x0C, 0x80);
+        boolParam(g_set_location, "bTeleport", 0x0D, 0x80);
+        boolParam(g_set_location, "ReturnValue", 0x0E, 0x580);
+        put<void*>(actor, kChildProperties - 8, g_get_location);
+        put<void*>(g_get_location, 0x28, g_set_location);  // UField::Next
+        put<float>(pawn, kLocation, 100.0f);
+        put<float>(pawn, kLocation + 4, 200.0f);
+        put<float>(pawn, kLocation + 8, 300.0f);
     }
 #endif
 

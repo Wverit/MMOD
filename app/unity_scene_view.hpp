@@ -15,6 +15,8 @@ class QTreeWidgetItem;
 
 namespace mmod::app {
 
+class TeleportDialog;
+
 // The Unity tab's Scene page: the loaded scenes' objects as a tree, like Unity's hierarchy, with
 // each one's position and scale. Tick or untick Active to show or hide an object (with its
 // children); double-click a position or scale to change it. Children are read when a branch is
@@ -30,6 +32,9 @@ public:
     // Changes an object (as the Active box and the position/scale editing do): field "active"
     // ("0"/"1"), "position" or "scale" ("x,y,z"). False with *error.
     bool setValue(qint32 id, const QString& field, const QString& value, QString* error = nullptr);
+    // Right-click an object > Teleport…: its position, saved spots and moving it.
+    TeleportDialog* openTeleport(qint32 id, const QString& name);
+    void setGameKey(const QString& key) { gameKey_ = key; }  // the game's EXE name (for saved spots)
 
 signals:
     void logMessage(const QString& message);
@@ -45,6 +50,7 @@ private:
     QPushButton* refresh_ = nullptr;
     QTreeWidget* tree_ = nullptr;
     bool filling_ = false;
+    QString gameKey_;
 };
 
 }  // namespace mmod::app

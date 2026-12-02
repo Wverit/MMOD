@@ -2,6 +2,8 @@
 
 ## Next
 
+- **Teleport** (Unreal tab > Teleport…, or right-click an object in the Unity Scene page): where it is,
+  spots saved per game, Go there and Move by. Agents: `unreal_teleport` (undo moves the player back).
 - **Call Unreal functions** (Unreal tab > right-click an object > Call a function…): any Blueprint or
   C++ function of an object, with its parameters filled in and what it gave back. Agents:
   `unreal_functions`, `unreal_call`.

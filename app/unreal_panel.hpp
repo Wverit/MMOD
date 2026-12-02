@@ -25,6 +25,7 @@ class QTreeWidgetItem;
 namespace mmod::app {
 
 class UnrealCallDialog;
+class TeleportDialog;
 
 // Browses a running Unreal Engine game (4.25+ or 5) by name: the player, the world, or any object, with
 // their fields and live values. Fields added to the address list keep the pointer chain they
@@ -60,6 +61,8 @@ public:
     QString unlockConsole(QString* error = nullptr);
     // Right-click an object > Call a function: the window listing its functions (null with *error).
     UnrealCallDialog* openCallDialog(mmod::Address object, QString* error = nullptr);
+    // Teleport…: the player's position, saved spots and moving there (null with *error).
+    TeleportDialog* openTeleport(QString* error = nullptr);
 
 signals:
     void addPath(const mmod::PointerPath& path, mmod::ValueType type, int length, const QString& description);
@@ -111,6 +114,7 @@ private:
     QLineEdit* consoleEdit_ = nullptr;
     QPushButton* consoleRun_ = nullptr;
     QPushButton* unlockConsole_ = nullptr;
+    QPushButton* teleport_ = nullptr;
     QFutureWatcher<AttachOutcome>* attachWatcher_ = nullptr;
     QFutureWatcher<std::vector<mmod::unreal::ObjectInfo>>* searchWatcher_ = nullptr;
     bool attaching_ = false;

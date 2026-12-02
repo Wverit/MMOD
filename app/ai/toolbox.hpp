@@ -11,6 +11,7 @@
 #include <optional>
 #include <variant>
 
+#include <mmod/core/unreal_call.hpp>
 #include <mmod/core/pointer.hpp>
 #include <mmod/core/autoassembler.hpp>
 #include <mmod/core/dissect.hpp>
@@ -48,7 +49,9 @@ struct Change {
     // Scene: change a Unity object's active/position/scale (sceneId, sceneField; valueText new).
     // Console: run an Unreal console command (target); ConsoleUnlock: make the game's console.
     // UnrealCall: call an Unreal function (target) on an object (on) with arguments.
-    enum class Kind { Write, Freeze, Patch, Script, Lua, Helper, Clock, Mono, Call, Scene, Console, ConsoleUnlock, UnrealCall };
+    // Teleport: move the Unreal player to valueText ("x,y,z"; it's at currentText).
+    enum class Kind { Write, Freeze, Patch, Script, Lua, Helper, Clock, Mono, Call, Scene, Console, ConsoleUnlock, UnrealCall,
+                      Teleport };
     double speed = 1.0;     // Clock: the new speed
     Kind kind = Kind::Write;
     mmod::PointerPath path;
@@ -139,6 +142,7 @@ private:
         std::optional<std::int32_t> sceneId;  // a scene change: undo sets sceneField back to previousText
         QString sceneField;
         QString previousText;
+        std::optional<mmod::unreal::Position> teleportBack;  // a teleport: undo moves the player back here
     };
 
     std::optional<Target> resolveTarget(const QJsonObject& input, QString* error) const;

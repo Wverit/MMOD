@@ -115,3 +115,34 @@ TEST_CASE("calling any Unreal function: listing, arguments and what comes back")
     CHECK(process.read<float>(pawn + 0x400).value_or(0) == 100.0f);
     CHECK(target.running());
 }
+
+TEST_CASE("teleport: where an actor is, and moving it") {
+    TestTarget target;
+    auto process = mmod::Process::open(target.pid());
+    const mmod::ModuleMap modules(process.modules());
+    std::string error;
+    auto reader = mmod::unreal::Reader::attach(process, modules, &error);
+    REQUIRE(reader);
+    const auto pe = mmod::unreal::find_process_event(*reader, process, &error);
+    REQUIRE(pe);
+    const mmod::Address pawn = reader->player_pawn();
+    auto helper = mmod::HelperConnection::load(process, modules, MMOD_HELPER_PATH_W, &error);
+    REQUIRE(helper);
+    const auto at = mmod::unreal::actor_location(*reader, process, *helper, *pe, pawn, &error);
+    INFO(error);
+    REQUIRE(at);
+    CHECK(at->x == 100.0);
+    CHECK(at->y == 200.0);
+    CHECK(at->z == 300.0);
+    CHECK(at->text() == "100,200,300");
+    REQUIRE(mmod::unreal::set_actor_location(*reader, process, *helper, *pe, pawn, {150.5, 200, 800}, &error));
+    const auto moved = mmod::unreal::actor_location(*reader, process, *helper, *pe, pawn, &error);
+    REQUIRE(moved);
+    CHECK(moved->x == 150.5);
+    CHECK(moved->z == 800.0);
+    // The Unreal tab and agents find the functions on the player through its parents (Actor).
+    const auto set = mmod::unreal::function_named(*reader, process, *pe, pawn, "K2_SetActorLocation");
+    REQUIRE(set);
+    CHECK(set->owner == "Actor");
+    CHECK(set->signature() == "K2_SetActorLocation(Struct NewLocation, Bool bSweep, Bool bTeleport) -> Bool");
+}
