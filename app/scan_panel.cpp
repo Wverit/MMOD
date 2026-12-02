@@ -271,6 +271,7 @@ void ScanPanel::cancelRunningScan() {
 void ScanPanel::setProcess(mmod::Process* process) {
     cancelRunningScan();
     scanner_.reset();
+    lanes_.clear();
     process_ = process;
     if (!process_) modules_ = {};
     externalBusy_ = false;
@@ -515,9 +516,11 @@ void ScanPanel::updateScanTypes() {
     scanTypeCombo_->blockSignals(true);
     scanTypeCombo_->clear();
     for (const auto& info : kScanTypes) {
+        const bool allTypes = !next && valueTypeCombo_->currentData().toInt() == kAllTypes;
         const bool allowed = (next ? mmod::allowed_in_next_scan(info.type)
                                    : mmod::allowed_in_first_scan(info.type)) &&
-                             mmod::allowed_for_type(type, info.type);
+                             mmod::allowed_for_type(type, info.type) &&
+                             !(allTypes && info.type == mmod::ScanType::Unknown);  // five copies of the game's memory
         if (allowed) scanTypeCombo_->addItem(tr(info.label), static_cast<int>(info.type));
     }
     if (!next) scanTypeCombo_->addItem(tr("Group of values (near each other)"), kGroupScan);

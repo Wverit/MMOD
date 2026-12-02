@@ -40,6 +40,11 @@ TEST_CASE("Unreal console commands and the in-game console, through ProcessEvent
     CHECK(mmod::unreal::blocked_console_command("", nullptr));
     CHECK_FALSE(mmod::unreal::blocked_console_command("stat fps", nullptr));
     CHECK_FALSE(mmod::unreal::blocked_console_command("opengl", nullptr));
+    // Every part of a chained line is checked, and command files aren't run.
+    CHECK(mmod::unreal::blocked_console_command("stat fps | open 10.0.0.1", nullptr));
+    CHECK(mmod::unreal::blocked_console_command("exec cheats.txt", &why));
+    CHECK_THAT(why, ContainsSubstring("exec"));
+    CHECK_FALSE(mmod::unreal::blocked_console_command("stat fps | stat unit", nullptr));
 
     auto helper = mmod::HelperConnection::load(process, modules, MMOD_HELPER_PATH_W, &error);
     INFO(error);
@@ -174,4 +179,11 @@ TEST_CASE("fly and through walls") {
     REQUIRE(state);
     CHECK_FALSE(state->flying);
     CHECK(state->collision);
+    // Through walls alone still flies: walking without collision would fall through the floor.
+    REQUIRE(mmod::unreal::set_move_state(*reader, process, *helper, *pe, pawn, {false, false}, &error));
+    state = mmod::unreal::move_state(*reader, process, *helper, *pe, pawn, &error);
+    REQUIRE(state);
+    CHECK(state->flying);
+    CHECK_FALSE(state->collision);
+    REQUIRE(mmod::unreal::set_move_state(*reader, process, *helper, *pe, pawn, {false, true}, &error));
 }

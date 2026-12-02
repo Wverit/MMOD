@@ -27,6 +27,7 @@ public:
         QString units;    // e.g. "Unreal units are centimetres; Z is up"
         std::function<std::optional<mmod::unreal::Position>(QString* error)> get;
         std::function<bool(const mmod::unreal::Position& to, QString* error)> set;
+        std::function<QString()> level;  // the loaded level's name ("" if unknown): spots are only right there
     };
     explicit TeleportDialog(Mover mover, QWidget* parent = nullptr);
 
@@ -46,6 +47,7 @@ private:
     struct Spot {
         QString name;
         mmod::unreal::Position at;
+        QString level;
     };
     QList<Spot> spots_;
     QLabel* now_ = nullptr;

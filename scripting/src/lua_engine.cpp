@@ -1676,6 +1676,14 @@ int l_unrealMoveBy(lua_State* L) {
     return teleportTo(L, *at);
 }
 
+// unreal.level(): the loaded level's (world's) name.
+int l_unrealLevel(lua_State* L) {
+    unreal::Reader& reader = needReader(L);
+    const std::string name = reader.world() ? reader.object_name(reader.world()) : std::string();
+    lua_pushlstring(L, name.data(), name.size());
+    return 1;
+}
+
 // unreal.fly(on [, throughWalls]): the player flies (or walks again), optionally through walls.
 int l_unrealFly(lua_State* L) {
     LuaEngine& e = engine(L);
@@ -2407,7 +2415,7 @@ LuaEngine::LuaEngine(LuaHost& host) : host_(host) {
         {"setGameSpeed", safe<l_unrealSetGameSpeed>}, {"characterSpeed", safe<l_unrealCharacterSpeed>},
         {"setCharacterSpeed", safe<l_unrealSetCharacterSpeed>}, {"console", safe<l_unrealConsole>},
         {"call", safe<l_unrealCall>}, {"functions", safe<l_unrealFunctions>}, {"position", safe<l_unrealPosition>},
-        {"teleport", safe<l_unrealTeleport>}, {"moveBy", safe<l_unrealMoveBy>}, {"fly", safe<l_unrealFly>},
+        {"teleport", safe<l_unrealTeleport>}, {"moveBy", safe<l_unrealMoveBy>}, {"fly", safe<l_unrealFly>}, {"level", safe<l_unrealLevel>},
         {nullptr, nullptr}};
     luaL_newlib(L_, unrealFunctions);
     lua_setglobal(L_, "unreal");

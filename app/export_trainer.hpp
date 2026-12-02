@@ -49,7 +49,7 @@ public:
     // teleporting the player to a spot. Unreal games.
     void addConsoleCheat(const QString& name, const QString& command, const QString& offCommand);
     void addFlyCheat(bool throughWalls);
-    void addTeleportCheat(const QString& name, double x, double y, double z);
+    void addTeleportCheat(const QString& name, double x, double y, double z, const QString& level = QString());
 
     // What the Combine…, Separate and Choices… buttons do (the tests call these directly).
     // combine() gives the value rows one name, so they become one cheat (with the first row's
@@ -98,6 +98,7 @@ private:
         ScriptsPanel::Script script;
         QString ownName;  // the name it came with (Separate gives it back)
         GameFunction function;  // Call
+        bool readyMade = false;  // Lua made by Add a ready-made cheat (kept in the settings)
     };
     // Adds a row to the table (and rows_).
     std::function<void(const Row&, const QString& name, const QString& kind, const QString& value, bool include,

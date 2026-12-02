@@ -165,20 +165,34 @@ std::optional<ProcessEventInfo> find_process_event(const Reader& reader, const P
 }
 
 bool blocked_console_command(std::string_view command, std::string* why) {
-    std::string first = lower(command);
-    first.erase(0, first.find_first_not_of(" \t"));
-    first = first.substr(0, first.find_first_of(" \t"));
-    static const char* const online[] = {"open", "travel", "servertravel", "clienttravel", "connect", "reconnect"};
-    for (const char* c : online) {
-        if (first == c) {
-            if (why) {
-                *why = "MMOD doesn't run \"" + first + "\": it can take the game to a server, and MMOD is for single-player "
-                       "and offline games.";
+    // Unreal runs "a | b" as two commands: every part is checked.
+    const std::string line = lower(command);
+    bool any = false;
+    std::size_t at = 0;
+    while (at <= line.size()) {
+        const auto bar = line.find('|', at);
+        std::string part = line.substr(at, bar == std::string::npos ? std::string::npos : bar - at);
+        at = bar == std::string::npos ? line.size() + 1 : bar + 1;
+        part.erase(0, part.find_first_not_of(" \t"));
+        const std::string first = part.substr(0, part.find_first_of(" \t"));
+        if (first.empty()) continue;
+        any = true;
+        static const char* const online[] = {"open", "travel", "servertravel", "clienttravel", "connect", "reconnect"};
+        for (const char* c : online) {
+            if (first == c) {
+                if (why) {
+                    *why = "MMOD doesn't run \"" + first + "\": it can take the game to a server, and MMOD is for "
+                           "single-player and offline games.";
+                }
+                return true;
             }
+        }
+        if (first == "exec") {  // a file of commands MMOD can't check
+            if (why) *why = "MMOD doesn't run \"exec\": the commands in the file can't be checked first.";
             return true;
         }
     }
-    if (first.empty()) {
+    if (!any) {
         if (why) *why = "Type a command.";
         return true;
     }
@@ -668,11 +682,17 @@ bool set_move_state(const Reader& reader, const Process& process, HelperConnecti
         *error = "The player can't fly this way (no CharacterMovement.SetMovementMode or SetActorEnableCollision).";
         return false;
     }
-    std::vector<std::string> modeArgs;
-    for (const auto& p : setMode->params) {
-        if (p.input) modeArgs.push_back(modeArgs.empty() ? std::to_string(state.flying ? kMoveFlying : kMoveWalking) : "0");
+    // Without collision, walking would drop the player through the floor: through walls flies too.
+    const bool fly = state.flying || !state.collision;
+    const auto mode = reader.find_property(reader.class_of(movement), "MovementMode");
+    const bool flyingNow = mode && process.read<std::uint8_t>(movement + static_cast<Address>(mode->offset)).value_or(0) == kMoveFlying;
+    if (fly != flyingNow) {
+        std::vector<std::string> modeArgs;
+        for (const auto& p : setMode->params) {
+            if (p.input) modeArgs.push_back(modeArgs.empty() ? std::to_string(fly ? kMoveFlying : kMoveWalking) : "0");
+        }
+        if (!call_function_raw(reader, process, helper, pe, movement, *setMode, modeArgs, error)) return false;
     }
-    if (!call_function_raw(reader, process, helper, pe, movement, *setMode, modeArgs, error)) return false;
     return call_function_raw(reader, process, helper, pe, pawn, *setCollision, {state.collision ? "true" : "false"}, error)
         .has_value();
 }

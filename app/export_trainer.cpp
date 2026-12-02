@@ -251,7 +251,7 @@ ExportTrainerDialog::ExportTrainerDialog(const AddressListModel& entries, const 
         if (!ok) return;
         const QJsonObject spot = spots.at(names.indexOf(chosen)).toObject();
         addTeleportCheat(tr("Teleport: %1").arg(chosen), spot.value("x").toDouble(), spot.value("y").toDouble(),
-                         spot.value("z").toDouble());
+                         spot.value("z").toDouble(), spot.value("level").toString());
     });
     readyMade->setMenu(readyMenu);
     tools->addWidget(readyMade);
@@ -466,6 +466,7 @@ void ExportTrainerDialog::addLuaCheat(const QString& name, const QString& script
     Row row;
     row.kind = Row::Kind::Lua;
     row.script = {name, script, false, true, {}};
+    row.readyMade = true;
     addRow_(row, name, tr("Lua script"), {}, true, {});
     table_->resizeColumnsToContents();
     table_->horizontalHeader()->setSectionResizeMode(NameColumn, QHeaderView::Stretch);
@@ -496,11 +497,15 @@ void ExportTrainerDialog::addFlyCheat(bool throughWalls) {
                     .arg(throughWalls ? QStringLiteral(", true") : QString()));
 }
 
-void ExportTrainerDialog::addTeleportCheat(const QString& name, double x, double y, double z) {
-    addLuaCheat(name, QStringLiteral("assert(unreal.teleport(%1, %2, %3))\n")
-                          .arg(x, 0, 'g', 17)
-                          .arg(y, 0, 'g', 17)
-                          .arg(z, 0, 'g', 17));
+void ExportTrainerDialog::addTeleportCheat(const QString& name, double x, double y, double z, const QString& level) {
+    QString script;
+    if (!level.isEmpty()) {
+        // The spot's coordinates are only right in its own level.
+        script = QStringLiteral("if unreal.level() ~= %1 then error(%2, 0) end\n")
+                     .arg(luaText(level), luaText(tr("This spot is in %1.").arg(level)));
+    }
+    script += QStringLiteral("assert(unreal.teleport(%1, %2, %3))\n").arg(x, 0, 'g', 17).arg(y, 0, 'g', 17).arg(z, 0, 'g', 17);
+    addLuaCheat(name, script);
 }
 
 void ExportTrainerDialog::editGameFunction() {
@@ -690,6 +695,7 @@ QJsonObject ExportTrainerDialog::settings() const {
             const QString key = rowKey(r) + QStringLiteral("#%1").arg(seen[rowKey(r)]++);
             keys[r] = key;
             o[QStringLiteral("key")] = key;
+            if (row.readyMade) o[QStringLiteral("readyMade")] = row.script.text;
             if (row.kind == Row::Kind::Value) {
                 o[QStringLiteral("value")] = table_->item(r, ValueColumn)->text();
                 o[QStringLiteral("putBack")] = checked(RestoreColumn);
@@ -743,6 +749,9 @@ void ExportTrainerDialog::applySettings(const QJsonObject& settings) {
             for (const auto& set : o.value(QStringLiteral("arguments")).toArray()) f.arguments << texts(set.toArray());
             if (f.method.isEmpty() || f.arguments.isEmpty()) continue;
             r = setGameFunction(f);
+        } else if (o.contains(QStringLiteral("readyMade"))) {
+            addLuaCheat(o.value(QStringLiteral("name")).toString(), o.value(QStringLiteral("readyMade")).toString());
+            r = static_cast<int>(rows_.size()) - 1;
         } else {
             r = rowOf.value(o.value(QStringLiteral("key")).toString(), -1);
             if (r < 0 || !(table_->item(r, NameColumn)->flags() & Qt::ItemIsEnabled)) continue;  // gone, or unusable now

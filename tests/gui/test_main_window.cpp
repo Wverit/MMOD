@@ -54,6 +54,7 @@
 #include "save_editor.hpp"
 #include "teleport_dialog.hpp"
 #include "save_backups.hpp"
+#include "unreal_call_dialog.hpp"
 #include "main_window.hpp"
 #include "pointer_scan_dialog.hpp"
 #include "theme.hpp"
@@ -78,6 +79,7 @@ private slots:
     void groupScan();
     void allTypesScan();
     void saveBackups();
+    void unrealTools();
     void updateCheck();
     void saveEditor();
     void shareEntries();
@@ -1158,7 +1160,8 @@ void MainWindowTest::shareEntries() {
 void MainWindowTest::teleportWindow() {
     QSettings().remove(QStringLiteral("teleport/TestGame.exe"));
     mmod::unreal::Position where{1, 2, 3};
-    auto mover = [&where] {
+    QString level = QStringLiteral("Map_A");
+    auto mover = [&where, &level] {
         mmod::app::TeleportDialog::Mover m;
         m.what = QStringLiteral("the player");
         m.gameKey = QStringLiteral("TestGame.exe");
@@ -1167,6 +1170,7 @@ void MainWindowTest::teleportWindow() {
             where = to;
             return true;
         };
+        m.level = [&level] { return level; };
         return m;
     };
     {
@@ -1188,6 +1192,11 @@ void MainWindowTest::teleportWindow() {
     QCOMPARE(again.spotCount(), 2);
     QString error;
     QVERIFY(again.goTo(1, &error));
+    QCOMPARE(where.z, 503.0);
+    // In another level the spot's coordinates mean nothing: refused.
+    level = QStringLiteral("Map_B");
+    QVERIFY(!again.goTo(0, &error));
+    QVERIFY(error.contains(QStringLiteral("Map_A")));
     QCOMPARE(where.z, 503.0);
     QSettings().remove(QStringLiteral("teleport/TestGame.exe"));
 }
@@ -1293,6 +1302,71 @@ void MainWindowTest::saveBackups() {
     QVERIFY(backups.folders().isEmpty());
     QSettings().remove(QStringLiteral("saveBackups"));
     qunsetenv("MMOD_SAVE_BACKUPS_DIR");
+}
+
+// The Unreal tab's tools on the practice program: Call a function (end to end), Teleport, and
+// how the tab looks with them.
+void MainWindowTest::unrealTools() {
+    QProcess game;
+    game.start(QStringLiteral(MMOD_TEST_TARGET_PATH), {});
+    QVERIFY(game.waitForStarted(5000));
+    QTest::qWait(300);
+    mmod::app::MainWindow window;
+    window.resize(1440, 900);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    auto* search = window.findChild<QLineEdit*>(QStringLiteral("searchBox"));
+    auto* processes = window.findChild<QTableView*>(QStringLiteral("processView"));
+    search->setText(QStringLiteral("MMOD-TestTarget"));
+    int row = -1;
+    QTRY_VERIFY_WITH_TIMEOUT(
+        [&] {
+            for (int r = 0; r < processes->model()->rowCount(); ++r) {
+                if (processes->model()->index(r, 1).data().toString() == QString::number(game.processId())) row = r;
+            }
+            return row >= 0;
+        }(),
+        5000);
+    processes->selectRow(row);
+    window.findChild<QAction*>(QStringLiteral("attachAction"))->trigger();
+    auto* panel = window.findChild<mmod::app::UnrealPanel*>(QStringLiteral("unrealPanel"));
+    QTRY_VERIFY_WITH_TIMEOUT(panel->isReady(), 20000);
+    window.findChild<QTabWidget*>(QStringLiteral("mainTabs"))->setCurrentWidget(panel);
+    panel->showPlayer();
+    screenshot(&window, QStringLiteral("unreal-tab"));
+
+    QString error;
+    const mmod::Address pawn = panel->reader()->player_pawn();
+    auto* call = panel->openCallDialog(pawn, &error);
+    QVERIFY2(call, qPrintable(error));
+    call->setAttribute(Qt::WA_DeleteOnClose, false);
+    QVERIFY(call->choose(QStringLiteral("AddHealth")));
+    call->setArguments({QStringLiteral("2.5")});
+    QVERIFY2(call->call().contains(QStringLiteral("ReturnValue = 90")), qPrintable(call->findChild<QLabel*>(QStringLiteral("unrealCallResult"))->text()));
+    screenshot(call, QStringLiteral("unreal-call"));
+    delete call;
+
+    QSettings().remove(QStringLiteral("teleport/MMOD-TestTarget.exe"));
+    auto* teleport = panel->openTeleport(&error);
+    QVERIFY2(teleport, qPrintable(error));
+    teleport->setAttribute(Qt::WA_DeleteOnClose, false);
+    QVERIFY(teleport->findChild<QLabel*>(QStringLiteral("teleportNow"))->text().contains(QStringLiteral("100.0, 200.0, 300.0")));
+    QVERIFY(teleport->saveHere(QStringLiteral("Start"), &error));
+    QVERIFY(teleport->moveBy(0, 0, 50, &error));
+    teleport->refresh();
+    QVERIFY(teleport->findChild<QLabel*>(QStringLiteral("teleportNow"))->text().contains(QStringLiteral("350.0")));
+    screenshot(teleport, QStringLiteral("teleport"));
+    delete teleport;
+    QSettings().remove(QStringLiteral("teleport/MMOD-TestTarget.exe"));
+
+    mmod::app::SaveBackups backups;
+    auto* dialog = new mmod::app::SaveBackupsDialog(backups);
+    dialog->setAttribute(Qt::WA_DeleteOnClose, false);
+    dialog->show();
+    screenshot(dialog, QStringLiteral("save-backups"));
+    delete dialog;
+    game.kill();
+    game.waitForFinished(3000);
 }
 
 void MainWindowTest::godotTab() {
@@ -1719,6 +1793,19 @@ void MainWindowTest::exportTrainer() {
         QVERIFY(scriptsMade[1].contains(QStringLiteral("unreal.console(\"stat fps\")")));
         QVERIFY(scriptsMade[2].contains(QStringLiteral("unreal.teleport(1.5, -2, 300)")));
         QVERIFY(ready.unsupported().isEmpty());
+        // Kept with the trainer's setup: the next export has them again.
+        mmod::app::ExportTrainerDialog next(model, {}, QStringLiteral("Game.exe"));
+        next.applySettings(ready.settings());
+        const auto again = next.spec(&why);
+        QVERIFY2(again, qPrintable(why));
+        int lua = 0;
+        for (const auto& c : again->cheats) lua += c.kind == mmod::trainer::Cheat::Kind::Lua ? 1 : 0;
+        QCOMPARE(lua, 3);
+        // A teleport spot from a level checks the level first.
+        next.addTeleportCheat(QStringLiteral("Cave"), 1, 2, 3, QStringLiteral("Map_Cave"));
+        const auto withLevel = next.spec(&why);
+        QVERIFY(withLevel);
+        QVERIFY(QString::fromStdString(withLevel->cheats.back().script).contains(QStringLiteral("unreal.level() ~= \"Map_Cave\"")));
     }
 }
 

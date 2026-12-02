@@ -107,7 +107,8 @@ Methods: `int8 int16 int32 int64 float double (offset)`, `setInt8 … setDouble 
 | `unreal.functions(object)` | the object's functions' signatures (`"AddHealth(Float Amount) -> Float"`) |
 | `unreal.position()` | the player's `x, y, z` (centimetres; z is up) |
 | `unreal.teleport(x, y, z)`, `unreal.moveBy(dx, dy, dz)` | moves the player (as a teleport); `true`, or `nil, reason` |
-| `unreal.fly(on [, throughWalls])` | the player flies (or walks again), and passes through walls |
+| `unreal.fly(on [, throughWalls])` | the player flies (or walks again); through walls flies too |
+| `unreal.level()` | the loaded level's (world's) name |
 | `unreal.characterSpeed()`, `unreal.setCharacterSpeed(x)` | only the player character's speed (its own time dilation, 0.01 to 20): it moves and animates faster, the world doesn't. nil, or `false, reason`, when there's no character (a menu, loading) |
 
 ```lua

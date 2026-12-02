@@ -116,7 +116,8 @@ std::optional<MoveState> move_state(const Reader& reader, const Process& process
                                     const ProcessEventInfo& pe, Address pawn, std::string* error);
 // Fly (CharacterMovementComponent.SetMovementMode: Flying, or back to Walking) and walk through
 // walls (SetActorEnableCollision). The player keeps flying where it looks, like the engine's own
-// "fly" command.
+// "fly" command. Through walls always flies too (walking without collision would fall through the
+// floor).
 bool set_move_state(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
                     Address pawn, const MoveState& state, std::string* error);
 

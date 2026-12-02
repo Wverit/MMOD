@@ -139,7 +139,9 @@ QString Change::summary() const {
         case Kind::Fly:
             return QObject::tr("Set the player to %1 (undo puts it back)").arg(valueText);
         case Kind::Teleport:
-            return QObject::tr("Move the player to %1 (it's at %2; undo moves it back)").arg(valueText, currentText);
+            if (target == QLatin1String("where")) return QObject::tr("Read where the player is (a call into the game)");
+            return target == QLatin1String("by") ? QObject::tr("Move the player by %1 (undo moves it back)").arg(valueText)
+                                                  : QObject::tr("Move the player to %1 (undo moves it back)").arg(valueText);
         case Kind::UnrealCall:
             return QObject::tr("Call the game's function %1(%2) on %3 (through the engine, on the game thread; undo can't "
                                "take it back)")
@@ -1686,36 +1688,29 @@ std::variant<ToolResult, Change> Toolbox::prepare(const ToolCall& call) {
     }
     if (call.name == "unreal_teleport") {
         if (!reader_) return ToolResult{"This isn't an Unreal Engine game MMOD can read.", true};
-        const mmod::Address pawn = reader_->player_pawn();
-        if (!pawn) return ToolResult{"There's no player right now (is a level loaded?).", true};
-        std::string error;
-        const auto pe = mmod::unreal::find_process_event(*reader_, *process_, &error);
-        if (!pe) return ToolResult{QString::fromStdString(error), true};
-        auto helper = mmod::HelperConnection::load(*process_, mmod::ModuleMap(process_->modules()), mmod::default_helper_path(), &error);
-        if (!helper) return ToolResult{"MMOD's helper couldn't go into the game: " + QString::fromStdString(error), true};
-        const auto now = mmod::unreal::actor_location(*reader_, *process_, *helper, *pe, pawn, &error);
-        if (!now) return ToolResult{QString::fromStdString(error), true};
+        if (!reader_->player_pawn()) return ToolResult{"There's no player right now (is a level loaded?).", true};
         const QString to = call.input.value("to").toString().trimmed();
         const QString by = call.input.value("by").toString().trimmed();
-        if (to.isEmpty() && by.isEmpty()) return ToolResult{QStringLiteral("The player is at %1.").arg(QString::fromStdString(now->text()))};
-        mmod::unreal::Position target = *now;
+        // Where the player is takes a call into the game: only after approval (or without a move,
+        // as a read).
+        if (to.isEmpty() && by.isEmpty()) {
+            Change change;
+            change.kind = Change::Kind::Teleport;
+            change.target = QStringLiteral("where");
+            change.valueText = QStringLiteral("where the player is");
+            change.currentText = QStringLiteral("unknown");
+            change.reason = QStringLiteral("Read where the player is (a call into the game)");
+            return change;
+        }
         const QStringList parts = (to.isEmpty() ? by : to).split(QLatin1Char(','));
         bool ok = parts.size() == 3;
-        double v[3] = {};
-        for (int i = 0; ok && i < 3; ++i) v[i] = parts[i].trimmed().toDouble(&ok);
+        for (int i = 0; ok && i < 3; ++i) parts[i].trimmed().toDouble(&ok);
         if (!ok) return ToolResult{"Give x,y,z (three numbers).", true};
-        if (to.isEmpty()) {
-            target.x += v[0];
-            target.y += v[1];
-            target.z += v[2];
-        } else {
-            target = {v[0], v[1], v[2]};
-        }
         Change change;
         change.kind = Change::Kind::Teleport;
-        change.target = QStringLiteral("player");
-        change.currentText = QString::fromStdString(now->text());
-        change.valueText = QString::fromStdString(target.text());
+        change.target = to.isEmpty() ? QStringLiteral("by") : QStringLiteral("to");
+        change.valueText = (to.isEmpty() ? by : to);
+        change.currentText = QStringLiteral("where it is now");
         change.reason = call.input.value("reason").toString().trimmed();
         return change;
     }
@@ -1997,8 +1992,14 @@ ToolResult Toolbox::apply(const Change& change) {
         if (!helper) return {"MMOD's helper couldn't go into the game: " + QString::fromStdString(error), true};
         const auto before = mmod::unreal::actor_location(*reader_, *process_, *helper, *pe, pawn, &error);
         if (!before) return {QString::fromStdString(error), true};
+        if (change.target == QLatin1String("where")) return {QStringLiteral("The player is at %1.").arg(QString::fromStdString(before->text()))};
         mmod::unreal::Position to;
         if (std::sscanf(change.valueText.toStdString().c_str(), "%lf,%lf,%lf", &to.x, &to.y, &to.z) != 3) return {"Bad position.", true};
+        if (change.target == QLatin1String("by")) {
+            to.x += before->x;
+            to.y += before->y;
+            to.z += before->z;
+        }
         if (!mmod::unreal::set_actor_location(*reader_, *process_, *helper, *pe, pawn, to, &error)) {
             return {"The player wasn't moved: " + QString::fromStdString(error), true};
         }

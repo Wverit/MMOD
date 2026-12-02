@@ -318,12 +318,12 @@ the source and how to contribute.
   it fired (found from the script interpreter's FFrame on the thread's stack), so a value that
   Blueprint script changes through engine code is traced to e.g. `BP_PlayerInventory_C.UpdateHunger`.
 - **Fly and through walls (Unreal):** the Unreal tab's **Fly** box puts the player in the engine's
-  Flying movement (it flies where it looks); **Through walls** switches its collision off. Untick to
-  walk again. It works through the engine's own functions, so it also works in games that left the
+  Flying movement (it flies where it looks); **Through walls** switches its collision off (and flies
+  too: walking without collision would drop through the floor). Untick to walk again. It works through the engine's own functions, so it also works in games that left the
   `fly` and `ghost` console commands out. Agents get `unreal_fly` (approved first; undo puts it back).
 - **Teleport:** **Teleport…** in the Unreal tab (the player), or right-click an object in the Unity
   tab's Scene page. It shows where it is now, keeps saved spots per game (**Save this spot**,
-  **Go there**), and moves it by an amount. Unreal players move with the engine's
+  **Go there**; a spot remembers its level and isn't used in another), and moves it by an amount. Unreal players move with the engine's
   `K2_SetActorLocation` as a teleport. Agents get `unreal_teleport` (approved first; undo moves the
   player back) and `unity_scene_set` for Unity objects.
 - **Call Unreal functions:** in the Unreal tab, right-click an object (or a field holding one) >
@@ -336,7 +336,8 @@ the source and how to contribute.
 - **Unreal console (Unreal tab):** type a console command (`stat fps`, `slomo 0.5`, `fov 100`) and
   **Run**: it runs in the game as if typed into its own console, through the engine's
   `ExecuteConsoleCommand` on the game thread. Shipping games leave many commands out (those do
-  nothing), and commands that go online (`open <address>`, `travel`, `connect`) are refused.
+  nothing), and commands that go online (`open <address>`, `travel`, `connect`) or run a file of
+  commands (`exec`) are refused, in every part of a line chained with `|`.
   **In-game console…** says whether the game has its console and which keys open it; if the game
   left it out, MMOD can make it the way the engine does (`GameplayStatics.SpawnObject`, given to the
   viewport). MMOD first finds the engine's `ProcessEvent` read-only (it must find exactly one) and

@@ -152,7 +152,10 @@ UnrealPanel::UnrealPanel(QWidget* parent) : QWidget(parent) {
     consoleRow->addWidget(fly_);
     consoleRow->addWidget(walls_);
     for (auto* box : {fly_, walls_}) {
-        connect(box, &QCheckBox::clicked, this, [this] {
+        connect(box, &QCheckBox::clicked, this, [this, box] {
+            // Through walls needs flying (walking without collision falls through the floor).
+            if (box == walls_ && walls_->isChecked()) fly_->setChecked(true);
+            if (box == fly_ && !fly_->isChecked()) walls_->setChecked(false);
             QString error;
             if (!setMovement(fly_->isChecked(), walls_->isChecked(), &error)) {
                 QMessageBox::warning(this, tr("Fly"), error);
@@ -303,6 +306,10 @@ void UnrealPanel::setProcess(mmod::Process* process, const mmod::ModuleMap& modu
     attaching_ = false;
     searching_ = false;
     reader_.reset();
+    helper_.reset();  // the game's helper connection (MMOD's detach decides whether the helper stays)
+    processEvent_.reset();
+    if (fly_) fly_->setChecked(false);
+    if (walls_) walls_->setChecked(false);
     tree_->clear();
     nodes_.clear();
     searchResults_->setRowCount(0);
@@ -754,6 +761,9 @@ TeleportDialog* UnrealPanel::openTeleport(QString* error) {
     mover.what = tr("the player");
     mover.gameKey = QString::fromStdWString(process_->name());
     mover.units = tr("Unreal units are centimetres; Z is up.");
+    mover.level = [this]() -> QString {
+        return reader_ && reader_->world() ? QString::fromStdString(reader_->object_name(reader_->world())) : QString();
+    };
     // The player as it is now (it changes when the game loads a level or respawns).
     auto player = [this](QString* why) -> mmod::Address {
         const mmod::Address pawn = reader_ ? reader_->player_pawn() : 0;

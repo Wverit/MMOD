@@ -122,15 +122,19 @@ void TeleportDialog::loadSpots() {
     const auto json = QJsonDocument::fromJson(QSettings().value("teleport/" + mover_.gameKey).toByteArray()).array();
     for (const auto& v : json) {
         const QJsonObject o = v.toObject();
-        Spot s{o.value("name").toString(), {o.value("x").toDouble(), o.value("y").toDouble(), o.value("z").toDouble()}};
+        Spot s{o.value("name").toString(), {o.value("x").toDouble(), o.value("y").toDouble(), o.value("z").toDouble()},
+               o.value("level").toString()};
         spots_ << s;
-        list_->addItem(QStringLiteral("%1   (%2)").arg(s.name, text(s.at)));
+        list_->addItem(s.level.isEmpty() ? QStringLiteral("%1   (%2)").arg(s.name, text(s.at))
+                                         : QStringLiteral("%1   (%2, in %3)").arg(s.name, text(s.at), s.level));
     }
 }
 
 void TeleportDialog::storeSpots() {
     QJsonArray json;
-    for (const auto& s : spots_) json.append(QJsonObject{{"name", s.name}, {"x", s.at.x}, {"y", s.at.y}, {"z", s.at.z}});
+    for (const auto& s : spots_) {
+        json.append(QJsonObject{{"name", s.name}, {"x", s.at.x}, {"y", s.at.y}, {"z", s.at.z}, {"level", s.level}});
+    }
     QSettings().setValue("teleport/" + mover_.gameKey, QJsonDocument(json).toJson(QJsonDocument::Compact));
 }
 
@@ -145,7 +149,8 @@ bool TeleportDialog::saveHere(const QString& name, QString* error) {
         if (error) *error = why;
         return false;
     }
-    spots_ << Spot{name.trimmed().isEmpty() ? tr("Spot %1").arg(spots_.size() + 1) : name.trimmed(), *at};
+    spots_ << Spot{name.trimmed().isEmpty() ? tr("Spot %1").arg(spots_.size() + 1) : name.trimmed(), *at,
+                   mover_.level ? mover_.level() : QString()};
     storeSpots();
     loadSpots();
     return true;
@@ -154,6 +159,11 @@ bool TeleportDialog::saveHere(const QString& name, QString* error) {
 bool TeleportDialog::goTo(int spot, QString* error) {
     if (spot < 0 || spot >= spots_.size()) {
         if (error) *error = tr("Choose a saved spot first.");
+        return false;
+    }
+    const QString here = mover_.level ? mover_.level() : QString();
+    if (!spots_[spot].level.isEmpty() && !here.isEmpty() && spots_[spot].level != here) {
+        if (error) *error = tr("That spot is in %1, and %2 is loaded now.").arg(spots_[spot].level, here);
         return false;
     }
     QString why;
