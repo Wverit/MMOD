@@ -47,7 +47,8 @@ struct Change {
     // (target: the method; arguments: one text each).
     // Scene: change a Unity object's active/position/scale (sceneId, sceneField; valueText new).
     // Console: run an Unreal console command (target); ConsoleUnlock: make the game's console.
-    enum class Kind { Write, Freeze, Patch, Script, Lua, Helper, Clock, Mono, Call, Scene, Console, ConsoleUnlock };
+    // UnrealCall: call an Unreal function (target) on an object (on) with arguments.
+    enum class Kind { Write, Freeze, Patch, Script, Lua, Helper, Clock, Mono, Call, Scene, Console, ConsoleUnlock, UnrealCall };
     double speed = 1.0;     // Clock: the new speed
     Kind kind = Kind::Write;
     mmod::PointerPath path;
@@ -143,9 +144,12 @@ private:
     std::optional<Target> resolveTarget(const QJsonObject& input, QString* error) const;
     ToolResult pointerScan(const QJsonObject& input, bool rescan);
     ToolResult unityScene(const QJsonObject& input);
+    ToolResult unrealFunctions(const QJsonObject& input);
     std::vector<mmod::PointerPath> pointerResults_;  // the last pointer scan's chains (pointer_rescan narrows them)
     // Any address: an Unreal path (object or field of any type) or an address text.
     std::optional<mmod::Address> resolveAddress(const QString& text, QString* error) const;
+    // An Unreal object by path: the object itself, or the one a field holds.
+    std::optional<mmod::Address> unrealObject(const QString& text, QString* error) const;
     QString where(mmod::Address address) const;  // "0x... (Module.exe+0x...)"
     ToolResult readMemory(const QJsonObject& input) const;
     ToolResult disassembleAt(const QJsonObject& input) const;

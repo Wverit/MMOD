@@ -24,6 +24,8 @@ class QTreeWidgetItem;
 
 namespace mmod::app {
 
+class UnrealCallDialog;
+
 // Browses a running Unreal Engine game (4.25+ or 5) by name: the player, the world, or any object, with
 // their fields and live values. Fields added to the address list keep the pointer chain they
 // were reached by (from GWorld), so they still work after the game restarts.
@@ -56,6 +58,8 @@ public:
     // (returns what happened, "" with *error if it couldn't).
     bool runConsoleCommand(const QString& command, QString* error = nullptr);
     QString unlockConsole(QString* error = nullptr);
+    // Right-click an object > Call a function: the window listing its functions (null with *error).
+    UnrealCallDialog* openCallDialog(mmod::Address object, QString* error = nullptr);
 
 signals:
     void addPath(const mmod::PointerPath& path, mmod::ValueType type, int length, const QString& description);

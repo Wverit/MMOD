@@ -68,6 +68,8 @@ qt_add_library(mmod_app STATIC
     save_editor.hpp
     unity_scene_view.cpp
     unity_scene_view.hpp
+    unreal_call_dialog.cpp
+    unreal_call_dialog.hpp
     inject_dll_dialog.hpp
     pointer_scan_dialog.cpp
     pointer_scan_dialog.hpp

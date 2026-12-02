@@ -76,3 +76,42 @@ TEST_CASE("Unreal console commands and the in-game console, through ProcessEvent
     CHECK_THAT(*again, ContainsSubstring("already has"));
     CHECK(target.running());
 }
+
+TEST_CASE("calling any Unreal function: listing, arguments and what comes back") {
+    TestTarget target;
+    auto process = mmod::Process::open(target.pid());
+    const mmod::ModuleMap modules(process.modules());
+    std::string error;
+    auto reader = mmod::unreal::Reader::attach(process, modules, &error);
+    REQUIRE(reader);
+    const auto pe = mmod::unreal::find_process_event(*reader, process, &error);
+    REQUIRE(pe);
+    const mmod::Address pawn = reader->player_pawn();
+    REQUIRE(pawn);
+
+    // The player's functions: AddHealth with its parameter and return value (not its local).
+    const auto add = mmod::unreal::function_named(*reader, process, *pe, pawn, "addhealth");
+    REQUIRE(add);
+    CHECK(add->owner == "BP_TestCharacter_C");
+    CHECK(add->signature() == "AddHealth(Float Amount) -> Float");
+    CHECK_FALSE(add->is_static);
+    REQUIRE(add->params.size() == 2);
+    CHECK(add->params[0].input);
+    CHECK(add->params[1].returned);
+
+    auto helper = mmod::HelperConnection::load(process, modules, MMOD_HELPER_PATH_W, &error);
+    REQUIRE(helper);
+    const auto result = mmod::unreal::call_function(*reader, process, *helper, *pe, pawn, *add, {"12.5"}, &error);
+    INFO(error);
+    REQUIRE(result);
+    CHECK(*result == "ReturnValue = 100");
+    CHECK(process.read<float>(pawn + 0x400).value_or(0) == 100.0f);
+
+    // Wrong arguments are refused before anything runs.
+    CHECK_FALSE(mmod::unreal::call_function(*reader, process, *helper, *pe, pawn, *add, {}, &error));
+    CHECK_THAT(error, ContainsSubstring("takes 1 argument"));
+    CHECK_FALSE(mmod::unreal::call_function(*reader, process, *helper, *pe, pawn, *add, {"lots"}, &error));
+    CHECK_THAT(error, ContainsSubstring("isn't a number"));
+    CHECK(process.read<float>(pawn + 0x400).value_or(0) == 100.0f);
+    CHECK(target.running());
+}

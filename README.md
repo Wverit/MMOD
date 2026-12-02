@@ -315,6 +315,13 @@ the source and how to contribute.
   In Unreal games each instruction also shows the **Blueprint function** that was running when
   it fired (found from the script interpreter's FFrame on the thread's stack), so a value that
   Blueprint script changes through engine code is traced to e.g. `BP_PlayerInventory_C.UpdateHunger`.
+- **Call Unreal functions:** in the Unreal tab, right-click an object (or a field holding one) >
+  **Call a function…** lists its functions, Blueprint and C++ (`IncreaseHealth(Int Amount)`,
+  `AddItem(...)`), with a box for each parameter, and shows what the call gave back. Numbers,
+  true/false, enum values by name, text, `x,y,z` for Vectors and `object:N` for objects can be
+  passed. The call runs through the engine's `ProcessEvent` on the game thread, like the console
+  below, and can't be undone. Agents get `unreal_functions` (read-only) and `unreal_call` (approved
+  first).
 - **Unreal console (Unreal tab):** type a console command (`stat fps`, `slomo 0.5`, `fov 100`) and
   **Run**: it runs in the game as if typed into its own console, through the engine's
   `ExecuteConsoleCommand` on the game thread. Shipping games leave many commands out (those do

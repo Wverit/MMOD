@@ -154,14 +154,20 @@ std::uint8_t* g_package = nullptr;
 // FunctionFlags (at 0xB0) for FUNC_Native, then jumps to fake_process_event.
 std::uint8_t* g_exec_command = nullptr;  // KismetSystemLibrary.ExecuteConsoleCommand
 std::uint8_t* g_spawn_object = nullptr;  // GameplayStatics.SpawnObject
+std::uint8_t* g_add_health = nullptr;    // BP_TestCharacter_C.AddHealth(float) -> float (a Blueprint function)
 wchar_t g_last_command[128] = L"";
 constexpr int kProcessEventSlot = 77;
 
-void fake_process_event(void*, void* function, void* params) {
+void fake_process_event(void* self_object, void* function, void* params) {
     auto* p = static_cast<std::uint8_t*>(params);
     if (function == g_exec_command) {
         const auto s = get<FString>(p, 0x08);
         wcsncpy_s(g_last_command, s.data ? s.data : L"", _TRUNCATE);
+    } else if (function == g_add_health) {
+        auto* self = static_cast<std::uint8_t*>(self_object);
+        const float health = get<float>(self, 0x400) + get<float>(p, 0x00);
+        put<float>(self, 0x400, health);
+        put<float>(p, 0x04, health);
     } else if (function == g_spawn_object) {
         auto* cls = get<std::uint8_t*>(p, 0x00);
         auto* outer = get<std::uint8_t*>(p, 0x08);
@@ -479,6 +485,20 @@ const FakeUnreal& build_fake_unreal() {
         put<void*>(engine, 0x100, viewport);
         put<void*>(engine, 0x108, console_class);
         g_fake.last_console_command = g_last_command;
+
+        // A Blueprint function of the player's class, in its function list (UStruct::Children at 0x48,
+        // UField::Next at 0x28), with its parameters flagged like the engine's (FProperty
+        // PropertyFlags at 0x38: CPF_Parm 0x80, CPF_OutParm 0x100, CPF_ReturnParm 0x400).
+        g_add_health = object("AddHealth", function_class, character, 0xE0);
+        put<std::uint32_t>(g_add_health, 0xB0, 0x0C020400);  // BlueprintCallable | Public | Native (for the fake)
+        put<std::uint8_t>(g_add_health, 0xB4, 2);
+        put<std::uint16_t>(g_add_health, 0xB6, 0xC);
+        put<std::uint16_t>(g_add_health, 0xB8, 4);
+        put<std::uint64_t>(add_property(g_add_health, "Amount", "FloatProperty", 0x00, 4), 0x38, 0x80);
+        put<std::uint64_t>(add_property(g_add_health, "ReturnValue", "FloatProperty", 0x04, 4), 0x38, 0x580);
+        put<std::uint64_t>(add_property(g_add_health, "Temp_Local", "FloatProperty", 0x08, 4), 0x38, 0x200);  // not a parameter
+        put<void*>(character, kChildProperties - 8, g_add_health);
+        put<void*>(pawn, 0, fake_vtable());  // real objects start with their vtable
     }
 #endif
 

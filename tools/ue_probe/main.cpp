@@ -129,6 +129,28 @@ int wmain(int argc, wchar_t** argv) {
         }
         return 0;
     }
+    if (argc >= 3 && std::wstring(argv[2]) == L"funcs") {
+        // The player pawn's class chain and each class's functions (UStruct::Children, a UField
+        // list: Next at 0x28), with their parameters and FProperty flags (0x38).
+        const Address pawn = reader->player_pawn();
+        const std::size_t children = reader->layout().struct_properties - 8;
+        int shown = 0;
+        for (Address c = reader->class_of(pawn); c && shown < 60; c = reader->super_of(c)) {
+            std::printf("class %s:\n", reader->object_name(c).c_str());
+            for (Address f = process.read<Address>(c + children).value_or(0); f && shown < 60;
+                 f = process.read<Address>(f + 0x28).value_or(0)) {
+                std::printf("  %s (%s) flags %X:", reader->object_name(f).c_str(), reader->class_name(f).c_str(),
+                            process.read<std::uint32_t>(f + 0xB0).value_or(0));
+                for (const auto& p : reader->own_properties(f)) {
+                    const auto flags = process.read<std::uint64_t>(p.field + reader->layout().property_array_dim + 8).value_or(0);
+                    std::printf(" %s:%s@%X[%llX]", p.name.c_str(), p.type.c_str(), p.offset, static_cast<unsigned long long>(flags));
+                }
+                std::printf("\n");
+                ++shown;
+            }
+        }
+        return 0;
+    }
     if (argc >= 3 && std::wstring(argv[2]) == L"plan") {
         // What MMOD's console would call, worked out read-only.
         std::string why;

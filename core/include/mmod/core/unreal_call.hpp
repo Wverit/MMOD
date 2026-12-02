@@ -47,6 +47,46 @@ struct ConsoleState {
 };
 ConsoleState console_state(const Reader& reader, const Process& process);
 
+// ---- Calling any function ----------------------------------------------------------------------
+
+struct FunctionParam {
+    std::string name;
+    std::string type;          // FProperty class, e.g. "IntProperty", "StructProperty"
+    std::int32_t offset = 0;   // in the parameter block
+    std::int32_t size = 0;
+    bool input = true;         // given by the caller (includes by-reference parameters)
+    bool output = false;       // written by the function (out parameters and the return value)
+    bool returned = false;     // the return value
+    Property property;         // the FProperty, for struct fields, object classes and bool masks
+};
+
+struct UFunctionInfo {
+    Address function = 0;
+    std::string name;
+    std::string owner;         // the class that has it
+    std::uint32_t flags = 0;   // FunctionFlags
+    bool is_static = false;
+    std::int32_t parms_size = 0;
+    std::vector<FunctionParam> params;  // parameters and the return value, in order
+    // "SetHealth(IntProperty NewHealth) -> BoolProperty"
+    std::string signature() const;
+};
+
+// The functions an object (or a class) has, its own class's first, then its parents'.
+std::vector<UFunctionInfo> functions_of(const Reader& reader, const Process& process, const ProcessEventInfo& pe,
+                                        Address object_or_class);
+// One by name (case-insensitive), or nullopt.
+std::optional<UFunctionInfo> function_named(const Reader& reader, const Process& process, const ProcessEventInfo& pe,
+                                            Address object_or_class, std::string_view name);
+
+// Calls `function` on `object` (static functions: on their class's default object, `object` is
+// ignored) with one text per input parameter: numbers, true/false, text for strings, "null" or an
+// object's address (hex) for objects, "x,y,z" for structs of numbers (a Vector). Returns what came
+// back, e.g. "ReturnValue = true, Health = 87"; "" for nothing. nullopt with *error otherwise.
+std::optional<std::string> call_function(const Reader& reader, const Process& process, HelperConnection& helper,
+                                         const ProcessEventInfo& pe, Address object, const UFunctionInfo& function,
+                                         const std::vector<std::string>& arguments, std::string* error);
+
 // Creates the in-game console (GameplayStatics.SpawnObject of GEngine's ConsoleClass inside the
 // viewport) and makes it the viewport's console, if it has none. Returns what happened, for people.
 std::optional<std::string> unlock_console(const Reader& reader, const Process& process, HelperConnection& helper,

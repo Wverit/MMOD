@@ -77,8 +77,20 @@ BOOL CALLBACK consider(HWND window, LPARAM param) {
     DWORD pid = 0;
     GetWindowThreadProcessId(window, &pid);
     if (pid != s->pid || GetWindow(window, GW_OWNER) || !IsWindowVisible(window)) return TRUE;
+    // A text console the game opened (its log) belongs to Windows' console host, not to one of the
+    // game's threads: messages sent to it never reach the game.
+    wchar_t cls[64] = {};
+    GetClassNameW(window, cls, 64);
+    if (lstrcmpW(cls, L"ConsoleWindowClass") == 0) return TRUE;
+    // A minimized window counts at its normal size (the game keeps handling its messages).
     RECT r{};
-    GetWindowRect(window, &r);
+    WINDOWPLACEMENT placement{};
+    placement.length = sizeof(placement);
+    if (IsIconic(window) && GetWindowPlacement(window, &placement)) {
+        r = placement.rcNormalPosition;
+    } else {
+        GetWindowRect(window, &r);
+    }
     const long long area = static_cast<long long>(r.right - r.left) * (r.bottom - r.top);
     if (area > s->area) {
         s->area = area;

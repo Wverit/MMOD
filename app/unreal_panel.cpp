@@ -1,4 +1,5 @@
 #include "unreal_panel.hpp"
+#include "unreal_call_dialog.hpp"
 
 #include <mmod/core/unreal_call.hpp>
 #include <mmod/core/unreal_path.hpp>
@@ -240,6 +241,13 @@ UnrealPanel::UnrealPanel(QWidget* parent) : QWidget(parent) {
                 const auto object = node->second.kind == Kind::Object ? *at : process_->read<mmod::Address>(*at).value_or(0);
                 if (object) emit dissectRequested(QStringLiteral("0x%1").arg(object, 0, 16));
             });
+        }
+        // Objects (and fields holding one) can run their functions.
+        if (it != nodes_.end() && at && (it->second.kind == Kind::Object || it->second.property.type == "ObjectProperty")) {
+            const auto object = it->second.kind == Kind::Object ? *at : process_->read<mmod::Address>(*at).value_or(0);
+            if (object && reader_->is_object(object)) {
+                menu.addAction(tr("Call a function…"), this, [this, object] { openCallDialog(object); });
+            }
         }
         auto* writes = menu.addAction(tr("Find out what writes to this field"), this,
                                       [this, at, size] { emit watchRequested(*at, size, mmod::WatchKind::Writes); });
@@ -653,6 +661,41 @@ bool UnrealPanel::prepareCalls(QString* error) {
         return false;
     }
     return true;
+}
+
+UnrealCallDialog* UnrealPanel::openCallDialog(mmod::Address object, QString* error) {
+    QString problem;
+    if (!prepareCalls(&problem)) {
+        if (error) *error = problem;
+        else QMessageBox::warning(this, tr("Call a function"), problem);
+        return nullptr;
+    }
+    auto functions = mmod::unreal::functions_of(*reader_, *process_, *processEvent_, object);
+    const QString name = QString::fromStdString(reader_->object_name(object));
+    auto* dialog = new UnrealCallDialog(
+        name, std::move(functions),
+        [this, object](const mmod::unreal::UFunctionInfo& function, const std::vector<std::string>& arguments,
+                       QString* why) -> std::optional<std::string> {
+            QString problem;
+            if (!prepareCalls(&problem)) {
+                *why = problem;
+                return std::nullopt;
+            }
+            std::string error;
+            const auto result = mmod::unreal::call_function(*reader_, *process_, *helper_, *processEvent_, object, function,
+                                                            arguments, &error);
+            if (!result) {
+                *why = QString::fromStdString(error);
+                return std::nullopt;
+            }
+            emit logMessage(tr("Called %1 on %2%3.")
+                                .arg(QString::fromStdString(function.name), QString::fromStdString(reader_->object_name(object)),
+                                     result->empty() ? QString() : tr(": %1").arg(QString::fromStdString(*result))));
+            return result;
+        },
+        this);
+    dialog->show();
+    return dialog;
 }
 
 bool UnrealPanel::runConsoleCommand(const QString& command, QString* error) {

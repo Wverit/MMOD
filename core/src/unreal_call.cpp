@@ -241,6 +241,301 @@ ConsoleState console_state(const Reader& reader, const Process& process) {
     return s;
 }
 
+// ---- Calling any function ----------------------------------------------------------------------
+
+namespace {
+
+constexpr std::uint64_t kCpfParm = 0x80, kCpfOutParm = 0x100, kCpfReturnParm = 0x400, kCpfReferenceParm = 0x8000000;
+
+bool numericType(const std::string& t) {
+    return t == "IntProperty" || t == "Int8Property" || t == "Int16Property" || t == "Int64Property" ||
+           t == "UInt16Property" || t == "UInt32Property" || t == "UInt64Property" || t == "ByteProperty" ||
+           t == "EnumProperty" || t == "FloatProperty" || t == "DoubleProperty";
+}
+
+bool putNumber(std::uint8_t* at, const std::string& type, std::int32_t size, const std::string& text) {
+    if (text.empty()) return false;
+    char* end = nullptr;
+    if (type == "FloatProperty" || type == "DoubleProperty") {
+        const double v = std::strtod(text.c_str(), &end);
+        if (*end) return false;
+        if (size == 4) {
+            const float f = static_cast<float>(v);
+            std::memcpy(at, &f, 4);
+        } else {
+            std::memcpy(at, &v, 8);
+        }
+        return true;
+    }
+    const long long v = std::strtoll(text.c_str(), &end, 0);
+    if (*end) return false;
+    std::memcpy(at, &v, static_cast<std::size_t>(std::clamp(size, 1, 8)));
+    return true;
+}
+
+std::string number(const std::uint8_t* at, const std::string& type, std::int32_t size) {
+    char t[64];
+    if (type == "FloatProperty") {
+        float f;
+        std::memcpy(&f, at, 4);
+        std::snprintf(t, sizeof t, "%g", f);
+    } else if (type == "DoubleProperty") {
+        double d;
+        std::memcpy(&d, at, 8);
+        std::snprintf(t, sizeof t, "%g", d);
+    } else {
+        std::int64_t v = 0;
+        std::memcpy(&v, at, static_cast<std::size_t>(std::clamp(size, 1, 8)));
+        if (size < 8 && type != "UInt32Property" && type != "UInt16Property" && type != "ByteProperty") {
+            const int shift = 64 - 8 * size;
+            v = (v << shift) >> shift;  // sign-extend
+        }
+        std::snprintf(t, sizeof t, "%lld", static_cast<long long>(v));
+    }
+    return t;
+}
+
+std::string formatParam(const Reader& reader, const Process& process, const Property& p, const std::uint8_t* at) {
+    const std::string& t = p.type;
+    if (t == "BoolProperty") return (at[p.bool_byte_offset] & (p.bool_mask ? p.bool_mask : 0xFF)) ? "true" : "false";
+    if (numericType(t)) {
+        std::string text = number(at, t, p.element_size);
+        if (p.enum_type && (t == "ByteProperty" || t == "EnumProperty")) {
+            const std::string e = reader.enum_name(p.enum_type, std::strtoll(text.c_str(), nullptr, 10));
+            if (!e.empty()) text = e;
+        }
+        return text;
+    }
+    if (t == "StrProperty") {
+        Address data = 0;
+        std::int32_t count = 0;
+        std::memcpy(&data, at, 8);
+        std::memcpy(&count, at + 8, 4);
+        if (!data || count <= 1) return "\"\"";
+        std::wstring w(static_cast<std::size_t>(std::min(count - 1, 1024)), L'\0');
+        process.read(data, w.data(), w.size() * sizeof(wchar_t));
+        std::string out;
+        for (const wchar_t c : w) out += c < 128 ? static_cast<char>(c) : '?';
+        return "\"" + out + "\"";
+    }
+    if (t == "NameProperty") {
+        std::uint32_t index = 0, num = 0;
+        std::memcpy(&index, at, 4);
+        std::memcpy(&num, at + 4, 4);
+        return reader.name(index, num);
+    }
+    if (t == "ObjectProperty" || t == "ClassProperty" || t == "WeakObjectProperty" || t == "InterfaceProperty") {
+        Address o = 0;
+        std::memcpy(&o, at, 8);
+        if (!o) return "null";
+        if (!reader.is_object(o)) return hex(o);
+        return reader.object_name(o) + " (" + reader.class_name(o) + ")";
+    }
+    if (t == "StructProperty" && p.struct_type) {
+        std::string out = "(";
+        int n = 0;
+        for (const auto& f : reader.properties(p.struct_type)) {
+            if (n++ >= 8) {
+                out += ", ...";
+                break;
+            }
+            out += (n > 1 ? ", " : "") + f.name + "=" + formatParam(reader, process, f, at + f.offset);
+        }
+        return out + ")";
+    }
+    return "(" + t + ")";
+}
+
+// The numeric fields of a struct, in order (a Vector's X, Y, Z), or empty if it has others.
+std::vector<Property> numberFields(const Reader& reader, Address strukt) {
+    std::vector<Property> fields;
+    for (const auto& f : reader.properties(strukt)) {
+        if (!numericType(f.type)) return {};
+        fields.push_back(f);
+    }
+    return fields;
+}
+
+}  // namespace
+
+std::string UFunctionInfo::signature() const {
+    std::string in;
+    std::string out;
+    for (const auto& p : params) {
+        std::string type = p.type;
+        if (type.size() > 8 && type.ends_with("Property")) type.resize(type.size() - 8);
+        if (p.returned) {
+            out = type;
+        } else if (p.input) {
+            in += (in.empty() ? "" : ", ") + type + " " + p.name;
+        } else {
+            out += (out.empty() ? "" : ", ") + std::string("out ") + type + " " + p.name;
+        }
+    }
+    return name + "(" + in + ")" + (out.empty() ? "" : " -> " + out);
+}
+
+std::vector<UFunctionInfo> functions_of(const Reader& reader, const Process& process, const ProcessEventInfo& pe,
+                                        Address object_or_class) {
+    std::vector<UFunctionInfo> out;
+    Address cls = reader.is_a(object_or_class, "Class") ? object_or_class : reader.class_of(object_or_class);
+    const std::size_t children = reader.layout().struct_properties - 8;  // UStruct::Children
+    const std::size_t propertyFlags = reader.layout().property_array_dim + 8;
+    std::set<std::string> seen;  // an override hides its parent's
+    for (int depth = 0; cls && depth < 32; cls = reader.super_of(cls), ++depth) {
+        int guard = 0;
+        for (Address f = process.read<Address>(cls + children).value_or(0); f && guard < 4000;
+             f = process.read<Address>(f + 0x28).value_or(0), ++guard) {  // UField::Next
+            if (reader.class_name(f) != "Function" && reader.class_name(f) != "DelegateFunction") continue;
+            UFunctionInfo info;
+            info.function = f;
+            info.name = reader.object_name(f);
+            if (seen.count(lower(info.name))) continue;
+            seen.insert(lower(info.name));
+            info.owner = reader.object_name(cls);
+            info.flags = process.read<std::uint32_t>(f + pe.flags_offset).value_or(0);
+            info.is_static = (info.flags & kFuncStatic) != 0;
+            info.parms_size = process.read<std::uint16_t>(f + pe.flags_offset + 6).value_or(0);
+            for (const auto& p : reader.own_properties(f)) {
+                const auto flags = process.read<std::uint64_t>(p.field + propertyFlags).value_or(0);
+                if (!(flags & kCpfParm)) continue;  // the function's own local variables
+                FunctionParam param;
+                param.name = p.name;
+                param.type = p.type;
+                param.offset = p.offset;
+                param.size = p.element_size;
+                param.returned = (flags & kCpfReturnParm) != 0;
+                param.output = param.returned || (flags & kCpfOutParm);
+                param.input = !param.returned && (!(flags & kCpfOutParm) || (flags & kCpfReferenceParm));
+                param.property = p;
+                info.params.push_back(std::move(param));
+            }
+            out.push_back(std::move(info));
+        }
+    }
+    return out;
+}
+
+std::optional<UFunctionInfo> function_named(const Reader& reader, const Process& process, const ProcessEventInfo& pe,
+                                            Address object_or_class, std::string_view name) {
+    const std::string wanted = lower(name);
+    for (auto& f : functions_of(reader, process, pe, object_or_class)) {
+        if (lower(f.name) == wanted) return f;
+    }
+    return std::nullopt;
+}
+
+std::optional<std::string> call_function(const Reader& reader, const Process& process, HelperConnection& helper,
+                                         const ProcessEventInfo& pe, Address object, const UFunctionInfo& function,
+                                         const std::vector<std::string>& arguments, std::string* error) {
+    if (function.parms_size < 0 || function.parms_size > 4096) {
+        *error = "That function's parameters are too big for MMOD to pass.";
+        return std::nullopt;
+    }
+    Function f;
+    f.function = function.function;
+    f.parms_size = function.parms_size;
+    f.self = object;
+    if (function.is_static) {
+        f.self = objectNamed(reader, "Default__" + function.owner);
+        if (!f.self) {
+            *error = "Can't find Default__" + function.owner + " to call " + function.name + " on.";
+            return std::nullopt;
+        }
+    } else if (!object || !reader.is_object(object)) {
+        *error = function.name + " belongs to an object: say which one.";
+        return std::nullopt;
+    }
+    std::vector<std::uint8_t> params(static_cast<std::size_t>(function.parms_size), 0);
+    std::vector<std::string> extras;
+    std::size_t next = 0;
+    std::size_t inputs = 0;
+    for (const auto& p : function.params) inputs += p.input ? 1 : 0;
+    if (arguments.size() != inputs) {
+        *error = function.name + " takes " + std::to_string(inputs) + " argument(s), not " + std::to_string(arguments.size()) +
+                 ": " + function.signature();
+        return std::nullopt;
+    }
+    for (const auto& p : function.params) {
+        if (!p.input) continue;
+        const std::string& arg = arguments[next++];
+        std::uint8_t* at = params.data() + p.offset;
+        auto bad = [&](const std::string& why) {
+            *error = p.name + " (" + p.type + "): " + why;
+            return std::nullopt;
+        };
+        if (p.type == "BoolProperty") {
+            const std::string v = lower(arg);
+            if (v != "true" && v != "false" && v != "1" && v != "0") return bad("give true or false");
+            if (v == "true" || v == "1") at[p.property.bool_byte_offset] |= p.property.bool_mask ? p.property.bool_mask : 1;
+        } else if (numericType(p.type)) {
+            std::string text = arg;
+            if (p.property.enum_type && !text.empty() && !std::isdigit(static_cast<unsigned char>(text[0])) && text[0] != '-') {
+                bool found = false;  // an enum value by name
+                for (std::int64_t v = 0; v < 256 && !found; ++v) {
+                    if (lower(reader.enum_name(p.property.enum_type, v)) == lower(text)) {
+                        text = std::to_string(v);
+                        found = true;
+                    }
+                }
+                if (!found) return bad("\"" + arg + "\" isn't one of its values");
+            }
+            if (!putNumber(at, p.type, p.size, text)) return bad("\"" + arg + "\" isn't a number");
+        } else if (p.type == "StrProperty") {
+            if (arg.find_first_of("\t\r\n") != std::string::npos) return bad("one line of text");
+            extras.push_back("str:" + hex(static_cast<std::uint64_t>(p.offset)) + "=" + arg);
+        } else if (p.type == "ObjectProperty" || p.type == "ClassProperty") {
+            Address o = 0;
+            if (lower(arg) != "null") {
+                std::string text = arg;
+                if (text.rfind("object:", 0) == 0) {
+                    o = reader.object_at(static_cast<std::int32_t>(std::strtol(text.c_str() + 7, nullptr, 10)));
+                } else {
+                    if (text.rfind("0x", 0) == 0 || text.rfind("0X", 0) == 0) text = text.substr(2);
+                    char* end = nullptr;
+                    o = static_cast<Address>(std::strtoull(text.c_str(), &end, 16));
+                    if (*end) o = 0;
+                }
+                if (!o || !reader.is_object(o)) return bad("\"" + arg + "\" isn't an object (give object:N, its address, or null)");
+                if (p.property.object_class && !reader.is_a(o, reader.object_name(p.property.object_class))) {
+                    return bad("that object isn't a " + reader.object_name(p.property.object_class));
+                }
+            }
+            putPointer(params, p.offset, o);
+        } else if (p.type == "StructProperty" && p.property.struct_type) {
+            const auto fields = numberFields(reader, p.property.struct_type);
+            if (fields.empty()) return bad("MMOD can only pass structs made of numbers (a Vector, a Rotator)");
+            std::size_t at2 = 0;
+            for (std::size_t i = 0; i < fields.size(); ++i) {
+                const auto comma = arg.find(',', at2);
+                const std::string part = arg.substr(at2, comma == std::string::npos ? std::string::npos : comma - at2);
+                if (!putNumber(at + fields[i].offset, fields[i].type, fields[i].element_size, part)) {
+                    return bad("give its " + std::to_string(fields.size()) + " numbers, e.g. 1,2,3");
+                }
+                at2 = comma == std::string::npos ? arg.size() + 1 : comma + 1;
+                if (i + 1 < fields.size() && comma == std::string::npos) return bad("give its " + std::to_string(fields.size()) + " numbers");
+            }
+        } else {
+            return bad("MMOD can't pass this type yet");
+        }
+    }
+    const auto reply = call(helper, pe, f, params, extras, error);
+    if (!reply) return std::nullopt;
+    // What came back: the parameters after the call.
+    std::vector<std::uint8_t> after;
+    const std::string bytes = reply->substr(0, reply->find(' '));
+    for (std::size_t i = 0; i + 1 < bytes.size(); i += 2) {
+        after.push_back(static_cast<std::uint8_t>(std::strtoul(bytes.substr(i, 2).c_str(), nullptr, 16)));
+    }
+    if (after.size() != params.size()) after = params;
+    std::string out;
+    for (const auto& p : function.params) {
+        if (!p.output) continue;
+        out += (out.empty() ? "" : ", ") + p.name + " = " + formatParam(reader, process, p.property, after.data() + p.offset);
+    }
+    return out;
+}
+
 std::optional<std::string> unlock_console(const Reader& reader, const Process& process, HelperConnection& helper,
                                           const ProcessEventInfo& pe, std::string* error) {
     const ConsoleState before = console_state(reader, process);

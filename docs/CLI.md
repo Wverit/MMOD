@@ -480,6 +480,30 @@ Unity games (Mono or IL2CPP), after mono_connect. With a class name (Namespace.C
 | `max_fields` | integer | no | Default 150 |
 | `target` | string | yes | A class name or a mono: path |
 
+### unreal_functions
+
+Unreal Engine games: the functions an object can run (Blueprint and C++), with their parameters, e.g. to find SetHealth or AddItem. `target` is an Unreal path to an object (player, world..., object:N). Static library functions are found on their class (object:N of the class).
+
+`mmod-cli unreal_functions <target> [filter=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `filter` | string | no | Only functions whose name contains this |
+| `target` | string | yes | The object, e.g. player or object:1234 |
+
+### unreal_call
+
+Unreal Engine games: calls one of an object's functions (from unreal_functions) through the engine, on the game thread, as the game's own code would, and returns what it gave back. One text per input parameter: numbers, true/false, enum values by name, text for strings, x,y,z for Vectors, and object:N or null for objects. The user approves it first; undo can't take it back, so prefer functions that only read, or ones the game uses for this (SetHealth, AddItem).
+
+`mmod-cli unreal_call <target> <function> <reason> [arguments=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `arguments` | array | no | One text per input parameter, in order |
+| `function` | string | yes | The function's name |
+| `reason` | string | yes | One sentence for the user |
+| `target` | string | yes | The object to call it on (static functions: anything) |
+
 ### unreal_console
 
 Unreal Engine games: runs a console command in the game, as if typed into its console (through the engine's ExecuteConsoleCommand on the game thread), e.g. 'stat fps' or 'slomo 0.5'. Shipping games leave many commands out; those do nothing. Commands that go online (open <address>, travel, connect) are refused. The user approves it first; undo can't take it back.

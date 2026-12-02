@@ -2,6 +2,11 @@
 
 ## Next
 
+- **Call Unreal functions** (Unreal tab > right-click an object > Call a function…): any Blueprint or
+  C++ function of an object, with its parameters filled in and what it gave back. Agents:
+  `unreal_functions`, `unreal_call`.
+- Calls into the game (Unity and Unreal) also work while the game is minimized, and in games that
+  open a text console window.
 - **Unreal console** (Unreal tab): run console commands in the game through the engine's own
   ExecuteConsoleCommand (online commands refused), and **In-game console…** to see which keys open
   the game's console or make it if the game left it out (tested on a real game that had). Agents:

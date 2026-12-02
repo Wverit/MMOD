@@ -135,6 +135,10 @@ QString Change::summary() const {
         case Kind::Mono:
             return QObject::tr("Connect to %1's C# code (loads MMOD's helper into the game; it leaves when MMOD detaches)")
                 .arg(target);
+        case Kind::UnrealCall:
+            return QObject::tr("Call the game's function %1(%2) on %3 (through the engine, on the game thread; undo can't "
+                               "take it back)")
+                .arg(target, arguments.join(QStringLiteral(", ")), on);
         case Kind::Console:
             return QObject::tr("Run the console command \"%1\" in %2 (through the engine; undo can't take it back)")
                 .arg(target, currentText);
@@ -415,6 +419,25 @@ QJsonArray Toolbox::definitions() {
                               {"filter", stringProp("Only fields/methods whose name or type contains this (case-insensitive)")},
                               {"max_fields", intProp("Default 150")}},
                              {"target"})));
+    tools.append(tool("unreal_functions",
+                      "Unreal Engine games: the functions an object can run (Blueprint and C++), with their parameters, "
+                      "e.g. to find SetHealth or AddItem. `target` is an Unreal path to an object (player, world..., "
+                      "object:N). Static library functions are found on their class (object:N of the class).",
+                      schema({{"target", stringProp("The object, e.g. player or object:1234")},
+                              {"filter", stringProp("Only functions whose name contains this")}},
+                             {"target"})));
+    tools.append(tool("unreal_call",
+                      "Unreal Engine games: calls one of an object's functions (from unreal_functions) through the "
+                      "engine, on the game thread, as the game's own code would, and returns what it gave back. One "
+                      "text per input parameter: numbers, true/false, enum values by name, text for strings, x,y,z for "
+                      "Vectors, and object:N or null for objects. The user approves it first; undo can't take it back, so "
+                      "prefer functions that only read, or ones the game uses for this (SetHealth, AddItem).",
+                      schema({{"target", stringProp("The object to call it on (static functions: anything)")},
+                              {"function", stringProp("The function's name")},
+                              {"arguments", QJsonObject{{"type", "array"}, {"items", QJsonObject{{"type", "string"}}},
+                                                        {"description", "One text per input parameter, in order"}}},
+                              {"reason", stringProp("One sentence for the user")}},
+                             {"target", "function", "reason"})));
     tools.append(tool("unreal_console",
                       "Unreal Engine games: runs a console command in the game, as if typed into its console (through "
                       "the engine's ExecuteConsoleCommand on the game thread), e.g. 'stat fps' or 'slomo 0.5'. Shipping "
@@ -556,7 +579,7 @@ bool Toolbox::needsApproval(const QString& name) {
            name == QLatin1String("test_helper") || name == QLatin1String("mono_connect") ||
            name == QLatin1String("disable_instruction") || name == QLatin1String("mono_call") ||
            name == QLatin1String("unity_scene_set") || name == QLatin1String("unreal_console") ||
-           name == QLatin1String("unreal_unlock_console");
+           name == QLatin1String("unreal_unlock_console") || name == QLatin1String("unreal_call");
 }
 
 bool Toolbox::runsInBackground(const QString& name) {
@@ -605,6 +628,7 @@ ToolResult Toolbox::run(const ToolCall& call) {
         if (n == "mono_describe") return monoDescribe(call.input);
         if (n == "mono_find_objects") return monoFindObjects(call.input);
         if (n == "unity_scene") return unityScene(call.input);
+        if (n == "unreal_functions") return unrealFunctions(call.input);
         if (n == "mono_method") return monoMethod(call.input);
         if (n == "rename_csharp") return renameCSharp(call.input);
         if (n == "godot_tree") return godotTree(call.input);
@@ -1623,6 +1647,25 @@ std::variant<ToolResult, Change> Toolbox::prepare(const ToolCall& call) {
         change.reason = call.input.value("reason").toString().trimmed();
         return change;
     }
+    if (call.name == "unreal_call") {
+        if (!reader_) return ToolResult{"This isn't an Unreal Engine game MMOD can read.", true};
+        Change change;
+        change.kind = Change::Kind::UnrealCall;
+        change.target = call.input.value("function").toString().trimmed();
+        change.on = call.input.value("target").toString().trimmed();
+        change.reason = call.input.value("reason").toString().trimmed();
+        for (const auto& a : call.input.value("arguments").toArray()) change.arguments << (a.isString() ? a.toString() : a.toVariant().toString());
+        QString why;
+        const auto object = unrealObject(change.on, &why);
+        if (!object) return ToolResult{why, true};
+        std::string error;
+        const auto pe = mmod::unreal::find_process_event(*reader_, *process_, &error);
+        if (!pe) return ToolResult{QString::fromStdString(error), true};
+        const auto fn = mmod::unreal::function_named(*reader_, *process_, *pe, *object, change.target.toStdString());
+        if (!fn) return ToolResult{QStringLiteral("%1 has no function %2 (unreal_functions lists them).").arg(change.on, change.target), true};
+        change.currentText = QString::fromStdString(fn->signature());
+        return change;
+    }
     if (call.name == "unreal_console" || call.name == "unreal_unlock_console") {
         if (!reader_) return ToolResult{"This isn't an Unreal Engine game MMOD can read.", true};
         Change change;
@@ -1850,6 +1893,25 @@ ToolResult Toolbox::apply(const Change& change) {
                                "classes are in Assembly-CSharp; use mono_find_classes next.")
                     .arg(QString::fromStdString(client->runtime()))
                     .arg(assemblies ? static_cast<int>(assemblies->size()) : 0)};
+    }
+    if (change.kind == Change::Kind::UnrealCall) {
+        if (!reader_) return {"This isn't an Unreal Engine game MMOD can read.", true};
+        QString why;
+        const auto object = unrealObject(change.on, &why);
+        if (!object) return {why, true};
+        std::string error;
+        const auto pe = mmod::unreal::find_process_event(*reader_, *process_, &error);
+        if (!pe) return {QString::fromStdString(error), true};
+        const auto fn = mmod::unreal::function_named(*reader_, *process_, *pe, *object, change.target.toStdString());
+        if (!fn) return {"The function isn't there any more.", true};
+        auto helper = mmod::HelperConnection::load(*process_, mmod::ModuleMap(process_->modules()), mmod::default_helper_path(), &error);
+        if (!helper) return {"MMOD's helper couldn't go into the game: " + QString::fromStdString(error), true};
+        std::vector<std::string> args;
+        for (const auto& a : change.arguments) args.push_back(a.toStdString());
+        const auto result = mmod::unreal::call_function(*reader_, *process_, *helper, *pe, *object, *fn, args, &error);
+        if (!result) return {"The call didn't work: " + QString::fromStdString(error), true};
+        return {QStringLiteral("Approved and done: %1 ran%2 (undo can't take it back).")
+                    .arg(change.target, result->empty() ? QString() : QStringLiteral(" and gave back %1").arg(QString::fromStdString(*result)))};
     }
     if (change.kind == Change::Kind::Console || change.kind == Change::Kind::ConsoleUnlock) {
         if (!reader_) return {"This isn't an Unreal Engine game MMOD can read.", true};
@@ -2406,6 +2468,45 @@ ToolResult Toolbox::suggestCSharpNames(const QJsonObject& input) const {
                           QString::fromStdString(s.why));
     }
     return {lines.join('\n')};
+}
+
+std::optional<mmod::Address> Toolbox::unrealObject(const QString& text, QString* error) const {
+    const auto at = resolveAddress(text, error);
+    if (!at || !reader_) return at;
+    if (reader_->is_object(*at)) return at;
+    // A field holding an object (player.PlayerInventory): the object it holds.
+    const auto held = process_->read<mmod::Address>(*at);
+    if (held && *held && reader_->is_object(*held)) return held;
+    *error = text + " isn't an object.";
+    return std::nullopt;
+}
+
+ToolResult Toolbox::unrealFunctions(const QJsonObject& input) {
+    if (!reader_ || !process_) return {"This isn't an Unreal Engine game MMOD can read.", true};
+    QString why;
+    const auto object = unrealObject(input.value("target").toString(), &why);
+    if (!object) return {why, true};
+    std::string error;
+    const auto pe = mmod::unreal::find_process_event(*reader_, *process_, &error);
+    if (!pe) return {QString::fromStdString(error), true};
+    const QString filter = input.value("filter").toString().trimmed();
+    QStringList out;
+    QString owner;
+    int shown = 0;
+    for (const auto& f : mmod::unreal::functions_of(*reader_, *process_, *pe, *object)) {
+        if (!filter.isEmpty() && !QString::fromStdString(f.name).contains(filter, Qt::CaseInsensitive)) continue;
+        if (++shown > 150) {
+            out << QStringLiteral("... (more: use filter)");
+            break;
+        }
+        if (QString::fromStdString(f.owner) != owner) {
+            owner = QString::fromStdString(f.owner);
+            out << owner + ":";
+        }
+        out << QStringLiteral("  %1%2").arg(f.is_static ? QStringLiteral("static ") : QString(), QString::fromStdString(f.signature()));
+    }
+    if (out.isEmpty()) return {filter.isEmpty() ? QStringLiteral("No functions.") : QStringLiteral("No functions match.")};
+    return {out.join('\n')};
 }
 
 ToolResult Toolbox::unityScene(const QJsonObject& input) {

@@ -36,7 +36,7 @@
 
 namespace {
 
-constexpr int kProtocolVersion = 9;  // 9: Unreal function calls (ue call)
+constexpr int kProtocolVersion = 10;  // 10: game-thread calls work with the game minimized
 
 HMODULE g_module = nullptr;
 
