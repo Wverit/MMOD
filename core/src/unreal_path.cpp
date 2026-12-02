@@ -1,5 +1,8 @@
 #include "mmod/core/unreal_path.hpp"
 
+#include <unordered_set>
+#include <unordered_map>
+#include <functional>
 #include <algorithm>
 
 #include <cctype>
@@ -309,6 +312,53 @@ std::optional<Address> characterSpeedAt(const Reader& reader, const Process& pro
 }
 
 }  // namespace
+
+std::vector<FieldValue> snapshot_fields(const Reader& reader, const Process& process, Address root,
+                                        const std::string& root_name, int depth, std::size_t max) {
+    std::vector<FieldValue> out;
+    std::unordered_set<Address> seen;
+    std::function<void(Address, const std::string&, int)> visit = [&](Address object, const std::string& name, int left) {
+        if (!object || out.size() >= max || !seen.insert(object).second || !reader.is_object(object)) return;
+        for (const auto& p : reader.properties(reader.class_of(object))) {
+            if (out.size() >= max) return;
+            if (p.array_dim == 1 && value_type_of(p)) {
+                out.push_back({name + "." + p.name, p.type, reader.format_value(object, p)});
+            } else if (p.is_struct() && p.struct_type) {
+                // A struct's own numbers (a Health struct's Current and Max, say).
+                for (Property f : reader.properties(p.struct_type)) {
+                    if (f.array_dim != 1 || !value_type_of(f)) continue;
+                    const std::string field = f.name;
+                    f.offset += p.offset;
+                    out.push_back({name + "." + p.name + "." + field, f.type, reader.format_value(object, f)});
+                }
+            } else if (p.is_object() && p.type == "ObjectProperty" && left > 0) {
+                const Address o = process.read<Address>(object + static_cast<Address>(p.offset)).value_or(0);
+                if (!o || !reader.is_object(o)) continue;
+                // Not into what isn't the player's own: classes, packages, the world and its levels.
+                const std::string cls = reader.class_name(o);
+                if (cls == "Class" || cls == "Package" || cls == "World" || cls == "Level" ||
+                    reader.object_name(o).rfind("Default__", 0) == 0) {
+                    continue;
+                }
+                visit(o, name + "." + p.name, left - 1);
+            }
+        }
+    };
+    visit(root, root_name, depth);
+    return out;
+}
+
+std::vector<FieldChange> compare_fields(const std::vector<FieldValue>& before, const std::vector<FieldValue>& after) {
+    std::unordered_map<std::string, const FieldValue*> earlier;
+    for (const auto& f : before) earlier.emplace(f.path, &f);
+    std::vector<FieldChange> out;
+    for (const auto& f : after) {
+        const auto it = earlier.find(f.path);
+        if (it != earlier.end() && it->second->value != f.value) out.push_back({f.path, f.type, it->second->value, f.value});
+    }
+    std::sort(out.begin(), out.end(), [](const FieldChange& a, const FieldChange& b) { return a.path < b.path; });
+    return out;
+}
 
 std::optional<float> character_speed(const Reader& reader, const Process& process, const ModuleMap& modules,
                                      std::string* error) {

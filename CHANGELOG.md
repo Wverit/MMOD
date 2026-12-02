@@ -2,6 +2,9 @@
 
 ## Next
 
+- **What changed?** (Unreal tab; agents: `unreal_changes`): a snapshot of every number of the player
+  and what it holds (inventory, components, controller, stats), then, after you do something in the
+  game, the ones that changed by name, before and after. Double-click one to add it to the list.
 - **Diagnose this game** (Help menu; agents: `diagnose`): what MMOD can do in the attached game and,
   for what it can't, why: the engine, anti-cheat, its graphics (the map's live view), whether the
   player and its movement were found (fly, character speed), and the engine calls MMOD needs.

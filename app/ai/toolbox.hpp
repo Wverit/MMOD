@@ -12,6 +12,7 @@
 #include <variant>
 
 #include <mmod/core/unreal_call.hpp>
+#include <mmod/core/unreal_path.hpp>
 #include <mmod/core/pointer.hpp>
 #include <mmod/core/autoassembler.hpp>
 #include <mmod/core/dissect.hpp>
@@ -172,6 +173,8 @@ private:
     QString fieldText(const mmod::StructField& field, const mmod::Snapshot& snap, mmod::Address base, bool live) const;
     QString readText(const Target& target) const;
     ToolResult getContext() const;
+    ToolResult unrealChanges(const QJsonObject& input);
+    std::vector<mmod::unreal::FieldValue> changesSnapshot_;  // unreal_changes: the last snapshot
 public:
     // Diagnose this game: what MMOD can do in the attached game and, for what it can't, why (the
     // engine, its graphics, anti-cheat, the player's parts). Reads only.

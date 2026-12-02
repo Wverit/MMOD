@@ -175,6 +175,15 @@ QString Change::summary() const {
 
 QJsonArray Toolbox::definitions() {
     QJsonArray tools;
+    tools.append(tool("unreal_changes",
+                      "Unreal Engine games: what changed? `snapshot` reads every number and bool of the player and of "
+                      "the objects its fields point to (two steps on: components, inventory, controller, stats); after "
+                      "the user does something in the game, `compare` lists which of them changed (path, before, after). "
+                      "A quick way to find what a game action touches (ammo after a shot, a counter after picking "
+                      "something up). Reads only.",
+                      schema({{"action", stringProp("snapshot or compare")},
+                              {"filter", stringProp("compare: only paths containing this text")}},
+                             {"action"})));
     tools.append(tool("diagnose",
                       "A report on what MMOD can do in the attached game and, for what it can't, why: the engine and "
                       "version, anti-cheat, the graphics it draws with (the map's live view), whether the player and "
@@ -672,6 +681,7 @@ ToolResult Toolbox::run(const ToolCall& call) {
     const QString& n = call.name;
     if (n == "get_context") return getContext();
     if (n == "diagnose") return ToolResult{diagnose()};
+    if (n == "unreal_changes") return unrealChanges(call.input);
     if (n == "check_lua") return checkLua(call.input);
     if (!process_) {
         return {frontend_ == Frontend::Agent ? "Not attached to a game. Use attach with the game's process name or PID."
@@ -822,6 +832,36 @@ QString Toolbox::readText(const Target& target) const {
     std::vector<std::byte> bytes(static_cast<std::size_t>(target.length));
     if (process_->read(*at, bytes.data(), bytes.size()) != bytes.size()) return QStringLiteral("(unreadable)");
     return QString::fromStdString(mmod::format_value(target.type, bytes));
+}
+
+ToolResult Toolbox::unrealChanges(const QJsonObject& input) {
+    if (!process_ || !reader_) return {"This isn't an Unreal Engine game MMOD can read.", true};
+    const mmod::Address pawn = reader_->player_pawn();
+    if (!pawn) return {"There's no player right now (is a level loaded?).", true};
+    const QString action = input.value("action").toString().trimmed().toLower();
+    auto now = mmod::unreal::snapshot_fields(*reader_, *process_, pawn, "player");
+    if (action == "snapshot") {
+        changesSnapshot_ = std::move(now);
+        return {QStringLiteral("Snapshot taken: %1 values of the player and what it holds. Have the user do something in "
+                               "the game, then call unreal_changes compare.")
+                    .arg(changesSnapshot_.size())};
+    }
+    if (action != "compare") return {"action must be snapshot or compare.", true};
+    if (changesSnapshot_.empty()) return {"Take a snapshot first (action snapshot).", true};
+    const QString filter = input.value("filter").toString().trimmed();
+    const auto changes = mmod::unreal::compare_fields(changesSnapshot_, now);
+    QStringList lines;
+    for (const auto& c : changes) {
+        const QString path = QString::fromStdString(c.path);
+        if (!filter.isEmpty() && !path.contains(filter, Qt::CaseInsensitive)) continue;
+        lines << QStringLiteral("%1: %2 -> %3").arg(path, QString::fromStdString(c.before), QString::fromStdString(c.after));
+        if (lines.size() >= 200) break;
+    }
+    if (lines.isEmpty()) return {QStringLiteral("Nothing changed%1 since the snapshot.").arg(filter.isEmpty() ? QString() : " matching " + filter)};
+    return {QStringLiteral("%1 changed since the snapshot%2:\n%3")
+                .arg(changes.size())
+                .arg(lines.size() < static_cast<int>(changes.size()) ? QStringLiteral(" (first %1 shown)").arg(lines.size()) : QString())
+                .arg(lines.join('\n'))};
 }
 
 QString Toolbox::diagnose() const {

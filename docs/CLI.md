@@ -130,6 +130,17 @@ Turns changes to the game (write_value, freeze_value) on or off for agents. On b
 |---|---|---|---|
 | `allowed` | boolean | yes | true to allow changes |
 
+### unreal_changes
+
+Unreal Engine games: what changed? `snapshot` reads every number and bool of the player and of the objects its fields point to (two steps on: components, inventory, controller, stats); after the user does something in the game, `compare` lists which of them changed (path, before, after). A quick way to find what a game action touches (ammo after a shot, a counter after picking something up). Reads only.
+
+`mmod-cli unreal_changes <action> [filter=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `action` | string | yes | snapshot or compare |
+| `filter` | string | no | compare: only paths containing this text |
+
 ### diagnose
 
 A report on what MMOD can do in the attached game and, for what it can't, why: the engine and version, anti-cheat, the graphics it draws with (the map's live view), whether the player and its parts were found (fly, character speed), and the engine calls MMOD needs (console, teleport, the map's ground and camera). Reads only. Use it when a feature doesn't work in a game.

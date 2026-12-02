@@ -79,7 +79,7 @@ QJsonArray Session::allToolDefinitions() {
 }
 
 bool Session::isReadOnly(const QString& tool) {
-    static const QStringList readOnly{"list_processes", "get_context", "diagnose", "unreal_find_objects", "unreal_describe",
+    static const QStringList readOnly{"list_processes", "get_context", "diagnose", "unreal_changes", "unreal_find_objects", "unreal_describe",
                                       "read_value", "scan_results", "read_memory", "disassemble", "dissect",
                                       "watch_changes", "assemble", "check_script", "injection_template", "check_lua",
                                       "mono_find_classes", "mono_describe", "mono_find_objects", "mono_method", "unity_scene", "unreal_functions",

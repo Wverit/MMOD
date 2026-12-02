@@ -32,6 +32,21 @@ struct PathTarget {
 std::optional<PathTarget> resolve_path(const Reader& reader, const Process& process, const ModuleMap& modules,
                                        std::string_view path, std::string* error = nullptr);
 
+// "What changed?": the numbers and bools of an object (the player) and of the objects its fields
+// point to, `depth` steps on (its components, inventory, controller and so on), with their
+// paths and values as text; then which of them changed between two snapshots.
+struct FieldValue {
+    std::string path;   // e.g. "player.PlayerInventory.Ammo"
+    std::string type;   // e.g. "IntProperty"
+    std::string value;  // as format_value shows it
+};
+std::vector<FieldValue> snapshot_fields(const Reader& reader, const Process& process, Address root,
+                                        const std::string& root_name, int depth = 2, std::size_t max = 20000);
+struct FieldChange {
+    std::string path, type, before, after;
+};
+std::vector<FieldChange> compare_fields(const std::vector<FieldValue>& before, const std::vector<FieldValue>& after);
+
 // The ValueType and byte length used to read/write/freeze a property, if it's a plain number or
 // bool (bools are handled as their whole byte; see Property::bool_mask).
 std::optional<std::pair<ValueType, int>> value_type_of(const Property& property);

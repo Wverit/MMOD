@@ -345,6 +345,14 @@ void CliTest::sessionAcrossCommands() {
                  r.out.contains("Calling the engine (ProcessEvent found)") && r.out.contains("Anti-cheat: None"),
              qPrintable(r.out + r.err));
 
+    // What changed: a snapshot, a change in the game, and the comparison.
+    r = cli({"unreal_changes", "snapshot"});
+    QVERIFY2(r.exit == 0 && r.out.contains("Snapshot taken"), qPrintable(r.out + r.err));
+    QVERIFY(process.write<float>(unrealHealthAt_, 60.0f));
+    r = cli({"unreal_changes", "compare"});
+    QVERIFY2(r.exit == 0 && r.out.contains("player.Health: 87.5 -> 60"), qPrintable(r.out + r.err));
+    QVERIFY(process.write<float>(unrealHealthAt_, 87.5f));
+
     r = cli({"describe", "player", "filter=health"});
     QVERIFY2(r.exit == 0 && r.out.contains("Health: Float = 87.5"), qPrintable(r.out + r.err));
     r = cli({"read", "player.Health"});

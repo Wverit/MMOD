@@ -213,6 +213,29 @@ TEST_CASE("the Unreal reader follows GWorld to the player and reads its fields")
     CHECK(std::is_sorted(props.begin(), props.end(), [](const auto& a, const auto& b) { return a.offset < b.offset; }));
 }
 
+TEST_CASE("what changed: snapshots of the player's numbers, and the ones that changed") {
+    TestTarget target;
+    auto process = mmod::Process::open(target.pid());
+    mmod::ModuleMap modules;
+    auto reader = attach(process, &modules);
+    const Address pawn = reader->player_pawn();
+    REQUIRE(pawn != 0);
+    const auto before = mmod::unreal::snapshot_fields(*reader, process, pawn, "player");
+    auto has = [](const std::vector<mmod::unreal::FieldValue>& v, const std::string& path) {
+        return std::any_of(v.begin(), v.end(), [&](const auto& f) { return f.path == path; });
+    };
+    CHECK(has(before, "player.Health"));
+    CHECK(has(before, "player.CharacterMovement.MovementMode"));  // a component, one step on
+    // Something happens in the game: health goes down.
+    REQUIRE(process.write<float>(pawn + 0x400, 50.0f));
+    const auto changes = mmod::unreal::compare_fields(before, mmod::unreal::snapshot_fields(*reader, process, pawn, "player"));
+    REQUIRE(changes.size() == 1);
+    CHECK(changes[0].path == "player.Health");
+    CHECK(changes[0].before == "87.5");
+    CHECK(changes[0].after == "50");
+    REQUIRE(process.write<float>(pawn + 0x400, 87.5f));
+}
+
 TEST_CASE("Unreal paths resolve fields, structs, objects and errors") {
     using mmod::unreal::resolve_path;
     TestTarget target;

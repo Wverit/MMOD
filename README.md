@@ -126,6 +126,11 @@ the source and how to contribute.
 
 ## Features in detail
 
+- **What changed? (Unreal tab):** **Take snapshot** reads every number and bool of the player and of
+  what its fields hold, two steps on (inventory, components, controller, stats); do something in
+  the game (fire a shot, pick something up) and **Compare** lists the ones that changed by name,
+  e.g. `player.PlayerInventory.Ammo 30 → 29`. Double-click one to add it to the address list.
+  Agents get `unreal_changes` (snapshot, then compare).
 - **Diagnose this game (Help menu):** a report on what MMOD can do in the attached game and, for
   what it can't, why: the engine, anti-cheat, the graphics it draws with, whether the player and
   its movement were found (fly, character speed) and whether MMOD can call the engine (console,

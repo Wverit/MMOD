@@ -9,6 +9,7 @@
 #include <QDir>
 #include <QFile>
 #include <QCheckBox>
+#include <QDialog>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
@@ -154,6 +155,14 @@ UnrealPanel::UnrealPanel(QWidget* parent) : QWidget(parent) {
     map_->setObjectName(QStringLiteral("unrealMap"));
     map_->setToolTip(tr("The world from above, with you on it: double-click a spot to go there"));
     consoleRow->addWidget(map_);
+    changes_ = new QPushButton(tr("What changed?…"));
+    changes_->setObjectName(QStringLiteral("unrealChanges"));
+    changes_->setToolTip(tr("Take a snapshot of the player's numbers, do something in the game, and see which changed"));
+    consoleRow->addWidget(changes_);
+    connect(changes_, &QPushButton::clicked, this, [this] {
+        QString error;
+        if (!openChanges(&error)) QMessageBox::warning(this, tr("What changed?"), error);
+    });
     fly_ = new QCheckBox(tr("Fly"));
     fly_->setObjectName(QStringLiteral("unrealFly"));
     walls_ = new QCheckBox(tr("Through walls"));
@@ -861,6 +870,100 @@ std::optional<mmod::unreal::GroundTrace> UnrealPanel::groundTrace(QString* error
     return trace;
 }
 
+QDialog* UnrealPanel::openChanges(QString* error) {
+    if (!reader_ || !process_) {
+        if (error) *error = tr("Attach to an Unreal Engine game first.");
+        return nullptr;
+    }
+    auto* dialog = new QDialog(this);
+    dialog->setObjectName(QStringLiteral("changesDialog"));
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle(tr("What changed?"));
+    dialog->resize(760, 560);
+    auto* layout = new QVBoxLayout(dialog);
+    auto* intro = new QLabel(tr("1. Take a snapshot. 2. Do something in the game (fire a shot, pick something up, get "
+                                "hurt). 3. Compare: the player's numbers that changed, and what they were. Double-click "
+                                "one to add it to the address list."));
+    intro->setWordWrap(true);
+    layout->addWidget(intro);
+    auto* row = new QHBoxLayout;
+    auto* snap = new QPushButton(tr("Take snapshot"));
+    snap->setObjectName(QStringLiteral("changesSnapshot"));
+    auto* compare = new QPushButton(tr("Compare"));
+    compare->setObjectName(QStringLiteral("changesCompare"));
+    compare->setEnabled(false);
+    auto* filter = new QLineEdit;
+    filter->setObjectName(QStringLiteral("changesFilter"));
+    filter->setPlaceholderText(tr("Only fields containing… (e.g. ammo)"));
+    filter->setClearButtonEnabled(true);
+    row->addWidget(snap);
+    row->addWidget(compare);
+    row->addWidget(filter, 1);
+    layout->addLayout(row);
+    auto* table = new QTableWidget(0, 3);
+    table->setObjectName(QStringLiteral("changesTable"));
+    table->setHorizontalHeaderLabels({tr("Field"), tr("Before"), tr("Now")});
+    table->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Stretch);
+    table->setEditTriggers(QAbstractItemView::NoEditTriggers);
+    table->setSelectionBehavior(QAbstractItemView::SelectRows);
+    table->verticalHeader()->hide();
+    layout->addWidget(table, 1);
+    auto* status = new QLabel(tr("No snapshot yet."));
+    status->setObjectName(QStringLiteral("changesStatus"));
+    layout->addWidget(status);
+
+    auto snapshot = std::make_shared<std::vector<mmod::unreal::FieldValue>>();
+    auto changes = std::make_shared<std::vector<mmod::unreal::FieldChange>>();
+    auto show = [table, filter, changes, status] {
+        const QString f = filter->text().trimmed();
+        table->setRowCount(0);
+        for (const auto& c : *changes) {
+            const QString path = QString::fromStdString(c.path);
+            if (!f.isEmpty() && !path.contains(f, Qt::CaseInsensitive)) continue;
+            const int r = table->rowCount();
+            table->insertRow(r);
+            table->setItem(r, 0, new QTableWidgetItem(path));
+            table->setItem(r, 1, new QTableWidgetItem(QString::fromStdString(c.before)));
+            table->setItem(r, 2, new QTableWidgetItem(QString::fromStdString(c.after)));
+        }
+        status->setText(tr("%n field(s) changed since the snapshot.", nullptr, static_cast<int>(changes->size())) +
+                        (f.isEmpty() ? QString() : tr(" %n shown.", nullptr, table->rowCount())));
+    };
+    auto read = [this]() -> std::vector<mmod::unreal::FieldValue> {
+        const mmod::Address pawn = reader_ ? reader_->player_pawn() : 0;
+        if (!pawn) return {};
+        return mmod::unreal::snapshot_fields(*reader_, *process_, pawn, "player");
+    };
+    connect(snap, &QPushButton::clicked, dialog, [read, snapshot, changes, compare, status, table] {
+        *snapshot = read();
+        changes->clear();
+        table->setRowCount(0);
+        compare->setEnabled(!snapshot->empty());
+        status->setText(snapshot->empty() ? QObject::tr("There's no player right now (is a level loaded?).")
+                                          : QObject::tr("Snapshot of %n value(s). Now do something in the game, then Compare.",
+                                                        nullptr, static_cast<int>(snapshot->size())));
+    });
+    connect(compare, &QPushButton::clicked, dialog, [read, snapshot, changes, show] {
+        *changes = mmod::unreal::compare_fields(*snapshot, read());
+        show();
+    });
+    connect(filter, &QLineEdit::textChanged, dialog, show);
+    connect(table, &QTableWidget::cellDoubleClicked, dialog, [this, table](int r) {
+        const QString path = table->item(r, 0)->text();
+        std::string why;
+        const auto target = mmod::unreal::resolve_path(*reader_, *process_, modules_, path.toStdString(), &why);
+        const auto type = target ? mmod::unreal::value_type_of(target->property) : std::nullopt;
+        if (!target || !type) {
+            QMessageBox::warning(this, tr("What changed?"), target ? tr("%1 can't be added.").arg(path) : QString::fromStdString(why));
+            return;
+        }
+        emit addPath(target->path, type->first, type->second, path);
+        emit logMessage(tr("Added %1 to the address list.").arg(path));
+    });
+    dialog->show();
+    return dialog;
+}
+
 MapDialog* UnrealPanel::openMap(QString* error) {
     if (!reader_ || !process_) {
         if (error) *error = tr("Attach to an Unreal Engine game first.");
@@ -1160,6 +1263,7 @@ void UnrealPanel::updateControls() {
     unlockConsole_->setEnabled(ready);
     teleport_->setEnabled(ready);
     map_->setEnabled(ready);
+    changes_->setEnabled(ready);
     fly_->setEnabled(ready);
     walls_->setEnabled(ready);
     searchButton_->setEnabled(ready && !searching_);

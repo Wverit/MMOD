@@ -27,6 +27,8 @@ class QTimer;
 class QTreeWidget;
 class QTreeWidgetItem;
 
+class QDialog;
+
 namespace mmod::app {
 
 class UnrealCallDialog;
@@ -71,6 +73,8 @@ public:
     TeleportDialog* openTeleport(QString* error = nullptr);
     // Map…: the world from above; double-click to go there (null with *error).
     MapDialog* openMap(QString* error = nullptr);
+    // What changed?…: snapshots of the player's numbers and what changed between them (null with *error).
+    QDialog* openChanges(QString* error = nullptr);
     // The Fly and Through walls boxes.
     bool setMovement(bool fly, bool throughWalls, QString* error = nullptr);
 
@@ -158,6 +162,7 @@ private:
     QPushButton* unlockConsole_ = nullptr;
     QPushButton* teleport_ = nullptr;
     QPushButton* map_ = nullptr;
+    QPushButton* changes_ = nullptr;
     QPointer<MapDialog> mapDialog_;
     QCheckBox* fly_ = nullptr;
     QCheckBox* walls_ = nullptr;
