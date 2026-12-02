@@ -2,6 +2,9 @@
 
 ## Next
 
+- **Map:** a **Nearby** list beside it (the world's objects nearest to you first, narrowed by the
+  Highlight box; double-click one to go next to it), your saved Teleport spots as pins (double-click
+  one to go there exactly) and a trail of where you've been.
 - **What changed?** (Unreal tab; agents: `unreal_changes`): a snapshot of every number of the player
   and what it holds (inventory, components, controller, stats), then, after you do something in the
   game, the ones that changed by name, before and after. Double-click one to add it to the list.

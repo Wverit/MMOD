@@ -9,6 +9,10 @@
 #include <QDir>
 #include <QFile>
 #include <QCheckBox>
+#include <QJsonObject>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QSettings>
 #include <QDialog>
 #include <QHBoxLayout>
 #include <QHeaderView>
@@ -1209,6 +1213,20 @@ MapDialog* UnrealPanel::openMap(QString* error) {
         return {image, camera->at};
     };
     hooks.live = [shots = shots_] { return shots->liveOn.load(); };
+    hooks.pins = [this]() {
+        std::vector<MapPin> pins;
+        const QString level = reader_ && reader_->world() ? QString::fromStdString(reader_->object_name(reader_->world())) : QString();
+        const auto json = QJsonDocument::fromJson(
+                              QSettings().value("teleport/" + QString::fromStdWString(process_->name())).toByteArray())
+                              .array();
+        for (const auto& v : json) {
+            const QJsonObject o = v.toObject();
+            const QString spotLevel = o.value("level").toString();
+            if (!spotLevel.isEmpty() && !level.isEmpty() && spotLevel != level) continue;  // another level's
+            pins.push_back({o.value("name").toString(), {o.value("x").toDouble(), o.value("y").toDouble(), o.value("z").toDouble()}});
+        }
+        return pins;
+    };
     hooks.aim = [shots = shots_](const mmod::unreal::Position& to) {
         std::lock_guard hold(shots->lock);
         shots->aim = to;

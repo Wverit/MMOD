@@ -16,6 +16,7 @@
 class QCheckBox;
 class QLabel;
 class QLineEdit;
+class QListWidget;
 class QPushButton;
 class QStackedWidget;
 class QTimer;
@@ -26,6 +27,12 @@ namespace mmod::app {
 
 // The map itself: the world's actors seen from above (x right, y down, as Unreal's top view), the
 // player as a red marker. Wheel zooms around the mouse, dragging pans, double-click asks to go there.
+// A saved spot shown on the map (from Teleport…).
+struct MapPin {
+    QString name;
+    mmod::unreal::Position at;
+};
+
 class MapView final : public QWidget {
     Q_OBJECT
 
@@ -43,9 +50,12 @@ public:
     QPointF center() const { return {centerX_, centerY_}; }
     const std::vector<mmod::unreal::MapActor>& actors() const { return actors_; }
     int highlighted() const { return highlighted_; }
+    void setPins(std::vector<MapPin> pins);
+    void setTrail(const std::vector<QPointF>* trail);  // where the player has been (world x, y); null: none
 
 signals:
     void goRequested(double x, double y, bool keepHeight);
+    void pinRequested(int index);  // double-click on a pin: there exactly
     void hovered(const QString& text);
 
 protected:
@@ -62,6 +72,8 @@ private:
 
     std::vector<mmod::unreal::MapActor> actors_;
     std::optional<mmod::unreal::Position> player_;
+    std::vector<MapPin> pins_;
+    const std::vector<QPointF>* trail_ = nullptr;
     QString highlight_;
     int highlighted_ = 0;
     double centerX_ = 0, centerY_ = 0;  // the world point at the middle of the view
@@ -147,6 +159,7 @@ public:
             pick;
         std::function<Picture(Look look)> frame;  // a new picture; run off the window's thread
         std::function<bool()> live;              // pictures come live (quick): take them all the time
+        std::function<std::vector<MapPin>()> pins;  // the game's saved spots (in the level loaded now)
     };
     MapDialog(Hooks hooks, QWidget* parent = nullptr);
     ~MapDialog() override;
@@ -188,6 +201,12 @@ private:
     QLabel* status_ = nullptr;
     QLabel* hover_ = nullptr;
     QLineEdit* find_ = nullptr;
+    QListWidget* nearby_ = nullptr;
+    QCheckBox* trailBox_ = nullptr;
+    QTimer* nearbyTimer_ = nullptr;
+    std::vector<QPointF> trail_;  // where the player has been
+    std::vector<MapPin> pins_;
+    void fillNearby();
     QPushButton* gameButton_ = nullptr;
     QCheckBox* effectsBox_ = nullptr;
     QCheckBox* followBox_ = nullptr;

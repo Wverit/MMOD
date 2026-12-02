@@ -348,6 +348,9 @@ the source and how to contribute.
   class (Chest, Door, Item). **Double-click** a spot to go there: MMOD asks the engine where the
   ground is there (its own line trace, `LineTraceSingle`) and puts you on it; **Shift+double-click**
   keeps your height. Indoors or underground you land on the floor at your level, not on the roof.
+  Beside it, **Nearby** lists the world's objects nearest to you first (the Highlight box narrows
+  them); double-click one to go next to it. Your saved Teleport spots show as pins (double-click one
+  to go there exactly), and a red line shows where you've been since the map opened.
   **Game view** shows the game itself from above: MMOD puts a camera in the world over you, looking
   straight down, and the game draws its picture off screen (a scene capture) and saves it for MMOD;
   your own view in the game doesn't change. In games drawing with Direct3D 11 the pictures are

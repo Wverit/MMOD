@@ -6,6 +6,9 @@
 #include <QFutureWatcher>
 #include <QHBoxLayout>
 #include <QLabel>
+#include <QPolygonF>
+#include <QSplitter>
+#include <QListWidget>
 #include <QLineEdit>
 #include <QMouseEvent>
 #include <QPainter>
@@ -160,6 +163,25 @@ void MapView::paintEvent(QPaintEvent*) {
         const double r = on ? dot + 2.5 : dot;
         p.drawEllipse(w, r, r);
     }
+    // Where the player has been.
+    if (trail_ && trail_->size() > 1) {
+        QPolygonF line;
+        for (const QPointF& t : *trail_) line << toWidget(t.x(), t.y());
+        p.setBrush(Qt::NoBrush);
+        p.setPen(QPen(QColor(235, 60, 60, 120), 2));
+        p.drawPolyline(line);
+    }
+    // Saved spots.
+    for (const auto& pin : pins_) {
+        const QPointF w = toWidget(pin.at.x, pin.at.y);
+        QPolygonF diamond;
+        diamond << w + QPointF(0, -7) << w + QPointF(6, 0) << w + QPointF(0, 7) << w + QPointF(-6, 0);
+        p.setPen(QPen(QColor(20, 20, 20), 1));
+        p.setBrush(QColor(80, 200, 255));
+        p.drawPolygon(diamond);
+        p.setPen(QColor(220, 240, 255));
+        p.drawText(w + QPointF(9, 4), pin.name);
+    }
     if (player_) {
         const QPointF w = toWidget(player_->x, player_->y);
         p.setBrush(QColor(235, 60, 60));
@@ -209,8 +231,25 @@ void MapView::mouseReleaseEvent(QMouseEvent*) {
     dragFrom_.reset();
 }
 
+void MapView::setPins(std::vector<MapPin> pins) {
+    pins_ = std::move(pins);
+    update();
+}
+
+void MapView::setTrail(const std::vector<QPointF>* trail) {
+    trail_ = trail;
+    update();
+}
+
 void MapView::mouseDoubleClickEvent(QMouseEvent* event) {
     if (event->button() != Qt::LeftButton) return;
+    for (int i = 0; i < static_cast<int>(pins_.size()); ++i) {
+        const QPointF d = toWidget(pins_[i].at.x, pins_[i].at.y) - event->position();
+        if (d.x() * d.x() + d.y() * d.y() <= 100) {  // on a pin: to that spot exactly
+            emit pinRequested(i);
+            return;
+        }
+    }
     const QPointF w = toWorld(event->position());
     emit goRequested(w.x(), w.y(), event->modifiers() & Qt::ShiftModifier);
 }
@@ -377,7 +416,65 @@ MapDialog::MapDialog(Hooks hooks, QWidget* parent) : QDialog(parent), hooks_(std
     game_ = new GameView;
     pages_->addWidget(view_);
     pages_->addWidget(game_);
-    layout->addWidget(pages_, 1);
+    // Beside the map: what's near the player, nearest first (double-click to go next to it).
+    auto* side = new QWidget;
+    auto* sideLayout = new QVBoxLayout(side);
+    sideLayout->setContentsMargins(0, 0, 0, 0);
+    auto* nearbyLabel = new QLabel(tr("Nearby (double-click to go there):"));
+    nearby_ = new QListWidget;
+    nearby_->setObjectName(QStringLiteral("mapNearby"));
+    nearby_->setToolTip(tr("The world's objects nearest to you first (the Highlight box narrows them). Double-click one to "
+                           "go next to it."));
+    trailBox_ = new QCheckBox(tr("Show my trail"));
+    trailBox_->setObjectName(QStringLiteral("mapTrail"));
+    trailBox_->setChecked(true);
+    trailBox_->setToolTip(tr("A line where you've been since the map opened (untick to clear it)"));
+    sideLayout->addWidget(nearbyLabel);
+    sideLayout->addWidget(nearby_, 1);
+    sideLayout->addWidget(trailBox_);
+    auto* split = new QSplitter;
+    split->addWidget(pages_);
+    split->addWidget(side);
+    split->setStretchFactor(0, 4);
+    split->setStretchFactor(1, 1);
+    layout->addWidget(split, 1);
+    view_->setTrail(&trail_);
+    connect(trailBox_, &QCheckBox::toggled, this, [this](bool on) {
+        if (!on) trail_.clear();
+        view_->setTrail(on ? &trail_ : nullptr);
+    });
+    connect(nearby_, &QListWidget::itemDoubleClicked, this, [this](QListWidgetItem* item) {
+        // Next to it (a metre and a half toward the player), on the ground there.
+        const double x = item->data(Qt::UserRole).toDouble(), y = item->data(Qt::UserRole + 1).toDouble();
+        double tx = x, ty = y;
+        if (player_) {
+            const double dx = player_->x - x, dy = player_->y - y, len = std::hypot(dx, dy);
+            if (len > 1) {
+                tx += dx / len * 150;
+                ty += dy / len * 150;
+            }
+        }
+        QString error;
+        if (!goTo(tx, ty, false, &error)) status_->setText(error);
+    });
+    nearbyTimer_ = new QTimer(this);
+    connect(nearbyTimer_, &QTimer::timeout, this, &MapDialog::fillNearby);
+    nearbyTimer_->start(1000);
+    connect(view_, &MapView::pinRequested, this, [this](int i) {
+        if (i < 0 || i >= static_cast<int>(pins_.size())) return;
+        QString why;
+        if (!hooks_.teleport(pins_[i].at, &why)) {
+            status_->setText(tr("Didn't go: %1").arg(why));
+            return;
+        }
+        player_ = hooks_.player();
+        view_->setPlayer(player_);
+        status_->setText(tr("Went to %1.").arg(pins_[i].name));
+    });
+    if (hooks_.pins) {
+        pins_ = hooks_.pins();
+        view_->setPins(pins_);
+    }
     hover_ = new QLabel;
     hover_->setObjectName(QStringLiteral("mapHover"));
     status_ = new QLabel(tr("Double-click to go there (onto the ground); Shift+double-click keeps your height. Wheel "
@@ -468,6 +565,12 @@ MapDialog::MapDialog(Hooks hooks, QWidget* parent) : QDialog(parent), hooks_(std
     connect(follow_, &QTimer::timeout, this, [this] {
         player_ = hooks_.player();
         view_->setPlayer(player_);
+        // The trail: a point each time the player is a metre from the last one.
+        if (player_ && trailBox_->isChecked() &&
+            (trail_.empty() || std::hypot(trail_.back().x() - player_->x, trail_.back().y() - player_->y) > 100)) {
+            trail_.emplace_back(player_->x, player_->y);
+            if (trail_.size() > 5000) trail_.erase(trail_.begin(), trail_.begin() + 1000);
+        }
         if (camera_ && followBox_->isChecked()) follow();
         showPlayerInPicture();
     });
@@ -476,6 +579,38 @@ MapDialog::MapDialog(Hooks hooks, QWidget* parent) : QDialog(parent), hooks_(std
     view_->setPlayer(player_);
     resize(1000, 700);
     QTimer::singleShot(0, this, &MapDialog::reload);
+}
+
+void MapDialog::fillNearby() {
+    if (!player_ || !nearby_->isVisible()) return;
+    struct Near {
+        double distance;
+        const mmod::unreal::MapActor* actor;
+    };
+    std::vector<Near> near;
+    const QString filter = find_->text().trimmed();
+    for (const auto& a : view_->actors()) {
+        if (!filter.isEmpty() && !QString::fromStdString(a.name).contains(filter, Qt::CaseInsensitive) &&
+            !QString::fromStdString(a.class_name).contains(filter, Qt::CaseInsensitive)) {
+            continue;
+        }
+        near.push_back({std::hypot(a.at.x - player_->x, a.at.y - player_->y, a.at.z - player_->z), &a});
+    }
+    const std::size_t shown = std::min<std::size_t>(near.size(), 100);
+    std::partial_sort(near.begin(), near.begin() + static_cast<std::ptrdiff_t>(shown), near.end(),
+                      [](const Near& a, const Near& b) { return a.distance < b.distance; });
+    const QString selected = nearby_->currentItem() ? nearby_->currentItem()->text().section(QStringLiteral("  "), 0, 0) : QString();
+    nearby_->clear();
+    for (std::size_t i = 0; i < shown; ++i) {
+        const auto& a = *near[i].actor;
+        const QString name = QString::fromStdString(a.name);
+        auto* item = new QListWidgetItem(QStringLiteral("%1  %2 m").arg(name).arg(near[i].distance / 100, 0, 'f', 0));
+        item->setToolTip(QString::fromStdString(a.class_name));
+        item->setData(Qt::UserRole, a.at.x);
+        item->setData(Qt::UserRole + 1, a.at.y);
+        nearby_->addItem(item);
+        if (name == selected) nearby_->setCurrentItem(item);
+    }
 }
 
 MapDialog::~MapDialog() {

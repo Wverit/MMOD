@@ -2,6 +2,7 @@
 // Set MMOD_SCREENSHOT_DIR to save screenshots of each step.
 
 #include <atomic>
+#include <QListWidget>
 #include <QJsonObject>
 #include <QAbstractItemModel>
 #include <QAction>
@@ -1255,6 +1256,7 @@ void MainWindowTest::overheadMap() {
         image.fill(look.effects ? QColor(60, 90, 50) : QColor(90, 120, 80));
         return mmod::app::MapDialog::Picture{image, camera};  // from where the camera was
     };
+    hooks.pins = [] { return std::vector<mmod::app::MapPin>{{QStringLiteral("Camp"), {-500, -500, 333}}}; };
     mmod::app::MapDialog dialog(hooks);
     dialog.setAttribute(Qt::WA_DeleteOnClose, false);
     dialog.show();
@@ -1295,6 +1297,21 @@ void MainWindowTest::overheadMap() {
     QVERIFY(!dialog.goTo(9000, 0, false, &error));
     QVERIFY(error.contains(QStringLiteral("Nothing solid")));
     QCOMPARE(player.x, -2000.0);
+    // Nearby: nearest first; double-click goes next to it (toward the player), onto the ground.
+    auto* nearby = dialog.findChild<QListWidget*>(QStringLiteral("mapNearby"));
+    QTRY_VERIFY(nearby->count() == 1);  // the Highlight box ("chest") narrows it
+    dialog.findChild<QLineEdit*>(QStringLiteral("mapFind"))->clear();
+    QTRY_VERIFY(nearby->count() == 3);
+    QVERIFY(nearby->item(0)->text().startsWith(QStringLiteral("Rock_3")));  // -2000,500: nearest to -2000,500
+    emit nearby->itemDoubleClicked(nearby->item(1));
+    QVERIFY(std::abs(player.x - 1000) < 200 && std::abs(player.y - 1000) < 200);  // next to BP_Door_C_1
+    QVERIFY(std::abs(player.x - 1000) + std::abs(player.y - 1000) > 50);         // not on it
+    // A saved spot: a pin; double-click on it goes there exactly.
+    QTest::mouseDClick(view, Qt::LeftButton, Qt::NoModifier, view->toWidget(-500, -500).toPoint());
+    QCOMPARE(player.z, 333.0);
+    QCOMPARE(player.x, -500.0);
+    // The trail: where the player has been.
+    QVERIFY(dialog.findChild<QCheckBox*>(QStringLiteral("mapTrail"))->isChecked());
     // The player marker follows.
     player = {300, 300, 160};
     QTRY_VERIFY(view->rect().contains(view->toWidget(300, 300).toPoint()));
