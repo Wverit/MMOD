@@ -1027,6 +1027,18 @@ std::optional<OverheadCamera> start_overhead(const Reader& reader, Process& proc
     putNumbers(reader, *translation, transform.data() + translation->offset, {at.x, at.y, at.z});
     putNumbers(reader, *scale, transform.data() + scale->offset, {1, 1, 1});
     const std::string transformArg = hexBytes(transform);
+    // Where its pictures go, made first: a render target of the window's size (RTF_RGBA8: 8-bit
+    // colour, as the picture is already tone-mapped).
+    const auto target = callNamed(reader, process, helper, pe, rendering, *create,
+                                  {{"WorldContextObject", hex(reader.world())}, {"Width", std::to_string(width)},
+                                   {"Height", std::to_string(height)}, {"Format", "2"}, {"ClearColor", "0,0,0,1"}},
+                                  error);
+    if (!target) return std::nullopt;
+    cam.target = returnedObject(*create, *target);
+    if (!cam.target) {
+        *error = "The game didn't make a picture for the camera.";
+        return std::nullopt;
+    }
     const auto spawned = callNamed(reader, process, helper, pe, statics, *begin,
                                    {{"WorldContextObject", hex(reader.world())}, {"ActorClass", hex(captureClass)},
                                     {"SpawnTransform", transformArg}, {"CollisionHandlingOverride", "1"}},  // always spawn
@@ -1043,35 +1055,27 @@ std::optional<OverheadCamera> start_overhead(const Reader& reader, Process& proc
         if (!why.empty()) *error = why;
         return std::nullopt;
     };
-    if (!callNamed(reader, process, helper, pe, statics, *finish, {{"Actor", hex(cam.camera)}, {"SpawnTransform", transformArg}}, error)) {
-        return fail("");
-    }
     const auto componentField = reader.find_property(reader.class_of(cam.camera), "CaptureComponent2D");
     cam.component = componentField ? process.read<Address>(cam.camera + static_cast<Address>(componentField->offset)).value_or(0) : 0;
     if (!cam.component) return fail("The camera has no CaptureComponent2D.");
-    // Where its pictures go: a render target of the window's size (RTF_RGBA8: 8-bit colour, as
-    // the picture is already tone-mapped).
-    const auto target = callNamed(reader, process, helper, pe, rendering, *create,
-                                  {{"WorldContextObject", hex(reader.world())}, {"Width", std::to_string(width)},
-                                   {"Height", std::to_string(height)}, {"Format", "2"}, {"ClearColor", "0,0,0,1"}},
-                                  error);
-    if (!target) return fail("");
-    cam.target = returnedObject(*create, *target);
-    if (!cam.target) return fail("The game didn't make a picture for the camera.");
-    // The capture: into that target, as the player sees colours (FinalColorLDR), 90° across, only
-    // when asked (not every frame: the game would draw the world twice).
+    // The capture set up while the camera isn't in the world yet (its spawning is still open), so the
+    // engine never sees it half done: into that target, as the player sees colours (FinalColorLDR),
+    // 90° across, only when asked (not every frame: the game would draw the world twice).
     const std::uint8_t finalColor = 2;  // ESceneCaptureSource::SCS_FinalColorLDR
     const float fov = 90.0f;
-    if (!writeField(reader, process, cam.component, "TextureTarget", &cam.target, sizeof(cam.target)) ||
+    if (!writeBool(reader, process, cam.component, "bCaptureEveryFrame", false) ||
+        !writeBool(reader, process, cam.component, "bCaptureOnMovement", false) ||
+        !writeField(reader, process, cam.component, "TextureTarget", &cam.target, sizeof(cam.target)) ||
         !writeField(reader, process, cam.component, "CaptureSource", &finalColor, 1)) {
         return fail("The camera's capture can't be set up.");
     }
     writeField(reader, process, cam.component, "FOVAngle", &fov, sizeof(fov));
-    writeBool(reader, process, cam.component, "bCaptureEveryFrame", false);
-    writeBool(reader, process, cam.component, "bCaptureOnMovement", false);
     // Keep what the engine learns between pictures (how bright the scene is: eye adaptation),
     // or each picture starts out dark.
     writeBool(reader, process, cam.component, "bAlwaysPersistRenderingState", true);
+    if (!callNamed(reader, process, helper, pe, statics, *finish, {{"Actor", hex(cam.camera)}, {"SpawnTransform", transformArg}}, error)) {
+        return fail("");
+    }
     cam.width = width;
     cam.height = height;
     // The functions each picture needs, found once (looking them up again each time is slow).

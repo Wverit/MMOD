@@ -258,7 +258,17 @@ HRESULT STDMETHODCALLTYPE createTexture2DHook(ID3D11Device* self, const D3D11_TE
 
 // The vtables of this process's swap chains and devices: from a small one of our own, made the way
 // the game made its own (through the same dxgi.dll and d3d11.dll, overlays included).
+// Found once per game session: the probe device and swap chain aren't made again on each start
+// (overlays such as a recorder watch every swap chain made in the game).
+void** g_knownPresentSlot = nullptr;
+void** g_knownCreateSlot = nullptr;
+
 bool findSlots(std::string* error) {
+    if (g_knownPresentSlot && g_knownCreateSlot) {
+        g_presentSlot = g_knownPresentSlot;
+        g_createHooks[0].slot = g_knownCreateSlot;
+        return true;
+    }
     HMODULE d3d11 = GetModuleHandleW(L"d3d11.dll");
     if (!d3d11) {
         *error = "the game doesn't draw with Direct3D 11";
@@ -302,6 +312,8 @@ bool findSlots(std::string* error) {
     if (SUCCEEDED(hr) && chain && device) {
         g_presentSlot = *reinterpret_cast<void***>(chain) + kPresentSlot;
         g_createHooks[0].slot = *reinterpret_cast<void***>(device) + kCreateTexture2DSlot;
+        g_knownPresentSlot = g_presentSlot;
+        g_knownCreateSlot = g_createHooks[0].slot;
         ok = true;
     } else {
         char text[64];
