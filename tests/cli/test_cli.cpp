@@ -490,6 +490,17 @@ void CliTest::unityGame() {
     QVERIFY2(r.exit == 0 && r.out.contains("connected to the game's C# code (mono-2.0-bdwgc.dll, 2 assemblies)"),
              qPrintable(r.out + r.err));
     QVERIFY(cli({"get_context"}).out.contains("Unity game (Mono): connected"));
+    // The scene view works the same in Mono games.
+    r = cli({"unity_scene"});
+    QVERIFY2(r.exit == 0 && r.out.contains("Scene MonoLevel:") && r.out.contains("-2001  Player  children 1  position 1.5,0,-2") &&
+                 r.out.contains("-2003  Secret (inactive)"),
+             qPrintable(r.out + r.err));
+    r = cli({"unity_scene", "object=-2001"});
+    QVERIFY2(r.exit == 0 && r.out.contains("-2002  Hat"), qPrintable(r.out + r.err));
+    r = cli({"unity_scene_set", "object=-2001", "field=position", "value=7,8,9", "reason=Test moving in a Mono game"});
+    QVERIFY2(r.exit == 0 && r.out.contains("was 1.5,0,-2"), qPrintable(r.out + r.err));
+    QVERIFY(cli({"undo"}).exit == 0);
+    QVERIFY(cli({"unity_scene", "object=-2001"}).out.contains("position 1.5,0,-2"));
     r = cli({"mono_find_classes", "Player"});
     QVERIFY2(r.exit == 0 && r.out.contains("Game.PlayerStats  (Assembly-CSharp)"), qPrintable(r.out + r.err));
     r = cli({"mono_describe", "Game.GameManager"});

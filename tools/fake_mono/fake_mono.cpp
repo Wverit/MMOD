@@ -107,6 +107,53 @@ void* callVec2Scale(void* self, void** params, void**) {
     return nullptr;
 }
 void* callVec2Sum(void* self, void**, void**);
+// ---- A tiny Unity scene (as in fake_il2cpp): GameObjects, Transforms, the scene view's methods ----
+
+struct MonoTransform;
+struct MonoGameObject {
+    void* vtable;
+    void* sync;
+    std::int32_t id;
+    const wchar_t* name;
+    std::uint8_t active;
+    MonoTransform* transform;
+};
+struct MonoTransform {
+    void* vtable;
+    void* sync;
+    MonoGameObject* owner;
+    std::vector<MonoTransform*>* children;
+    float position[3];
+    float scale[3];
+};
+struct MonoArray {  // {vtable, sync, bounds, max_length, items...}
+    void* vtable;
+    void* sync;
+    void* bounds;
+    std::uintptr_t length;
+    void* items[16];
+};
+struct MonoVector3 {
+    void* vtable;
+    void* sync;
+    float v[3];
+};
+void* mSceneCount(void*, void**, void**);
+void* mSceneAt(void*, void** params, void**);
+void* mSceneName(void* self, void**, void**);
+void* mSceneRoots(void* self, void**, void**);
+void* mFromId(void*, void** params, void**);
+void* mId(void* self, void**, void**);
+void* mName(void* self, void**, void**);
+void* mTransform(void* self, void**, void**);
+void* mActive(void* self, void**, void**);
+void* mSetActive(void* self, void** params, void**);
+void* mChildCount(void* self, void**, void**);
+void* mChild(void* self, void** params, void** exception);
+void* mOwner(void* self, void**, void**);
+void* mPosition(void* self, void**, void**);
+void* mSetPosition(void* self, void** params, void**);
+
 // ---- The made-up game's objects ---------------------------------------------------------------
 
 struct StringObject {
@@ -197,6 +244,17 @@ struct World {
     Class obf{OBF_NS, OBF_CLASS, &game, 0x02000007, &object, nullptr, sizeof(ObfObject), false, nullptr, {}, {}};
     Class int32_box{"System", "Int32", &corlib, 0x02000004, &object, nullptr, kHeader + 4, true, nullptr, {}, {}};
     Class vec2{"Game", "Vec2", &game, 0x02000008, nullptr, nullptr, kHeader + 8, true, nullptr, {}, {}};
+    // Unity (kept with mscorlib, so the game's own assembly stays as the tests know it).
+    Class uobject{"UnityEngine", "Object", &corlib, 0x02000005, &object, nullptr, kHeader + 8, false, nullptr, {}, {}};
+    Class gameObject{"UnityEngine", "GameObject", &corlib, 0x02000006, &uobject, nullptr, sizeof(MonoGameObject), false, nullptr, {}, {}};
+    Class component{"UnityEngine", "Component", &corlib, 0x02000007, &uobject, nullptr, kHeader + 8, false, nullptr, {}, {}};
+    Class transform{"UnityEngine", "Transform", &corlib, 0x02000008, &component, nullptr, sizeof(MonoTransform), false, nullptr, {}, {}};
+    Class vector3{"UnityEngine", "Vector3", &corlib, 0x02000009, nullptr, nullptr, kHeader + 12, true, nullptr, {}, {}};
+    Class sceneStruct{"UnityEngine.SceneManagement", "Scene", &corlib, 0x0200000A, nullptr, nullptr, kHeader + 4, true, nullptr, {}, {}};
+    Class sceneManager{"UnityEngine.SceneManagement", "SceneManager", &corlib, 0x0200000B, &object, nullptr, kHeader, false, nullptr, {}, {}};
+    Class array{"System", "Array", &corlib, 0x0200000C, &object, nullptr, kHeader, false, nullptr, {}, {}};
+    std::vector<MonoGameObject*> sceneObjects;
+    std::vector<MonoTransform*> sceneRoots;
     Type single{0x0C, "System.Single"};
     Type int32{0x08, "System.Int32"};
     Type float64{0x0D, "System.Double"};
@@ -222,7 +280,8 @@ struct World {
         gameFile = self;
         gameFile = gameFile.substr(0, gameFile.find_last_of('\\') + 1) + "Assembly-CSharp.dll";
         game.file = gameFile.c_str();
-        for (Class* c : {&object, &string, &player, &inventory, &manager, &difficulty, &settings, &obf, &int32_box, &vec2}) {
+        for (Class* c : {&object, &string, &player, &inventory, &manager, &difficulty, &settings, &obf, &int32_box, &vec2,
+                         &uobject, &gameObject, &component, &transform, &vector3, &sceneStruct, &sceneManager, &array}) {
             c->vtable = {c, c->statics};
             c->type = {c->value_type ? 0x11 : 0x12, nullptr, c};
         }
@@ -238,6 +297,48 @@ struct World {
         settings.flags = 0x100002;  // nested public
         string.type.name = "System.String";
         corlib.classes = {&object, &string, &int32_box};
+        {
+            for (Class* c : {&uobject, &gameObject, &component, &transform, &vector3, &sceneStruct, &sceneManager, &array}) {
+                corlib.classes.push_back(c);
+            }
+            uobject.type.name = "UnityEngine.Object";
+            gameObject.type.name = "UnityEngine.GameObject";
+            transform.type.name = "UnityEngine.Transform";
+            vector3.type.name = "UnityEngine.Vector3";
+            sceneStruct.type.name = "UnityEngine.SceneManagement.Scene";
+            array.type.name = "UnityEngine.GameObject[]";
+            auto m = [](Class& c, const char* n, const char* sig, U32 flags, std::vector<Type*> params, Type* returns, auto* fn) {
+                const U32 count = static_cast<U32>(params.size());
+                c.methods.push_back({n, sig, nullptr, flags, count, returns, &c, reinterpret_cast<void*>(fn), std::move(params), fn});
+            };
+            m(sceneManager, "get_sceneCount", "", 0x96, {}, &int32, &mSceneCount);
+            m(sceneManager, "GetSceneAt", "int", 0x96, {&int32}, &sceneStruct.type, &mSceneAt);
+            m(sceneStruct, "get_name", "", 0x86, {}, &text, &mSceneName);
+            m(sceneStruct, "GetRootGameObjects", "", 0x86, {}, &array.type, &mSceneRoots);
+            m(uobject, "FindObjectFromInstanceID", "int", 0x96, {&int32}, &uobject.type, &mFromId);
+            m(uobject, "GetInstanceID", "", 0x86, {}, &int32, &mId);
+            m(uobject, "get_name", "", 0x86, {}, &text, &mName);
+            m(gameObject, "get_transform", "", 0x86, {}, &transform.type, &mTransform);
+            m(gameObject, "get_activeSelf", "", 0x86, {}, &boolean, &mActive);
+            m(gameObject, "SetActive", "bool", 0x86, {&boolean}, &nothing, &mSetActive);
+            m(component, "get_gameObject", "", 0x86, {}, &gameObject.type, &mOwner);
+            m(transform, "get_childCount", "", 0x86, {}, &int32, &mChildCount);
+            m(transform, "GetChild", "int", 0x86, {&int32}, &transform.type, &mChild);
+            m(transform, "get_position", "", 0x86, {}, &vector3.type, &mPosition);
+            m(transform, "set_position", "UnityEngine.Vector3", 0x86, {&vector3.type}, &nothing, &mSetPosition);
+            auto add = [&](std::int32_t id, const wchar_t* n, bool active, MonoTransform* parent, float x, float y, float z) {
+                auto* go = new MonoGameObject{&gameObject.vtable, nullptr, id, n, static_cast<std::uint8_t>(active ? 1 : 0), nullptr};
+                auto* t = new MonoTransform{&transform.vtable, nullptr, go, new std::vector<MonoTransform*>, {x, y, z}, {1, 1, 1}};
+                go->transform = t;
+                if (parent) parent->children->push_back(t);
+                else sceneRoots.push_back(t);
+                sceneObjects.push_back(go);
+                return t;
+            };
+            MonoTransform* hero = add(-2001, L"Player", true, nullptr, 1.5f, 0.0f, -2.0f);
+            add(-2002, L"Hat", true, hero, 1.5f, 1.8f, -2.0f);
+            add(-2003, L"Secret", false, nullptr, 5.0f, 0.0f, 5.0f);
+        }
         game.classes = {&player, &inventory, &manager, &difficulty, &settings, &obf, &vec2};
         vec2.type.name = "Game.Vec2";
         vec2.flags = 0x109;  // public sealed sequential
@@ -324,6 +425,54 @@ StringObject* newString(const std::wstring& text) {
 }
 BoxObject* box(std::int32_t v) {
     return new BoxObject{&world().int32_box.vtable, nullptr, v};
+}
+
+// The fake Unity scene's methods.
+MonoGameObject* goById(std::int32_t id) {
+    for (auto* go : world().sceneObjects) {
+        if (go->id == id) return go;
+    }
+    return nullptr;
+}
+void* mSceneCount(void*, void**, void**) { return box(1); }
+void* mSceneAt(void*, void** params, void**) {
+    return new BoxObject{&world().sceneStruct.vtable, nullptr, 9 + *static_cast<std::int32_t*>(params[0])};
+}
+void* mSceneName(void* self, void**, void**) { return newString(*static_cast<std::int32_t*>(self) == 9 ? L"MonoLevel" : L"?"); }
+void* mSceneRoots(void*, void**, void**) {
+    auto* a = new MonoArray{&world().array.vtable, nullptr, nullptr, 0, {}};
+    for (auto* t : world().sceneRoots) a->items[a->length++] = t->owner;
+    return a;
+}
+void* mFromId(void*, void** params, void**) { return goById(*static_cast<std::int32_t*>(params[0])); }
+void* mId(void* self, void**, void**) { return box(static_cast<MonoGameObject*>(self)->id); }
+void* mName(void* self, void**, void**) { return newString(static_cast<MonoGameObject*>(self)->name); }
+void* mTransform(void* self, void**, void**) { return static_cast<MonoGameObject*>(self)->transform; }
+void* mActive(void* self, void**, void**) { return box(static_cast<MonoGameObject*>(self)->active); }
+void* mSetActive(void* self, void** params, void**) {
+    static_cast<MonoGameObject*>(self)->active = *static_cast<std::uint8_t*>(params[0]);
+    return nullptr;
+}
+void* mChildCount(void* self, void**, void**) {
+    return box(static_cast<std::int32_t>(static_cast<MonoTransform*>(self)->children->size()));
+}
+void* mChild(void* self, void** params, void** exception) {
+    auto* t = static_cast<MonoTransform*>(self);
+    const auto i = *static_cast<std::int32_t*>(params[0]);
+    if (i < 0 || i >= static_cast<std::int32_t>(t->children->size())) {
+        *exception = newString(L"UnityException: Transform child out of bounds");
+        return nullptr;
+    }
+    return (*t->children)[static_cast<std::size_t>(i)];
+}
+void* mOwner(void* self, void**, void**) { return static_cast<MonoTransform*>(self)->owner; }
+void* mPosition(void* self, void**, void**) {
+    const float* p = static_cast<MonoTransform*>(self)->position;
+    return new MonoVector3{&world().vector3.vtable, nullptr, {p[0], p[1], p[2]}};
+}
+void* mSetPosition(void* self, void** params, void**) {
+    std::memcpy(static_cast<MonoTransform*>(self)->position, params[0], 12);
+    return nullptr;
 }
 
 void* callVec2Sum(void* self, void**, void**) {
@@ -566,8 +715,10 @@ EXPORT int mono_class_is_subclass_of(void* klass, void* parent, int) {
 }
 EXPORT void* mono_class_get_type(void* klass) { return &static_cast<Class*>(klass)->type; }
 EXPORT void* mono_type_get_object(void*, void* type) { return type; }
-EXPORT std::uintptr_t mono_array_length(void*) { return 0; }
-EXPORT char* mono_array_addr_with_size(void* array, int, std::uintptr_t) { return static_cast<char*>(array); }
+EXPORT std::uintptr_t mono_array_length(void* array) { return static_cast<MonoArray*>(array)->length; }
+EXPORT char* mono_array_addr_with_size(void* array, int size, std::uintptr_t index) {
+    return reinterpret_cast<char*>(static_cast<MonoArray*>(array)->items) + static_cast<std::uintptr_t>(size) * index;
+}
 EXPORT void* mono_object_unbox(void* object) { return static_cast<char*>(object) + kHeader; }
 
 BOOL APIENTRY DllMain(HMODULE, DWORD, LPVOID) {
