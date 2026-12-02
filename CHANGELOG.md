@@ -4,8 +4,9 @@
 
 - **Overhead map** (Unreal tab > Map…): the world from above with every actor and you on it; zoom,
   pan, highlight by name, and double-click a spot to teleport there, onto the ground (found with the
-  engine's own line trace) or, with Shift, at your height. **3D** shows it in perspective from above
-  at an angle (right-drag to turn and tilt), and **+**/**−** zoom.
+  engine's own line trace) or, with Shift, at your height. **Game view** shows the game's own picture
+  from a camera above you (double-click it to go there; drag and zoom move the camera), and
+  **+**/**−** zoom.
 - **Fly:** hold Space to go up and Ctrl to go down while flying, in games where flying only follows
   the camera sideways.
 - Calls into Unreal games are much faster: the engine's static functions (the console, the map's

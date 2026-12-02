@@ -136,6 +136,33 @@ std::optional<GroundTrace> find_ground_trace(const Reader& reader, const Process
 std::optional<double> ground_height(const Reader& reader, const Process& process, HelperConnection& helper,
                                     const ProcessEventInfo& pe, const GroundTrace& trace, double x, double y,
                                     double from_z, double to_z, std::string* error);
+// The first solid thing on the line from `from` to `to` (the Visibility channel): where it was hit.
+std::optional<Position> trace_line(const Reader& reader, const Process& process, HelperConnection& helper,
+                                   const ProcessEventInfo& pe, const GroundTrace& trace, const Position& from,
+                                   const Position& to, std::string* error);
+
+// ---- The overhead camera (the map's Game view) ----
+
+// A camera the game is shown through: put in the world above the player, looking straight down,
+// with a 90° view; the player still controls the character. stop_overhead puts the player's own
+// view back and removes the camera.
+struct OverheadCamera {
+    Address camera = 0;      // the CameraActor MMOD put in the world
+    Address controller = 0;  // the player's controller
+    Address pawn = 0;        // the player when it started
+    Position at;             // where the camera is
+};
+std::optional<OverheadCamera> start_overhead(const Reader& reader, const Process& process, HelperConnection& helper,
+                                             const ProcessEventInfo& pe, const Position& at, std::string* error);
+bool move_overhead(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
+                   OverheadCamera& camera, const Position& at, std::string* error);
+bool stop_overhead(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
+                   const OverheadCamera& camera, std::string* error);
+// What's at a point of the camera's picture (u, v from 0 to 1 across and down; aspect = width /
+// height): the first solid thing along the ray from the camera through it.
+std::optional<Position> pick_overhead(const Reader& reader, const Process& process, HelperConnection& helper,
+                                      const ProcessEventInfo& pe, const GroundTrace& trace, const OverheadCamera& camera,
+                                      double u, double v, double aspect, std::string* error);
 
 // ---- Fly and through walls ----
 

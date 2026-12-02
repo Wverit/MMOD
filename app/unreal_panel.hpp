@@ -125,6 +125,9 @@ private:
         std::optional<mmod::unreal::GroundTrace> trace;
     };
     std::shared_ptr<SharedTrace> groundTrace_ = std::make_shared<SharedTrace>();
+    std::optional<mmod::unreal::GroundTrace> groundTrace(QString* error);
+    // The map's game view: the camera MMOD put above the player, while it's on.
+    std::optional<mmod::unreal::OverheadCamera> overhead_;
     // Fly: Space goes up and Ctrl down while the game is in front (for games whose flying only
     // follows the camera sideways).
     QTimer* flyKeys_ = nullptr;

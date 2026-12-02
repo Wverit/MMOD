@@ -220,6 +220,27 @@ int wmain(int argc, wchar_t** argv) {
         if (const auto feet = mmod::unreal::ground_height(*reader, process, *helper, *pe, at->x, at->y, at->z + 150, at->z - 20000, &why)) {
             std::printf("floor from just above the player: %.1f\n", *feet);
         }
+        if (argc >= 4 && std::wstring(argv[3]) == L"overhead") {
+            // The map's Game view: a camera 30 m above the player for a few seconds, what's under the
+            // middle of its picture, then the player's own view back.
+            auto cam = mmod::unreal::start_overhead(*reader, process, *helper, *pe, {at->x, at->y, at->z + 3000}, &why);
+            if (!cam) {
+                std::printf("overhead: %s\n", why.c_str());
+                return 1;
+            }
+            std::printf("camera %llX over the player\n", static_cast<unsigned long long>(cam->camera));
+            if (const auto hit = mmod::unreal::pick_overhead(*reader, process, *helper, *pe, *found, *cam, 0.5, 0.5, 16.0 / 9, &why)) {
+                std::printf("middle of the picture: %.1f, %.1f, %.1f\n", hit->x, hit->y, hit->z);
+            } else {
+                std::printf("pick: %s\n", why.c_str());
+            }
+            if (const auto hit = mmod::unreal::pick_overhead(*reader, process, *helper, *pe, *found, *cam, 0.75, 0.5, 16.0 / 9, &why)) {
+                std::printf("three quarters across: %.1f, %.1f, %.1f\n", hit->x, hit->y, hit->z);
+            }
+            const int seconds = argc >= 5 ? _wtoi(argv[4]) : 4;
+            Sleep(seconds * 1000);
+            std::printf("stop: %s\n", mmod::unreal::stop_overhead(*reader, process, *helper, *pe, *cam, &why) ? "ok" : why.c_str());
+        }
         if (argc >= 4 && std::wstring(argv[3]) == L"up") {
             // Fly, hold "up" for a second (as Space does in MMOD), then walk and go back.
             const Address pawn = reader->player_pawn();

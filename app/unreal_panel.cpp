@@ -312,7 +312,11 @@ UnrealPanel::UnrealPanel(QWidget* parent) : QWidget(parent) {
 }
 
 UnrealPanel::~UnrealPanel() {
-    if (mapDialog_) mapDialog_->waitForLoad();
+    // The map first, while the game's reader is still here (it puts the player's view back).
+    if (mapDialog_) {
+        mapDialog_->waitForLoad();
+        delete mapDialog_;
+    }
     attachWatcher_->waitForFinished();
     searchWatcher_->waitForFinished();
 }
@@ -331,6 +335,7 @@ void UnrealPanel::setProcess(mmod::Process* process, const mmod::ModuleMap& modu
     helper_.reset();  // the game's helper connection (MMOD's detach decides whether the helper stays)
     processEvent_.reset();
     groundTrace_ = std::make_shared<SharedTrace>();
+    overhead_.reset();
     if (flyKeys_) flyKeys_->stop();
     if (fly_) fly_->setChecked(false);
     if (walls_) walls_->setChecked(false);
@@ -835,6 +840,22 @@ void UnrealPanel::flyTick() {
     if (pawn) mmod::unreal::push_vertical(*reader_, *process_, pawn, up ? 1.0 : -1.0, &why);
 }
 
+std::optional<mmod::unreal::GroundTrace> UnrealPanel::groundTrace(QString* error) {
+    {
+        std::lock_guard hold(groundTrace_->lock);
+        if (groundTrace_->trace) return groundTrace_->trace;
+    }
+    std::string e;
+    auto trace = mmod::unreal::find_ground_trace(*reader_, *process_, *processEvent_, &e);
+    if (!trace) {
+        *error = QString::fromStdString(e);
+        return std::nullopt;
+    }
+    std::lock_guard hold(groundTrace_->lock);
+    groundTrace_->trace = trace;
+    return trace;
+}
+
 MapDialog* UnrealPanel::openMap(QString* error) {
     if (!reader_ || !process_) {
         if (error) *error = tr("Attach to an Unreal Engine game first.");
@@ -873,20 +894,8 @@ MapDialog* UnrealPanel::openMap(QString* error) {
     hooks.ground = [this](double x, double y, double fromZ, double toZ, QString* why) -> std::optional<double> {
         if (!prepareCalls(why)) return std::nullopt;
         std::string e;
-        std::optional<mmod::unreal::GroundTrace> trace;
-        {
-            std::lock_guard hold(groundTrace_->lock);
-            trace = groundTrace_->trace;
-        }
-        if (!trace) {
-            trace = mmod::unreal::find_ground_trace(*reader_, *process_, *processEvent_, &e);
-            if (!trace) {
-                *why = QString::fromStdString(e);
-                return std::nullopt;
-            }
-            std::lock_guard hold(groundTrace_->lock);
-            groundTrace_->trace = trace;
-        }
+        const auto trace = groundTrace(why);
+        if (!trace) return std::nullopt;
         const auto z = mmod::unreal::ground_height(*reader_, *process_, *helper_, *processEvent_, *trace, x, y, fromZ, toZ, &e);
         if (!z) *why = QString::fromStdString(e);
         return z;
@@ -906,6 +915,41 @@ MapDialog* UnrealPanel::openMap(QString* error) {
         emit logMessage(tr("Teleported the player to %1 (from the map).").arg(QString::fromStdString(to.text())));
         return true;
     };
+    // The game view: a camera above the player, and the game's own picture.
+    hooks.cameraOn = [this](const mmod::unreal::Position& at, QString* why) {
+        if (!prepareCalls(why)) return false;
+        std::string e;
+        if (overhead_ && reader_->is_object(overhead_->camera)) {
+            if (mmod::unreal::move_overhead(*reader_, *process_, *helper_, *processEvent_, *overhead_, at, &e)) return true;
+            *why = QString::fromStdString(e);
+            return false;
+        }
+        overhead_ = mmod::unreal::start_overhead(*reader_, *process_, *helper_, *processEvent_, at, &e);
+        if (!overhead_) *why = QString::fromStdString(e);
+        else emit logMessage(tr("Map: the game is seen from a camera above the player."));
+        return overhead_.has_value();
+    };
+    hooks.cameraOff = [this] {
+        if (!overhead_) return;
+        QString problem;
+        std::string e;
+        if (prepareCalls(&problem) && !mmod::unreal::stop_overhead(*reader_, *process_, *helper_, *processEvent_, *overhead_, &e)) {
+            emit logMessage(tr("Map: couldn't put the player's view back (%1).").arg(QString::fromStdString(e)));
+        } else {
+            emit logMessage(tr("Map: the player's own view is back."));
+        }
+        overhead_.reset();
+    };
+    hooks.pick = [this](double u, double v, double aspect, QString* why) -> std::optional<mmod::unreal::Position> {
+        if (!overhead_ || !prepareCalls(why)) return std::nullopt;
+        const auto trace = groundTrace(why);
+        if (!trace) return std::nullopt;
+        std::string e;
+        const auto hit = mmod::unreal::pick_overhead(*reader_, *process_, *helper_, *processEvent_, *trace, *overhead_, u, v, aspect, &e);
+        if (!hit) *why = QString::fromStdString(e);
+        return hit;
+    };
+    hooks.frame = [pid = process_->pid()] { return captureProcessWindow(pid); };
     mapDialog_ = new MapDialog(std::move(hooks), this);
     mapDialog_->show();
     return mapDialog_;

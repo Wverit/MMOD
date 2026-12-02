@@ -211,6 +211,51 @@ TEST_CASE("overhead map: the world's actors, the player and the ground") {
     CHECK(moved->z == 170.0);
 }
 
+TEST_CASE("overhead camera: the map's game view") {
+    TestTarget target;
+    auto process = mmod::Process::open(target.pid());
+    const mmod::ModuleMap modules(process.modules());
+    std::string error;
+    auto reader = mmod::unreal::Reader::attach(process, modules, &error);
+    REQUIRE(reader);
+    const auto pe = mmod::unreal::find_process_event(*reader, process, &error);
+    REQUIRE(pe);
+    auto helper = mmod::HelperConnection::load(process, modules, MMOD_HELPER_PATH_W, &error);
+    REQUIRE(helper);
+    const mmod::Address pawn = reader->player_pawn();
+    const auto controllerField = reader->find_property(reader->class_of(pawn), "Controller");
+    REQUIRE(controllerField);
+    const mmod::Address controller = process.read<mmod::Address>(pawn + controllerField->offset).value_or(0);
+    const auto viewField = reader->find_property(reader->class_of(controller), "ViewTargetForTests");
+    REQUIRE(viewField);
+    auto viewTarget = [&] { return process.read<mmod::Address>(controller + viewField->offset).value_or(0); };
+
+    // On: a CameraActor 25 m above the player, looking straight down, and the player looks through it.
+    auto camera = mmod::unreal::start_overhead(*reader, process, *helper, *pe, {100, 200, 2800}, &error);
+    INFO(error);
+    REQUIRE(camera);
+    CHECK(reader->class_name(camera->camera) == "CameraActor");
+    CHECK(viewTarget() == camera->camera);
+    const auto at = mmod::unreal::fast_location(*reader, process, camera->camera);
+    REQUIRE(at);
+    CHECK(at->z == 2800.0);
+    CHECK(process.read<float>(camera->camera + 0x4F0).value_or(0) == -90.0f);  // Pitch: straight down
+    // What's in the middle of its picture: the ground below it.
+    const auto trace = mmod::unreal::find_ground_trace(*reader, process, *pe, &error);
+    REQUIRE(trace);
+    const auto hit = mmod::unreal::pick_overhead(*reader, process, *helper, *pe, *trace, *camera, 0.5, 0.5, 16.0 / 9, &error);
+    REQUIRE(hit);
+    CHECK(hit->x == 100.0);
+    CHECK(hit->z == 50.0);
+    // Moving it.
+    REQUIRE(mmod::unreal::move_overhead(*reader, process, *helper, *pe, *camera, {600, 200, 4000}, &error));
+    CHECK(mmod::unreal::fast_location(*reader, process, camera->camera)->x == 600.0);
+    // Off: the player's own view back, the camera gone.
+    REQUIRE(mmod::unreal::stop_overhead(*reader, process, *helper, *pe, *camera, &error));
+    CHECK(viewTarget() == pawn);
+    CHECK(process.read<std::uint8_t>(camera->camera + 0x4FC).value_or(0) == 1);
+}
+
 TEST_CASE("fly: going up and down (the movement's velocity)") {
     TestTarget target;
     auto process = mmod::Process::open(target.pid());

@@ -1230,6 +1230,23 @@ void MainWindowTest::overheadMap() {
         player = to;
         return true;
     };
+    std::optional<mmod::unreal::Position> camera;
+    int cameraOffs = 0;
+    std::vector<QPointF> picks;
+    hooks.cameraOn = [&camera](const mmod::unreal::Position& at, QString*) {
+        camera = at;
+        return true;
+    };
+    hooks.cameraOff = [&cameraOffs] { ++cameraOffs; };
+    hooks.pick = [&picks](double u, double v, double, QString*) -> std::optional<mmod::unreal::Position> {
+        picks.emplace_back(u, v);
+        return mmod::unreal::Position{u * 8000 - 2000, v * 1000, 70};
+    };
+    hooks.frame = [] {
+        QImage image(320, 180, QImage::Format_RGB32);
+        image.fill(QColor(60, 90, 50));
+        return image;
+    };
     mmod::app::MapDialog dialog(hooks);
     dialog.setAttribute(Qt::WA_DeleteOnClose, false);
     dialog.show();
@@ -1279,27 +1296,32 @@ void MainWindowTest::overheadMap() {
     QVERIFY(view->toWidget(1000, 0).x() - view->toWidget(0, 0).x() > (b.x() - a.x()) * 1.4);
     dialog.findChild<QPushButton*>(QStringLiteral("mapZoomOut"))->click();
     QVERIFY(std::abs((view->toWidget(1000, 0).x() - view->toWidget(0, 0).x()) - (b.x() - a.x())) < 0.01);
-    // 3D: a perspective view from above at an angle, centred on the player's height; points still
-    // map back and forth, nearer things are bigger, and double-click still goes there.
-    dialog.findChild<QPushButton*>(QStringLiteral("map3d"))->click();
-    QVERIFY(view->perspective());
-    view->centerOnPlayer();
-    view->setAngles(30, 50);
-    const QPointF p3 = view->toWidget(800, -400);
-    const QPointF back3 = view->toWorld(p3);
-    QVERIFY2(std::abs(back3.x() - 800) < 0.5 && std::abs(back3.y() + 400) < 0.5,
-             qPrintable(QStringLiteral("%1, %2").arg(back3.x()).arg(back3.y())));
-    QVERIFY(view->rect().contains(view->toWidget(300, 300).toPoint()));  // the player, in the middle
-    const auto high = view->toWidget(300, 300, 160 + 2000), low = view->toWidget(300, 300, 160);
-    QVERIFY(high && low && high->y() < low->y());  // higher things are drawn higher up
-    screenshot(&dialog, QStringLiteral("map-3d"));
-    QTest::mouseDClick(view, Qt::LeftButton, Qt::NoModifier, view->toWidget(1200, 300).toPoint());
-    QVERIFY2(std::abs(player.x - 1200) < 30 && std::abs(player.y - 300) < 30,
-             qPrintable(QStringLiteral("%1, %2").arg(player.x).arg(player.y)));
-    // Back to the flat map.
-    dialog.findChild<QPushButton*>(QStringLiteral("map3d"))->click();
-    QVERIFY(!view->perspective());
+    // Game view: a camera above the player and the game's picture (here, a made-up one). The camera
+    // goes 25 m above the player; double-click goes onto what's at that point of the picture; the
+    // wheel and +/- raise and lower the camera; off puts the player's view back.
+    dialog.findChild<QPushButton*>(QStringLiteral("mapGameViewButton"))->click();
+    QVERIFY(dialog.gameViewOn());
+    QVERIFY(camera && camera->z == player.z + 2500 && camera->x == player.x);
+    QTRY_VERIFY(!dialog.gameView()->frame().isNull());
+    screenshot(&dialog, QStringLiteral("map-game-view"));
+    const QRectF picture = dialog.gameView()->pictureRect();
+    QTest::mouseDClick(dialog.gameView(), Qt::LeftButton, Qt::NoModifier,
+                       QPoint(int(picture.left() + picture.width() * 0.75), int(picture.top() + picture.height() * 0.5)));
+    QCOMPARE(picks.size(), std::size_t(1));
+    QVERIFY(std::abs(picks[0].x() - 0.75) < 0.01 && std::abs(picks[0].y() - 0.5) < 0.01);
+    QVERIFY(std::abs(player.x - 4000) < 30);  // the fake picture: x = 4000 at three quarters across
+    QCOMPARE(player.z, 70.0 + 120);
+    const double before = camera->z;
+    dialog.findChild<QPushButton*>(QStringLiteral("mapZoomIn"))->click();
+    QVERIFY(camera->z < before);  // lower: closer
+    dialog.findChild<QPushButton*>(QStringLiteral("mapGameViewButton"))->click();
+    QVERIFY(!dialog.gameViewOn());
+    QCOMPARE(cameraOffs, 1);
+    QCOMPARE(dialog.view()->isVisible(), true);
+    // Closing the window with the game view on puts the view back too.
+    QVERIFY(dialog.setGameView(true));
     dialog.close();
+    QCOMPARE(cameraOffs, 2);
 }
 
 // Scanner tab > Value type: All number types: the number is found however it's stored (here a

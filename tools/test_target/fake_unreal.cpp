@@ -163,6 +163,19 @@ std::uint8_t* g_get_collision = nullptr;   // Actor.GetActorEnableCollision() ->
 std::uint8_t* g_set_collision = nullptr;   // Actor.SetActorEnableCollision(bool)
 constexpr std::size_t kCollision = 0x4D8;  // where the fake keeps an actor's collision switch  // where the fake keeps an actor's location (3 floats)    // BP_TestCharacter_C.AddHealth(float) -> float (a Blueprint function)
 std::uint8_t* g_line_trace = nullptr;  // KismetSystemLibrary.LineTraceSingle: ground at z 50 where |x| < 5000
+// The map's game view: spawning a CameraActor, looking through it, moving and removing it.
+std::uint8_t* g_begin_spawn = nullptr;    // GameplayStatics.BeginDeferredActorSpawnFromClass
+std::uint8_t* g_finish_spawn = nullptr;   // GameplayStatics.FinishSpawningActor
+std::uint8_t* g_view_target = nullptr;    // PlayerController.SetViewTargetWithBlend (kept at controller+0x500)
+std::uint8_t* g_set_loc_rot = nullptr;    // Actor.K2_SetActorLocationAndRotation (rotation kept at +0x4F0)
+std::uint8_t* g_destroy = nullptr;        // Actor.K2_DestroyActor (+0x4FC = 1)
+std::uint8_t* g_set_fov = nullptr;        // CameraComponent.SetFieldOfView (kept at +0x100)
+std::uint8_t* g_camera_class = nullptr;
+std::uint8_t* g_camera_component_class = nullptr;
+std::uint8_t* g_scene_component_class = nullptr;
+std::uint8_t* g_level = nullptr;
+int g_cameras = 0;
+void** fake_vtable();
 wchar_t g_last_command[128] = L"";
 
 // Where an actor's location is kept: its root component's RelativeLocation (0x128), as in the
@@ -205,6 +218,32 @@ void fake_process_event(void* self_object, void* function, void* params) {
             put<float>(p, 0x40 + 0x18, 50.0f);
         }
         put<std::uint8_t>(p, 0xA8, hit ? 1 : 0);
+    } else if (function == g_begin_spawn) {
+        // A CameraActor in the level, at the transform's Translation (0x10 + 0x10), with a root and
+        // a camera component.
+        if (get<std::uint8_t*>(p, 0x08) == g_camera_class) {
+            std::uint8_t* a = object("CameraActor_" + std::to_string(g_cameras++), g_camera_class, g_level, 0x500);
+            put<void*>(a, 0, fake_vtable());
+            std::uint8_t* root = object("SceneComponent", g_scene_component_class, a, 0x200);
+            std::uint8_t* camera = object("CameraComponent", g_camera_component_class, a, 0x200);
+            put<void*>(camera, 0, fake_vtable());
+            put<void*>(a, 0x1A0, root);
+            put<void*>(a, 0x2A8, camera);
+            std::memcpy(root + 0x128, p + 0x10 + 0x10, 12);
+            put<void*>(p, 0x50, a);
+        }
+    } else if (function == g_finish_spawn) {
+        put<void*>(p, 0x40, get<void*>(p, 0x00));
+    } else if (function == g_view_target) {
+        put<void*>(static_cast<std::uint8_t*>(self_object), 0x500, get<void*>(p, 0x00));
+    } else if (function == g_set_loc_rot) {
+        std::memcpy(location_of(self_object), p, 12);
+        std::memcpy(static_cast<std::uint8_t*>(self_object) + 0x4F0, p + 0x0C, 12);
+        put<std::uint8_t>(p, 0x61, 1);
+    } else if (function == g_destroy) {
+        put<std::uint8_t>(static_cast<std::uint8_t*>(self_object), 0x4FC, 1);
+    } else if (function == g_set_fov) {
+        put<float>(static_cast<std::uint8_t*>(self_object), 0x100, get<float>(p, 0x00));
     } else if (function == g_spawn_object) {
         auto* cls = get<std::uint8_t*>(p, 0x00);
         auto* outer = get<std::uint8_t*>(p, 0x08);
@@ -665,6 +704,72 @@ const FakeUnreal& build_fake_unreal() {
         put<std::uint64_t>(add_property(g_line_trace, "DrawTime", "FloatProperty", 0xA4, 4), 0x38, 0x80);
         boolParam(g_line_trace, "ReturnValue", 0xA8, 0x580);
         put<void*>(kismet, kChildProperties - 8, g_line_trace);
+
+        // The game view's camera.
+        g_level = level;
+        g_scene_component_class = scene_component;
+        g_camera_component_class = make_class("CameraComponent", scene_component, 0x200);
+        g_camera_class = make_class("CameraActor", actor, 0x500);
+        add_property(g_camera_class, "CameraComponent", "ObjectProperty", 0x2A8, 8, g_camera_component_class);
+        add_property(controller_class, "ViewTargetForTests", "ObjectProperty", 0x500, 8, actor);
+        add_property(pawn_class, "Controller", "ObjectProperty", 0x2C0, 8, controller_class);
+        put<void*>(pawn, 0x2C0, controller);
+        put<void*>(controller, 0, fake_vtable());
+        auto fn = [&](const char* n, std::uint8_t* owner, std::uint32_t flags, std::uint16_t size, std::uint16_t ret) {
+            std::uint8_t* f = object(n, function_class, owner, 0xE0);
+            put<std::uint32_t>(f, 0xB0, flags);
+            put<std::uint16_t>(f, 0xB6, size);
+            put<std::uint16_t>(f, 0xB8, ret);
+            return f;
+        };
+        auto param = [&](std::uint8_t* f, const char* n, const char* type, std::int32_t at, std::int32_t size, std::uint64_t flags,
+                         void* extra = nullptr) { put<std::uint64_t>(add_property(f, n, type, at, size, extra), 0x38, flags); };
+        std::uint8_t* quat_struct = object("Quat", script_struct, g_package, 0x100);
+        put<std::int32_t>(quat_struct, kSize, 16);
+        add_property(quat_struct, "X", "FloatProperty", 0x0, 4);
+        add_property(quat_struct, "Y", "FloatProperty", 0x4, 4);
+        add_property(quat_struct, "Z", "FloatProperty", 0x8, 4);
+        add_property(quat_struct, "W", "FloatProperty", 0xC, 4);
+        std::uint8_t* transform_struct = object("Transform", script_struct, g_package, 0x100);
+        put<std::int32_t>(transform_struct, kSize, 0x30);
+        add_property(transform_struct, "Rotation", "StructProperty", 0x00, 16, quat_struct);
+        add_property(transform_struct, "Translation", "StructProperty", 0x10, 12, vector_struct);
+        add_property(transform_struct, "Scale3D", "StructProperty", 0x20, 12, vector_struct);
+        std::uint8_t* rotator_struct = object("Rotator", script_struct, g_package, 0x100);
+        put<std::int32_t>(rotator_struct, kSize, 12);
+        add_property(rotator_struct, "Pitch", "FloatProperty", 0x0, 4);
+        add_property(rotator_struct, "Yaw", "FloatProperty", 0x4, 4);
+        add_property(rotator_struct, "Roll", "FloatProperty", 0x8, 4);
+        g_begin_spawn = fn("BeginDeferredActorSpawnFromClass", statics, 0x04422401, 0x58, 0x50);
+        param(g_begin_spawn, "WorldContextObject", "ObjectProperty", 0x00, 8, 0x80, object_class);
+        param(g_begin_spawn, "ActorClass", "ClassProperty", 0x08, 8, 0x80, g_class_class);
+        param(g_begin_spawn, "SpawnTransform", "StructProperty", 0x10, 0x30, 0x8000182, transform_struct);
+        param(g_begin_spawn, "CollisionHandlingOverride", "ByteProperty", 0x40, 1, 0x80);
+        param(g_begin_spawn, "Owner", "ObjectProperty", 0x48, 8, 0x80, actor);
+        param(g_begin_spawn, "ReturnValue", "ObjectProperty", 0x50, 8, 0x580, actor);
+        g_finish_spawn = fn("FinishSpawningActor", statics, 0x04422401, 0x48, 0x40);
+        param(g_finish_spawn, "Actor", "ObjectProperty", 0x00, 8, 0x80, actor);
+        param(g_finish_spawn, "SpawnTransform", "StructProperty", 0x08, 0x30, 0x8000182, transform_struct);
+        param(g_finish_spawn, "ReturnValue", "ObjectProperty", 0x40, 8, 0x580, actor);
+        put<void*>(statics, kChildProperties - 8, g_begin_spawn);
+        put<void*>(g_begin_spawn, 0x28, g_finish_spawn);
+        g_view_target = fn("SetViewTargetWithBlend", controller_class, 0x04020400, 0x18, 0xFFFF);
+        param(g_view_target, "NewViewTarget", "ObjectProperty", 0x00, 8, 0x80, actor);
+        param(g_view_target, "BlendTime", "FloatProperty", 0x08, 4, 0x80);
+        put<void*>(controller_class, kChildProperties - 8, g_view_target);
+        g_set_loc_rot = fn("K2_SetActorLocationAndRotation", actor, 0x04C20400, 0x64, 0x61);
+        param(g_set_loc_rot, "NewLocation", "StructProperty", 0x00, 12, 0x80, vector_struct);
+        param(g_set_loc_rot, "NewRotation", "StructProperty", 0x0C, 12, 0x80, rotator_struct);
+        boolParam(g_set_loc_rot, "bSweep", 0x18, 0x80);
+        param(g_set_loc_rot, "SweepHitResult", "StructProperty", 0x20, 0x40, 0x180, hit_struct);
+        boolParam(g_set_loc_rot, "bTeleport", 0x60, 0x80);
+        boolParam(g_set_loc_rot, "ReturnValue", 0x61, 0x580);
+        g_destroy = fn("K2_DestroyActor", actor, 0x04020400, 0, 0xFFFF);
+        put<void*>(g_set_collision, 0x28, g_set_loc_rot);
+        put<void*>(g_set_loc_rot, 0x28, g_destroy);
+        g_set_fov = fn("SetFieldOfView", g_camera_component_class, 0x04020400, 4, 0xFFFF);
+        param(g_set_fov, "InFieldOfView", "FloatProperty", 0x00, 4, 0x80);
+        put<void*>(g_camera_component_class, kChildProperties - 8, g_set_fov);
     }
 #endif
 

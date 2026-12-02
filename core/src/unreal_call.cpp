@@ -6,6 +6,7 @@
 #include <cctype>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <mutex>
 #include <regex>
 #include <set>
@@ -551,6 +552,13 @@ std::optional<std::vector<std::uint8_t>> call_function_raw(const Reader& reader,
         } else if (p.type == "ArrayProperty") {
             if (arg != "" && arg != "[]" && lower(arg) != "empty") return bad("MMOD can only pass an empty list here ([])");
             // An empty TArray: all zeros, as the parameters already are.
+        } else if (p.type == "StructProperty" && arg.rfind("hex:", 0) == 0) {
+            // The struct's bytes as they are in memory (two hex digits each), e.g. for a Transform.
+            const std::string bytes = arg.substr(4);
+            if (bytes.size() != static_cast<std::size_t>(p.size) * 2) return bad("give its " + std::to_string(p.size) + " bytes");
+            for (std::size_t i = 0; i < static_cast<std::size_t>(p.size); ++i) {
+                at[i] = static_cast<std::uint8_t>(std::strtoul(bytes.substr(i * 2, 2).c_str(), nullptr, 16));
+            }
         } else if (p.type == "StructProperty" && p.property.struct_type) {
             const auto fields = numberFields(reader, p.property.struct_type);
             if (fields.empty()) return bad("MMOD can only pass structs made of numbers (a Vector, a Rotator)");
@@ -775,14 +783,23 @@ std::optional<double> ground_height(const Reader& reader, const Process& process
 std::optional<double> ground_height(const Reader& reader, const Process& process, HelperConnection& helper,
                                     const ProcessEventInfo& pe, const GroundTrace& found, double x, double y,
                                     double from_z, double to_z, std::string* error) {
+    const auto hit = trace_line(reader, process, helper, pe, found, {x, y, from_z}, {x, y, to_z}, error);
+    if (!hit) return std::nullopt;
+    return hit->z;
+}
+
+std::optional<Position> trace_line(const Reader& reader, const Process& process, HelperConnection& helper,
+                                   const ProcessEventInfo& pe, const GroundTrace& found, const Position& from,
+                                   const Position& to, std::string* error) {
     const Address kismet = found.library;
     const UFunctionInfo* trace = &found.function;
+    const double x = from.x, y = from.y, from_z = from.z;
     std::vector<std::string> args;
     const FunctionParam* hit = nullptr;
     const FunctionParam* ok = nullptr;
     char start[96], end[96];
     std::snprintf(start, sizeof start, "%.17g,%.17g,%.17g", x, y, from_z);
-    std::snprintf(end, sizeof end, "%.17g,%.17g,%.17g", x, y, to_z);
+    std::snprintf(end, sizeof end, "%.17g,%.17g,%.17g", to.x, to.y, to.z);
     for (const auto& p : trace->params) {
         if (p.name == "OutHit") hit = &p;
         if (p.returned) ok = &p;
@@ -804,7 +821,7 @@ std::optional<double> ground_height(const Reader& reader, const Process& process
     if (!after) return std::nullopt;
     const std::uint8_t mask = ok->property.bool_mask ? ok->property.bool_mask : 0xFF;
     if (!((*after)[static_cast<std::size_t>(ok->offset) + ok->property.bool_byte_offset] & mask)) {
-        *error = "Nothing solid below that spot.";
+        *error = "Nothing solid there.";
         return std::nullopt;
     }
     const auto impact = reader.find_property(hit->property.struct_type, "ImpactPoint");
@@ -817,7 +834,192 @@ std::optional<double> ground_height(const Reader& reader, const Process& process
         *error = "The hit point can't be read.";
         return std::nullopt;
     }
-    return at->z;
+    return at;
+}
+
+// ---- The overhead camera ----
+
+namespace {
+
+// A Vector (or Quat) struct's numbers, written at `at` with the struct's own number type.
+void putNumbers(const Reader& reader, const Property& field, std::uint8_t* at, std::initializer_list<double> values) {
+    if (!field.struct_type) return;
+    const auto fields = numberFields(reader, field.struct_type);
+    std::size_t i = 0;
+    for (const double v : values) {
+        if (i >= fields.size()) break;
+        const auto& f = fields[i++];
+        if (f.type == "DoubleProperty") {
+            std::memcpy(at + f.offset, &v, 8);
+        } else {
+            const float x = static_cast<float>(v);
+            std::memcpy(at + f.offset, &x, 4);
+        }
+    }
+}
+
+std::string hexBytes(const std::vector<std::uint8_t>& bytes) {
+    static const char* digits = "0123456789abcdef";
+    std::string out = "hex:";
+    for (const auto b : bytes) {
+        out += digits[b >> 4];
+        out += digits[b & 15];
+    }
+    return out;
+}
+
+Address returnedObject(const UFunctionInfo& f, const std::vector<std::uint8_t>& after) {
+    for (const auto& p : f.params) {
+        if (p.returned && static_cast<std::size_t>(p.offset) + 8 <= after.size()) {
+            Address a = 0;
+            std::memcpy(&a, after.data() + p.offset, 8);
+            return a;
+        }
+    }
+    return 0;
+}
+
+// Calls a function with its inputs given by name (the rest: zero, false, null, empty).
+std::optional<std::vector<std::uint8_t>> callNamed(const Reader& reader, const Process& process, HelperConnection& helper,
+                                                   const ProcessEventInfo& pe, Address object, const UFunctionInfo& f,
+                                                   const std::map<std::string, std::string>& given, std::string* error) {
+    std::vector<std::string> args;
+    for (const auto& p : f.params) {
+        if (!p.input) continue;
+        const auto it = given.find(p.name);
+        if (it != given.end()) args.push_back(it->second);
+        else if (p.type == "BoolProperty") args.push_back("false");
+        else if (p.type == "ObjectProperty" || p.type == "ClassProperty") args.push_back("null");
+        else if (p.type == "ArrayProperty") args.push_back("[]");
+        else if (p.type == "StructProperty") args.push_back(hexBytes(std::vector<std::uint8_t>(static_cast<std::size_t>(p.size), 0)));
+        else args.push_back("0");
+    }
+    return call_function_raw(reader, process, helper, pe, object, f, args, error);
+}
+
+std::string rotatorDown() {
+    return "-90,-90,0";  // Pitch, Yaw, Roll: straight down, with +X to the right and +Y down the picture
+}
+
+}  // namespace
+
+std::optional<OverheadCamera> start_overhead(const Reader& reader, const Process& process, HelperConnection& helper,
+                                             const ProcessEventInfo& pe, const Position& at, std::string* error) {
+    OverheadCamera cam;
+    cam.pawn = reader.player_pawn();
+    const auto controllerField = cam.pawn ? reader.find_property(reader.class_of(cam.pawn), "Controller") : std::nullopt;
+    cam.controller = controllerField ? process.read<Address>(cam.pawn + static_cast<Address>(controllerField->offset)).value_or(0) : 0;
+    if (!cam.pawn || !cam.controller) {
+        *error = "There's no player right now (is a level loaded?).";
+        return std::nullopt;
+    }
+    const Address cameraClass = reader.find_class("CameraActor");
+    const Address statics = reader.find_class("GameplayStatics");
+    const auto begin = statics ? function_named(reader, process, pe, statics, "BeginDeferredActorSpawnFromClass") : std::nullopt;
+    const auto finish = statics ? function_named(reader, process, pe, statics, "FinishSpawningActor") : std::nullopt;
+    const auto view = function_named(reader, process, pe, cam.controller, "SetViewTargetWithBlend");
+    const FunctionParam* transformParam = nullptr;
+    if (begin) {
+        for (const auto& p : begin->params) {
+            if (p.name == "SpawnTransform") transformParam = &p;
+        }
+    }
+    if (!cameraClass || !begin || !finish || !view || !transformParam || !transformParam->property.struct_type) {
+        *error = "This game can't have a camera put in it this way (no CameraActor, spawning or SetViewTargetWithBlend).";
+        return std::nullopt;
+    }
+    // The spawn transform: no turn (Quat 0,0,0,1), at the spot, scale 1.
+    std::vector<std::uint8_t> transform(static_cast<std::size_t>(transformParam->size), 0);
+    const Address ts = transformParam->property.struct_type;
+    const auto rotation = reader.find_property(ts, "Rotation");
+    const auto translation = reader.find_property(ts, "Translation");
+    const auto scale = reader.find_property(ts, "Scale3D");
+    if (!rotation || !translation || !scale) {
+        *error = "This game's Transform isn't one MMOD knows.";
+        return std::nullopt;
+    }
+    putNumbers(reader, *rotation, transform.data() + rotation->offset, {0, 0, 0, 1});
+    putNumbers(reader, *translation, transform.data() + translation->offset, {at.x, at.y, at.z});
+    putNumbers(reader, *scale, transform.data() + scale->offset, {1, 1, 1});
+    const std::string transformArg = hexBytes(transform);
+    const auto spawned = callNamed(reader, process, helper, pe, statics, *begin,
+                                   {{"WorldContextObject", hex(reader.world())}, {"ActorClass", hex(cameraClass)},
+                                    {"SpawnTransform", transformArg}, {"CollisionHandlingOverride", "1"}},  // always spawn
+                                   error);
+    if (!spawned) return std::nullopt;
+    cam.camera = returnedObject(*begin, *spawned);
+    if (!cam.camera) {
+        *error = "The game didn't make the camera.";
+        return std::nullopt;
+    }
+    if (!callNamed(reader, process, helper, pe, statics, *finish, {{"Actor", hex(cam.camera)}, {"SpawnTransform", transformArg}}, error)) {
+        return std::nullopt;
+    }
+    // Looking straight down, with a wide view (90°), as a picture of the map.
+    if (const auto component = reader.find_property(reader.class_of(cam.camera), "CameraComponent")) {
+        const Address c = process.read<Address>(cam.camera + static_cast<Address>(component->offset)).value_or(0);
+        if (const auto fov = c ? function_named(reader, process, pe, c, "SetFieldOfView") : std::nullopt) {
+            std::string ignored;
+            callNamed(reader, process, helper, pe, c, *fov, {{"InFieldOfView", "90"}}, &ignored);
+        }
+        if (const auto ratio = c ? function_named(reader, process, pe, c, "SetConstraintAspectRatio") : std::nullopt) {
+            std::string ignored;
+            callNamed(reader, process, helper, pe, c, *ratio, {{"bInConstrainAspectRatio", "false"}}, &ignored);
+        }
+    }
+    cam.at = at;
+    if (!move_overhead(reader, process, helper, pe, cam, at, error) ||
+        !callNamed(reader, process, helper, pe, cam.controller, *view, {{"NewViewTarget", hex(cam.camera)}}, error)) {
+        std::string ignored;
+        stop_overhead(reader, process, helper, pe, cam, &ignored);
+        return std::nullopt;
+    }
+    return cam;
+}
+
+bool move_overhead(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
+                   OverheadCamera& cam, const Position& at, std::string* error) {
+    const auto set = function_named(reader, process, pe, cam.camera, "K2_SetActorLocationAndRotation");
+    if (!set) {
+        *error = "The camera can't be moved.";
+        return false;
+    }
+    if (!callNamed(reader, process, helper, pe, cam.camera, *set,
+                   {{"NewLocation", at.text()}, {"NewRotation", rotatorDown()}, {"bTeleport", "true"}}, error)) {
+        return false;
+    }
+    cam.at = at;
+    return true;
+}
+
+bool stop_overhead(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
+                   const OverheadCamera& cam, std::string* error) {
+    bool ok = true;
+    // Back to the player's own view (the pawn the camera was made for, if it's still the player).
+    const Address pawn = reader.player_pawn() ? reader.player_pawn() : cam.pawn;
+    if (cam.controller && reader.is_object(cam.controller)) {
+        if (const auto view = function_named(reader, process, pe, cam.controller, "SetViewTargetWithBlend")) {
+            ok = callNamed(reader, process, helper, pe, cam.controller, *view, {{"NewViewTarget", hex(pawn)}}, error).has_value();
+        }
+    }
+    if (cam.camera && reader.is_object(cam.camera)) {
+        if (const auto destroy = function_named(reader, process, pe, cam.camera, "K2_DestroyActor")) {
+            std::string ignored;
+            callNamed(reader, process, helper, pe, cam.camera, *destroy, {}, &ignored);
+        }
+    }
+    return ok;
+}
+
+std::optional<Position> pick_overhead(const Reader& reader, const Process& process, HelperConnection& helper,
+                                      const ProcessEventInfo& pe, const GroundTrace& trace, const OverheadCamera& cam,
+                                      double u, double v, double aspect, std::string* error) {
+    // The ray through that point of the picture: 90° across (tan 45° = 1), +X right, +Y down.
+    const double across = (2 * u - 1);
+    const double down = (2 * v - 1) / std::max(aspect, 0.1);
+    const double reach = 1000000;  // 10 km
+    const Position to{cam.at.x + across * reach, cam.at.y + down * reach, cam.at.z - reach};
+    return trace_line(reader, process, helper, pe, trace, cam.at, to, error);
 }
 
 // ---- Fly and through walls ----
