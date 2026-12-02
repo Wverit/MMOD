@@ -180,7 +180,8 @@ TEST_CASE("the Unreal reader follows GWorld to the player and reads its fields")
     CHECK(reader->format_value(pawn, get("bGodMode")) == "false");
     CHECK(get("bGodMode").bool_mask == 2);
     CHECK(reader->format_value(pawn, get("PlayerName")) == "\"Tester\"");
-    CHECK(reader->format_value(pawn, get("RootComponent")) == "null");  // inherited from Actor
+    CHECK(reader->format_value(pawn, get("RootComponent")).starts_with("CollisionCylinder"));  // inherited from Actor
+    CHECK(reader->format_value(pawn, get("Target")) == "null");
 
     const auto stats = get("Stats");
     REQUIRE(stats.is_struct());
@@ -288,7 +289,7 @@ TEST_CASE("Unreal paths resolve fields, structs, objects and errors") {
     CHECK_FALSE(resolve_path(*reader, process, modules, "player.Health.Value", &error));
     CHECK_FALSE(resolve_path(*reader, process, modules, "world.OwningGameInstance.LocalPlayers[5]", &error));
     CHECK(error.find("has 1 items") != std::string::npos);
-    CHECK_FALSE(resolve_path(*reader, process, modules, "player.RootComponent.Anything", &error));
+    CHECK_FALSE(resolve_path(*reader, process, modules, "player.Target.Anything", &error));
     CHECK(error.find("null") != std::string::npos);
 }
 

@@ -1,5 +1,7 @@
 #include "mmod/core/unreal_call.hpp"
 
+#include <unordered_map>
+#include <cmath>
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
@@ -375,17 +377,19 @@ std::vector<Property> numberFields(const Reader& reader, Address strukt) {
 std::string UFunctionInfo::signature() const {
     std::string in;
     std::string out;
+    std::string returns;
     for (const auto& p : params) {
         std::string type = p.type;
         if (type.size() > 8 && type.ends_with("Property")) type.resize(type.size() - 8);
         if (p.returned) {
-            out = type;
+            returns = type;
         } else if (p.input) {
             in += (in.empty() ? "" : ", ") + type + " " + p.name;
         } else {
             out += (out.empty() ? "" : ", ") + std::string("out ") + type + " " + p.name;
         }
     }
+    if (!returns.empty()) out = returns + (out.empty() ? "" : ", " + out);
     return name + "(" + in + ")" + (out.empty() ? "" : " -> " + out);
 }
 
@@ -443,6 +447,7 @@ std::optional<std::vector<std::uint8_t>> call_function_raw(const Reader& reader,
                                                            HelperConnection& helper, const ProcessEventInfo& pe,
                                                            Address object, const UFunctionInfo& function,
                                                            const std::vector<std::string>& arguments, std::string* error) {
+    (void)process;
     if (function.parms_size < 0 || function.parms_size > 4096) {
         *error = "That function's parameters are too big for MMOD to pass.";
         return std::nullopt;
@@ -517,6 +522,9 @@ std::optional<std::vector<std::uint8_t>> call_function_raw(const Reader& reader,
                 }
             }
             putPointer(params, p.offset, o);
+        } else if (p.type == "ArrayProperty") {
+            if (arg != "" && arg != "[]" && lower(arg) != "empty") return bad("MMOD can only pass an empty list here ([])");
+            // An empty TArray: all zeros, as the parameters already are.
         } else if (p.type == "StructProperty" && p.property.struct_type) {
             const auto fields = numberFields(reader, p.property.struct_type);
             if (fields.empty()) return bad("MMOD can only pass structs made of numbers (a Vector, a Rotator)");
@@ -633,6 +641,125 @@ bool set_actor_location(const Reader& reader, const Process& process, HelperConn
         }
     }
     return true;
+}
+
+// ---- The overhead map ----
+
+std::vector<MapActor> actor_positions(const Reader& reader, const Process& process, std::size_t max) {
+    std::vector<MapActor> out;
+    const Address actorClass = reader.find_class("Actor");
+    const Address sceneClass = reader.find_class("SceneComponent");
+    if (!actorClass || !sceneClass) return out;
+    const auto root = reader.find_property(actorClass, "RootComponent");
+    const auto relative = reader.find_property(sceneClass, "RelativeLocation");
+    if (!root || !relative || !relative->struct_type) return out;
+    const auto fields = numberFields(reader, relative->struct_type);
+    if (fields.size() != 3) return out;
+    const bool doubles = fields[0].type == "DoubleProperty";
+    std::unordered_map<Address, bool> isActor;  // by class
+    const Address world = reader.world();
+    const std::int32_t count = reader.object_count();
+    for (std::int32_t i = 0; i < count && out.size() < max; ++i) {
+        const Address object = reader.object_at(i);
+        if (!object) continue;
+        const Address cls = reader.class_of(object);
+        auto known = isActor.find(cls);
+        if (known == isActor.end()) {
+            bool actor = false;
+            for (Address c = cls; c && !actor; c = reader.super_of(c)) actor = c == actorClass;
+            known = isActor.emplace(cls, actor).first;
+        }
+        if (!known->second) continue;
+        // In a level of the loaded world (not a class default, not another world's).
+        const Address level = reader.outer_of(object);
+        if (!level || (world && reader.outer_of(level) != world)) continue;
+        const Address component = process.read<Address>(object + static_cast<Address>(root->offset)).value_or(0);
+        if (!component) continue;
+        const Address at = component + static_cast<Address>(relative->offset);
+        MapActor a;
+        if (doubles) {
+            double v[3];
+            if (process.read(at, v, sizeof v) != sizeof v) continue;
+            a.at = {v[0], v[1], v[2]};
+        } else {
+            float v[3];
+            if (process.read(at, v, sizeof v) != sizeof v) continue;
+            a.at = {v[0], v[1], v[2]};
+        }
+        if (!std::isfinite(a.at.x) || !std::isfinite(a.at.y) || !std::isfinite(a.at.z)) continue;
+        if (a.at.x == 0 && a.at.y == 0 && a.at.z == 0) continue;  // managers and the like: no place
+        a.actor = object;
+        a.name = reader.object_name(object);
+        a.class_name = reader.object_name(cls);
+        out.push_back(std::move(a));
+    }
+    return out;
+}
+
+std::optional<Position> fast_location(const Reader& reader, const Process& process, Address actor) {
+    const auto root = reader.find_property(reader.class_of(actor), "RootComponent");
+    if (!root) return std::nullopt;
+    const Address component = process.read<Address>(actor + static_cast<Address>(root->offset)).value_or(0);
+    const auto relative = component ? reader.find_property(reader.class_of(component), "RelativeLocation") : std::nullopt;
+    if (!relative) return std::nullopt;
+    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(std::max(relative->element_size, 24)));
+    if (process.read(component + static_cast<Address>(relative->offset), bytes.data(), bytes.size()) != bytes.size()) return std::nullopt;
+    return readVector(reader, *relative, bytes.data());
+}
+
+std::optional<double> ground_height(const Reader& reader, const Process& process, HelperConnection& helper,
+                                    const ProcessEventInfo& pe, double x, double y, double from_z, double to_z,
+                                    std::string* error) {
+    Address kismet = 0;
+    for (const auto& o : reader.find_objects("KismetSystemLibrary", 5)) {
+        if (o.class_name == "Class") kismet = o.address;
+    }
+    const auto trace = kismet ? function_named(reader, process, pe, kismet, "LineTraceSingle") : std::nullopt;
+    if (!trace) {
+        *error = "This game has no KismetSystemLibrary.LineTraceSingle to find the ground with.";
+        return std::nullopt;
+    }
+    std::vector<std::string> args;
+    const FunctionParam* hit = nullptr;
+    const FunctionParam* ok = nullptr;
+    char start[96], end[96];
+    std::snprintf(start, sizeof start, "%.17g,%.17g,%.17g", x, y, from_z);
+    std::snprintf(end, sizeof end, "%.17g,%.17g,%.17g", x, y, to_z);
+    for (const auto& p : trace->params) {
+        if (p.name == "OutHit") hit = &p;
+        if (p.returned) ok = &p;
+        if (!p.input) continue;
+        if (p.name == "WorldContextObject") args.push_back(hex(reader.world()));
+        else if (p.name == "Start") args.push_back(start);
+        else if (p.name == "End") args.push_back(end);
+        else if (p.name == "bIgnoreSelf") args.push_back("true");
+        else if (p.type == "BoolProperty") args.push_back("false");
+        else if (p.type == "ArrayProperty") args.push_back("[]");
+        else if (p.type == "StructProperty") args.push_back("0,0,0,0");  // the debug colours (not drawn)
+        else args.push_back("0");  // the Visibility channel, no debug drawing, no draw time
+    }
+    if (!hit || !ok || !hit->property.struct_type) {
+        *error = "This game's LineTraceSingle takes something else.";
+        return std::nullopt;
+    }
+    const auto after = call_function_raw(reader, process, helper, pe, kismet, *trace, args, error);
+    if (!after) return std::nullopt;
+    const std::uint8_t mask = ok->property.bool_mask ? ok->property.bool_mask : 0xFF;
+    if (!((*after)[static_cast<std::size_t>(ok->offset) + ok->property.bool_byte_offset] & mask)) {
+        *error = "Nothing solid below that spot.";
+        return std::nullopt;
+    }
+    const auto impact = reader.find_property(hit->property.struct_type, "ImpactPoint");
+    if (!impact) {
+        *error = "The hit result has no ImpactPoint.";
+        return std::nullopt;
+    }
+    const auto at = readVector(reader, *impact, after->data() + hit->offset + impact->offset);
+    if (!at) {
+        *error = "The hit point can't be read.";
+        return std::nullopt;
+    }
+    return at->z;
 }
 
 // ---- Fly and through walls ----

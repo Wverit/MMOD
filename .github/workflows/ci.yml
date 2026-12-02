@@ -39,5 +39,7 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: test-log
-          path: build/release/Testing/Temporary/LastTest.log
+          path: |
+            build/release/Testing/Temporary/LastTest.log
+            build/release/tests/*.log
           if-no-files-found: ignore

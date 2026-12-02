@@ -2,6 +2,10 @@
 
 ## Next
 
+- **Overhead map** (Unreal tab > Map…): the world from above with every actor and you on it; zoom,
+  pan, highlight by name, and double-click a spot to teleport there, onto the ground (found with the
+  engine's own line trace) or, with Shift, at your height.
+- Call a function: the return value is shown with the out parameters, and empty lists can be passed.
 - **Save backups** (Tools menu): watched save folders are copied automatically after each save (the
   newest 20 kept), and any copy can be put back.
 - **All number types** scans (Scanner tab > Value type): a number as every whole-number size, float

@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QPointer>
 #include <QFutureWatcher>
 #include <QWidget>
 
@@ -27,6 +28,7 @@ namespace mmod::app {
 
 class UnrealCallDialog;
 class TeleportDialog;
+class MapDialog;
 
 // Browses a running Unreal Engine game (4.25+ or 5) by name: the player, the world, or any object, with
 // their fields and live values. Fields added to the address list keep the pointer chain they
@@ -64,6 +66,8 @@ public:
     UnrealCallDialog* openCallDialog(mmod::Address object, QString* error = nullptr);
     // Teleport…: the player's position, saved spots and moving there (null with *error).
     TeleportDialog* openTeleport(QString* error = nullptr);
+    // Map…: the world from above; double-click to go there (null with *error).
+    MapDialog* openMap(QString* error = nullptr);
     // The Fly and Through walls boxes.
     bool setMovement(bool fly, bool throughWalls, QString* error = nullptr);
 
@@ -118,6 +122,8 @@ private:
     QPushButton* consoleRun_ = nullptr;
     QPushButton* unlockConsole_ = nullptr;
     QPushButton* teleport_ = nullptr;
+    QPushButton* map_ = nullptr;
+    QPointer<MapDialog> mapDialog_;
     QCheckBox* fly_ = nullptr;
     QCheckBox* walls_ = nullptr;
     QFutureWatcher<AttachOutcome>* attachWatcher_ = nullptr;

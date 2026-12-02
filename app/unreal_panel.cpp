@@ -1,5 +1,6 @@
 #include "unreal_panel.hpp"
 #include "unreal_call_dialog.hpp"
+#include "map_dialog.hpp"
 #include "teleport_dialog.hpp"
 
 #include <mmod/core/unreal_call.hpp>
@@ -143,6 +144,10 @@ UnrealPanel::UnrealPanel(QWidget* parent) : QWidget(parent) {
     teleport_->setObjectName(QStringLiteral("unrealTeleport"));
     teleport_->setToolTip(tr("Where the player is, saved spots for this game, and moving the player there"));
     consoleRow->addWidget(teleport_);
+    map_ = new QPushButton(tr("Map…"));
+    map_->setObjectName(QStringLiteral("unrealMap"));
+    map_->setToolTip(tr("The world from above, with you on it: double-click a spot to go there"));
+    consoleRow->addWidget(map_);
     fly_ = new QCheckBox(tr("Fly"));
     fly_->setObjectName(QStringLiteral("unrealFly"));
     fly_->setToolTip(tr("The player flies where it looks (the engine's Flying movement); untick to walk again"));
@@ -162,6 +167,10 @@ UnrealPanel::UnrealPanel(QWidget* parent) : QWidget(parent) {
             }
         });
     }
+    connect(map_, &QPushButton::clicked, this, [this] {
+        QString error;
+        if (!openMap(&error)) QMessageBox::warning(this, tr("Map"), error);
+    });
     connect(teleport_, &QPushButton::clicked, this, [this] {
         QString error;
         if (!openTeleport(&error)) QMessageBox::warning(this, tr("Teleport"), error);
@@ -295,6 +304,7 @@ UnrealPanel::UnrealPanel(QWidget* parent) : QWidget(parent) {
 }
 
 UnrealPanel::~UnrealPanel() {
+    if (mapDialog_) mapDialog_->waitForLoad();
     attachWatcher_->waitForFinished();
     searchWatcher_->waitForFinished();
 }
@@ -303,6 +313,10 @@ void UnrealPanel::setProcess(mmod::Process* process, const mmod::ModuleMap& modu
     // Background work holds the old process; let it finish before letting go.
     attachWatcher_->waitForFinished();
     searchWatcher_->waitForFinished();
+    if (mapDialog_) {
+        mapDialog_->waitForLoad();
+        mapDialog_->close();  // it's about the old game
+    }
     attaching_ = false;
     searching_ = false;
     reader_.reset();
@@ -794,6 +808,51 @@ TeleportDialog* UnrealPanel::openTeleport(QString* error) {
     return dialog;
 }
 
+MapDialog* UnrealPanel::openMap(QString* error) {
+    if (!reader_ || !process_) {
+        if (error) *error = tr("Attach to an Unreal Engine game first.");
+        return nullptr;
+    }
+    if (mapDialog_) {
+        mapDialog_->raise();
+        mapDialog_->activateWindow();
+        return mapDialog_;
+    }
+    MapDialog::Hooks hooks;
+    // Read from memory, off the window's thread (the reader is safe to share; setProcess waits for it).
+    hooks.actors = [reader = reader_, process = process_] { return mmod::unreal::actor_positions(*reader, *process); };
+    hooks.player = [this]() -> std::optional<mmod::unreal::Position> {
+        const mmod::Address pawn = reader_ ? reader_->player_pawn() : 0;
+        if (!pawn) return std::nullopt;
+        return mmod::unreal::fast_location(*reader_, *process_, pawn);
+    };
+    hooks.ground = [this](double x, double y, double fromZ, double toZ, QString* why) -> std::optional<double> {
+        if (!prepareCalls(why)) return std::nullopt;
+        std::string e;
+        const auto z = mmod::unreal::ground_height(*reader_, *process_, *helper_, *processEvent_, x, y, fromZ, toZ, &e);
+        if (!z) *why = QString::fromStdString(e);
+        return z;
+    };
+    hooks.teleport = [this](const mmod::unreal::Position& to, QString* why) {
+        const mmod::Address pawn = reader_ ? reader_->player_pawn() : 0;
+        if (!pawn) {
+            *why = tr("There's no player right now (is a level loaded?).");
+            return false;
+        }
+        if (!prepareCalls(why)) return false;
+        std::string e;
+        if (!mmod::unreal::set_actor_location(*reader_, *process_, *helper_, *processEvent_, pawn, to, &e)) {
+            *why = QString::fromStdString(e);
+            return false;
+        }
+        emit logMessage(tr("Teleported the player to %1 (from the map).").arg(QString::fromStdString(to.text())));
+        return true;
+    };
+    mapDialog_ = new MapDialog(std::move(hooks), this);
+    mapDialog_->show();
+    return mapDialog_;
+}
+
 bool UnrealPanel::runConsoleCommand(const QString& command, QString* error) {
     QString problem;
     std::string why;
@@ -838,6 +897,7 @@ void UnrealPanel::updateControls() {
     consoleRun_->setEnabled(ready);
     unlockConsole_->setEnabled(ready);
     teleport_->setEnabled(ready);
+    map_->setEnabled(ready);
     fly_->setEnabled(ready);
     walls_->setEnabled(ready);
     searchButton_->setEnabled(ready && !searching_);

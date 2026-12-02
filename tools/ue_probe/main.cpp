@@ -3,7 +3,10 @@
 
 #include <windows.h>
 
+#include <algorithm>
 #include <chrono>
+#include <map>
+#include <vector>
 #include <cstdio>
 #include <string>
 
@@ -126,6 +129,93 @@ int wmain(int argc, wchar_t** argv) {
             if (q.offset < 0xA0) continue;  // skip ActorComponent basics
             std::printf("    0x%04X %-40s %-20s %s\n", q.offset, q.name.c_str(), q.type.c_str(),
                         reader->format_value(obj, q).substr(0, 50).c_str());
+        }
+        return 0;
+    }
+    if (argc >= 3 && std::wstring(argv[2]) == L"map") {
+        // The overhead map's actors (read-only): how many, how far they spread, the player.
+        const auto start = std::chrono::steady_clock::now();
+        const auto actors = mmod::unreal::actor_positions(*reader, process);
+        const double secs = std::chrono::duration<double>(std::chrono::steady_clock::now() - start).count();
+        double lo[3] = {1e300, 1e300, 1e300}, hi[3] = {-1e300, -1e300, -1e300};
+        std::map<std::string, int> classes;
+        for (const auto& a : actors) {
+            const double v[3] = {a.at.x, a.at.y, a.at.z};
+            for (int i = 0; i < 3; ++i) {
+                lo[i] = std::min(lo[i], v[i]);
+                hi[i] = std::max(hi[i], v[i]);
+            }
+            ++classes[a.class_name];
+        }
+        std::printf("%zu actors in %.2f s; x %.0f..%.0f, y %.0f..%.0f, z %.0f..%.0f\n", actors.size(), secs, lo[0], hi[0],
+                    lo[1], hi[1], lo[2], hi[2]);
+        std::vector<std::pair<int, std::string>> top;
+        for (const auto& [n, c] : classes) top.emplace_back(c, n);
+        std::sort(top.rbegin(), top.rend());
+        for (std::size_t i = 0; i < top.size() && i < 12; ++i) std::printf("  %5d %s\n", top[i].first, top[i].second.c_str());
+        if (const auto p = mmod::unreal::fast_location(*reader, process, reader->player_pawn())) {
+            std::printf("player at %.1f, %.1f, %.1f\n", p->x, p->y, p->z);
+        }
+        return 0;
+    }
+    if (argc >= 3 && std::wstring(argv[2]) == L"ground") {
+        // The ground below the player (one engine line trace; nothing moves).
+        std::string why;
+        const auto pe = mmod::unreal::find_process_event(*reader, process, &why);
+        const auto at = mmod::unreal::fast_location(*reader, process, reader->player_pawn());
+        if (!pe || !at) {
+            std::printf("no ProcessEvent or player: %s\n", why.c_str());
+            return 1;
+        }
+        auto helper = mmod::HelperConnection::load(process, mmod::ModuleMap(process.modules()), mmod::default_helper_path(), &why);
+        if (!helper) {
+            std::printf("helper: %s\n", why.c_str());
+            return 1;
+        }
+        std::printf("player at %.1f, %.1f, %.1f\n", at->x, at->y, at->z);
+        for (const double dx : {0.0, 500.0, 2000.0}) {
+            const auto z = mmod::unreal::ground_height(*reader, process, *helper, *pe, at->x + dx, at->y, at->z + 5000, at->z - 20000, &why);
+            if (z) std::printf("ground at +%.0f: %.1f\n", dx, *z);
+            else std::printf("ground at +%.0f: %s\n", dx, why.c_str());
+        }
+        if (argc >= 4 && std::wstring(argv[3]) == L"go") {
+            // As the map's double-click does: onto the ground 20 m east, look, then back where we were.
+            const auto z = mmod::unreal::ground_height(*reader, process, *helper, *pe, at->x + 2000, at->y, at->z + 5000, at->z - 20000, &why);
+            if (!z) return 1;
+            const mmod::unreal::Position to{at->x + 2000, at->y, *z + 120};
+            if (!mmod::unreal::set_actor_location(*reader, process, *helper, *pe, reader->player_pawn(), to, &why)) {
+                std::printf("go: %s\n", why.c_str());
+                return 1;
+            }
+            for (int i = 0; i < 6; ++i) {
+                Sleep(500);
+                if (const auto now = mmod::unreal::fast_location(*reader, process, reader->player_pawn())) {
+                    std::printf("  after %.1f s: %.1f, %.1f, %.1f\n", (i + 1) * 0.5, now->x, now->y, now->z);
+                }
+            }
+            if (!mmod::unreal::set_actor_location(*reader, process, *helper, *pe, reader->player_pawn(), *at, &why)) {
+                std::printf("back: %s\n", why.c_str());
+                return 1;
+            }
+            Sleep(500);
+            if (const auto now = mmod::unreal::fast_location(*reader, process, reader->player_pawn())) {
+                std::printf("back at %.1f, %.1f, %.1f\n", now->x, now->y, now->z);
+            }
+        }
+        return 0;
+    }
+    if (argc >= 3 && std::wstring(argv[2]).rfind(L"fn:", 0) == 0) {
+        // One function's parameters with their FProperty flags, e.g. fn:LineTraceSingle
+        std::string name;
+        for (wchar_t* c = argv[2] + 3; *c; ++c) name += static_cast<char>(*c);
+        for (const auto& o : reader->find_objects(name, 20)) {
+            if (o.name != name || o.class_name != "Function") continue;
+            std::printf("%s.%s:\n", reader->object_name(reader->outer_of(o.address)).c_str(), name.c_str());
+            for (const auto& p : reader->own_properties(o.address)) {
+                const auto flags = process.read<std::uint64_t>(p.field + reader->layout().property_array_dim + 8).value_or(0);
+                std::printf("    0x%02X %-24s %-16s size %-4d flags %llX\n", p.offset, p.name.c_str(), p.type.c_str(),
+                            p.element_size, static_cast<unsigned long long>(flags));
+            }
         }
         return 0;
     }

@@ -71,7 +71,7 @@ get_target_property(_qmake Qt6::qmake IMPORTED_LOCATION)
 get_filename_component(_qt_bin "${_qmake}" DIRECTORY)
 # The offscreen platform has no fonts of its own; without these, tests would draw no text.
 file(TO_CMAKE_PATH "$ENV{WINDIR}/Fonts" _win_fonts)
-add_test(NAME gui_main_window COMMAND mmod_gui_tests)
+add_test(NAME gui_main_window COMMAND mmod_gui_tests -o gui_main_window.log,txt)  # the Qt tests' own report (their console output is lost)
 set_tests_properties(gui_main_window PROPERTIES
     TIMEOUT 60
     # Offscreen: no window pops up during the build. Unset it to watch the test run.
@@ -96,19 +96,19 @@ target_compile_definitions(mmod_agent_window_tests PRIVATE
     MMOD_CLI_PATH="$<TARGET_FILE:mmod_cli>")
 add_dependencies(mmod_agent_window_tests mmod_test_target mmod_cli)
 
-add_test(NAME memory_panel COMMAND mmod_memory_tests)
+add_test(NAME memory_panel COMMAND mmod_memory_tests -o memory_panel.log,txt)  # the Qt tests' own report (their console output is lost)
 set_tests_properties(memory_panel PROPERTIES
     TIMEOUT 90
     ENVIRONMENT_MODIFICATION
         "PATH=path_list_prepend:${_qt_bin};QT_QPA_PLATFORM=set:offscreen;QT_PLUGIN_PATH=set:${_qt_bin}/../plugins;QT_QPA_FONTDIR=set:${_win_fonts}"
 )
-add_test(NAME ai_assistant COMMAND mmod_ai_tests)
+add_test(NAME ai_assistant COMMAND mmod_ai_tests -o ai_assistant.log,txt)  # the Qt tests' own report (their console output is lost)
 set_tests_properties(ai_assistant PROPERTIES
     TIMEOUT 90
     ENVIRONMENT_MODIFICATION
         "PATH=path_list_prepend:${_qt_bin};QT_QPA_PLATFORM=set:offscreen;QT_PLUGIN_PATH=set:${_qt_bin}/../plugins;QT_QPA_FONTDIR=set:${_win_fonts}"
 )
-add_test(NAME agent_window COMMAND mmod_agent_window_tests)
+add_test(NAME agent_window COMMAND mmod_agent_window_tests -o agent_window.log,txt)  # the Qt tests' own report (their console output is lost)
 set_tests_properties(agent_window PROPERTIES
     TIMEOUT 180
     ENVIRONMENT_MODIFICATION

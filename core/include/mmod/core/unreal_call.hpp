@@ -106,6 +106,26 @@ std::optional<Position> actor_location(const Reader& reader, const Process& proc
 bool set_actor_location(const Reader& reader, const Process& process, HelperConnection& helper,
                         const ProcessEventInfo& pe, Address actor, const Position& to, std::string* error);
 
+// ---- The overhead map ----
+
+struct MapActor {
+    Address actor = 0;
+    Position at;             // its root component's location (world, for actors not attached to another)
+    std::string name;        // e.g. "BP_Door_C_12"
+    std::string class_name;  // e.g. "BP_Door_C"
+};
+// The loaded world's actors and where they are, read from memory (nothing runs in the game). Actors
+// without a place (managers at 0,0,0) are left out.
+std::vector<MapActor> actor_positions(const Reader& reader, const Process& process, std::size_t max = 50000);
+// An actor's location from memory (its root component's RelativeLocation): fast, for following the
+// player on the map.
+std::optional<Position> fast_location(const Reader& reader, const Process& process, Address actor);
+// The height of the ground (anything solid) at x, y, between from_z and to_z, from the engine's
+// own line trace (KismetSystemLibrary.LineTraceSingle on the Visibility channel).
+std::optional<double> ground_height(const Reader& reader, const Process& process, HelperConnection& helper,
+                                    const ProcessEventInfo& pe, double x, double y, double from_z, double to_z,
+                                    std::string* error);
+
 // ---- Fly and through walls ----
 
 struct MoveState {

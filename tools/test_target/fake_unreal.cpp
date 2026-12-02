@@ -162,7 +162,16 @@ std::uint8_t* g_set_mode = nullptr;        // CharacterMovementComponent.SetMove
 std::uint8_t* g_get_collision = nullptr;   // Actor.GetActorEnableCollision() -> bool
 std::uint8_t* g_set_collision = nullptr;   // Actor.SetActorEnableCollision(bool)
 constexpr std::size_t kCollision = 0x4D8;  // where the fake keeps an actor's collision switch  // where the fake keeps an actor's location (3 floats)    // BP_TestCharacter_C.AddHealth(float) -> float (a Blueprint function)
+std::uint8_t* g_line_trace = nullptr;  // KismetSystemLibrary.LineTraceSingle: ground at z 50 where |x| < 5000
 wchar_t g_last_command[128] = L"";
+
+// Where an actor's location is kept: its root component's RelativeLocation (0x128), as in the
+// engine, or (without one) the fake's own spot in the actor.
+std::uint8_t* location_of(void* self_object) {
+    auto* self = static_cast<std::uint8_t*>(self_object);
+    auto* root = get<std::uint8_t*>(self, 0x1A0);
+    return root ? root + 0x128 : self + kLocation;
+}
 constexpr int kProcessEventSlot = 77;
 
 void fake_process_event(void* self_object, void* function, void* params) {
@@ -176,9 +185,9 @@ void fake_process_event(void* self_object, void* function, void* params) {
         put<float>(self, 0x400, health);
         put<float>(p, 0x04, health);
     } else if (function == g_get_location) {
-        std::memcpy(p, static_cast<std::uint8_t*>(self_object) + kLocation, 12);
+        std::memcpy(p, location_of(self_object), 12);
     } else if (function == g_set_location) {
-        std::memcpy(static_cast<std::uint8_t*>(self_object) + kLocation, p, 12);
+        std::memcpy(location_of(self_object), p, 12);
         put<std::uint8_t>(p, 0x0E, 1);  // ReturnValue = true
     } else if (function == g_set_mode) {
         put<std::uint8_t>(static_cast<std::uint8_t*>(self_object), 0x201, get<std::uint8_t>(p, 0));
@@ -186,6 +195,16 @@ void fake_process_event(void* self_object, void* function, void* params) {
         put<std::uint8_t>(p, 0, get<std::uint8_t>(static_cast<std::uint8_t*>(self_object), kCollision));
     } else if (function == g_set_collision) {
         put<std::uint8_t>(static_cast<std::uint8_t*>(self_object), kCollision, get<std::uint8_t>(p, 0) ? 1 : 0);
+    } else if (function == g_line_trace) {
+        // Start at 0x08, End at 0x14; OutHit (0x40) with ImpactPoint at +0x10; ReturnValue at 0xA8.
+        const float x = get<float>(p, 0x08), y = get<float>(p, 0x0C);
+        const bool hit = x > -5000 && x < 5000 && get<float>(p, 0x10) >= 50 && get<float>(p, 0x1C) <= 50;
+        if (hit) {
+            put<float>(p, 0x40 + 0x10, x);
+            put<float>(p, 0x40 + 0x14, y);
+            put<float>(p, 0x40 + 0x18, 50.0f);
+        }
+        put<std::uint8_t>(p, 0xA8, hit ? 1 : 0);
     } else if (function == g_spawn_object) {
         auto* cls = get<std::uint8_t*>(p, 0x00);
         auto* outer = get<std::uint8_t*>(p, 0x08);
@@ -408,6 +427,7 @@ const FakeUnreal& build_fake_unreal() {
     put<std::int32_t>(speeds, kExtra + 0x1C, 0x18);  // entry size
     // FText Title: { ITextData*; uint32 Flags }, the text data holding an FString at +0x28.
     add_property(character, "Title", "TextProperty", 0x490, 0x10);
+    add_property(character, "Target", "ObjectProperty", 0x4E0, 8, actor);  // nothing yet (null)
 
     // Instances: World -> GameInstance -> LocalPlayers[0] -> PlayerController -> pawn
     std::uint8_t* level_package = object("/Game/Maps/TestMap", package_class, nullptr, 0x80);
@@ -573,9 +593,62 @@ const FakeUnreal& build_fake_unreal() {
         put<void*>(g_set_location, 0x28, g_get_collision);
         put<void*>(g_get_collision, 0x28, g_set_collision);
 
-        put<float>(pawn, kLocation, 100.0f);
-        put<float>(pawn, kLocation + 4, 200.0f);
-        put<float>(pawn, kLocation + 8, 300.0f);
+        // The overhead map: SceneComponent.RelativeLocation, the player's root component (where its
+        // location is kept from here on), a few actors in the level and the engine's line trace.
+        add_property(scene_component, "RelativeLocation", "StructProperty", 0x128, 12, vector_struct);
+        auto placed = [&](const std::string& n, std::uint8_t* cls, std::uint8_t* outer, float x, float y, float z) {
+            std::uint8_t* a = object(n, cls, outer, 0x500);
+            put<void*>(a, 0, fake_vtable());
+            std::uint8_t* root = object("DefaultSceneRoot", scene_component, a, 0x200);
+            put<void*>(a, 0x1A0, root);
+            put<float>(root, 0x128, x);
+            put<float>(root, 0x12C, y);
+            put<float>(root, 0x130, z);
+            return a;
+        };
+        std::uint8_t* chest_class = make_class("BP_Chest_C", actor, 0x2A0);
+        std::uint8_t* mesh_actor_class = make_class("StaticMeshActor", actor, 0x2A0);
+        placed("BP_Chest_C_1", chest_class, level, 1000, 2000, 60);
+        placed("BP_Chest_C_2", chest_class, level, -3000, 500, 60);
+        placed("StaticMeshActor_7", mesh_actor_class, level, 4000, -4000, 0);
+        placed("GameManager_0", mesh_actor_class, level, 0, 0, 0);            // no place: left off the map
+        placed("Default__BP_Chest_C", chest_class, g_package, 9, 9, 9);       // not in the world
+        std::uint8_t* pawn_root = object("CollisionCylinder", scene_component, pawn, 0x200);
+        put<void*>(pawn, 0x1A0, pawn_root);
+        put<float>(pawn_root, 0x128, 100.0f);
+        put<float>(pawn_root, 0x12C, 200.0f);
+        put<float>(pawn_root, 0x130, 300.0f);
+
+        std::uint8_t* color_struct = object("LinearColor", script_struct, g_package, 0x100);
+        put<std::int32_t>(color_struct, kSize, 16);
+        add_property(color_struct, "R", "FloatProperty", 0x0, 4);
+        add_property(color_struct, "G", "FloatProperty", 0x4, 4);
+        add_property(color_struct, "B", "FloatProperty", 0x8, 4);
+        add_property(color_struct, "A", "FloatProperty", 0xC, 4);
+        std::uint8_t* hit_struct = object("HitResult", script_struct, g_package, 0x100);
+        put<std::int32_t>(hit_struct, kSize, 0x40);
+        add_property(hit_struct, "Time", "FloatProperty", 0x0, 4);
+        add_property(hit_struct, "ImpactPoint", "StructProperty", 0x10, 12, vector_struct);
+        g_line_trace = object("LineTraceSingle", function_class, kismet, 0xE0);
+        put<std::uint32_t>(g_line_trace, 0xB0, 0x14C22401);
+        put<std::uint8_t>(g_line_trace, 0xB4, 13);
+        put<std::uint16_t>(g_line_trace, 0xB6, 0xAC);
+        put<std::uint16_t>(g_line_trace, 0xB8, 0xA8);
+        put<std::uint64_t>(add_property(g_line_trace, "WorldContextObject", "ObjectProperty", 0x00, 8, object_class), 0x38, 0x80);
+        put<std::uint64_t>(add_property(g_line_trace, "Start", "StructProperty", 0x08, 12, vector_struct), 0x38, 0x80);
+        put<std::uint64_t>(add_property(g_line_trace, "End", "StructProperty", 0x14, 12, vector_struct), 0x38, 0x80);
+        put<std::uint64_t>(add_property(g_line_trace, "TraceChannel", "ByteProperty", 0x20, 1), 0x38, 0x80);
+        boolParam(g_line_trace, "bTraceComplex", 0x21, 0x80);
+        put<std::uint64_t>(add_property(g_line_trace, "ActorsToIgnore", "ArrayProperty", 0x28, 16, inner_property("ObjectProperty")), 0x38,
+                           0x8000182);
+        put<std::uint64_t>(add_property(g_line_trace, "DrawDebugType", "ByteProperty", 0x38, 1), 0x38, 0x80);
+        put<std::uint64_t>(add_property(g_line_trace, "OutHit", "StructProperty", 0x40, 0x40, hit_struct), 0x38, 0x180);
+        boolParam(g_line_trace, "bIgnoreSelf", 0x80, 0x80);
+        put<std::uint64_t>(add_property(g_line_trace, "TraceColor", "StructProperty", 0x84, 16, color_struct), 0x38, 0x80);
+        put<std::uint64_t>(add_property(g_line_trace, "TraceHitColor", "StructProperty", 0x94, 16, color_struct), 0x38, 0x80);
+        put<std::uint64_t>(add_property(g_line_trace, "DrawTime", "FloatProperty", 0xA4, 4), 0x38, 0x80);
+        boolParam(g_line_trace, "ReturnValue", 0xA8, 0x580);
+        put<void*>(kismet, kChildProperties - 8, g_line_trace);
     }
 #endif
 

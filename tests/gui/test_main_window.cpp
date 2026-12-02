@@ -46,6 +46,7 @@
 #include "format.hpp"
 #include "godot_panel.hpp"
 #include "inject_dll_dialog.hpp"
+#include "map_dialog.hpp"
 #include "cheat_table.hpp"
 #include "debugger_dialog.hpp"
 #include "value_graph.hpp"
@@ -84,6 +85,7 @@ private slots:
     void saveEditor();
     void shareEntries();
     void teleportWindow();
+    void overheadMap();
     void cleanupTestCase();
 
 private:
@@ -1199,6 +1201,72 @@ void MainWindowTest::teleportWindow() {
     QVERIFY(error.contains(QStringLiteral("Map_A")));
     QCOMPARE(where.z, 503.0);
     QSettings().remove(QStringLiteral("teleport/TestGame.exe"));
+}
+
+// Unreal tab > Map…: actors drawn from above, the player followed, and double-click goes onto the
+// ground there (or at the player's height with Shift), on stand-ins for the game.
+void MainWindowTest::overheadMap() {
+    mmod::unreal::Position player{0, 0, 500};
+    std::vector<std::pair<double, double>> traced;
+    mmod::app::MapDialog::Hooks hooks;
+    hooks.actors = [] {
+        std::vector<mmod::unreal::MapActor> actors;
+        actors.push_back({1, {1000, 1000, 100}, "BP_Door_C_1", "BP_Door_C"});
+        actors.push_back({2, {-2000, 500, 0}, "Rock_3", "StaticMeshActor"});
+        actors.push_back({3, {2500, -1500, 900}, "BP_Chest_C_2", "BP_Chest_C"});
+        return actors;
+    };
+    hooks.player = [&player]() -> std::optional<mmod::unreal::Position> { return player; };
+    hooks.ground = [&traced](double x, double y, double fromZ, double toZ, QString* why) -> std::optional<double> {
+        traced.emplace_back(fromZ, toZ);
+        if (x > 5000) {
+            *why = QStringLiteral("Nothing solid below that spot.");
+            return std::nullopt;
+        }
+        (void)y;
+        return 40.0;
+    };
+    hooks.teleport = [&player](const mmod::unreal::Position& to, QString*) {
+        player = to;
+        return true;
+    };
+    mmod::app::MapDialog dialog(hooks);
+    dialog.setAttribute(Qt::WA_DeleteOnClose, false);
+    dialog.show();
+    QTRY_COMPARE(dialog.view()->actors().size(), std::size_t(3));
+    // Fitted: every actor is inside the view.
+    auto* view = dialog.view();
+    for (const auto& a : view->actors()) {
+        const QPointF w = view->toWidget(a.at.x, a.at.y);
+        QVERIFY(view->rect().contains(w.toPoint()));
+    }
+    // Widget and world points map back and forth.
+    const QPointF w = view->toWidget(1234, -567);
+    const QPointF back = view->toWorld(w);
+    QVERIFY(std::abs(back.x() - 1234) < 1e-6 && std::abs(back.y() + 567) < 1e-6);
+    // Highlighting by name or class.
+    dialog.findChild<QLineEdit*>(QStringLiteral("mapFind"))->setText(QStringLiteral("chest"));
+    QCOMPARE(view->highlighted(), 1);
+    QVERIFY(dialog.findChild<QLabel*>(QStringLiteral("mapStatus"))->text().contains(QStringLiteral("1 match")));
+    // Double-click on the map: onto the ground there, traced from above the highest actor nearby.
+    QTest::mouseDClick(view, Qt::LeftButton, Qt::NoModifier, view->toWidget(2000, -1000).toPoint());
+    QVERIFY(std::abs(player.x - 2000) < 20 && std::abs(player.y + 1000) < 20);
+    QCOMPARE(player.z, 160.0);  // ground 40 + standing height
+    QVERIFY(!traced.empty());
+    QCOMPARE(traced.back().first, 900.0 + 5000);
+    // Shift keeps the height.
+    QString error;
+    QVERIFY(dialog.goTo(-2000, 500, true, &error));
+    QCOMPARE(player.z, 160.0);
+    QCOMPARE(player.x, -2000.0);
+    // No ground: nothing moves and it says why.
+    QVERIFY(!dialog.goTo(9000, 0, false, &error));
+    QVERIFY(error.contains(QStringLiteral("Nothing solid")));
+    QCOMPARE(player.x, -2000.0);
+    // The player marker follows.
+    player = {300, 300, 160};
+    QTRY_VERIFY(view->rect().contains(view->toWidget(300, 300).toPoint()));
+    dialog.close();
 }
 
 // Scanner tab > Value type: All number types: the number is found however it's stored (here a

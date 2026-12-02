@@ -70,6 +70,8 @@ qt_add_library(mmod_app STATIC
     unity_scene_view.hpp
     unreal_call_dialog.cpp
     unreal_call_dialog.hpp
+    map_dialog.cpp
+    map_dialog.hpp
     teleport_dialog.cpp
     teleport_dialog.hpp
     save_backups.cpp

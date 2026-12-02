@@ -3,6 +3,7 @@
 // calls. This tests finding them, the parameters, the helper's call and the console's put-back; it
 // can't test that the finder works on every real game (that was checked on a real one by hand).
 
+#include <map>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
@@ -150,6 +151,55 @@ TEST_CASE("teleport: where an actor is, and moving it") {
     REQUIRE(set);
     CHECK(set->owner == "Actor");
     CHECK(set->signature() == "K2_SetActorLocation(Struct NewLocation, Bool bSweep, Bool bTeleport) -> Bool");
+}
+
+TEST_CASE("overhead map: the world's actors, the player and the ground") {
+    TestTarget target;
+    auto process = mmod::Process::open(target.pid());
+    const mmod::ModuleMap modules(process.modules());
+    std::string error;
+    auto reader = mmod::unreal::Reader::attach(process, modules, &error);
+    REQUIRE(reader);
+    // Read from memory: the actors in the level with a place (not the manager at 0,0,0, not a
+    // class default).
+    const auto actors = mmod::unreal::actor_positions(*reader, process);
+    std::map<std::string, mmod::unreal::MapActor> byName;
+    for (const auto& a : actors) byName[a.name] = a;
+    CHECK(byName.size() == 3);
+    REQUIRE(byName.contains("BP_Chest_C_1"));
+    CHECK(byName["BP_Chest_C_1"].class_name == "BP_Chest_C");
+    CHECK(byName["BP_Chest_C_1"].at.x == 1000.0);
+    CHECK(byName["BP_Chest_C_1"].at.y == 2000.0);
+    CHECK(byName["StaticMeshActor_7"].at.y == -4000.0);
+    CHECK_FALSE(byName.contains("GameManager_0"));
+    CHECK_FALSE(byName.contains("Default__BP_Chest_C"));
+    // The player, fast (no call into the game).
+    const mmod::Address pawn = reader->player_pawn();
+    const auto at = mmod::unreal::fast_location(*reader, process, pawn);
+    REQUIRE(at);
+    CHECK(at->x == 100.0);
+    CHECK(at->z == 300.0);
+    // The ground: the engine's line trace (the fake's ground is at 50 where |x| < 5000).
+    const auto pe = mmod::unreal::find_process_event(*reader, process, &error);
+    REQUIRE(pe);
+    auto helper = mmod::HelperConnection::load(process, modules, MMOD_HELPER_PATH_W, &error);
+    REQUIRE(helper);
+    const auto ground = mmod::unreal::ground_height(*reader, process, *helper, *pe, 1000, 2000, 5000, -20000, &error);
+    INFO(error);
+    REQUIRE(ground);
+    CHECK(*ground == 50.0);
+    CHECK_FALSE(mmod::unreal::ground_height(*reader, process, *helper, *pe, 9000, 0, 5000, -20000, &error));
+    CHECK(error.find("Nothing solid") != std::string::npos);
+    // The trace's signature, as the Call a function window shows it (the return value first).
+    const auto trace = mmod::unreal::function_named(*reader, process, *pe, reader->find_class("KismetSystemLibrary"), "LineTraceSingle");
+    REQUIRE(trace);
+    CHECK(trace->signature().find("-> Bool, out Struct OutHit") != std::string::npos);
+    // Moving the player shows on the map at once (it reads the same place).
+    REQUIRE(mmod::unreal::set_actor_location(*reader, process, *helper, *pe, pawn, {1000, 2000, *ground + 120}, &error));
+    const auto moved = mmod::unreal::fast_location(*reader, process, pawn);
+    REQUIRE(moved);
+    CHECK(moved->x == 1000.0);
+    CHECK(moved->z == 170.0);
 }
 
 TEST_CASE("fly and through walls") {
