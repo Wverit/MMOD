@@ -75,6 +75,7 @@ internal sealed class UnityAssets
             }
         }
         Drain(0);
+        SaveManifest();
         job_.Log.Progress(files.Count, files.Count, "Assets");
         foreach (var (problem, count) in soundProblems_.OrderBy(p => p.Key))
         {
@@ -263,7 +264,9 @@ internal sealed class UnityAssets
     }
 
     // Whether the same data of this kind was written already (then it's counted as a copy).
-    private bool Copy(string what, params byte[][] parts)
+    private bool Copy(string what, params byte[][] parts) => Copy(what, out _, parts);
+
+    private bool Copy(string what, out string key, params byte[][] parts)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
         foreach (var part in parts)
@@ -271,7 +274,7 @@ internal sealed class UnityAssets
             hash.AppendData(BitConverter.GetBytes(part.Length));
             hash.AppendData(part);
         }
-        var key = what + ":" + Convert.ToHexString(hash.GetHashAndReset());
+        key = what + ":" + Convert.ToHexString(hash.GetHashAndReset());
         lock (seen_)
         {
             if (seen_.Add(key)) return false;
@@ -319,6 +322,39 @@ internal sealed class UnityAssets
     private void Count(string kind, string file)
     {
         job_.Log.Wrote(kind, file);
+        // Converted ones (sounds, models, fonts, videos) can't go back yet; listed so that's said.
+        if (kind is not ("text" or "textures")) job_.Manifest.Add(job_.Output, file, kind, DumpManifest.Put.None, Array.Empty<string>());
+    }
+
+    // ---- What can go back into the game (mmod-dump.json) ---------------------------------------
+
+    // Each written texture or text asset (by its Copy key): its file, and every asset it is (copies
+    // included), as "<file in the game's folder>|<path ID>". Assets in asset bundles can't go back yet.
+    private readonly Dictionary<string, (string Kind, string Put, string? File, List<string> Assets, bool InBundle)> back_ = new();
+
+    private void Remember(string key, string kind, string put, AssetsFileInstance inst, AssetFileInfo info, string? file)
+    {
+        lock (back_)
+        {
+            if (!back_.TryGetValue(key, out var item)) item = (kind, put, null, new List<string>(), false);
+            if (file != null) item.File = file;
+            if (inst.parentBundle != null) item.InBundle = true;
+            else item.Assets.Add($"{Path.GetRelativePath(job_.Game, inst.path).Replace('\\', '/')}|{info.PathId}");
+            back_[key] = item;
+        }
+    }
+
+    private void SaveManifest()
+    {
+        var sources = new HashSet<string>();
+        foreach (var (_, item) in back_)
+        {
+            if (item.File == null || !File.Exists(item.File)) continue;  // (a texture that didn't convert)
+            var put = item.Assets.Count > 0 ? item.Put : DumpManifest.Put.None;
+            job_.Manifest.Add(job_.Output, item.File, item.Kind, put, item.Assets);
+            foreach (var asset in item.Assets) sources.Add(asset[..asset.LastIndexOf('|')]);
+        }
+        foreach (var source in sources) job_.Manifest.Sources[source] = DumpManifest.Sha256Of(Path.Combine(job_.Game, source));
     }
 
     // ---- Textures ------------------------------------------------------------------------------
@@ -339,9 +375,15 @@ internal sealed class UnityAssets
             raw = texture.pictureData ?? Array.Empty<byte>();
         }
         if (raw.Length == 0) return;
-        if (Copy("textures", raw, BitConverter.GetBytes(texture.m_Width), BitConverter.GetBytes(texture.m_Height),
-                 BitConverter.GetBytes(texture.m_TextureFormat))) return;
+        var copy = Copy("textures", out var key, raw, BitConverter.GetBytes(texture.m_Width), BitConverter.GetBytes(texture.m_Height),
+                        BitConverter.GetBytes(texture.m_TextureFormat));
+        if (copy)
+        {
+            Remember(key, "textures", DumpManifest.Put.UnityTexture, inst, info, null);
+            return;
+        }
         var path = names_.Take(Path.Combine(job_.Output, "Textures"), NameOf(inst, info, field, "Texture"), ".png");
+        Remember(key, "textures", DumpManifest.Put.UnityTexture, inst, info, path);
         // Decoding and writing on other threads, a few at a time.
         workers_.Wait();
         pending_.Add(Task.Run(() =>
@@ -418,11 +460,16 @@ internal sealed class UnityAssets
     {
         var field = manager_.GetBaseField(inst, info);
         var bytes = Bytes(field["m_Script"]);
-        if (Copy("text assets", bytes)) return;
+        if (Copy("text assets", out var key, bytes))
+        {
+            Remember(key, "text", DumpManifest.Put.UnityText, inst, info, null);
+            return;
+        }
         var name = NameOf(inst, info, field, "Text");
         var ext = Path.GetExtension(name);
         if (ext.Length is < 2 or > 8 || ext.Contains(' ')) ext = LooksLikeText(bytes) ? ".txt" : ".bytes";
         var path = names_.Take(Path.Combine(job_.Output, "Text"), name, ext);
+        Remember(key, "text", DumpManifest.Put.UnityText, inst, info, path);
         File.WriteAllBytes(path, bytes);
         Count("text", path);
     }

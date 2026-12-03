@@ -60,7 +60,8 @@ Scan for an *unknown initial value*, then *decreased* or *increased* as it chang
   it was downloaded, and its SHA-256 to look up first.
 - **Dump game files:** a Unity game's C# code as C# projects or a Godot game's GDScript, textures
   as PNG, models as OBJ and sounds as OGG/WAV/MP3 (reads the files on disk; the game isn't touched).
-  Then put the files you edited back into the game (Godot 4 games), with a backup and undo.
+  Then put the files you edited back into the game (Godot 4 games, Unity text and textures), with a
+  backup and undo.
 - **Trainers:** export what you made as a standalone trainer with hotkeys, settings and game
   functions, for people who don't have MMOD.
 - **AI assistant and agents:** ask Claude to find a value or write a script (every change is shown
@@ -528,8 +529,10 @@ the source and how to contribute.
   files you changed there back into the game. **See what changed** lists them first. Godot 4 games'
   `.pck` so far: files dumped as they are (text, data, everything under `Files`), textures (edit
   the PNG or WebP; the game gets it without mipmaps) and GDScript (your text goes in place of the
-  compiled script). Converted sounds and models can't go back yet. Close the game first. The game's
-  own pack is copied to `%LOCALAPPDATA%\MMOD\Game backups` before the first change, and each time
+  compiled script). Unity games: text assets and textures (edit the PNG; the game gets it as an
+  uncompressed texture) in the game's `.assets` files, not yet those in asset bundles. Converted
+  sounds and models can't go back yet. Close the game first. The game's
+  own pack (or `.assets` file) is copied to `%LOCALAPPDATA%\MMOD\Game backups` before the first change, and each time
   the new pack is made from that copy, so an edit you undo in the dump folder is undone in the game
   too. **Undo** puts the game's own pack back exactly. If the game was updated since, its new files
   are kept, and a dump of another version isn't put back (dump it again). Not for games with

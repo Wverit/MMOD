@@ -20,6 +20,8 @@ internal sealed class DumpManifest
         public const string Raw = "raw";          // the file as it is in the pack
         public const string Texture = "texture";  // a PNG/WebP, made into the game's texture again
         public const string Script = "script";    // a decompiled script: the text goes in its place
+        public const string UnityText = "unity-text";        // a Unity text asset's text
+        public const string UnityTexture = "unity-texture";  // a PNG, made into the Unity texture again
     }
 
     public sealed class Item
@@ -27,7 +29,8 @@ internal sealed class DumpManifest
         [JsonPropertyName("file")] public string File { get; set; } = "";       // relative to the dump, with /
         [JsonPropertyName("kind")] public string Kind { get; set; } = "";
         [JsonPropertyName("put")] public string Put { get; set; } = DumpManifest.Put.None;
-        [JsonPropertyName("entries")] public List<string> Entries { get; set; } = new();  // the pack's files it came from
+        // Where it came from: the pack's files (Godot), or "<file in the game's folder>|<path ID>" (Unity).
+        [JsonPropertyName("entries")] public List<string> Entries { get; set; } = new();
         [JsonPropertyName("source")] public string? Source { get; set; }       // the game's own path (scripts: player.gd)
         [JsonPropertyName("sha256")] public string Sha256 { get; set; } = "";
     }
@@ -38,6 +41,8 @@ internal sealed class DumpManifest
     [JsonPropertyName("pack")] public string? Pack { get; set; }  // relative to the game's folder
     [JsonPropertyName("packSize")] public long PackSize { get; set; }
     [JsonPropertyName("packSha256")] public string? PackSha256 { get; set; }
+    // Unity: each game file things came from (relative to the game's folder), with its SHA-256.
+    [JsonPropertyName("sources")] public Dictionary<string, string> Sources { get; set; } = new();
     [JsonPropertyName("files")] public List<Item> Files { get; set; } = new();
 
     private readonly object lock_ = new();

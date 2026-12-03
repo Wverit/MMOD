@@ -630,7 +630,7 @@ void MainWindow::buildMenus() {
     });
     auto* putBackAction = tools->addAction(tr("Put edited files &back into a game…"));
     putBackAction->setObjectName(QStringLiteral("putBackAction"));
-    putBackAction->setToolTip(tr("Put files you changed in a dump folder back into the game (keeps a backup; Godot 4 games)"));
+    putBackAction->setToolTip(tr("Put files you changed in a dump folder back into the game (keeps a backup; Godot 4 and Unity games)"));
     connect(putBackAction, &QAction::triggered, this, [this] { (new PutBackDialog(this))->show(); });
     auto* backupsAction = tools->addAction(tr("Save &backups…"));
     backupsAction->setObjectName(QStringLiteral("saveBackupsAction"));

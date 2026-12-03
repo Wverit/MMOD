@@ -18,12 +18,15 @@ internal static class PutBack
         var manifest = DumpManifest.Load(dump);
         var game = Path.GetFullPath(gameFolder ?? manifest.Game);
         if (!Directory.Exists(game)) throw new DirectoryNotFoundException($"The game isn't in {game} any more: say where it is now.");
-        if (manifest.Pack == null || manifest.PackSha256 == null)
+        var godot = manifest.Pack != null && manifest.PackSha256 != null;
+        if (!godot && manifest.Sources.Count == 0)
         {
-            throw new NotSupportedException($"MMOD can't put files back into this game yet ({manifest.Engine}); it can into Godot 4 games.");
+            throw new NotSupportedException($"MMOD can't put files back into this game yet ({manifest.Engine}); it can into Godot 4 " +
+                                            "games and Unity games' text assets and textures.");
         }
         // mmod-dump.json is only a file: what it names has to stay in the game's and the dump's folders.
-        if (Path.IsPathRooted(manifest.Pack) || !Program.IsInside(Path.Combine(game, manifest.Pack), game) ||
+        bool InGame(string relative) => !Path.IsPathRooted(relative) && Program.IsInside(Path.Combine(game, relative), game);
+        if ((godot && !InGame(manifest.Pack!)) || manifest.Sources.Keys.Any(f => !InGame(f)) ||
             manifest.Files.Any(i => Path.IsPathRooted(i.File) || !Program.IsInside(Path.Combine(dump, i.File), dump)))
         {
             throw new InvalidDataException("mmod-dump.json names files outside the game's or the dump's folder; dump the game again.");
@@ -67,33 +70,36 @@ internal static class PutBack
         foreach (var item in changed) log.Line($"change {item.File}");
         if (changed.Count == 0)
         {
-            log.Note("None of the dumped files were changed, so there's nothing to put back.");
+            log.Note("None of the dumped files were changed, so there's nothing to put back (to take changes put in " +
+                     "before out of the game, use Undo).");
             return 0;
         }
         if (dryRun) return changed.Count;
+        if (!godot) return Unity(manifest, changed, game, dump, log);
+        var pack = manifest.Pack!;
 
-        var packFile = Path.Combine(game, manifest.Pack);
-        if (!File.Exists(packFile)) throw new FileNotFoundException($"The game's {manifest.Pack} isn't there any more.");
+        var packFile = Path.Combine(game, pack);
+        if (!File.Exists(packFile)) throw new FileNotFoundException($"The game's {pack} isn't there any more.");
         GameBackup.EnsureGameClosed(game, packFile);
         _ = new GodotPackWriter(packFile);  // says now (before anything is copied) if it can't be written
         var backup = GameBackup.For(game);
         // The dump has to be of the game's own pack (checked before anything is copied).
         var current = DumpManifest.Sha256Of(packFile);
-        if (!string.Equals(backup.OriginalSha256(manifest.Pack, current), manifest.PackSha256, StringComparison.OrdinalIgnoreCase))
+        if (!string.Equals(backup.OriginalSha256(pack, current), manifest.PackSha256, StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidOperationException(
                 "This dump was made from a different version of the game's files (the game was updated since, or it was dumped with " +
                 "MMOD's changes in it). Undo MMOD's changes to the game, dump it again, and make your changes in the new dump.");
         }
-        var last = backup.Find(manifest.Pack)?.Dump;
+        var last = backup.Find(pack)?.Dump;
         if (last != null && !string.Equals(Path.TrimEndingDirectorySeparator(last), Path.TrimEndingDirectorySeparator(dump),
                                            StringComparison.OrdinalIgnoreCase) &&
-            backup.Find(manifest.Pack)!.WrittenSha256 == current)
+            backup.Find(pack)!.WrittenSha256 == current)
         {
             log.Note($"The changes put in from {last} are replaced by this folder's (each time, the game gets its own pack with " +
                      "one dump folder's changes).");
         }
-        var (original, _) = backup.Original(manifest.Pack, current, log.Note);
+        var (original, _) = backup.Original(pack, current, log.Note);
 
         log.Progress(0, changed.Count, "Putting files back");
         var writer = new GodotPackWriter(original);
@@ -125,18 +131,82 @@ internal static class PutBack
             }
         }
         GameBackup.EnsureSpace(game, new FileInfo(original).Length + added, "the game's new pack");
-        var temp = backup.TempFor(manifest.Pack);
+        var temp = backup.TempFor(pack);
         try
         {
             writer.Write(temp);
             writer.Check(temp);
-            backup.Replace(manifest.Pack, dump);
+            backup.Replace(pack, dump);
         }
         finally
         {
             if (File.Exists(temp)) File.Delete(temp);
         }
         log.Progress(changed.Count, changed.Count, "Putting files back");
+        return changed.Count;
+    }
+
+    // Unity: the changed text assets and textures into the .assets files they came from. A file whose
+    // edits were all undone in the dump since the last time gets the game's own again.
+    private static int Unity(DumpManifest manifest, List<DumpManifest.Item> changed, string game, string dump, Log log)
+    {
+        var byFile = new Dictionary<string, Dictionary<long, UnityPutBack.Change>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var item in changed)
+        {
+            var bytes = File.ReadAllBytes(Path.Combine(dump, item.File));
+            foreach (var entry in item.Entries)
+            {
+                var bar = entry.LastIndexOf('|');
+                if (bar < 0 || !long.TryParse(entry[(bar + 1)..], out var pathId) || !manifest.Sources.ContainsKey(entry[..bar]))
+                {
+                    throw new InvalidDataException($"mmod-dump.json doesn't say where {item.File} goes; dump the game again.");
+                }
+                var file = entry[..bar];
+                if (!byFile.TryGetValue(file, out var changes)) byFile[file] = changes = new();
+                changes[pathId] = new UnityPutBack.Change(item.File, item.Put, bytes);
+            }
+        }
+        GameBackup.EnsureGameClosed(game);
+        var backup = GameBackup.For(game);
+        // Every file the dump came from has to be the game's own (checked before anything is copied).
+        var current = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        foreach (var (file, sha) in manifest.Sources)
+        {
+            var path = Path.Combine(game, file);
+            if (!File.Exists(path)) throw new FileNotFoundException($"The game's {file} isn't there any more.");
+            current[file] = DumpManifest.Sha256Of(path);
+            if (!string.Equals(backup.OriginalSha256(file, current[file]), sha, StringComparison.OrdinalIgnoreCase))
+            {
+                throw new InvalidOperationException(
+                    "This dump was made from a different version of the game's files (the game was updated since, or it was dumped with " +
+                    "MMOD's changes in it). Undo MMOD's changes to the game, dump it again, and make your changes in the new dump.");
+            }
+        }
+        // Files changed before but not now: back to the game's own.
+        var reset = manifest.Sources.Keys
+                                    .Where(f => !byFile.ContainsKey(f) && backup.Find(f) is { } e && current[f] != e.OriginalSha256)
+                                    .ToList();
+        foreach (var file in byFile.Keys.Concat(reset)) GameBackup.EnsureGameClosed(game, Path.Combine(game, file));
+        var done = 0;
+        foreach (var file in byFile.Keys.Concat(reset))
+        {
+            log.Progress(done, byFile.Count + reset.Count, $"Putting files back: {file}");
+            var (original, _) = backup.Original(file, current[file], log.Note);
+            GameBackup.EnsureSpace(game, new FileInfo(original).Length * 2, $"the game's new {Path.GetFileName(file)}");
+            var temp = backup.TempFor(file);
+            try
+            {
+                if (byFile.TryGetValue(file, out var changes)) UnityPutBack.Write(game, original, temp, changes);
+                else File.Copy(original, temp, true);
+                backup.Replace(file, dump);
+            }
+            finally
+            {
+                if (File.Exists(temp)) File.Delete(temp);
+            }
+            ++done;
+        }
+        log.Progress(done, done, "Putting files back");
         return changed.Count;
     }
 

@@ -761,6 +761,35 @@ void CliTest::putBackGameFiles() {
         QCOMPARE(read(other + "/Fake.pck"), own);
     }
 
+    // A Unity game: a text asset and a texture go back into its .assets file; the sound stays as it was.
+    {
+        const QString unity = dir.filePath("Unity");
+        QVERIFY(QDir().mkpath(unity + "/Fake_Data"));
+        for (const QString& file : {"sharedassets0.assets", "sharedassets0.resource"}) {
+            QVERIFY(QFile::copy(bin + "/fake_unity/Fake_Data/" + file, unity + "/Fake_Data/" + file));
+        }
+        const QByteArray own = read(unity + "/Fake_Data/sharedassets0.assets");
+        const QString unityDump = dir.filePath("UnityDump");
+        r = cli({"dump_game", unityDump, "game=" + unity, "kinds=text,textures,audio"});
+        QVERIFY2(r.exit == 0, qPrintable(r.out + r.err));
+        QVERIFY(write(unityDump + "/Text/items.txt", "{\"sword\": 99}"));
+        QImage yellow(8, 4, QImage::Format_RGBA8888);
+        yellow.fill(QColor(0, 200, 0));
+        for (int x = 0; x < 8; ++x) yellow.setPixelColor(x, 0, QColor(255, 255, 0));
+        QVERIFY(yellow.save(unityDump + "/Textures/Checker.png"));
+        r = cli({"put_back_game_files", unityDump, "Testing"});
+        QVERIFY2(r.exit == 0 && (r.out + r.err).contains("put 2 file(s) back"), qPrintable(r.out + r.err));
+        const QString unityAgain = dir.filePath("UnityAgain");
+        r = cli({"dump_game", unityAgain, "game=" + unity, "kinds=text,textures,audio"});
+        QVERIFY2(r.exit == 0, qPrintable(r.out + r.err));
+        QCOMPARE(read(unityAgain + "/Text/items.txt"), QByteArray("{\"sword\": 99}"));
+        QCOMPARE(QImage(unityAgain + "/Textures/Checker.png").convertToFormat(QImage::Format_RGBA8888), yellow);
+        QCOMPARE(read(unityAgain + "/Audio/Beep.wav"), read(unityDump + "/Audio/Beep.wav"));
+        r = cli({"restore_game_files", unity, "Testing"});
+        QVERIFY2(r.exit == 0, qPrintable(r.out + r.err));
+        QCOMPARE(read(unity + "/Fake_Data/sharedassets0.assets"), own);
+    }
+
     // A pack inside the game's .exe (at its end) is dumped, but not written.
     const QString inExe = dir.filePath("InExe");
     QVERIFY(QDir().mkpath(inExe));

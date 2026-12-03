@@ -29,7 +29,8 @@
 - **Put edited files back into a game** (Tools > Put edited files back into a game…; agents:
   `put_back_game_files`, `restore_game_files`): the files you changed in a dump folder go back into
   the game. Godot 4 games' `.pck` for now: text and data files, textures (from PNG or WebP) and
-  GDScript. The game's own pack is backed up first, outside its folder, and **Undo** puts it back
+  GDScript; Unity games' text assets and textures in their `.assets` files (not yet in asset
+  bundles). The game's own files are backed up first, outside its folder, and **Undo** puts them back
   exactly. Not for games with anti-cheat. Dumps now keep a list of what they wrote
   (`mmod-dump.json`).
 - **Dump game files: Godot textures kept as PNG** (lossless imports with PNG forced) now come out
