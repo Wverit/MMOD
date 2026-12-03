@@ -134,6 +134,7 @@ std::filesystem::path default_language_dir() {
 struct Decompiler::Impl {
     std::ostringstream errors;
     std::unique_ptr<SourceArchitecture> arch;
+    std::set<std::pair<const void*, Address>> tail_calls;  // (function, jump) already marked as calls
 };
 
 Decompiler::Decompiler(std::unique_ptr<Impl> impl) : impl_(std::move(impl)) {}
@@ -345,7 +346,7 @@ void Decompiler::set_signature(Address entry, const std::string& name, const std
     }
 }
 
-Result Decompiler::decompile(Address entry, const std::string& name) {
+Result Decompiler::decompile(Address entry, const std::string& name, const std::vector<Address>& tail_calls) {
     std::lock_guard lock(g_lock);
     Result r;
     auto& arch = *impl_->arch;
@@ -362,6 +363,12 @@ Result Decompiler::decompile(Address entry, const std::string& name) {
                 fd = renameFunction(arch, fd, identifier(name));
             } else if (fd->isProcStarted()) {
                 arch.clearAnalysis(fd);
+            }
+        }
+        for (const Address jump : tail_calls) {
+            if (impl_->tail_calls.insert({fd, jump}).second) {
+                fd->getOverride().insertFlowOverride(ghidra::Address(arch.getDefaultCodeSpace(), jump),
+                                                     ghidra::Override::CallReturn::NAME);
             }
         }
         auto* action = arch.allacts.getCurrent();

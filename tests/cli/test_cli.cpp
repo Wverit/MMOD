@@ -65,6 +65,7 @@ private slots:
     void godotGame();
     void crashReport();
     void dumpGame();
+    void programFiles();
     void putBackGameFiles();
     void mcpServer();
     void exportTrainer();  // last: it leaves a session of its own
@@ -681,6 +682,85 @@ void CliTest::dumpGame() {
     QVERIFY(QDir().mkpath(dir.filePath("Il2cpp/Fake_Data/il2cpp_data")));
     r = cli({"dump_game", dir.filePath("Out4"), "game=" + dir.filePath("Il2cpp"), "kinds=scripts"});
     QVERIFY2(r.exit == 0 && r.out.contains("Unity (IL2CPP)") && r.out.contains("compiled to machine code"), qPrintable(r.out + r.err));
+}
+
+// Programs from disk, without running them: the practice program (64-bit and 32-bit) gone
+// through whole, its functions, strings, references, decompiled code, names and an export.
+void CliTest::programFiles() {
+    const QString exe = QStringLiteral(MMOD_TEST_TARGET_PATH);
+    Run r = cli({"file_functions", "file=" + exe, "max_results=5000"});
+    QVERIFY2(r.exit == 0 && r.out.contains("64-bit") && r.out.contains("(entry point)") && r.out.contains("callers "),
+             qPrintable(r.out + r.err));
+    r = cli({"file_functions", "file=" + exe, "sort=callers", "max_results=3"});
+    QVERIFY2(r.exit == 0 && r.out.contains("3 listed of"), qPrintable(r.out + r.err));
+
+    // The window title and the function that uses it.
+    r = cli({"file_strings", "file=" + exe, "text=MMOD test target"});
+    const auto user = QRegularExpression(QStringLiteral(R"(L"MMOD test target"  used by (\S+?)(,|$|\n))")).match(r.out);
+    QVERIFY2(r.exit == 0 && user.hasMatch(), qPrintable(r.out + r.err));
+    const QString setsTitle = user.captured(1);
+    r = cli({"file_decompile", "file=" + exe, "target=" + setsTitle});
+    QVERIFY2(r.exit == 0 && r.out.contains("SetConsoleTitleW") && r.out.contains("// Strings: ") && r.out.contains("found by its"),
+             qPrintable(r.out + r.err));
+    r = cli({"file_references", "file=" + exe, "target=Sleep"});
+    QVERIFY2(r.exit == 0 && r.out.contains("refer to KERNEL32.dll!Sleep"), qPrintable(r.out + r.err));
+    r = cli({"file_references", "file=" + exe, "target=" + setsTitle});
+    QVERIFY2(r.exit == 0 && r.out.contains(" calls: ") && r.out.contains("It uses the strings: "), qPrintable(r.out + r.err));
+
+    // Searching the decompiled code (of that one function: the whole program would be slow here).
+    r = cli({"file_search_code", "file=" + exe, "text=SetConsoleTitleW", "filter=" + setsTitle});
+    QVERIFY2(r.exit == 0 && r.out.contains(" line ") && r.out.contains("SetConsoleTitleW"), qPrintable(r.out + r.err));
+
+    // A name for it, used everywhere.
+    r = cli({"file_name_function", "file=" + exe, "target=" + setsTitle, "name=SetsTheTitle", "note=calls SetConsoleTitleW"});
+    QVERIFY2(r.exit == 0 && r.out.contains("\"SetsTheTitle\""), qPrintable(r.out + r.err));
+    r = cli({"file_functions", "file=" + exe, "filter=SetsTheTitle"});
+    QVERIFY2(r.exit == 0 && r.out.contains("1 listed:") && r.out.contains("SetsTheTitle"), qPrintable(r.out + r.err));
+    r = cli({"file_decompile", "file=" + exe, "target=SetsTheTitle"});
+    QVERIFY2(r.exit == 0 && r.out.contains("SetsTheTitle(") && r.out.contains("// Note: calls SetConsoleTitleW"), qPrintable(r.out + r.err));
+
+    // Export as C: that function's file, the index, calls and strings.
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString out = dir.filePath("C");
+    r = cli({"export_decompiled", "file=" + exe, "output=" + out, "filter=SetsTheTitle"});
+    QVERIFY2(r.exit == 0 && r.out.contains("Wrote 1 function(s) as C"), qPrintable(r.out + r.err));
+    QFile c(out + "/functions/SetsTheTitle.c");
+    QVERIFY2(c.open(QIODevice::ReadOnly), qPrintable(r.out));
+    const QString code = QString::fromUtf8(c.readAll());
+    QVERIFY2(code.contains("SetConsoleTitleW") && code.contains("// Called by: "), qPrintable(code.left(800)));
+    QFile index(out + "/index.tsv");
+    QVERIFY(index.open(QIODevice::ReadOnly));
+    QVERIFY(QString::fromUtf8(index.readAll()).contains("\tSetsTheTitle\tfunctions/SetsTheTitle.c\t"));
+    QFile strings(out + "/strings.tsv");
+    QVERIFY(strings.open(QIODevice::ReadOnly));
+    QVERIFY(QString::fromUtf8(strings.readAll()).contains("L\"MMOD test target\"\tSetsTheTitle"));
+    QVERIFY(QFileInfo::exists(out + "/calls.tsv"));
+    r = cli({"export_decompiled", "file=" + exe, "output=" + out});
+    QVERIFY2(r.exit != 0 && (r.out + r.err).contains("already has files"), qPrintable(r.out + r.err));
+    QVERIFY(cli({"file_name_function", "file=" + exe, "target=SetsTheTitle", "name="}).exit == 0);
+
+    // A 32-bit program: no function table, its functions found by following the code.
+    const QString exe32 = QFileInfo(exe).absolutePath() + "/x86/MMOD-TestTarget.exe";
+    if (QFileInfo::exists(exe32)) {
+        r = cli({"file_functions", "file=" + exe32, "max_results=5000"});
+        const auto entry = QRegularExpression(QStringLiteral(R"((0x[0-9A-F]+)  \S+  callers \d+, calls \d+, \d+ instr \(entry point\))")).match(r.out);
+        QVERIFY2(r.exit == 0 && r.out.contains("32-bit") && entry.hasMatch(), qPrintable(r.out + r.err));
+        r = cli({"file_decompile", "file=" + exe32, "target=" + entry.captured(1)});
+        QVERIFY2(r.exit == 0 && r.out.contains("found by its entry point"), qPrintable(r.out + r.err));
+        r = cli({"file_strings", "file=" + exe32, "text=MMOD test target"});
+        QVERIFY2(r.exit == 0 && r.out.contains("used by "), qPrintable(r.out + r.err));
+    }
+
+    // Mistakes.
+    r = cli({"file_functions", "file=C:/nowhere/Game.exe"});
+    QVERIFY2(r.exit != 0 && (r.out + r.err).contains("There's no file"), qPrintable(r.out + r.err));
+    r = cli({"file_decompile", "file=" + exe, "target=NoSuchFunctionHere"});
+    QVERIFY2(r.exit != 0 && (r.out + r.err).contains("Nothing in MMOD-TestTarget.exe is called"), qPrintable(r.out + r.err));
+    r = cli({"file_decompile", "file=" + exe, "target=Sleep"});
+    QVERIFY2(r.exit != 0 && (r.out + r.err).contains("KERNEL32.dll!Sleep is an import"), qPrintable(r.out + r.err));
+    r = cli({"file_decompile", "file=" + exe, "target=0x10000"});
+    QVERIFY2(r.exit != 0 && (r.out + r.err).contains("isn't inside"), qPrintable(r.out + r.err));
 }
 
 // Putting edited files back into a game (a copy of the fake Godot game's pack): only the files

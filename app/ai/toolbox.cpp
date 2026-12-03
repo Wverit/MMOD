@@ -42,6 +42,7 @@
 #include "../csharp_names.hpp"
 #include "../mono_link.hpp"
 #include "../format.hpp"
+#include "file_tools.hpp"
 
 namespace mmod::app::ai {
 namespace {
@@ -334,6 +335,67 @@ QJsonArray Toolbox::definitions() {
                               {"module", stringProp("Module to search, e.g. Game.exe or UnityPlayer.dll (default: the game's EXE)")},
                               {"max_results", intProp("Default 100, at most 2000")}},
                              {})));
+    // Programs from disk, studied without running them (no game needed), as Ghidra does.
+    const QJsonObject fileProp = stringProp("Path of an EXE or DLL, e.g. C:\\Games\\Game\\Game.exe (64-bit or 32-bit)");
+    const QString fileTarget = "An address (0x140001000), an offset in the file (+1A2B0 or Game.exe+1A2B0), FUN_140001000, "
+                               "or a function's name (yours, or an export)";
+    tools.append(tool("file_functions",
+                      "Studies an EXE or DLL from disk without running it (no game needed): goes through the whole program "
+                      "like Ghidra (from the entry point, exports, function table, the calls between functions and code "
+                      "addresses in data), then lists its functions with how many functions call each and how many it "
+                      "calls. 32-bit programs too. The first call on a file takes a moment; later ones are quick.",
+                      schema({{"file", fileProp},
+                              {"filter", stringProp("Only functions whose name or address contains this")},
+                              {"sort", enumProp({"address", "callers", "size"}, "Order: address (default), most callers, or biggest")},
+                              {"max_results", intProp("Default 200, at most 5000")}},
+                             {"file"})));
+    tools.append(tool("file_decompile",
+                      "Decompiles a function of an EXE or DLL from disk to C (Ghidra's decompiler), without running it. "
+                      "Starts with who calls it, what it calls (functions and imports) and the strings it uses.",
+                      schema({{"file", fileProp}, {"target", stringProp(fileTarget)}, {"max_lines", intProp("Default 300")}},
+                             {"file", "target"})));
+    tools.append(tool("file_references",
+                      "In an EXE or DLL from disk: the instructions that call, jump to, read, write or take the address of "
+                      "something (a function, a global, a string from file_strings, or an import like Sleep), and, for a "
+                      "function, what it calls and the strings it uses.",
+                      schema({{"file", fileProp},
+                              {"target", stringProp(fileTarget + ", or an import (Sleep, KERNEL32.dll!Sleep)")},
+                              {"max_results", intProp("Default 100, at most 1000")}},
+                             {"file", "target"})));
+    tools.append(tool("file_strings",
+                      "Text strings (ASCII or UTF-16) in an EXE or DLL from disk that contain `text` (case-insensitive), "
+                      "each with the functions that use it.",
+                      schema({{"file", fileProp},
+                              {"text", stringProp("Part of the text (empty: all strings)")},
+                              {"max_results", intProp("Default 100, at most 2000")}},
+                             {"file"})));
+    tools.append(tool("file_search_code",
+                      "Searches the decompiled C of every function of an EXE or DLL from disk (or those `filter` picks) for "
+                      "lines containing `text`, e.g. a constant, a call or a field offset. Decompiles everything the first "
+                      "time, which takes a while for big programs (narrow it with filter); later searches are quick.",
+                      schema({{"file", fileProp},
+                              {"text", stringProp("Text to find in the C, e.g. 0x9e8 or Sleep(")},
+                              {"filter", stringProp("Only functions whose name or address contains this")},
+                              {"max_results", intProp("Default 100, at most 2000")}},
+                             {"file", "text"})));
+    tools.append(tool("file_name_function",
+                      "Gives a function of an EXE or DLL from disk a name and an optional note, saved with the project. "
+                      "It's used when decompiling it and code that calls it, in the file and in the running game (same "
+                      "module, same offset). An empty name and note remove it.",
+                      schema({{"file", fileProp},
+                              {"target", stringProp(fileTarget)},
+                              {"name", stringProp("e.g. DrainHunger")},
+                              {"note", stringProp("Optional: what it does, how you found it")}},
+                             {"file", "target", "name"})));
+    tools.append(tool("export_decompiled",
+                      "Writes every function of an EXE or DLL from disk (or those `filter` picks) as C into a new folder: "
+                      "functions\\<name>.c each (with its callers, calls and strings), index.tsv (one line per function), "
+                      "calls.tsv (who calls what) and strings.tsv (each string and the functions using it). Big programs "
+                      "take a long time (tens of thousands of functions): narrow it with filter first if you can.",
+                      schema({{"file", fileProp},
+                              {"output", stringProp("A new or empty folder")},
+                              {"filter", stringProp("Only functions whose name or address contains this")}},
+                             {"file", "output"})));
     tools.append(tool("watch_access",
                       "Finds the game code that writes (or reads, or runs) a value: watches it with a CPU breakpoint "
                       "for a few seconds while the game runs and lists each instruction and how often it hit. Ask the "
@@ -721,7 +783,7 @@ bool Toolbox::runsInBackground(const QString& name) {
            name == QLatin1String("unreal_find_objects") || name == QLatin1String("watch_access") ||
            name == QLatin1String("watch_changes") || name == QLatin1String("pointer_scan") ||
            name == QLatin1String("pointer_rescan") || name == QLatin1String("dump_game") ||
-           name == QLatin1String("mono_outline_classes");
+           name == QLatin1String("mono_outline_classes") || (isFileTool(name) && name != QLatin1String("file_name_function"));
 }
 
 void Toolbox::setProcess(mmod::Process* process, const mmod::ModuleMap& modules) {
@@ -770,6 +832,10 @@ ToolResult Toolbox::run(const ToolCall& call) {
     if (n == "unreal_changes") return unrealChanges(call.input);
     if (n == "check_lua") return checkLua(call.input);
     if (n == "dump_game") return dumpGameTool(call.input);
+    if (isFileTool(n)) {
+        if (runsInBackground(n)) scanProgress_.cancel = false;
+        return runFileTool(n, call.input, &scanProgress_.cancel);
+    }
     if (!process_) {
         return {frontend_ == Frontend::Agent ? "Not attached to a game. Use attach with the game's process name or PID."
                                              : "Not attached to a game. Ask the user to pick their game in the Processes tab.",

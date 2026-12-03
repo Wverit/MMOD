@@ -55,6 +55,7 @@ void FunctionNotes::set(const QString& key, const FunctionNote& note) {
             notes_[key] = {note.name.trimmed(), note.note.trimmed()};
         }
     }
+    ++version_;
     emit changed();
 }
 
@@ -80,6 +81,7 @@ void FunctionNotes::fromJson(const QJsonArray& array) {
             notes_[key] = {o.value(QStringLiteral("name")).toString(), o.value(QStringLiteral("note")).toString()};
         }
     }
+    ++version_;
     emit changed();
 }
 
@@ -89,6 +91,7 @@ void FunctionNotes::clear() {
         if (notes_.empty()) return;
         notes_.clear();
     }
+    ++version_;
     emit changed();
 }
 

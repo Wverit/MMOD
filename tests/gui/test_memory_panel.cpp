@@ -2,6 +2,8 @@
 // MMOD-TestTarget.exe, whose hunger value is drained 50 times a second by one instruction.
 // Set MMOD_SCREENSHOT_DIR to save screenshots.
 
+#include <algorithm>
+
 #include <QCheckBox>
 #include <QAction>
 #include <QCoreApplication>
@@ -1053,7 +1055,11 @@ void MemoryPanelTest::decompileTab() {
     QVERIFY2(panel->openFile(QStringLiteral(MMOD_TEST_TARGET_PATH), &error), qPrintable(error));
     auto* list = window.findChild<QTreeWidget*>(QStringLiteral("decompileFunctionList"));
     QVERIFY(list->topLevelItemCount() > 20);
-    QCOMPARE(list->topLevelItem(0)->text(0), QStringLiteral("(entry point)"));
+    const auto entries = list->findItems(QStringLiteral("(entry point)"), Qt::MatchExactly);
+    QCOMPARE(entries.size(), 1);
+    // Whole-program analysis: callers are counted, and a function shows who calls it.
+    const auto called = list->findItems(QStringLiteral("*"), Qt::MatchWildcard);
+    QVERIFY(std::any_of(called.begin(), called.end(), [](QTreeWidgetItem* i) { return i->text(2).toInt() > 0; }));
     // Somewhere it calls Sleep (the hunger timer): a call through an import reads by name.
     bool sawSleep = false;
     for (int i = 0; i < list->topLevelItemCount() && !sawSleep; ++i) {
@@ -1071,7 +1077,9 @@ void MemoryPanelTest::decompileTab() {
     QVERIFY2(panel->decompileInFile(fileImage->image_base() + (hungerCode_ - exe->base), &error), qPrintable(error));
     QVERIFY2(panel->code().contains(QStringLiteral("DrainHunger(")), qPrintable(panel->code()));
     // Strings in the file, and who uses one.
-    QVERIFY(panel->decompileInFile(list->topLevelItem(0)->data(0, Qt::UserRole).toULongLong()));
+    QVERIFY(panel->code().contains(QStringLiteral("// Called by: ")));
+    QVERIFY(panel->decompileInFile(entries[0]->data(0, Qt::UserRole).toULongLong()));
+    QVERIFY2(panel->code().contains(QStringLiteral("found by its entry point")), qPrintable(panel->code().left(500)));
     QVERIFY2(panel->showStrings(QStringLiteral("MMOD test target"), &error) >= 1, qPrintable(error));
     window.findChild<QLineEdit*>(QStringLiteral("decompileFilterEdit"))->setText(QStringLiteral("entry"));
     QCOMPARE(list->topLevelItemCount(), 1);

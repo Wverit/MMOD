@@ -83,7 +83,8 @@ bool Session::isReadOnly(const QString& tool) {
                                       "read_value", "scan_results", "read_memory", "disassemble", "dissect",
                                       "watch_changes", "assemble", "check_script", "injection_template", "check_lua",
                                       "mono_find_classes", "mono_describe", "mono_find_objects", "mono_method", "unity_scene", "unreal_functions",
-                                      "decompile", "find_references", "find_strings", "csharp_source",
+                                      "decompile", "find_references", "find_strings", "csharp_source", "file_functions", "file_decompile",
+                                      "file_references", "file_strings", "file_search_code",
                                       "pointer_scan", "pointer_rescan"};
     return readOnly.contains(tool);
 }

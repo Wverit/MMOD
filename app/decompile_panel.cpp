@@ -491,7 +491,10 @@ DecompilePanel::DecompilePanel(QWidget* parent) : QWidget(parent) {
     filterEdit_->setClearButtonEnabled(true);
     functions_ = new QTreeWidget(fileSide_);
     functions_->setObjectName(QStringLiteral("decompileFunctionList"));
-    functions_->setHeaderLabels({tr("Function"), tr("Address")});
+    functions_->setHeaderLabels({tr("Function"), tr("Address"), tr("Callers")});
+    functions_->setSortingEnabled(true);
+    functions_->sortByColumn(1, Qt::AscendingOrder);
+    functions_->headerItem()->setToolTip(2, tr("How many functions call it"));
     functions_->setRootIsDecorated(false);
     functions_->setUniformRowHeights(true);
     functions_->setColumnWidth(0, 240);
@@ -546,10 +549,7 @@ DecompilePanel::DecompilePanel(QWidget* parent) : QWidget(parent) {
     connect(&CSharpNames::instance(), &CSharpNames::changed, this, [this] { forgetGameDecompilers(); });
     connect(&FunctionNotes::instance(), &FunctionNotes::changed, this, [this] {
         forgetGameDecompilers();
-        if (file_) {
-            std::string ignored;
-            makeFileDecompiler(&ignored);
-        }
+        if (file_) fillFunctions(filterEdit_->text());
     });
     connect(callers, &QPushButton::clicked, this, [this] {
         QString error;
@@ -640,7 +640,7 @@ bool DecompilePanel::decompileText(const QString& text, QString* error) {
     if (file_ && (!process_ || !t.contains('+'))) {
         bool ok = false;
         const auto at = t.startsWith(QStringLiteral("0x"), Qt::CaseInsensitive) ? t.mid(2).toULongLong(&ok, 16) : t.toULongLong(&ok, 16);
-        const bool inFile = ok && at >= file_->image_base() && at - file_->image_base() < file_->image_size();
+        const bool inFile = ok && file_->contains(at);
         if (inFile || (ok && !process_)) return decompileInFile(at, error);
     }
     QString why;
@@ -661,64 +661,32 @@ void DecompilePanel::chooseFile() {
 }
 
 bool DecompilePanel::openFile(const QString& path, QString* error) {
-    std::string why;
-    auto image = mmod::PeImage::from_file(path.toStdWString(), &why);
-    if (!image) {
-        if (error) *error = QString::fromStdString(why);
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    whatLabel_->setText(tr("Going through %1: finding its functions and the calls between them…").arg(QFileInfo(path).fileName()));
+    whatLabel_->repaint();
+    QString why;
+    auto file = ProgramFile::open(path, &why);
+    QApplication::restoreOverrideCursor();
+    if (!file) {
+        if (error) *error = why;
+        whatLabel_->clear();
         return false;
     }
-
-    file_ = std::move(image);
-    fileName_ = QFileInfo(path).fileName();
-    std::string problem;
-    if (!makeFileDecompiler(&problem)) {
-        file_.reset();
-        if (error) *error = QString::fromStdString(problem);
-        return false;
-    }
+    file_ = std::move(file);
     fileSide_->show();
     fillFunctions(filterEdit_->text());
-    whatLabel_->setText(tr("%1 (from disk): %n function(s) in its function table, %2 exports, %3 imports. "
-                           "Double-click a function to decompile it.",
-                           nullptr, static_cast<int>(file_->functions().size()))
-                            .arg(fileName_)
-                            .arg(file_->exports().size())
-                            .arg(file_->imports().size()));
-    emit logMessage(tr("Opened %1 from disk.").arg(path));
-    return true;
-}
-
-bool DecompilePanel::makeFileDecompiler(std::string* error) {
-    const mmod::PeImage* img = &*file_;
-    mmod::decompiler::CodeSource source;
-    source.read = [img](mmod::Address at, void* out, std::size_t size) -> std::size_t {
-        if (at < img->image_base() || at - img->image_base() >= img->image_size()) return 0;
-        return img->read(static_cast<std::uint32_t>(at - img->image_base()), out, size);
-    };
-    source.name = [img](mmod::Address at) -> std::string {
-        if (at < img->image_base()) return {};
-        return img->name_at(static_cast<std::uint32_t>(at - img->image_base()));
-    };
-    fileDecompiler_ = mmod::decompiler::Decompiler::create(source, mmod::decompiler::default_language_dir(), error,
-                                                           !img->is_64bit());
-    if (!fileDecompiler_) return false;
-    for (const auto& imp : file_->imports()) {
-        fileDecompiler_->name_code_pointer(file_->image_base() + imp.slot_rva, imp.dll + "!" + imp.name);
-    }
-    for (const auto& e : file_->exports()) {
-        if (!e.name.empty() && e.forward.empty()) fileDecompiler_->name_function(file_->image_base() + e.rva, e.name);
-    }
-    // Names you gave functions of this module (in the game or here) apply here too.
-    for (const auto& f : file_->functions()) {
-        const auto note = FunctionNotes::instance().find(FunctionNotes::keyForFile(fileName_, f.start));
-        if (note && !note->name.isEmpty()) fileDecompiler_->name_function(file_->image_base() + f.start, note->name.toStdString());
-    }
+    whatLabel_->setText(tr("%1 (from disk, %2): %n function(s) found, %3 export(s), %4 import(s). Double-click a function "
+                           "to decompile it.",
+                           nullptr, static_cast<int>(file_->map().functions().size()))
+                            .arg(file_->fileName(), file_->image().is_64bit() ? tr("64-bit") : tr("32-bit"))
+                            .arg(file_->image().exports().size())
+                            .arg(file_->image().imports().size()));
+    emit logMessage(tr("Opened %1 from disk: %n function(s).", nullptr, static_cast<int>(file_->map().functions().size())).arg(path));
     return true;
 }
 
 void DecompilePanel::closeFile() {
     file_.reset();
-    fileDecompiler_.reset();
     functions_->clear();
     fileSide_->hide();
     // What was shown came from the file: nothing of it applies any more.
@@ -736,60 +704,44 @@ void DecompilePanel::closeFile() {
 void DecompilePanel::fillFunctions(const QString& filter) {
     functions_->clear();
     if (!file_) return;
-    const mmod::Address base = file_->image_base();
-    int listed = 0;
-    auto add = [&](const QString& name, std::uint32_t rva) {
-        if (listed >= kMaxListed) return;
-        if (!filter.isEmpty() && !name.contains(filter, Qt::CaseInsensitive)) return;
-        auto* item = new QTreeWidgetItem(functions_, {name, formatAddress(base + rva)});
-        item->setData(0, Qt::UserRole, static_cast<qulonglong>(base + rva));
-        ++listed;
-    };
-    if (file_->entry_rva()) add(tr("(entry point)"), file_->entry_rva());
-    for (const auto& e : file_->exports()) {
-        if (!e.forward.empty()) continue;
-        const auto* s = file_->section_at(e.rva);
-        if (!s || !s->executable()) continue;
-        add(e.name.empty() ? QStringLiteral("#%1").arg(e.ordinal) : QString::fromStdString(e.name), e.rva);
+    QList<QTreeWidgetItem*> items;
+    for (const auto& f : file_->map().functions()) {
+        if (items.size() >= kMaxListed) break;
+        QString name = file_->name(f.start);
+        if (f.found == mmod::FoundBy::Entry && name.startsWith(QStringLiteral("FUN_"))) name = tr("(entry point)");
+        if (!filter.isEmpty() && !name.contains(filter, Qt::CaseInsensitive) &&
+            !formatAddress(f.start).contains(filter, Qt::CaseInsensitive)) {
+            continue;
+        }
+        const auto callers = file_->map().callers(f.start).size();
+        auto* item = new QTreeWidgetItem({name,
+                                          formatAddress(f.start), QString::number(callers)});
+        item->setData(0, Qt::UserRole, static_cast<qulonglong>(f.start));
+        item->setData(2, Qt::DisplayRole, static_cast<qulonglong>(callers));
+        item->setToolTip(0, tr("Found by its %1; %n instruction(s)", nullptr, static_cast<int>(f.instructions))
+                                .arg(QString::fromUtf8(mmod::to_string(f.found).data())));
+        items << item;
     }
-    for (const auto& f : file_->functions()) {
-        if (!file_->name_at(f.start).empty()) continue;  // listed by name above
-        add(QStringLiteral("FUN_%1").arg(hex(base + f.start)), f.start);
-    }
+    functions_->addTopLevelItems(items);
 }
 
 bool DecompilePanel::decompileInFile(mmod::Address address, QString* error) {
-    if (!file_ || !fileDecompiler_) {
+    if (!file_) {
         if (error) *error = tr("Open a file first.");
         return false;
     }
-    const mmod::Address base = file_->image_base();
-    if (address < base || address - base >= file_->image_size()) {
-        if (error) *error = tr("%1 isn't inside %2 (it's at %3 to %4).")
-                                .arg(formatAddress(address), fileName_, formatAddress(base), formatAddress(base + file_->image_size()));
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    Decompiled d = file_->decompile(address);
+    QApplication::restoreOverrideCursor();
+    if (!file_->contains(address)) {
+        if (error) *error = d.error;
         return false;
     }
-    const auto rva = static_cast<std::uint32_t>(address - base);
-    mmod::Address start = address;
-    if (const auto f = file_->function_at(rva)) start = base + f->start;
-    std::string name = file_->name_at(static_cast<std::uint32_t>(start - base));
-    const auto note = FunctionNotes::instance().find(FunctionNotes::keyForFile(fileName_, static_cast<std::uint32_t>(start - base)));
-    if (note && !note->name.isEmpty()) name = note->name.toStdString();
-    QApplication::setOverrideCursor(Qt::WaitCursor);
-    const auto r = fileDecompiler_->decompile(start, name);
-    QApplication::restoreOverrideCursor();
-    Decompiled d;
-    d.ok = r.ok;
-    d.code = QString::fromStdString(r.code).trimmed();
-    if (note && !note->note.isEmpty()) d.code = QStringLiteral("// Note: ") + QString(note->note).replace('\n', QStringLiteral("\n// ")) + "\n" + d.code;
-    d.error = QString::fromStdString(r.error);
-    d.start = start;
-    d.name = QString::fromStdString(name);
+    if (const auto* f = file_->map().at(d.start); f && d.ok) d.code = file_->describe(*f, 12) + "\n" + d.code;
     show(d, tr("%1 in %2 (from disk) at %3 (+%4)")
-                .arg(d.name.isEmpty() ? QStringLiteral("FUN_%1").arg(hex(start)) : d.name, fileName_, formatAddress(start),
-                     hex(start - base)));
+                .arg(d.name, file_->fileName(), formatAddress(d.start), hex(d.start - file_->base())));
     shownInFile_ = true;
-    targetEdit_->setText(formatAddress(start));
+    targetEdit_->setText(formatAddress(d.start));
     if (!d.ok && error) *error = d.error;
     return d.ok;
 }
@@ -825,8 +777,8 @@ int DecompilePanel::showReferencesIn(mmod::Address address, bool inFile, QString
     QString where;
     QApplication::setOverrideCursor(Qt::WaitCursor);
     if (inFile && file_) {
-        refs = mmod::find_references(mmod::image_reader(*file_), mmod::code_ranges(*file_, file_->image_base()), address, 1000);
-        where = fileName_;
+        refs = mmod::find_references(file_->reader(), mmod::code_ranges(file_->image(), file_->base()), address, 1000);
+        where = file_->fileName();
     } else if (process_) {
         QString why;
         refs = findReferencesInGame(*process_, modules_, address, {}, 1000, &where, &why);
@@ -854,9 +806,9 @@ int DecompilePanel::showStrings(const QString& text, QString* error) {
     QApplication::setOverrideCursor(Qt::WaitCursor);
     const bool inFile = file_ && (shownInFile_ || !process_);
     if (inFile) {
-        found = mmod::find_strings(mmod::image_reader(*file_), mmod::data_ranges(*file_, file_->image_base()), 4,
+        found = mmod::find_strings(file_->reader(), mmod::data_ranges(file_->image(), file_->base()), 4,
                                    text.toStdString(), 5000);
-        where = fileName_;
+        where = file_->fileName();
     } else if (process_) {
         QString module;
         if (shownStart_) {
@@ -908,7 +860,7 @@ bool DecompilePanel::openResult(int row, QString* error) {
 
 QString DecompilePanel::shownKey() const {
     if (shownInFile_ && file_) {
-        return FunctionNotes::keyForFile(fileName_, static_cast<std::uint32_t>(shownStart_ - file_->image_base()));
+        return file_->key(shownStart_);
     }
     return process_ ? FunctionNotes::keyFor(*process_, modules_, shownStart_) : QString();
 }

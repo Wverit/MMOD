@@ -9,6 +9,8 @@
 #include <mmod/core/process.hpp>
 #include <mmod/core/xref.hpp>
 
+#include "program_file.hpp"
+
 class QLabel;
 class QLineEdit;
 class QPlainTextEdit;
@@ -20,15 +22,6 @@ class Decompiler;
 }
 
 namespace mmod::app {
-
-// A function decompiled to C, wherever it came from.
-struct Decompiled {
-    bool ok = false;
-    QString code;
-    QString error;
-    mmod::Address start = 0;  // where the function starts
-    QString name;
-};
 
 // Decompiles the function containing `address` in the game: its start comes from the C# runtime
 // (Unity games, once connected), the module's function table, or the padding before it. Names
@@ -91,16 +84,13 @@ private:
 
     mmod::Process* process_ = nullptr;
     mmod::ModuleMap modules_;
-    std::optional<mmod::PeImage> file_;
-    QString fileName_;
-    std::unique_ptr<mmod::decompiler::Decompiler> fileDecompiler_;
+    std::shared_ptr<ProgramFile> file_;
     mmod::Address shownStart_ = 0;
     bool shownInFile_ = false;
     void showResults(const QString& title, const std::vector<mmod::CodeReference>& refs, bool inFile);
     // References to `address` in the file (inFile) or the game.
     int showReferencesIn(mmod::Address address, bool inFile, QString* error);
     QString shownKey() const;
-    bool makeFileDecompiler(std::string* error);
 
     QLineEdit* targetEdit_ = nullptr;
     QPushButton* decompileButton_ = nullptr;

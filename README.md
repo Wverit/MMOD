@@ -212,8 +212,14 @@ the source and how to contribute.
   text and, for any string, the code that uses it; **Rename…** gives the function your own name
   and note, saved with the project and used everywhere it's called (names given in a file from
   disk apply in the running game too, and the other way round). **Open file…** studies an EXE or DLL from disk
-  without running it: its functions (entry point, exports, and everything in its function table)
-  are listed, and double-clicking one decompiles it. Agents get `decompile`; Lua `decompile(addr)`.
+  without running it, as Ghidra does: MMOD goes through the whole program (from its entry point,
+  exports and function table, following the calls between functions and code addresses kept in
+  data, so 32-bit programs work too) and lists every function with how many functions call it;
+  double-clicking one decompiles it, headed by who calls it, what it calls and the strings it uses.
+  Agents get `decompile`; Lua `decompile(addr)`. For files from disk (no game needed) agents get
+  `file_functions`, `file_decompile`, `file_references`, `file_strings`, `file_search_code`,
+  `file_name_function` and `export_decompiled` (every function as a .c file, with an index, a call
+  list and the strings each uses).
   The decompiler is Ghidra's C++ decompiler (Apache 2.0, from radareorg/ghidra-native), with the
   x86-64 language compiled at build time.
 

@@ -1,5 +1,20 @@
 # Changes
 
+## Next
+
+- **Decompile tab: whole-program analysis, as Ghidra does.** Opening an EXE or DLL from disk now
+  goes through the whole program: every function the code leads to (from the entry point, exports,
+  the function table, the calls between functions and code addresses kept in data), who calls
+  each one, what it calls and the strings it uses. 32-bit programs, which have no function table,
+  get their functions listed now too (before, only the entry point and exports). The function list
+  shows how many functions call each one, and a decompiled function starts with its callers, its
+  calls and its strings. A function that only jumps to another (a thunk) or ends by jumping to
+  another is shown calling it, instead of with the other function's code inside it.
+- **Agents can study programs from disk without running them:** `file_functions`,
+  `file_decompile`, `file_references`, `file_strings`, `file_search_code` (search all the
+  decompiled C), `file_name_function` and `export_decompiled` (every function as a .c file, with an
+  index, the calls between them and the strings they use).
+
 ## 1.4.0 (2026-12-03)
 
 - **Dump game files: Godot 3 games.** Their compiled scripts (Godot 3.1 to 3.6) come out as GDScript

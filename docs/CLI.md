@@ -347,6 +347,93 @@ Lists text strings (ASCII or UTF-16) in a module of the game that contain `text`
 | `module` | string | no | Module to search, e.g. Game.exe or UnityPlayer.dll (default: the game's EXE) |
 | `text` | string | no | Part of the text (empty: all strings) |
 
+### file_functions
+
+Studies an EXE or DLL from disk without running it (no game needed): goes through the whole program like Ghidra (from the entry point, exports, function table, the calls between functions and code addresses in data), then lists its functions with how many functions call each and how many it calls. 32-bit programs too. The first call on a file takes a moment; later ones are quick.
+
+`mmod-cli file_functions <file> [filter=…] [max_results=…] [sort=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `file` | string | yes | Path of an EXE or DLL, e.g. C:\Games\Game\Game.exe (64-bit or 32-bit) |
+| `filter` | string | no | Only functions whose name or address contains this |
+| `max_results` | integer | no | Default 200, at most 5000 |
+| `sort` | string: address, callers, size | no | Order: address (default), most callers, or biggest |
+
+### file_decompile
+
+Decompiles a function of an EXE or DLL from disk to C (Ghidra's decompiler), without running it. Starts with who calls it, what it calls (functions and imports) and the strings it uses.
+
+`mmod-cli file_decompile <file> <target> [max_lines=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `file` | string | yes | Path of an EXE or DLL, e.g. C:\Games\Game\Game.exe (64-bit or 32-bit) |
+| `max_lines` | integer | no | Default 300 |
+| `target` | string | yes | An address (0x140001000), an offset in the file (+1A2B0 or Game.exe+1A2B0), FUN_140001000, or a function's name (yours, or an export) |
+
+### file_references
+
+In an EXE or DLL from disk: the instructions that call, jump to, read, write or take the address of something (a function, a global, a string from file_strings, or an import like Sleep), and, for a function, what it calls and the strings it uses.
+
+`mmod-cli file_references <file> <target> [max_results=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `file` | string | yes | Path of an EXE or DLL, e.g. C:\Games\Game\Game.exe (64-bit or 32-bit) |
+| `max_results` | integer | no | Default 100, at most 1000 |
+| `target` | string | yes | An address (0x140001000), an offset in the file (+1A2B0 or Game.exe+1A2B0), FUN_140001000, or a function's name (yours, or an export), or an import (Sleep, KERNEL32.dll!Sleep) |
+
+### file_strings
+
+Text strings (ASCII or UTF-16) in an EXE or DLL from disk that contain `text` (case-insensitive), each with the functions that use it.
+
+`mmod-cli file_strings <file> [max_results=…] [text=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `file` | string | yes | Path of an EXE or DLL, e.g. C:\Games\Game\Game.exe (64-bit or 32-bit) |
+| `max_results` | integer | no | Default 100, at most 2000 |
+| `text` | string | no | Part of the text (empty: all strings) |
+
+### file_search_code
+
+Searches the decompiled C of every function of an EXE or DLL from disk (or those `filter` picks) for lines containing `text`, e.g. a constant, a call or a field offset. Decompiles everything the first time, which takes a while for big programs (narrow it with filter); later searches are quick.
+
+`mmod-cli file_search_code <file> <text> [filter=…] [max_results=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `file` | string | yes | Path of an EXE or DLL, e.g. C:\Games\Game\Game.exe (64-bit or 32-bit) |
+| `filter` | string | no | Only functions whose name or address contains this |
+| `max_results` | integer | no | Default 100, at most 2000 |
+| `text` | string | yes | Text to find in the C, e.g. 0x9e8 or Sleep( |
+
+### file_name_function
+
+Gives a function of an EXE or DLL from disk a name and an optional note, saved with the project. It's used when decompiling it and code that calls it, in the file and in the running game (same module, same offset). An empty name and note remove it.
+
+`mmod-cli file_name_function <file> <target> <name> [note=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `file` | string | yes | Path of an EXE or DLL, e.g. C:\Games\Game\Game.exe (64-bit or 32-bit) |
+| `name` | string | yes | e.g. DrainHunger |
+| `note` | string | no | Optional: what it does, how you found it |
+| `target` | string | yes | An address (0x140001000), an offset in the file (+1A2B0 or Game.exe+1A2B0), FUN_140001000, or a function's name (yours, or an export) |
+
+### export_decompiled
+
+Writes every function of an EXE or DLL from disk (or those `filter` picks) as C into a new folder: functions\<name>.c each (with its callers, calls and strings), index.tsv (one line per function), calls.tsv (who calls what) and strings.tsv (each string and the functions using it). Big programs take a long time (tens of thousands of functions): narrow it with filter first if you can.
+
+`mmod-cli export_decompiled <file> <output> [filter=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `file` | string | yes | Path of an EXE or DLL, e.g. C:\Games\Game\Game.exe (64-bit or 32-bit) |
+| `filter` | string | no | Only functions whose name or address contains this |
+| `output` | string | yes | A new or empty folder |
+
 ### watch_access
 
 Finds the game code that writes (or reads, or runs) a value: watches it with a CPU breakpoint for a few seconds while the game runs and lists each instruction and how often it hit. Ask the user to make the value change in the game during the watch (for hunger, just wait). Only one watch per game at a time. Each instruction comes with where it was called from; when the instruction is shared code (memcpy in a runtime DLL, common in Unreal Blueprint games) the callers are the interesting part, and freeze_value is usually the better fix. In Unreal games each instruction also lists the Blueprint functions that were running (e.g. BP_PlayerInventory_C.UpdateHunger). Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...), a Mono path in Unity games after mono_connect (mono:Namespace.Class.staticField.field..., mono:object:<hex>.field; il2cpp: works the same), a Godot path in Godot 4 games (godot:main/Player.health), or an address: hex (1F2A3B4C5D0), Module.exe+1A2B0, or a pointer chain like Module.exe+1A2B0 -> 30 -> 8.

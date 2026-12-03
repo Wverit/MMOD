@@ -4,15 +4,19 @@ qt_add_library(mmod_app STATIC
     address_list.hpp
     agent_activity.cpp
     analysis.cpp
+    program_file.cpp
     crash_report.cpp
     crash_report.hpp
     analysis.hpp
+    program_file.hpp
     agent_activity.hpp
     ai/assistant.cpp
     ai/assistant.hpp
     ai/credentials.cpp
     ai/credentials.hpp
     ai/toolbox.cpp
+    ai/file_tools.cpp
+    ai/file_tools.hpp
     ai/toolbox.hpp
     ai/transport.cpp
     ai/transport.hpp

@@ -66,7 +66,10 @@ public:
 
     // Decompiles the function starting at `entry`. `name` names it in the output (empty: a name
     // from the source, or "FUN_<address>").
-    Result decompile(Address entry, const std::string& name = {});
+    // `tail_calls`: jump instructions in it that go to other functions (tail calls, or a thunk's
+    // one jump), read as calls followed by a return instead of being followed into the other
+    // function's code.
+    Result decompile(Address entry, const std::string& name = {}, const std::vector<Address>& tail_calls = {});
     // Names a pointer to code at `slot` (e.g. an import slot: "KERNEL32.dll!Sleep"), so calls
     // through it read as Sleep(...). Does nothing if the address already has a name.
     void name_code_pointer(Address slot, const std::string& name);

@@ -4,6 +4,7 @@
 #include <QObject>
 #include <QString>
 
+#include <atomic>
 #include <map>
 #include <mutex>
 #include <optional>
@@ -38,6 +39,8 @@ public:
     // An empty name and note removes the entry.
     void set(const QString& key, const FunctionNote& note);
     int count() const;
+    // Goes up with every change (to tell whether names known earlier are still current).
+    int version() const { return version_; }
 
     QJsonArray toJson() const;
     void fromJson(const QJsonArray& array);
@@ -49,6 +52,7 @@ signals:
 private:
     mutable std::mutex lock_;
     std::map<QString, FunctionNote> notes_;
+    std::atomic<int> version_{0};
 };
 
 }  // namespace mmod::app
