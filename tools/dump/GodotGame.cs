@@ -1,9 +1,10 @@
 // A Godot game's pack, dumped: scripts as text (compiled ones decompiled), textures as PNG (or the
-// WebP the game has), text files as they are, and with "everything else", every file in the pack
-// as it is. Files are named by the game's own paths: the .import and .remap files say which
+// WebP the game has), sounds as OGG/WAV/MP3, 3D models as OBJ, text files as they are, and with
+// "everything else", every file in the pack as it is. Files are named by the game's own paths: the .import and .remap files say which
 // original file (e.g. art/player.png, player.gd) each imported or compiled one came from.
 
 using System.Buffers.Binary;
+using System.Security.Cryptography;
 using System.Text;
 using System.Text.RegularExpressions;
 using AssetsTools.NET.Texture;
@@ -16,6 +17,10 @@ internal sealed class GodotGame : GameFiles
     private readonly Names names_ = new();
     private readonly Dictionary<string, int> failed_ = new();
     private readonly Dictionary<string, string> firstError_ = new();
+    private readonly HashSet<string> meshes_ = new();
+
+    private static readonly string[] SoundExtensions = { ".oggvorbisstr", ".sample", ".mp3str" };
+    private static readonly string[] ResourceExtensions = { ".oggvorbisstr", ".sample", ".mp3str", ".scn", ".res", ".mesh" };
 
     public GodotGame(GodotPack pack) => pack_ = pack;
 
@@ -36,7 +41,7 @@ internal sealed class GodotGame : GameFiles
         if (pack_.FormatVersion < 2)
         {
             job.Log.Note("This is a Godot 3 game: its text files, and with \"Fonts, videos and other files\" every file in " +
-                         "its pack, are copied; its compiled scripts and textures can't be converted yet.");
+                         "its pack, are copied; its compiled scripts, textures, sounds and models can't be converted yet.");
         }
         // Where each imported or compiled file came from.
         var original = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -77,6 +82,11 @@ internal sealed class GodotGame : GameFiles
                 {
                     Texture(job, entry, source);
                 }
+                else if (ResourceExtensions.Contains(ext) && pack_.FormatVersion >= 2 &&
+                         (job.Wants("audio") || job.Wants("models")))
+                {
+                    Media(job, entry, source, ext);
+                }
                 else if (TextExtensions.Contains(ext) && job.Wants("text"))
                 {
                     Write(job, "text", "Text", entry.Path, pack_.ReadFile(entry));
@@ -84,7 +94,14 @@ internal sealed class GodotGame : GameFiles
             }
             catch (Exception e)
             {
-                var what = ext switch { ".gdc" => "scripts", ".ctex" => "textures", _ => "files" };
+                var what = ext switch
+                {
+                    ".gdc" => "scripts",
+                    ".ctex" => "textures",
+                    ".oggvorbisstr" or ".sample" or ".mp3str" => "sounds",
+                    ".scn" or ".res" or ".mesh" => "scenes and resources (models in them are missing)",
+                    _ => "files",
+                };
                 failed_[what] = failed_.GetValueOrDefault(what) + 1;
                 firstError_.TryAdd(what, $"{entry.Path}: {e.Message}");
             }
@@ -104,11 +121,6 @@ internal sealed class GodotGame : GameFiles
         }
         job.Log.Progress(entries.Count, entries.Count, "Pack");
         if (encrypted > 0) job.Log.Note($"{encrypted} files in the pack are encrypted and were left out.");
-        if (job.Wants("audio") || job.Wants("models"))
-        {
-            job.Log.Note("Godot games' sounds and 3D models aren't converted yet; with \"Fonts, videos and other files\" " +
-                         "ticked, their files are copied as they are (into Files).");
-        }
         foreach (var (what, count) in failed_)
         {
             job.Log.Note($"{count} {what} couldn't be converted (the first: {firstError_[what]}).");
@@ -120,6 +132,56 @@ internal sealed class GodotGame : GameFiles
         var path = names_.Take(Path.Combine(job.Output, folder), relative, Path.GetExtension(relative));
         File.WriteAllBytes(path, bytes);
         job.Log.Wrote(kind, path);
+    }
+
+    // ---- Sounds and models (Godot 4's binary resources) ------------------------------------------
+
+    // A sound file's sound is named by the file it was imported from (sounds/shot.ogg); sounds and
+    // meshes inside a scene by the scene and their own names. The same mesh in several scenes is
+    // written once.
+    private void Media(DumpJob job, GodotPack.Entry entry, string source, string ext)
+    {
+        var bytes = pack_.ReadFile(entry);
+        if (!GodotResource.IsResource(bytes)) return;
+        var file = GodotResource.Read(bytes);
+        var name = Path.ChangeExtension(source, null);
+        var soundFile = SoundExtensions.Contains(ext);
+        // A mesh's shadow copy (its shape only) isn't a model of its own.
+        var shadows = file.Resources.Select(r => file.Resolve(r.Props.GetValueOrDefault("shadow_mesh")))
+                          .Where(r => r != null).ToHashSet();
+        int sounds = 0, models = 0;
+        foreach (var r in file.Resources)
+        {
+            var own = r.Props.GetValueOrDefault("resource_name") as string;
+            if (r.Type.StartsWith("AudioStream") && job.Wants("audio"))
+            {
+                var sound = GodotMedia.Sound(file, r);
+                if (sound == null) continue;
+                ++sounds;
+                var relative = soundFile && r == file.Resources[^1]
+                    ? name
+                    : $"{name}/{(string.IsNullOrEmpty(own) ? $"sound_{sounds}" : own)}";
+                Write(job, "audio", "Audio", relative + sound.Value.Extension, sound.Value.Data);
+            }
+            else if (r.Type == "ArrayMesh" && job.Wants("models") && !shadows.Contains(r))
+            {
+                var mesh = GodotMedia.ReadMesh(r);
+                if (mesh == null) continue;
+                ++models;
+                var shape = new byte[(mesh.Positions.Count + mesh.Uvs.Count) * 4];
+                Buffer.BlockCopy(mesh.Positions.ToArray(), 0, shape, 0, mesh.Positions.Count * 4);
+                Buffer.BlockCopy(mesh.Uvs.ToArray(), 0, shape, mesh.Positions.Count * 4, mesh.Uvs.Count * 4);
+                var key = Convert.ToHexString(SHA256.HashData(shape.Concat(mesh.Groups.SelectMany(g => g.Triangles).SelectMany(BitConverter.GetBytes)).ToArray()));
+                lock (meshes_)
+                {
+                    if (!meshes_.Add(key)) continue;
+                }
+                var path = names_.Take(Path.Combine(job.Output, "Models"),
+                                       $"{name}/{(string.IsNullOrEmpty(own) ? $"mesh_{models}" : own)}", ".obj");
+                GodotMedia.WriteObj(mesh, path, Path.GetFileNameWithoutExtension(path));
+                job.Log.Wrote("models", path);
+            }
+        }
     }
 
     // ---- Textures (.ctex, Godot 4's CompressedTexture2D) ---------------------------------------

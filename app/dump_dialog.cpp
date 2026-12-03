@@ -100,8 +100,7 @@ DumpDialog::DumpDialog(const QString& gameFolder, QWidget* parent) : QDialog(par
     kinds_[QStringLiteral("audio")]->setToolTip(tr("Every sound and music track: OGG (Vorbis), WAV or MP3, as the game has it."));
     kinds_[QStringLiteral("text")]->setToolTip(tr("Text assets: data tables, dialogue, JSON, and binary data files the game reads."));
     kinds_[QStringLiteral("other")]->setToolTip(
-        tr("Unity games: fonts and videos. Godot games: every file in the game's pack as it is (its scenes, sounds and "
-           "models too, which aren't converted yet)."));
+        tr("Unity games: fonts and videos. Godot games: every file in the game's pack as it is."));
     allAssemblies_ = new QCheckBox(tr("Also Unity's and .NET's own assemblies"));
     allAssemblies_->setObjectName(QStringLiteral("dumpAllAssemblies"));
     allAssemblies_->setToolTip(tr("Unity (Mono) games: normally only the game's own code (and its plugins) is decompiled."));

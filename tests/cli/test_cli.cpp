@@ -574,6 +574,34 @@ void CliTest::dumpGame() {
     QFile json(godotOut + "/Text/data/items.json");
     QVERIFY(json.open(QIODevice::ReadOnly));
     QCOMPARE(json.readAll(), QByteArray("{\"sword\": 12}"));
+    // Its sounds and model, under the names they were imported from.
+    const QString godotMedia = dir.filePath("GodotMedia");
+    r = cli({"dump_game", godotMedia, "game=" + godot, "kinds=audio,models"});
+    QVERIFY2(r.exit == 0 && !r.out.contains("couldn't"), qPrintable(r.out + r.err));
+    QFile shot(godotMedia + "/Audio/sounds/shot.wav");
+    QVERIFY2(shot.open(QIODevice::ReadOnly), qPrintable(r.out));
+    const QByteArray shotWav = shot.readAll();
+    QVERIFY(shotWav.startsWith("RIFF") && shotWav.size() == 44 + 40);
+    QCOMPARE(qFromLittleEndian<quint32>(shotWav.constData() + 24), quint32(22050));
+    for (int i = 0; i < 20; ++i) QCOMPARE(qFromLittleEndian<qint16>(shotWav.constData() + 44 + i * 2), qint16(1));
+    QFile music(godotMedia + "/Audio/sounds/music.ogg");
+    QVERIFY(music.open(QIODevice::ReadOnly));
+    const QByteArray ogg = music.readAll();
+    // Pages: the first header, the other two, then the big packet over two (the second goes on with it).
+    QList<qsizetype> pages;
+    for (qsizetype at = ogg.indexOf("OggS"); at >= 0; at = ogg.indexOf("OggS", at + 4)) pages << at;
+    QCOMPARE(pages.size(), 4);
+    QCOMPARE(int(quint8(ogg[pages[0] + 5])), 2);  // the stream's start
+    QCOMPARE(int(quint8(ogg[pages[3] + 5])), 1 | 4);  // goes on from the page before; the stream's end
+    QCOMPARE(qFromLittleEndian<qint64>(ogg.constData() + pages[2] + 6), qint64(-1));
+    QCOMPARE(qFromLittleEndian<qint64>(ogg.constData() + pages[3] + 6), qint64(4410));
+    QCOMPARE(ogg.size(), 4 * 27 + 1 + 2 + 255 + 20 + 30 + 10 + 20 + 70000);
+    QFile box(godotMedia + "/Models/models/box/Box.obj");
+    QVERIFY2(box.open(QIODevice::ReadOnly), qPrintable(r.out));
+    const QString boxObj = QString::fromUtf8(box.readAll()).remove(QLatin1Char('\r'));
+    QVERIFY2(boxObj.contains("v 1 0 0\nv 0 2 0\n") && boxObj.contains("vt 1 1\n") && boxObj.contains("g Wood\nf 1/1/1 2/2/2 3/3/3"),
+             qPrintable(boxObj));
+    QVERIFY(QDir(godotMedia + "/Models/models/box").entryList(QDir::Files).size() == 1);  // not the shadow copy
 
     // Not again into the same folder, not into the game's, nor from a folder that isn't a game.
     r = cli({"dump_game", out, "game=" + game});

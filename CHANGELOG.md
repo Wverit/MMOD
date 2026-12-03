@@ -21,6 +21,9 @@
 - **Unity PlayerPrefs** (Tools > Edit Unity PlayerPrefs): see and change the settings and
   progress Unity games keep in Windows' registry, by name. Save keeps a backup of all the game's
   values first, and **Put back from a backup** restores one.
+- **Dump game files: Godot sounds and 3D models.** Godot 4 games' sounds come out as OGG, WAV
+  (QOA-compressed ones decoded) or MP3, and the meshes in their models and scenes as OBJ with UVs
+  and normals (compressed resources and compressed meshes included).
 
 ## 1.3.0 (2026-12-03)
 

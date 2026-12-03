@@ -58,8 +58,8 @@ Scan for an *unknown initial value*, then *decreased* or *increased* as it chang
 - **Game speed:** make a game run faster or slower.
 - **Load mod DLLs:** inject a DLL made for the game, with a warning that shows who signed it, whether
   it was downloaded, and its SHA-256 to look up first.
-- **Dump game files:** a Unity game's C# code as C# projects, textures as PNG, models as OBJ and
-  sounds as OGG/WAV/MP3 (reads the files on disk; the game isn't touched).
+- **Dump game files:** a Unity game's C# code as C# projects or a Godot game's GDScript, textures
+  as PNG, models as OBJ and sounds as OGG/WAV/MP3 (reads the files on disk; the game isn't touched).
 - **Trainers:** export what you made as a standalone trainer with hotkeys, settings and game
   functions, for people who don't have MMOD.
 - **AI assistant and agents:** ask Claude to find a value or write a script (every change is shown
@@ -510,9 +510,12 @@ the source and how to contribute.
     be converted is counted and said.
   Godot 4 games (the `.pck` next to the game, or the pack inside its `.exe`): **GDScript** (compiled
   scripts turned back into text: names, values, lines and indentation are the game's, comments are
-  gone), **textures** as PNG or WebP, **text** files (scenes, resources, JSON, shaders), and with
-  **Fonts, videos and other files** every file in the pack as it is; files are named by the game's
-  own paths. Sounds and 3D models aren't converted yet; encrypted packs can't be read.
+  gone), **textures** as PNG or WebP, **sounds** as OGG, WAV (QOA-compressed ones decoded) or MP3,
+  **3D models** as OBJ (each mesh in the game's imported models and scenes, with UVs and normals;
+  the same mesh in several scenes once), **text** files (scenes, resources, JSON, shaders), and
+  with **Fonts, videos and other files** every file in the pack as it is; files are named by the
+  game's own paths. Godot 3 games' scripts, textures, sounds and models aren't converted;
+  encrypted packs can't be read.
   Unreal games are coming. Only the files on disk are read: the game can be running or
   not and isn't touched, and nothing is written into its folder. Big games can come to many
   gigabytes: tick only what you want. It shows the free space, its progress, and can be stopped.
