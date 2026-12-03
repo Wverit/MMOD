@@ -33,15 +33,17 @@ add_custom_command(
 )
 add_custom_target(mmod_dump ALL DEPENDS ${CMAKE_BINARY_DIR}/bin/dump/MMOD-Dump.exe)
 
-# For the tests: a fake Unity game's asset files (a texture, text, a mesh and a sound).
+# For the tests: a fake Unity game's asset files (a texture, text, a mesh and a sound), and a fake
+# Godot game's pack (a compiled script, a texture and text).
 set(_dump_sample ${PROJECT_SOURCE_DIR}/tools/dump_sample)
 add_custom_command(
-    OUTPUT ${CMAKE_BINARY_DIR}/bin/fake_unity/Fake_Data/sharedassets0.assets
+    OUTPUT ${CMAKE_BINARY_DIR}/bin/fake_unity/Fake_Data/sharedassets0.assets ${CMAKE_BINARY_DIR}/bin/fake_godot/Fake.pck
     COMMAND ${MMOD_DOTNET} build ${_dump_sample}/MMOD.DumpSample.csproj -c Release -o ${_obj}/dump_sample/out --nologo -v q
             -p:BaseIntermediateOutputPath=${_obj}/dump_sample/obj/
     COMMAND ${_obj}/dump_sample/out/MMOD-DumpSample.exe ${_dump}/classdata.tpk ${CMAKE_BINARY_DIR}/bin/fake_unity
-    DEPENDS ${_dump_sample}/Program.cs ${_dump_sample}/MMOD.DumpSample.csproj ${_dump}/classdata.tpk
-    COMMENT "Making the fake Unity game's asset files (.NET)"
+            ${CMAKE_BINARY_DIR}/bin/fake_godot/Fake.pck
+    DEPENDS ${_dump_sample}/Program.cs ${_dump_sample}/GodotSample.cs ${_dump_sample}/MMOD.DumpSample.csproj ${_dump}/classdata.tpk
+    COMMENT "Making the fake Unity and Godot games' files (.NET)"
     VERBATIM
 )
 add_custom_target(mmod_dump_sample ALL DEPENDS ${CMAKE_BINARY_DIR}/bin/fake_unity/Fake_Data/sharedassets0.assets)

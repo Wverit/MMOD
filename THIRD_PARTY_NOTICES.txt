@@ -48,5 +48,13 @@ Unity type information (dump/classdata.tpk, from UABEA)  -  Copyright (c) 2021 n
 FMOD Vorbis setup headers (dump/fsb-vorbis-setup.bin, from python-fsb5's table, repacked)
   Copyright (c) 2016 Simon Pinfold. MIT License (licenses/python-fsb5-LICENSE.txt)
 
+ZstdSharp (in dump/, for Godot games' compiled scripts)  -  Copyright (c) 2021 Oleg Stepanischev
+  MIT License (licenses/ZstdSharp-LICENSE.txt). A port of Zstandard, Copyright (c) Meta Platforms, Inc.
+  and affiliates, BSD License (licenses/zstd-LICENSE.txt).
+
+Godot Engine's file formats (dump/: the GDScript token list, read the way Godot reads it)
+  Copyright (c) 2014-present Godot Engine contributors, (c) 2007-2014 Juan Linietsky, Ariel Manzur.
+  MIT License (licenses/Godot-LICENSE.txt)
+
 Microsoft Visual C++ runtime (vcruntime140.dll, msvcp140.dll and related DLLs)
   Redistributed under the Microsoft Visual Studio redistribution terms.

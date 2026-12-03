@@ -156,6 +156,20 @@ internal static class Games
             }
             return new UnityGame(folder, data);
         }
+        // Godot: a .pck next to the .exe, or the pack inside the .exe (at its end).
+        foreach (var file in Directory.EnumerateFiles(folder, "*.pck").Concat(Directory.EnumerateFiles(folder, "*.exe")))
+        {
+            GodotPack? pack;
+            try
+            {
+                pack = GodotPack.Open(file);
+            }
+            catch (IOException)
+            {
+                continue;
+            }
+            if (pack != null) return new GodotGame(pack);
+        }
         return null;
     }
 }

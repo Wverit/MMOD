@@ -641,7 +641,7 @@ Unity games that use Mono, after mono_connect: a class's (or one method's) real 
 
 ### dump_game
 
-Copies what's in a game's files out into a new folder, readable (Unity games): the C# code as C# projects (Mono games; every class of the game's own assemblies, decompiled by ILSpy), textures as PNG, meshes as OBJ, sounds as OGG/WAV/MP3, text assets, fonts and videos, named by the game's own asset paths where it keeps them; exact copies are written once, and what couldn't be dumped is said. Only the files on disk are read (the game isn't touched; attaching isn't needed when `game` is given). Big games can take minutes and many GB: pick `kinds`. The output folder must be new or empty.
+Copies what's in a game's files out into a new folder, readable (Unity and Godot 4 games): the C# code as C# projects (Unity Mono games; every class of the game's own assemblies, decompiled by ILSpy) or a Godot game's GDScript (compiled scripts turned back into text), textures as PNG, meshes as OBJ, sounds as OGG/WAV/MP3, text assets, fonts and videos (`other`: for Godot, every file in its pack as it is), named by the game's own asset paths where it keeps them; exact copies are written once, and what couldn't be dumped is said. Only the files on disk are read (the game isn't touched; attaching isn't needed when `game` is given). Big games can take minutes and many GB: pick `kinds`. The output folder must be new or empty.
 
 `mmod-cli dump_game <output> [all_assemblies=…] [game=…] [kinds=…]`
 

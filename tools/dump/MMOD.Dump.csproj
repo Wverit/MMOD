@@ -2,7 +2,7 @@
   <!-- MMOD-Dump.exe: copies a game's files out into a folder of the user's choosing, readable:
        a Unity (Mono) game's C# code as C# projects (ILSpy's decompiler, ICSharpCode.Decompiler, MIT),
        and Unity games' textures, models and other assets (AssetsTools.NET and AssetRipper.TextureDecoder,
-       both MIT). MMOD runs it; see Program.cs. It reads the game's
+       both MIT), and Godot games' packs. MMOD runs it; see Program.cs. It reads the game's
        files on disk only (the game itself isn't touched). Uses the installed .NET runtime (8 or newer). -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -20,6 +20,8 @@
     <PackageReference Include="ICSharpCode.Decompiler" Version="11.2.0.10050" />
     <PackageReference Include="AssetsTools.NET" Version="3.0.5" />
     <PackageReference Include="AssetsTools.NET.Texture" Version="3.0.2" />
+    <!-- Zstandard, for Godot games' compiled scripts (ZstdSharp, MIT; zstd itself is BSD). -->
+    <PackageReference Include="ZstdSharp.Port" Version="0.9.1" />
   </ItemGroup>
   <ItemGroup>
     <!-- Unity's type information (from UABEA, MIT), for games whose files leave it out. -->

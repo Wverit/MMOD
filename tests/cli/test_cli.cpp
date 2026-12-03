@@ -493,7 +493,8 @@ void CliTest::sessionAcrossCommands() {
 // and godot: paths where any address goes (watching what writes it).
 // When MMOD crashes it leaves a crash report (a text file and a minidump) for a bug report.
 // Dumping a game's files (MMOD-Dump.exe) without attaching: a Unity Mono game's C# as projects,
-// an IL2CPP game (nothing to dump, said why), and the folders it refuses.
+// an IL2CPP game (nothing to dump, said why), a Unity game's assets, a Godot game's pack, and the
+// folders it refuses.
 void CliTest::dumpGame() {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());
@@ -532,6 +533,26 @@ void CliTest::dumpGame() {
     QVERIFY(beep.open(QIODevice::ReadOnly));
     const QByteArray wav = beep.readAll();
     QVERIFY(wav.startsWith("RIFF") && wav.mid(8, 4) == "WAVE" && wav.size() == 44 + 200);
+
+    // A Godot game's pack (tools/dump_sample): its compiled script as GDScript again, and its
+    // texture, each under the name the game's .remap or .import file gives it.
+    const QString godot = dir.filePath("Godot");
+    QVERIFY(QDir().mkpath(godot));
+    QVERIFY(QFile::copy(bin + "/fake_godot/Fake.pck", godot + "/Fake.pck"));
+    const QString godotOut = dir.filePath("GodotOut");
+    r = cli({"dump_game", godotOut, "game=" + godot, "kinds=scripts,textures,text"});
+    QVERIFY2(r.exit == 0 && r.out.contains("Godot 4.5.0"), qPrintable(r.out + r.err));
+    QFile player(godotOut + "/Scripts/player.gd");
+    QVERIFY2(player.open(QIODevice::ReadOnly), qPrintable(r.out));
+    const QString script = QString::fromUtf8(player.readAll());
+    QVERIFY2(script.contains("extends Node\nvar speed: int = 5\nfunc _ready():\n\tprint(\"hi\")\n"), qPrintable(script));
+    const QImage icon(godotOut + "/Textures/icon.png");
+    QCOMPARE(icon.size(), QSize(2, 2));
+    QCOMPARE(icon.pixelColor(0, 0), QColor(255, 0, 0));
+    QCOMPARE(icon.pixelColor(0, 1), QColor(0, 0, 255));
+    QFile json(godotOut + "/Text/data/items.json");
+    QVERIFY(json.open(QIODevice::ReadOnly));
+    QCOMPARE(json.readAll(), QByteArray("{\"sword\": 12}"));
 
     // Not again into the same folder, not into the game's, nor from a folder that isn't a game.
     r = cli({"dump_game", out, "game=" + game});

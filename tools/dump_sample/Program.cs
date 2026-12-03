@@ -4,7 +4,9 @@
 // with a 4x4 texture ("Checker"), a text asset ("items"), a one-triangle mesh ("Tri") and a
 // sound ("Beep", 16-bit PCM). Built with AssetsTools.NET (MIT) and its class database.
 //
-//   MMOD-DumpSample <classdata.tpk> <out folder>
+//   MMOD-DumpSample <classdata.tpk> <out folder> [<Godot pack to write>]
+//
+// and, given a third path, a fake Godot game's pack there (GodotSample.cs).
 
 using System.Text;
 using AssetsTools.NET;
@@ -180,3 +182,4 @@ using (var writer = new AssetsFileWriter(Path.Combine(data, "sharedassets0.asset
     file.Write(writer, 0);
 }
 Console.WriteLine($"Wrote {Path.Combine(data, "sharedassets0.assets")}");
+if (args.Length > 2) GodotSample.Write(args[2]);

@@ -501,7 +501,12 @@ the source and how to contribute.
     games alike; where the game keeps its assets' original paths (asset bundles, the Resources
     folder), they're used for the folders and names. Exact copies are written once; what couldn't
     be converted is counted and said.
-  Godot and Unreal games are coming. Only the files on disk are read: the game can be running or
+  Godot 4 games (the `.pck` next to the game, or the pack inside its `.exe`): **GDScript** (compiled
+  scripts turned back into text: names, values, lines and indentation are the game's, comments are
+  gone), **textures** as PNG or WebP, **text** files (scenes, resources, JSON, shaders), and with
+  **Fonts, videos and other files** every file in the pack as it is; files are named by the game's
+  own paths. Sounds and 3D models aren't converted yet; encrypted packs can't be read.
+  Unreal games are coming. Only the files on disk are read: the game can be running or
   not and isn't touched, and nothing is written into its folder. Big games can come to many
   gigabytes: tick only what you want. It shows the free space, its progress, and can be stopped.
   Needs the .NET runtime (8 or newer).

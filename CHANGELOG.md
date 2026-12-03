@@ -3,10 +3,12 @@
 ## Next
 
 - **Dump game files** (Tools > Dump game files…; agents: `dump_game`): copies what's in a Unity
-  game's files out into a folder you pick, in forms you can open: its C# code as C# projects (Mono
+  or Godot 4 game's files out into a folder you pick, in forms you can open: its C# code as C# projects (Mono
   games; ILSpy's decompiler), textures as PNG, models as OBJ, sounds as OGG/WAV/MP3, text assets,
   fonts and videos, named by the game's own asset paths where it keeps them, with exact copies
-  written once. Only the files on disk are read; the game isn't touched. Godot and Unreal next.
+  written once. Godot 4 games: their GDScript (compiled scripts turned back into text), textures,
+  text files and every file in the pack, under the game's own paths. Only the files on disk are
+  read; the game isn't touched. Unreal next.
 - **Cheat library** (Scripts tab > Cheat library…; agents: `cheat_library`): ready-made Lua cheats
   for Unreal games (Fly, Fly through walls, Slow motion, Double speed, Fast character, Super jump,
   Moon gravity, Many jumps, Save spot and go back, Show FPS) and your own `.lua` files from your
