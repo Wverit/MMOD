@@ -16,7 +16,8 @@
   with Nearby, pins and the trail; double-click teleports onto the ground there (the game's physics),
   or with Shift at its height. **Game view** in Direct3D 11 games: the game's own picture from above,
   from a camera of MMOD's that draws only when the map asks (right way up, night scenes brightened);
-  double-click the picture to go there. The game reads its whole scene in one go (a fraction of a
+  double-click the picture to go there. Untick Effects for the plain map: no fog, shadows or night,
+  lit evenly. The game reads its whole scene in one go (a fraction of a
   second, even with thousands of objects); hidden objects are left out. Lua: `unity.all()`.
 - **Free camera** (Unreal tab): photo mode. The game is shown through a camera you fly with WASD,
   Space and Ctrl (Shift: faster; the mouse looks around) while your character holds still; untick

@@ -131,7 +131,7 @@ int wmain(int argc, wchar_t** argv) {
             const auto t = std::chrono::steady_clock::now();
             for (int i = 0; i < 6; ++i) {
                 ++drawing;
-                if (onRequest && !client->map_camera_draw(*cam, &why)) std::printf("draw: %s\n", why.c_str());
+                if (onRequest && !client->map_camera_draw(*cam, shot == 2, &why)) std::printf("draw: %s\n", why.c_str());
                 helper.request("live want " + std::to_string(drawing), &why, std::chrono::seconds(5));
                 for (int waits = 0; waits < 100 && !(view->latest(seen, &frame) && frame.drawing >= static_cast<std::uint32_t>(drawing)); ++waits) Sleep(3);
                 if (frame.number > seen) seen = frame.number;

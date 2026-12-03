@@ -686,8 +686,8 @@ std::optional<Client::MapCamera> Client::map_camera_start(int width, int height,
     return camera;
 }
 
-bool Client::map_camera_draw(const MapCamera& camera, std::string* error) {
-    return ask("scene camdraw\t" + std::to_string(camera.camera), error).has_value();
+bool Client::map_camera_draw(const MapCamera& camera, bool raw, std::string* error) {
+    return ask("scene camdraw\t" + std::to_string(camera.camera) + (raw ? "\traw" : ""), error).has_value();
 }
 
 bool Client::map_camera_enable(const MapCamera& camera, bool on, std::string* error) {

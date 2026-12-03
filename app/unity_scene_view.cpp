@@ -255,6 +255,7 @@ struct UnityGameView {
     std::uint32_t drawings = 0;
     double gain = 1;  // pictures brightened by this (night scenes come out nearly black)
     bool onRequest = true;  // drawn with Camera.Render for each picture (else: every frame)
+    bool raw = false;       // Effects off: the plain map (no fog or shadows, lit evenly)
 };
 
 // One picture from the map's camera, copied off the graphics card (the lock is let go while it
@@ -264,7 +265,7 @@ std::optional<mmod::LiveView::Frame> grabPicture(UnityGameView& view, std::uniqu
     if (!view.camera || !view.client) return std::nullopt;
     if (!view.live) view.live = mmod::LiveView::open(view.liveName, &e);
     if (!view.live) return std::nullopt;
-    if (view.onRequest && !view.client->map_camera_draw(*view.camera, &e)) return std::nullopt;
+    if (view.onRequest && !view.client->map_camera_draw(*view.camera, view.raw, &e)) return std::nullopt;
     const std::uint32_t drawing = ++view.drawings;
     std::string ignored;
     view.client->helper().request("live want " + std::to_string(drawing), &ignored, std::chrono::seconds(5));
@@ -382,7 +383,6 @@ MapDialog* UnitySceneView::openMap(qint32 id, const QString& name) {
     if (map_) map_->close();
     MapDialog::Hooks hooks;
     hooks.unitsPerMetre = 1;  // Unity's units are usually metres
-    hooks.effectsSwitch = false;
     auto seen = std::make_shared<std::vector<mmod::unreal::MapActor>>();  // for the ground
     auto seenLock = std::make_shared<std::mutex>();
     // The scene's objects with a place: read through a connection of the map's own (off the
@@ -510,7 +510,7 @@ MapDialog* UnitySceneView::openMap(qint32 id, const QString& name) {
         view->liveSeen = 0;
         // Drawn only when a picture is wanted (no cost to the game otherwise); a game whose build
         // left out Camera.Render keeps it drawing every frame.
-        view->onRequest = view->client->map_camera_draw(*camera, &e) && view->client->map_camera_enable(*camera, false, &e);
+        view->onRequest = view->client->map_camera_draw(*camera, false, &e) && view->client->map_camera_enable(*camera, false, &e);
         if (!view->onRequest) view->client->map_camera_enable(*camera, true, &e);
         // A first picture, or none at all: a game can load Direct3D 11 and draw with something else.
         bool came = false;
@@ -546,8 +546,9 @@ MapDialog* UnitySceneView::openMap(qint32 id, const QString& name) {
         view->aim = to;
     };
     hooks.live = [view] { return view->on.load(); };
-    hooks.frame = [view](MapDialog::Look) -> MapDialog::Picture {
+    hooks.frame = [view](MapDialog::Look look) -> MapDialog::Picture {
         std::unique_lock call(view->callLock);
+        view->raw = !look.effects;
         if (!view->camera || !view->client) return {};
         std::string e;
         std::optional<mmod::unreal::Position> aim;

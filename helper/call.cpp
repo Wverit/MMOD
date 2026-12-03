@@ -606,7 +606,59 @@ std::string scene(Runtime& r, const SceneMethods& m, const std::vector<std::stri
         void* ignored = nullptr;
         if (what == "camdraw") {
             if (!m.render) return "error this game's Unity can't draw a camera on request";
-            return invokeOk(r, m.render, cam, nullptr, &ignored) ? "ok" : "error Unity couldn't draw the camera (it threw)";
+            // "raw": the plain map: no fog, the sun as plain white daylight without shadows, the
+            // ambient light bright; all put back right after this one drawing (the game's own
+            // camera draws later in the frame and never sees them).
+            const bool raw = request.size() >= 3 && request[2] == "raw";
+            std::uint8_t fogWas = 0;
+            bool fogKnown = false;
+            void* sun = nullptr;
+            float intensityWas = 0;
+            std::int32_t shadowsWas = 0;
+            alignas(16) float colourWas[4] = {};
+            alignas(16) float ambientWas[4] = {};
+            bool intensityKnown = false, shadowsKnown = false, colourKnown = false, ambientKnown = false;
+            auto get = [&](void* method, void* self, void* out, std::size_t size) {
+                void* boxed = nullptr;
+                if (!method || !invokeOk(r, method, self, nullptr, &boxed) || !boxed) return false;
+                std::memcpy(out, r.unbox(boxed), size);
+                return true;
+            };
+            auto set = [&](void* method, void* self, void* value) {
+                if (!method) return;
+                void* params[1] = {value};
+                invokeOk(r, method, self, params, &ignored);
+            };
+            if (raw) {
+                if (m.setFog && get(m.getFog, nullptr, &fogWas, 1)) {
+                    fogKnown = true;
+                    std::uint8_t off = 0;
+                    set(m.setFog, nullptr, &off);
+                }
+                if (m.getSun && invokeOk(r, m.getSun, nullptr, nullptr, &sun) && sun) {
+                    intensityKnown = m.setLightIntensity && get(m.lightIntensity, sun, &intensityWas, 4);
+                    shadowsKnown = m.setLightShadows && get(m.lightShadows, sun, &shadowsWas, 4);
+                    colourKnown = m.setLightColour && get(m.lightColour, sun, colourWas, 16);
+                    float daylight = std::max(intensityWas, 1.2f);
+                    std::int32_t none = 0;
+                    alignas(16) float white[4] = {1, 1, 1, 1};
+                    if (intensityKnown) set(m.setLightIntensity, sun, &daylight);
+                    if (shadowsKnown) set(m.setLightShadows, sun, &none);
+                    if (colourKnown) set(m.setLightColour, sun, white);
+                }
+                if (m.setAmbientLight && get(m.ambientLight, nullptr, ambientWas, 16)) {
+                    ambientKnown = true;
+                    alignas(16) float bright[4] = {0.8f, 0.8f, 0.8f, 1};
+                    set(m.setAmbientLight, nullptr, bright);
+                }
+            }
+            const bool drew = invokeOk(r, m.render, cam, nullptr, &ignored);
+            if (fogKnown) set(m.setFog, nullptr, &fogWas);
+            if (sun && intensityKnown) set(m.setLightIntensity, sun, &intensityWas);
+            if (sun && shadowsKnown) set(m.setLightShadows, sun, &shadowsWas);
+            if (sun && colourKnown) set(m.setLightColour, sun, colourWas);
+            if (ambientKnown) set(m.setAmbientLight, nullptr, ambientWas);
+            return drew ? "ok" : "error Unity couldn't draw the camera (it threw)";
         }
         if (!m.setEnabled || request.size() < 3) return "error this game's Unity can't switch a camera";
         std::uint8_t on = request[2] == "1" ? 1 : 0;

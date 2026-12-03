@@ -392,7 +392,8 @@ the source and how to contribute.
   height. **Game view** (Direct3D 11 games) shows the game's own picture from above: MMOD puts a
   camera of its own over the player that draws only when the map wants a picture (no cost to the
   game otherwise), copies it off the graphics card, and brightens night scenes; zoom, drag and
-  Follow work as in Unreal games, and double-clicking the picture goes to what's there. Turning it
+  Follow work as in Unreal games, and double-clicking the picture goes to what's there. Untick
+  **Effects** for the plain map (no fog, shadows or night, lit evenly; only in the map). Turning it
   off takes the camera out again.
 - **Call Unreal functions:** in the Unreal tab, right-click an object (or a field holding one) >
   **Call a function…** lists its functions, Blueprint and C++ (`IncreaseHealth(Int Amount)`,

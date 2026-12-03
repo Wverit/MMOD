@@ -765,6 +765,17 @@ void findSceneMethods(call::SceneMethods* m, Il2CppCalls* runtime) {
     m->copyFrom = need("UnityEngine.Camera:CopyFrom", 1, true);
     m->raycast = need("UnityEngine.Physics:Raycast", 6, true);
     m->root = need("UnityEngine.Transform:get_root", 0, true);
+    m->getFog = need("UnityEngine.RenderSettings:get_fog", 0, true);
+    m->setFog = need("UnityEngine.RenderSettings:set_fog", 1, true);
+    m->getSun = need("UnityEngine.RenderSettings:get_sun", 0, true);
+    m->lightIntensity = need("UnityEngine.Light:get_intensity", 0, true);
+    m->setLightIntensity = need("UnityEngine.Light:set_intensity", 1, true);
+    m->lightShadows = need("UnityEngine.Light:get_shadows", 0, true);
+    m->setLightShadows = need("UnityEngine.Light:set_shadows", 1, true);
+    m->lightColour = need("UnityEngine.Light:get_color", 0, true);
+    m->setLightColour = need("UnityEngine.Light:set_color", 1, true);
+    m->ambientLight = need("UnityEngine.RenderSettings:get_ambientLight", 0, true);
+    m->setAmbientLight = need("UnityEngine.RenderSettings:set_ambientLight", 1, true);
     m->setEnabled = need("UnityEngine.Behaviour:set_enabled", 1, true);
     runtime->getName = need("UnityEngine.Object:get_name", 0);
 }

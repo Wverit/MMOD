@@ -285,8 +285,9 @@ public:
     std::optional<MapCamera> map_camera_start(int width, int height, std::string_view at, double fov, double far_clip,
                                               std::string* error = nullptr);
     bool map_camera_stop(const MapCamera& camera, std::string* error = nullptr);
-    // One picture now (Camera.Render), or the camera drawing every frame (on) or not (off).
-    bool map_camera_draw(const MapCamera& camera, std::string* error = nullptr);
+    // One picture now (Camera.Render; `raw`: the plain map, without fog or shadows and lit evenly),
+    // or the camera drawing every frame (on) or not (off).
+    bool map_camera_draw(const MapCamera& camera, bool raw = false, std::string* error = nullptr);
     bool map_camera_enable(const MapCamera& camera, bool on, std::string* error = nullptr);
     // An object's components (Transform, the game's own scripts): where each is and its class.
     std::optional<std::vector<std::pair<Address, std::string>>> scene_components(std::int32_t id, std::string* error = nullptr);

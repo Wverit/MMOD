@@ -129,6 +129,18 @@ struct SceneMethods {
     void* render = nullptr;            // Camera:Render()
     void* copyFrom = nullptr;          // Camera:CopyFrom(Camera)
     void* root = nullptr;              // Transform:get_root
+    // The plain map (camdraw ... raw): fog, the sun and the ambient light, changed for one drawing.
+    void* getFog = nullptr;            // RenderSettings:get_fog
+    void* setFog = nullptr;            // RenderSettings:set_fog
+    void* getSun = nullptr;            // RenderSettings:get_sun
+    void* lightIntensity = nullptr;    // Light:get_intensity
+    void* setLightIntensity = nullptr; // Light:set_intensity
+    void* lightShadows = nullptr;      // Light:get_shadows
+    void* setLightShadows = nullptr;   // Light:set_shadows
+    void* lightColour = nullptr;       // Light:get_color
+    void* setLightColour = nullptr;    // Light:set_color
+    void* ambientLight = nullptr;      // RenderSettings:get_ambientLight
+    void* setAmbientLight = nullptr;   // RenderSettings:set_ambientLight
     void* raycast = nullptr;           // Physics:Raycast(Vector3, Vector3, out RaycastHit, float, int, QueryTriggerInteraction)
     void* setEnabled = nullptr;        // Behaviour:set_enabled(bool)
     std::string missing;          // a needed one the game doesn't have ("" if all are there)
@@ -146,7 +158,7 @@ struct SceneMethods {
 //                             looking straight down (north up), drawing into a w x h picture
 //   uncamera <object id> <picture id> -> "ok": both taken out again
 //   tagged <tag>           -> "ok\n" + the objects with that tag;  maincamera -> "ok\n" + its object
-//   camdraw <camera id>    -> "ok": one picture now;  camenable <camera id> <0|1> -> "ok"
+//   camdraw <camera id> [raw] -> "ok": one picture now (raw: the plain map, no fog or shadows, lit evenly);  camenable <camera id> <0|1> -> "ok"
 //   root <id>              -> "ok\n" + the object at the top of the one asked about
 //   ray <x,y,z> <dx,dy,dz> <max> -> "ok <x,y,z>" where it first meets something solid, or "ok none"
 // An object is "N\t<id>\t<name>\t<active 0/1>\t<children>\t<x,y,z position>\t<x,y,z scale or ->".

@@ -381,8 +381,9 @@ MapDialog::MapDialog(Hooks hooks, QWidget* parent) : QDialog(parent), hooks_(std
     effectsBox_ = new QCheckBox(tr("Effects"));
     effectsBox_->setObjectName(QStringLiteral("mapEffects"));
     effectsBox_->setChecked(true);
-    effectsBox_->setToolTip(tr("The game as it looks. Untick for the raw map: only the surfaces' own colours, without "
-                               "lighting, shadows, fog, particles or other effects (in the map's pictures only)."));
+    effectsBox_->setToolTip(tr("The game as it looks. Untick for the plain map: without fog, shadows, night and other "
+                               "effects (Unreal: only the surfaces' own colours; Unity: lit evenly). In the map's pictures "
+                               "only: the game itself doesn't change."));
     followBox_ = new QCheckBox(tr("Follow"));
     followBox_->setObjectName(QStringLiteral("mapFollow"));
     followBox_->setChecked(true);
