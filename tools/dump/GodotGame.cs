@@ -303,6 +303,22 @@ internal sealed class GodotGame : GameFiles
                 return rgba;
             }
         }
+        if (format is 33 or 34)
+        {
+            // ETC2_RA_AS_RG and DXT5_RA_AS_RG: normal maps, compressed as ETC2 RGBA or DXT5 with green
+            // moved into alpha (Image::convert_rg_to_ra_rgba8). Back as Godot does
+            // (convert_ra_rgba8_to_rg), with blue made from the other two so it's a usual normal map.
+            var rgba = Decode(data, format == 34 ? 19 : 31, width, height);
+            for (var i = 0; i < pixels; ++i)
+            {
+                var x = rgba[i * 4] / 127.5 - 1;
+                var y = rgba[i * 4 + 3] / 127.5 - 1;
+                rgba[i * 4 + 1] = rgba[i * 4 + 3];
+                rgba[i * 4 + 2] = (byte)Math.Round((Math.Sqrt(Math.Max(0, 1 - x * x - y * y)) + 1) * 127.5);
+                rgba[i * 4 + 3] = 255;
+            }
+            return rgba;
+        }
         var unity = format switch
         {
             2 => TextureFormat.R8,

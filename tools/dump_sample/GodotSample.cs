@@ -28,6 +28,9 @@ internal static class GodotSample
             ("res://logo.png.import", Encoding.UTF8.GetBytes(
                 "[remap]\n\nimporter=\"texture\"\ntype=\"CompressedTexture2D\"\npath=\"res://.godot/imported/logo.png-1.ctex\"\n")),
             ("res://.godot/imported/logo.png-1.ctex", PngTexture()),
+            ("res://bump.png.import", Encoding.UTF8.GetBytes(
+                "[remap]\n\nimporter=\"texture\"\npath.s3tc=\"res://.godot/imported/bump.png-1.s3tc.ctex\"\n")),
+            ("res://.godot/imported/bump.png-1.s3tc.ctex", NormalMapTexture()),
             ("res://data/items.json", Encoding.UTF8.GetBytes("{\"sword\": 12}")),
             ("res://sounds/shot.wav.import", Encoding.UTF8.GetBytes(
                 "[remap]\n\nimporter=\"wav\"\npath=\"res://.godot/imported/shot.wav-1.sample\"\n")),
@@ -371,6 +374,26 @@ internal static class GodotSample
         Chunk(w, "IHDR", header);
         Chunk(w, "IDAT", z.ToArray());
         Chunk(w, "IEND", Array.Empty<byte>());
+        return file.ToArray();
+    }
+
+    // A 4x4 normal map as Godot compresses them for PC: DXT5 with green moved into alpha
+    // (Image::FORMAT_DXT5_RA_AS_RG). One block: red 255, "alpha" (the green) 200.
+    private static byte[] NormalMapTexture()
+    {
+        using var file = new MemoryStream();
+        using var w = new BinaryWriter(file);
+        w.Write("GST2"u8.ToArray());
+        w.Write(1);                // version
+        w.Write(4); w.Write(4);    // size
+        w.Write(0); w.Write(-1);   // flags, mipmap limit
+        w.Write(new byte[12]);     // reserved
+        w.Write(0);                // the image's own data
+        w.Write((ushort)4); w.Write((ushort)4);
+        w.Write(0);                // mipmaps
+        w.Write(34);               // Image::FORMAT_DXT5_RA_AS_RG
+        w.Write(new byte[] { 200, 200, 0, 0, 0, 0, 0, 0 });            // alpha: 200 everywhere
+        w.Write((ushort)0xF800); w.Write((ushort)0xF800); w.Write(0);  // colour: red everywhere
         return file.ToArray();
     }
 

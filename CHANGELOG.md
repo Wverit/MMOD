@@ -34,6 +34,8 @@
   (`mmod-dump.json`).
 - **Dump game files: Godot textures kept as PNG** (lossless imports with PNG forced) now come out
   as PNG files that open. Before, they had 4 extra bytes at the start.
+- **Dump game files: Godot normal maps** compressed for PC (DXT5 or ETC2 with green kept in alpha)
+  now come out as usual normal-map PNGs instead of being skipped.
 
 ## 1.3.0 (2026-12-03)
 

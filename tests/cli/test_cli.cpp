@@ -584,6 +584,11 @@ void CliTest::dumpGame() {
     QCOMPARE(logo.size(), QSize(2, 1));
     QCOMPARE(logo.pixelColor(0, 0), QColor(0, 255, 0));
     QCOMPARE(logo.pixelColor(1, 0), QColor(255, 255, 255));
+    // A normal map compressed with green in alpha (DXT5_RA_AS_RG): green back, blue made from the
+    // two (x = 1 leaves none), not see-through.
+    const QImage bump(godotOut + "/Textures/bump.png");
+    QCOMPARE(bump.size(), QSize(4, 4));
+    QCOMPARE(bump.pixelColor(3, 3), QColor(255, 200, 128, 255));
     QVERIFY2(QFileInfo::exists(godotOut + "/Scripts/Fake/Game/GameManager.cs") &&
                  !QFileInfo::exists(godotOut + "/Scripts/GodotSharp"),
              qPrintable(r.out));
