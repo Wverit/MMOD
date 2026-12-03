@@ -612,6 +612,15 @@ std::optional<std::vector<SceneNode>> Client::scene_children(std::int32_t id, st
     return sceneNodes(*reply, nullptr);
 }
 
+std::optional<std::vector<SceneNode>> Client::scene_walk(int levels, int most, int ms, std::string* error, bool* cut) {
+    const auto reply = ask("scene walk\t" + std::to_string(levels) + "\t" + std::to_string(most) + "\t" + std::to_string(ms), error);
+    if (!reply) return std::nullopt;
+    int more = 0;
+    auto nodes = sceneNodes(*reply, &more);
+    if (cut) *cut = more > 0;
+    return nodes;
+}
+
 std::optional<SceneNode> Client::scene_object(std::int32_t id, std::string* error) {
     const auto reply = ask("scene get\t" + std::to_string(id), error);
     if (!reply) return std::nullopt;

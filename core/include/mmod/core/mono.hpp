@@ -259,6 +259,11 @@ public:
     std::optional<std::vector<SceneNode>> scene_roots(std::string* error = nullptr, int* more = nullptr);
     std::optional<std::vector<SceneNode>> scene_children(std::int32_t id, std::string* error = nullptr);
     std::optional<SceneNode> scene_object(std::int32_t id, std::string* error = nullptr);
+    // The active objects of every scene down to `levels` below the top, nearest the top first, in
+    // one call on one of the game's frames (the map). Stops at `most` objects or after `ms` of the
+    // game's time (*cut says so).
+    std::optional<std::vector<SceneNode>> scene_walk(int levels, int most, int ms, std::string* error = nullptr,
+                                                     bool* cut = nullptr);
     // An object's components (Transform, the game's own scripts): where each is and its class.
     std::optional<std::vector<std::pair<Address, std::string>>> scene_components(std::int32_t id, std::string* error = nullptr);
     // Changes "active" ("0"/"1"), "position" or "scale" ("x,y,z") of an object, on the game's main

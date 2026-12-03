@@ -711,6 +711,11 @@ void CliTest::unityIl2cppGame() {
     r = cli({"unity_scene"});
     QVERIFY2(r.out.contains("-1001  Player  children 1  position 1.5,0,-2") && r.out.contains("Secret (inactive)"),
              qPrintable(r.out));
+    // The map's walk: every shown object in one call, the top first; hidden ones left out.
+    r = cli({"run_lua", "for _, n in ipairs(unity.all()) do print(n.id .. '=' .. n.name) end", "Scene walk", "Test the scene walk"});
+    QVERIFY2(r.exit == 0 && r.out.contains("-1001=Player") && r.out.contains("-1002=Hat") && !r.out.contains("Secret") &&
+                 r.out.indexOf("-1001=Player") < r.out.indexOf("-1002=Hat"),
+             qPrintable(r.out + r.err));
 
     r = cli({"mono_describe", "Game.GameManager"});
     QVERIFY2(r.exit == 0 && r.out.contains("(il2cpp:Game.GameManager.instance)") && r.out.contains("difficulty: Game.Difficulty = 2"),

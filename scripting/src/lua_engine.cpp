@@ -1765,6 +1765,14 @@ int l_unityChildren(lua_State* L) {
     return pushSceneNodes(L, client.scene_children(static_cast<std::int32_t>(luaL_checkinteger(L, 1)), &error), error);
 }
 
+// unity.all([levels]): every shown object down to `levels` (3) below the top, in one call.
+int l_unityAll(lua_State* L) {
+    mono::Client& client = needUnity(L);
+    std::string error;
+    const int levels = static_cast<int>(luaL_optinteger(L, 1, 3));
+    return pushSceneNodes(L, client.scene_walk(levels, 4000, 250, &error), error);
+}
+
 // unity.position(id): x, y, z of an object.
 int l_unityPosition(lua_State* L) {
     mono::Client& client = needUnity(L);
@@ -2447,6 +2455,7 @@ LuaEngine::LuaEngine(LuaHost& host) : host_(host) {
     lua_setglobal(L_, "unreal");
 
     const luaL_Reg unityFunctions[] = {{"scene", safe<l_unityScene>},           {"children", safe<l_unityChildren>},
+                                    {"all", safe<l_unityAll>},
                                        {"position", safe<l_unityPosition>},     {"setPosition", safe<l_unitySetPosition>},
                                        {"setActive", safe<l_unitySetActive>},   {nullptr, nullptr}};
     luaL_newlib(L_, unityFunctions);

@@ -460,6 +460,44 @@ int wmain(int argc, wchar_t** argv) {
                 std::printf("back at %.1f, %.1f, %.1f\n", now->x, now->y, now->z);
             }
         }
+        if (argc >= 4 && std::wstring(argv[3]) == L"freecam") {
+            // The free camera: on, up 4 m over 2 s (as holding Space does), hold for a screenshot, off.
+            const Address pawn = reader->player_pawn();
+            auto cam = mmod::unreal::start_free_camera(*reader, process, *helper, *pe, &why);
+            if (!cam) {
+                std::printf("free camera: %s\n", why.c_str());
+                return 1;
+            }
+            std::printf("camera %llx, controller %llx, movement %llx (mode was %d) at %.1f, %.1f, %.1f\n",
+                        static_cast<unsigned long long>(cam->camera), static_cast<unsigned long long>(cam->controller),
+                        static_cast<unsigned long long>(cam->movement), cam->movement_mode, cam->at.x, cam->at.y, cam->at.z);
+            const auto start = cam->at;
+            double worst = 0;
+            for (int i = 0; i < 125; ++i) {
+                const auto rot = mmod::unreal::view_rotation(*reader, process, *cam);
+                const auto t = std::chrono::steady_clock::now();
+                const mmod::unreal::Position to{start.x, start.y, start.z + 400.0 * (i + 1) / 125};
+                if (!mmod::unreal::move_free_camera(*reader, process, *helper, *pe, *cam, to, rot ? *rot : mmod::unreal::Position{}, &why)) {
+                    std::printf("move: %s\n", why.c_str());
+                    break;
+                }
+                worst = std::max(worst, std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count());
+                Sleep(16);
+            }
+            std::printf("moved up 4 m; slowest move %.1f ms\n", worst);
+            if (const auto now = mmod::unreal::fast_location(*reader, process, pawn)) {
+                std::printf("player at %.1f, %.1f, %.1f (moved %.1f)\n", now->x, now->y, now->z,
+                            std::hypot(now->x - start.x, now->y - start.y, now->z - start.z));
+            }
+            std::fflush(stdout);
+            Sleep(argc >= 5 ? _wtoi(argv[4]) : 4000);  // look at the game now
+            if (!mmod::unreal::stop_free_camera(*reader, process, *helper, *pe, *cam, &why)) {
+                std::printf("stop: %s\n", why.c_str());
+                return 1;
+            }
+            Sleep(300);
+            std::printf("stopped\n");
+        }
         if (argc >= 4 && std::wstring(argv[3]) == L"go") {
             // As the map's double-click does: onto the ground 20 m east, look, then back where we were.
             const auto z = mmod::unreal::ground_height(*reader, process, *helper, *pe, at->x + 2000, at->y, at->z + 5000, at->z - 20000, &why);

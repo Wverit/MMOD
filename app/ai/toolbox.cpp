@@ -412,7 +412,7 @@ QJsonArray Toolbox::definitions() {
                       "aobScan(pattern[, module]), autoAssemble(script[, disable]), assemble, disassemble, "
                       "scan.first/next/results, unreal.read(path)/unreal.write(path, value), unreal.object(path) "
                       "(fields by name, e.g. unreal.object('player').PlayerInventory.CurrentHunger = 100), "
-                      "unreal.find(name), unreal.setGameSpeed(x), unreal.console(cmd)/unreal.call(object, fn, args...)/unreal.position()/unreal.teleport(x, y, z)/unreal.fly(on), unity.scene()/unity.children(id)/unity.setPosition(id, x, y, z)/unity.setActive(id, on), mono.find(class)/mono.read(path)/mono.write(path, value)/"
+                      "unreal.find(name), unreal.setGameSpeed(x), unreal.console(cmd)/unreal.call(object, fn, args...)/unreal.position()/unreal.teleport(x, y, z)/unreal.fly(on), unity.scene()/unity.children(id)/unity.all()/unity.setPosition(id, x, y, z)/unity.setActive(id, on), mono.find(class)/mono.read(path)/mono.write(path, value)/"
                       "mono.instances(class)/mono.method('Class:Method')/mono.call('Class:Method', args...) (Unity Mono games; call runs a static C# method on the game's main thread), "
                       "addressList.get/getValue/setValue/setFrozen/add, "
                       "memory(addr):int32(off)/setFloat(off, v)/follow(off), createTimer(ms, fn), "
@@ -995,8 +995,10 @@ QString Toolbox::diagnose() const {
         if (!blocked) {
             works << QStringLiteral("C# classes, objects and fields (Unity tab, mono: paths), the Scene page, calling C# "
                                     "methods, the speedhack.");
+            works << QStringLiteral("The map: the scene's objects from above, double-click to teleport (Unity tab > Scene, "
+                                    "right-click the player's object > Map).");
         }
-        doesnt << QStringLiteral("Unreal features (fly, the console, the map): this is a Unity game.");
+        doesnt << QStringLiteral("Unreal features (fly, the console, the game view on the map): this is a Unity game.");
     } else if (QString why; godot(&why)) {
         facts << QStringLiteral("Engine: %1.").arg(QString::fromStdString(godot_->engine_name()));
         works << QStringLiteral("The scene tree and GDScript variables (Godot tab, godot: paths).");

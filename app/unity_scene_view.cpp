@@ -227,6 +227,20 @@ MapDialog* UnitySceneView::openMap(qint32 id, const QString& name) {
         auto helper = mmod::HelperConnection::load(*process, mmod::ModuleMap(process->modules()), mmod::default_helper_path(), &e);
         if (!helper) return out;
         mmod::mono::Client client(std::move(helper));
+        const auto keep = [&](const mmod::mono::SceneNode& node) {
+            if (node.id == id) return;
+            if (const auto at = unityToMap(node.position); at && (at->x != 0 || at->y != 0 || at->z != 0)) {
+                out.push_back({static_cast<mmod::Address>(static_cast<std::uint32_t>(node.id)), *at, node.name, node.name});
+            }
+        };
+        // One call: the game walks its own scene on one frame (hidden objects left out).
+        if (const auto all = client.scene_walk(3, 4000, 250, &e)) {
+            for (const auto& node : *all) keep(node);
+            std::lock_guard hold(*seenLock);
+            *seen = out;
+            return out;
+        }
+        // An older helper: object by object (one of the game's frames each).
         const auto roots = client.scene_roots(&e);
         if (!roots) return out;
         std::vector<std::pair<mmod::mono::SceneNode, int>> queue;
@@ -235,11 +249,7 @@ MapDialog* UnitySceneView::openMap(qint32 id, const QString& name) {
         for (std::size_t i = 0; i < queue.size() && out.size() < 4000; ++i) {
             const auto node = queue[i].first;
             const int depth = queue[i].second;
-            if (node.id != id) {
-                if (const auto at = unityToMap(node.position); at && (at->x != 0 || at->y != 0 || at->z != 0)) {
-                    out.push_back({static_cast<mmod::Address>(static_cast<std::uint32_t>(node.id)), *at, node.name, node.name});
-                }
-            }
+            keep(node);
             if (node.children > 0 && depth < 3 && calls < 400) {
                 ++calls;
                 if (const auto kids = client.scene_children(node.id, &e)) {

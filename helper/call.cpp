@@ -365,6 +365,71 @@ void* gameObjectById(Runtime& r, const SceneMethods& m, const std::string& text,
     return object;
 }
 
+bool activeSelf(Runtime& r, const SceneMethods& m, void* go) {
+    void* boxed = nullptr;
+    return invokeOk(r, m.activeSelf, go, nullptr, &boxed) && boxed && *static_cast<std::uint8_t*>(r.unbox(boxed)) != 0;
+}
+
+// The map's walk: the active objects exactly `want` levels below `go` (itself at `depth`), skipping
+// hidden ones and all below them. Recursive so the objects stay in locals, where the collector sees them.
+struct Walk {
+    int maxNodes = 0;
+    int shown = 0;
+    ULONGLONG until = 0;  // GetTickCount64 deadline
+    bool cut = false;
+};
+
+void walkLevel(Runtime& r, const SceneMethods& m, void* go, int depth, int want, std::string& out, Walk& w) {
+    if (w.shown >= w.maxNodes || GetTickCount64() > w.until) {
+        w.cut = true;
+        return;
+    }
+    if (!activeSelf(r, m, go)) return;
+    if (depth == want) {
+        const std::string line = node(r, m, go);
+        if (!line.empty()) {
+            out += line;
+            ++w.shown;
+        }
+        return;
+    }
+    void* t = nullptr;
+    if (!invokeOk(r, m.transform, go, nullptr, &t) || !t) return;
+    std::int32_t count = 0;
+    intResult(r, m.childCount, t, &count);
+    for (std::int32_t i = 0; i < count && i < kMaxSceneNodes && !w.cut; ++i) {
+        std::int32_t index = i;
+        void* params[1] = {&index};
+        void* childTransform = nullptr;
+        if (!invokeOk(r, m.child, t, params, &childTransform) || !childTransform) continue;
+        void* childObject = nullptr;
+        if (!invokeOk(r, m.ownerObject, childTransform, nullptr, &childObject) || !childObject) continue;
+        walkLevel(r, m, childObject, depth + 1, want, out, w);
+    }
+}
+
+// Calls `each(go)` for every scene's top-level objects (up to 64 scenes).
+template <typename F>
+bool forEachRoot(Runtime& r, const SceneMethods& m, F&& each) {
+    std::int32_t count = 0;
+    if (!intResult(r, m.sceneCount, nullptr, &count)) return false;
+    for (std::int32_t i = 0; i < count && i < 64; ++i) {
+        std::int32_t index = i;
+        void* params[1] = {&index};
+        void* boxedScene = nullptr;
+        if (!invokeOk(r, m.sceneAt, nullptr, params, &boxedScene) || !boxedScene) continue;
+        alignas(16) std::uint8_t sceneValue[64] = {};
+        std::memcpy(sceneValue, r.unbox(boxedScene), sizeof(std::int32_t));
+        void* roots = nullptr;
+        if (!invokeOk(r, m.sceneRoots, sceneValue, nullptr, &roots) || !roots) continue;
+        const std::size_t n = r.arrayLength(roots);
+        for (std::size_t k = 0; k < n; ++k) {
+            if (void* go = r.arrayItem(roots, k)) each(go);
+        }
+    }
+    return true;
+}
+
 }  // namespace
 
 std::string scene(Runtime& r, const SceneMethods& m, const std::vector<std::string>& request) {
@@ -372,6 +437,25 @@ std::string scene(Runtime& r, const SceneMethods& m, const std::vector<std::stri
     if (request.empty()) return "error scene needs a request";
     const std::string& what = request[0];
     std::string error;
+    if (what == "walk") {
+        // "walk <levels> <most> <ms>": the active objects of every scene, nearest the top first, in one
+        // call (the map: one frame of the game's instead of one per object).
+        const int levels = request.size() > 1 ? std::clamp(std::atoi(request[1].c_str()), 0, 8) : 3;
+        Walk w;
+        w.maxNodes = request.size() > 2 ? std::clamp(std::atoi(request[2].c_str()), 1, 20000) : 4000;
+        const int ms = request.size() > 3 ? std::clamp(std::atoi(request[3].c_str()), 10, 2000) : 200;
+        w.until = GetTickCount64() + static_cast<ULONGLONG>(ms);
+        std::string out = "ok\n";
+        for (int want = 0; want <= levels && !w.cut; ++want) {
+            if (!forEachRoot(r, m, [&](void* go) {
+                    if (!w.cut) walkLevel(r, m, go, 0, want, out, w);
+                })) {
+                return "error Unity couldn't say which scenes are loaded";
+            }
+        }
+        if (w.cut) out += "+\t1\n";
+        return out;
+    }
     if (what == "roots") {
         std::int32_t count = 0;
         if (!intResult(r, m.sceneCount, nullptr, &count)) return "error Unity couldn't say which scenes are loaded";

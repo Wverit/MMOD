@@ -13,7 +13,9 @@
   like it (`player.Health = 87.5`), often found without scanning.
 - **Map for Unity games** (Unity tab > Scene > right-click an object > Map, with this as the player…):
   the scene's objects from above, in metres, with Nearby, pins and the trail; double-click teleports
-  the object (onto the highest thing nearby, or with Shift at its height).
+  the object (onto the highest thing nearby, or with Shift at its height). The game reads its whole
+  scene in one go (a fraction of a second, even with thousands of objects); hidden objects are left
+  out. Lua: `unity.all()`.
 - **Free camera** (Unreal tab): photo mode. The game is shown through a camera you fly with WASD,
   Space and Ctrl (Shift: faster; the mouse looks around) while your character holds still; untick
   to get your own view back.
