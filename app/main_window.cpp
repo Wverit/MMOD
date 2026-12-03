@@ -185,7 +185,7 @@ MainWindow::MainWindow(QWidget* parent) : QMainWindow(parent) {
     connect(addressPanel_, &AddressListPanel::logMessage, this, &MainWindow::log);
     connect(addressPanel_, &AddressListPanel::pointerScanRequested, this,
             [this](quint64 address, mmod::ValueType type, int length) { showPointerScanner(address, type, length); });
-    connect(unrealPanel_, &UnrealPanel::addPath, addressPanel_, &AddressListPanel::addPath);
+    connect(unrealPanel_, &UnrealPanel::addPath, addressPanel_, &AddressListPanel::addMaskedPath);
     connect(unityPanel_, &UnityPanel::addPath, addressPanel_, &AddressListPanel::addSourcedPath);
     connect(unityPanel_, &UnityPanel::logMessage, this, &MainWindow::log);
     connect(unityPanel_, &UnityPanel::browseMemoryRequested, this, &MainWindow::showMemory);

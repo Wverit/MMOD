@@ -164,8 +164,8 @@ the source and how to contribute.
   name are combined), **When off: Put back** restores what a value was before the cheat went on,
   **Choices…** gives a cheat settings people pick from in the trainer's **Setting** dropdown (e.g.
   Speed: 1.5x, 2x, 5x), and **Player: Can change** lets them type their own value (**Change value…**).
-  A **True/false** value (address list > Change type > True/false; C# and GDScript bools are added
-  as one) has a tick box in the address list, makes an on/off cheat in the trainer (Put back is
+  A **True/false** value (address list > Change type > True/false; C#, GDScript and Unreal bools
+  are added as one; for Unreal's, which share a byte with other flags, only its own bit is changed) has a tick box in the address list, makes an on/off cheat in the trainer (Put back is
   ticked for it, so off gives the game its own value back), and with Can change people tick it in
   the trainer.
   **Game function…** adds a cheat that runs one of a Unity game's own C# functions

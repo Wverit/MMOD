@@ -48,7 +48,7 @@ struct FieldChange {
 std::vector<FieldChange> compare_fields(const std::vector<FieldValue>& before, const std::vector<FieldValue>& after);
 
 // The ValueType and byte length used to read/write/freeze a property, if it's a plain number or
-// bool (bools are handled as their whole byte; see Property::bool_mask).
+// bool (a bool is Bool, read from value_path(); only its Property::bool_mask bits of that byte are its own).
 std::optional<std::pair<ValueType, int>> value_type_of(const Property& property);
 
 // The game's speed: the current world's time dilation (what Unreal's "slomo" command sets),

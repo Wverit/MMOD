@@ -15,8 +15,9 @@ constexpr char kMagic[16] = {'M', 'M', 'O', 'D', '-', 'T', 'R', 'A', 'I', 'N', '
 // 1: one value per Value cheat. 2: a list of values, each with "restore". 3: values have a label and
 // "editable", and cheats have choices. 4: Call cheats (a method and arguments; choices with
 // arguments). 5: values have backup chains. 6: Call cheats have the object to call on. 7: chains
-// have code signatures (they survive game updates). All are read.
-constexpr std::uint32_t kFormat = 7;
+// have code signatures (they survive game updates). 8: values have a bit mask (true/false values in
+// some bits of a byte). All are read.
+constexpr std::uint32_t kFormat = 8;
 constexpr std::size_t kMaxSpec = std::size_t{64} << 20;
 
 std::string utf8(const std::wstring& text) {
@@ -168,6 +169,7 @@ std::vector<std::uint8_t> write_spec(const Spec& spec) {
                 w.text(b.signature);
             }
             w.text(v.path.signature);
+            w.u8(v.bitMask);
         }
         w.u32(static_cast<std::uint32_t>(c.choices.size()));
         for (const Choice& choice : c.choices) {
@@ -258,6 +260,10 @@ std::optional<Spec> read_spec(const std::vector<std::uint8_t>& bytes, std::strin
                     }
                 }
                 if (format >= 7) v.path.signature = r.text();
+                if (format >= 8) {
+                    const std::uint8_t mask = r.u8();
+                    if (v.type == ValueType::Bool) v.bitMask = mask;
+                }
                 c.values.push_back(std::move(v));
             }
         }

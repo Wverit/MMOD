@@ -138,6 +138,7 @@ bool LuaRuntime::addAddress(const std::string& target, const std::string& type, 
     mmod::PointerPath path;
     mmod::ValueType valueType = mmod::ValueType::Int32;
     int length = 4;
+    quint8 bitMask = 0;  // an Unreal bool: its bits in the byte
     QString source;
     if (mmod::mono::is_path(text.toStdString())) {
         auto* client = monoClient(error);
@@ -184,6 +185,7 @@ bool LuaRuntime::addAddress(const std::string& target, const std::string& type, 
         path = mmod::unreal::value_path(*found);
         valueType = vt->first;
         length = vt->second;
+        if (found->property.type == "BoolProperty") bitMask = found->property.bool_mask;
     } else {
         AddressEntry e;
         if (!parseAddressText(text, &e.module, &e.offset, &e.offsets)) {
@@ -194,7 +196,7 @@ bool LuaRuntime::addAddress(const std::string& target, const std::string& type, 
         if (!type.empty()) {
             const auto vt = mmod::value_type_from_string(type);
             if (!vt || !mmod::is_numeric(*vt)) {
-                *error = "Use a number type: int8, int16, int32, int64, float or double.";
+                *error = "Use a number type: int8, int16, int32, int64, float, double or bool.";
                 return false;
             }
             valueType = *vt;
@@ -202,7 +204,8 @@ bool LuaRuntime::addAddress(const std::string& target, const std::string& type, 
         length = static_cast<int>(mmod::fixed_size(valueType));
     }
     const QString label = QString::fromStdString(description);
-    addressList_->addPath(path, valueType, length, label, source);
+    const int row = addressList_->addPath(path, valueType, length, label, source);
+    if (bitMask) addressList_->setBitMask(row, bitMask);
     // Undo removes the entry again.
     engine_->addUndoAction([model = addressList_, path, label] {
         if (!model) return;

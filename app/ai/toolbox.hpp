@@ -70,6 +70,7 @@ struct Change {
     QString on;             // Call: the object to call it on ("" for static methods)
     std::int32_t sceneId = 0;  // Scene: the object's instance ID
     QString sceneField;        // Scene: "active", "position" or "scale"
+    std::uint8_t bitMask = 0;  // Write/Freeze of a true/false in some bits of its byte (an Unreal bool)
     QString summary() const;
 };
 
@@ -129,6 +130,7 @@ private:
         int length = 4;
         QString label;
         QString source;  // a Mono path: kept with address list entries (found again after a restart)
+        std::uint8_t bitMask = 0;  // a true/false in some bits of its byte (an Unreal bool); 0: the whole byte
     };
     struct UndoEntry {
         mmod::PointerPath path;
@@ -145,6 +147,7 @@ private:
         QString previousText;
         std::optional<mmod::unreal::Position> teleportBack;  // a teleport: undo moves the player back here
         std::optional<mmod::unreal::MoveState> moveBack;     // fly / through walls: undo sets this again
+        std::uint8_t bitMask = 0;  // a true/false's bits: undo puts back only those
     };
 
     std::optional<Target> resolveTarget(const QJsonObject& input, QString* error) const;

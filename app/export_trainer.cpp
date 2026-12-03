@@ -351,6 +351,7 @@ std::optional<mmod::trainer::Spec> ExportTrainerDialog::spec(QString* error) con
             held.path = e.path();
             held.backups.assign(e.backups.begin(), e.backups.end());
             held.type = e.type;
+            held.bitMask = e.type == mmod::ValueType::Bool ? e.bitMask : 0;
             held.restore = table_->item(r, RestoreColumn)->checkState() == Qt::Checked;
             held.editable = table_->item(r, EditableColumn)->checkState() == Qt::Checked;
             held.label = (e.description.isEmpty() ? addressText(e) : e.description).toStdString();

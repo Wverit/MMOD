@@ -119,6 +119,18 @@ TEST_CASE("a trainer's cheat list survives the trip into the EXE and back") {
     CHECK(back->cheats[1].values.empty());
     CHECK(back->cheats[1].choices.empty());
 
+    // A true/false in some bits of its byte keeps its bits; other types don't have any.
+    {
+        Spec bits = spec;
+        bits.cheats[0].values[1].type = mmod::ValueType::Bool;
+        bits.cheats[0].values[1].bitMask = 4;
+        const auto again = mmod::trainer::read_spec(mmod::trainer::write_spec(bits));
+        REQUIRE(again);
+        CHECK(again->cheats[0].values[1].type == mmod::ValueType::Bool);
+        CHECK(again->cheats[0].values[1].bitMask == 4);
+        CHECK(again->cheats[0].values[0].bitMask == 0);
+    }
+
     // Choices that don't match the values (one per value, each as long as it) are refused.
     {
         Spec bad = spec;
@@ -645,9 +657,13 @@ TEST_CASE("a trainer cheat's choices and typed values change what it keeps, and 
     flag.kind = Cheat::Kind::Value;
     flag.name = "Flag";
     flag.values = {{{exe.name, slot - exe.base, {0}}, mmod::ValueType::Bool, {1}, true, "Flag", true}};
+    // And one in a single bit of that byte (as Unreal keeps bools): the byte's other bits are left alone.
+    Cheat bit = flag;
+    bit.name = "Bit";
+    bit.values[0].bitMask = 0x02;
     spec.title = "Choices";
     spec.process = exeName();
-    spec.cheats = {c, fixed, flag};
+    spec.cheats = {c, fixed, flag, bit};
 
     Runtime runtime(spec);
     runtime.setKeysForTests([](int) { return false; });
@@ -698,6 +714,16 @@ TEST_CASE("a trainer cheat's choices and typed values change what it keeps, and 
     REQUIRE(runtime.set(2, false, &error));
     CHECK(process.read<std::int32_t>(health).value_or(0) == 256);
     CHECK_FALSE(runtime.setValue(2, 0, "maybe", &error));
+
+    process.write(health, std::int32_t{0x105});  // bits 0 and 2 of the lowest byte: other values
+    REQUIRE(runtime.set(3, true, &error));
+    CHECK(process.read<std::int32_t>(health).value_or(0) == 0x107);
+    process.write(health, std::int32_t{0x100});  // the game changes the others and clears ours
+    run(runtime, 200ms);
+    CHECK(process.read<std::int32_t>(health).value_or(0) == 0x102);  // ours set again, the rest as the game left them
+    process.write(health, std::int32_t{0x10B});  // the game sets bit 3 meanwhile
+    REQUIRE(runtime.set(3, false, &error));
+    CHECK(process.read<std::int32_t>(health).value_or(0) == 0x109);  // put back: ours off again, bit 3 kept
     process.write(health, healthBefore);
 }
 

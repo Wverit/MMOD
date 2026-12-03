@@ -103,6 +103,9 @@ private:
     void detach(bool gameClosed);
     void freeze();
     void writeValues(std::size_t index);  // cheat `index`'s values, now (it's on)
+    // Writes `bytes` as `value` at `at`: for a true/false in some bits of a byte only those bits
+    // (bytes: 0 or 1), and only when they're wrong. False if the write failed.
+    bool put(const HeldValue& value, Address at, const std::vector<std::uint8_t>& bytes);
     std::optional<Address> find(const HeldValue& value) const;  // where it is now (its chains' vote)
     bool call(std::size_t index, std::string* error);  // runs Call cheat `index`
     mono::Client* connectMono(std::string* error);     // the game's C# runtime, loading the helper if needed

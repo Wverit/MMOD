@@ -255,12 +255,16 @@ bool Runtime::set(std::size_t index, bool on, std::string* error) {
                 const HeldValue& v = c.values[k];
                 if (v.restore) {
                     std::vector<std::uint8_t> old(v.bytes.size());
-                    if (process_->read(where[k], old.data(), old.size()) == old.size()) before[k] = std::move(old);
+                    if (process_->read(where[k], old.data(), old.size()) == old.size()) {
+                        // A true/false in some bits: what it was (0 or 1), not the whole byte.
+                        if (v.bitMask && !old.empty()) old = {static_cast<std::uint8_t>(bool_in_byte(old[0], v.bitMask) ? 1 : 0)};
+                        before[k] = std::move(old);
+                    }
                 }
-                if (!process_->write(where[k], v.bytes.data(), v.bytes.size())) {
+                if (!put(v, where[k], v.bytes)) {
                     // Put back what this cheat already changed.
                     for (std::size_t j = 0; j < k; ++j) {
-                        if (!before[j].empty()) process_->write(where[j], before[j].data(), before[j].size());
+                        if (!before[j].empty()) put(c.values[j], where[j], before[j]);
                     }
                     before.clear();
                     return fail(c.name + " couldn't be changed.");
@@ -270,9 +274,7 @@ bool Runtime::set(std::size_t index, bool on, std::string* error) {
             for (std::size_t k = 0; k < before.size() && k < c.values.size(); ++k) {
                 if (before[k].empty()) continue;
                 // Wherever the value is now (the game may have rebuilt it since).
-                if (const auto at = find(c.values[k])) {
-                    process_->write(*at, before[k].data(), before[k].size());
-                }
+                if (const auto at = find(c.values[k])) put(c.values[k], *at, before[k]);
             }
             before.clear();
         }
@@ -465,8 +467,20 @@ void Runtime::writeValues(std::size_t index) {
     if (!process_) return;
     for (const HeldValue& v : spec_.cheats[index].values) {
         if (v.bytes.empty()) continue;
-        if (const auto at = find(v)) process_->write(*at, v.bytes.data(), v.bytes.size());
+        if (const auto at = find(v)) put(v, *at, v.bytes);
     }
+}
+
+bool Runtime::put(const HeldValue& value, Address at, const std::vector<std::uint8_t>& bytes) {
+    if (value.type == ValueType::Bool && value.bitMask && !bytes.empty()) {
+        // Only its bits: the rest of the byte is other values the game keeps changing.
+        const auto byte = process_->read<std::uint8_t>(at);
+        if (!byte) return false;
+        const bool want = bytes[0] != 0;
+        if (bool_in_byte(*byte, value.bitMask) == want) return true;
+        return process_->write(at, set_bool_in_byte(*byte, value.bitMask, want));
+    }
+    return process_->write(at, bytes.data(), bytes.size());
 }
 
 void Runtime::allOff() {
@@ -488,6 +502,10 @@ void Runtime::freeze() {
             if (v.bytes.empty()) continue;
             const auto at = find(v);
             if (!at) continue;  // e.g. between levels: kept until it's there again
+            if (v.type == ValueType::Bool && v.bitMask) {
+                put(v, *at, v.bytes);
+                continue;
+            }
             std::vector<std::uint8_t> now(v.bytes.size());
             if (process_->read(*at, now.data(), now.size()) == now.size() && now == v.bytes) continue;
             process_->write(*at, v.bytes.data(), v.bytes.size());

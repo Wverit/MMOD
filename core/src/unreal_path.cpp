@@ -65,7 +65,8 @@ bool fail(std::string* error, std::string message) {
 
 std::optional<std::pair<ValueType, int>> value_type_of(const Property& p) {
     const std::string& t = p.type;
-    if (t == "Int8Property" || t == "ByteProperty" || t == "BoolProperty") return std::pair{ValueType::Int8, 1};
+    if (t == "BoolProperty") return std::pair{ValueType::Bool, 1};  // its bits: Property::bool_mask
+    if (t == "Int8Property" || t == "ByteProperty") return std::pair{ValueType::Int8, 1};
     if (t == "EnumProperty" && p.element_size == 1) return std::pair{ValueType::Int8, 1};
     if (t == "Int16Property" || t == "UInt16Property") return std::pair{ValueType::Int16, 2};
     if (t == "IntProperty" || t == "UInt32Property") return std::pair{ValueType::Int32, 4};

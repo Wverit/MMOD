@@ -393,6 +393,25 @@ void CliTest::sessionAcrossCommands() {
     QCOMPARE(r.exit, 0);
     QCOMPARE(process.read<float>(unrealHealthAt_).value_or(-1), 87.5f);
 
+    // A true/false in one bit of a byte (bGodMode, bit 1 of the byte 0x14 after Health; the other
+    // bits are other bools): only its bit changes, held while frozen, and undo puts back only it.
+    const mmod::Address godByte = unrealHealthAt_ + 0x14;
+    const std::uint8_t godBefore = process.read<std::uint8_t>(godByte).value_or(0);
+    QVERIFY(process.write<std::uint8_t>(godByte, 0x05));
+    r = cli({"write", "player.bGodMode", "true", "Testing"});
+    QVERIFY2(r.exit == 0 && r.out.contains("false") && r.out.contains("true"), qPrintable(r.out + r.err));
+    QCOMPARE(process.read<std::uint8_t>(godByte).value_or(0), std::uint8_t{0x07});
+    QVERIFY(process.write<std::uint8_t>(godByte, 0x0F));  // the game sets bit 3 meanwhile
+    QCOMPARE(cli({"undo"}).exit, 0);
+    QCOMPARE(process.read<std::uint8_t>(godByte).value_or(0), std::uint8_t{0x0D});
+    r = cli({"freeze", "player.bGodMode", "God mode", "Testing", "value=true"});
+    QVERIFY2(r.exit == 0, qPrintable(r.out + r.err));
+    QVERIFY(process.write<std::uint8_t>(godByte, 0x08));  // the game clears it (and the others)
+    QTRY_COMPARE_WITH_TIMEOUT(process.read<std::uint8_t>(godByte).value_or(0), std::uint8_t{0x0A}, 2000);
+    QCOMPARE(cli({"undo"}).exit, 0);  // removes the frozen entry and puts its bit back (off)
+    QCOMPARE(process.read<std::uint8_t>(godByte).value_or(0), std::uint8_t{0x08});
+    QVERIFY(process.write<std::uint8_t>(godByte, godBefore));
+
     // Freezes are held by the service between commands.
     r = cli({"freeze", "player.Ammo", "Ammo", "Infinite ammo", "value=77"});
     QVERIFY2(r.exit == 0, qPrintable(r.out + r.err));

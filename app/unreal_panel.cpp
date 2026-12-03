@@ -699,7 +699,8 @@ void UnrealPanel::refreshValues() {
 std::optional<std::pair<mmod::ValueType, int>> UnrealPanel::valueTypeOf(const mmod::unreal::Property& p) const {
     using mmod::ValueType;
     const std::string& t = p.type;
-    if (t == "Int8Property" || t == "ByteProperty" || t == "BoolProperty") return std::pair{ValueType::Int8, 1};
+    if (t == "BoolProperty") return std::pair{ValueType::Bool, 1};
+    if (t == "Int8Property" || t == "ByteProperty") return std::pair{ValueType::Int8, 1};
     if (t == "EnumProperty" && p.element_size == 1) return std::pair{ValueType::Int8, 1};
     if (t == "Int16Property" || t == "UInt16Property") return std::pair{ValueType::Int16, 2};
     if (t == "IntProperty" || t == "UInt32Property") return std::pair{ValueType::Int32, 4};
@@ -726,14 +727,14 @@ void UnrealPanel::addSelectedToList() {
         const std::int32_t num = at ? process_->read<std::int32_t>(*at + 8).value_or(0) : 0;
         auto path = it->second.path;
         path.offsets.push_back(0);
-        emit addPath(path, mmod::ValueType::Text16, std::clamp((num - 1) * 2, 2, 512), describe(item));
+        emit addPath(path, mmod::ValueType::Text16, std::clamp((num - 1) * 2, 2, 512), describe(item), 0);
         return;
     }
     const auto type = valueTypeOf(property);
     if (!type) return;
     auto path = it->second.path;
     if (property.type == "BoolProperty") path = withOffset(path, property.bool_byte_offset);
-    emit addPath(path, type->first, type->second, describe(item));
+    emit addPath(path, type->first, type->second, describe(item), property.type == "BoolProperty" ? property.bool_mask : 0);
 }
 
 bool UnrealPanel::prepareCalls(QString* error) {
@@ -911,7 +912,8 @@ bool UnrealPanel::addField(const QString& path, QString* error) {
         *error = target ? tr("%1 isn't a number").arg(path) : QString::fromStdString(why);
         return false;
     }
-    emit addPath(target->path, type->first, type->second, path);
+    emit addPath(mmod::unreal::value_path(*target), type->first, type->second, path,
+                 target->property.type == "BoolProperty" ? target->property.bool_mask : 0);
     return true;
 }
 
@@ -1002,7 +1004,8 @@ QDialog* UnrealPanel::openChanges(QString* error) {
             QMessageBox::warning(this, tr("What changed?"), target ? tr("%1 can't be added.").arg(path) : QString::fromStdString(why));
             return;
         }
-        emit addPath(target->path, type->first, type->second, path);
+        emit addPath(mmod::unreal::value_path(*target), type->first, type->second, path,
+                     target->property.type == "BoolProperty" ? target->property.bool_mask : 0);
         emit logMessage(tr("Added %1 to the address list.").arg(path));
     });
     dialog->show();

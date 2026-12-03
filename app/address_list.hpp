@@ -31,6 +31,9 @@ struct AddressEntry {
     QList<qint64> offsets;  // pointer chain; empty for a plain address
     mmod::ValueType type = mmod::ValueType::Int32;
     int length = 4;      // bytes to read and write
+    // True/false only: the bits of the byte that hold it (Unreal keeps several bools in one byte);
+    // only those are read and changed. 0: the whole byte.
+    quint8 bitMask = 0;
     bool frozen = false;
     QByteArray frozenBytes;  // written back every 100 ms while frozen
     // Where the address came from, if it can be found again by name: a Mono path
@@ -96,6 +99,8 @@ public:
     const AddressEntry& entry(int row) const { return entries_.at(row); }
     mmod::Process* process() const { return process_; }
     void setBackups(int row, const QList<mmod::PointerPath>& backups);
+    // A true/false entry's bits in its byte (see AddressEntry::bitMask).
+    void setBitMask(int row, quint8 mask);
     // Gives the entry's chains (and its backups) code signatures, so they survive game updates.
     // How many chains got one; *error says why when none could.
     int addSignatures(int row, QString* error);
@@ -157,6 +162,10 @@ public:
     void addPath(const mmod::PointerPath& path, mmod::ValueType type, int length, const QString& description) {
         addSourcedPath(path, type, length, description, {});
     }
+    // The same for a value that may be a true/false in some bits of its byte (an Unreal field):
+    // `bitMask` says which (see AddressEntry::bitMask; 0: the whole byte).
+    void addMaskedPath(const mmod::PointerPath& path, mmod::ValueType type, int length, const QString& description,
+                       quint8 bitMask);
     // `source`: how to find the address again by name (see AddressEntry::source).
     void addSourcedPath(const mmod::PointerPath& path, mmod::ValueType type, int length, const QString& description,
                         const QString& source);

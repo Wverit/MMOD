@@ -283,6 +283,10 @@ TEST_CASE("Unreal paths resolve fields, structs, objects and errors") {
     auto god = resolve_path(*reader, process, modules, "player.bGodMode", &error);
     REQUIRE(god);
     CHECK(mmod::resolve(process, modules, mmod::unreal::value_path(*god)) == pawn + 0x414);
+    // A true/false, in one bit of that byte.
+    REQUIRE(mmod::unreal::value_type_of(god->property));
+    CHECK(mmod::unreal::value_type_of(god->property)->first == mmod::ValueType::Bool);
+    CHECK(god->property.bool_mask == 2);
 
     // Following object pointers and array elements from the world.
     auto world_pawn = resolve_path(*reader, process, modules,

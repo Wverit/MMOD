@@ -212,11 +212,15 @@ QVariant AddressListModel::data(const QModelIndex& index, int role) const {
             if (role == Qt::DisplayRole || role == Qt::EditRole) {
                 if (!process_) return QStringLiteral("—");
                 if (current.isEmpty()) return QStringLiteral("??");
+                if (e.type == mmod::ValueType::Bool) {
+                    return mmod::bool_in_byte(static_cast<std::uint8_t>(current.at(0)), e.bitMask) ? QStringLiteral("true")
+                                                                                                 : QStringLiteral("false");
+                }
                 return QString::fromStdString(mmod::format_value(e.type, toBytes(current)));
             }
             // True/false: a tick box to switch it.
             if (role == Qt::CheckStateRole && e.type == mmod::ValueType::Bool && process_ && !current.isEmpty()) {
-                return current.at(0) != 0 ? Qt::Checked : Qt::Unchecked;
+                return mmod::bool_in_byte(static_cast<std::uint8_t>(current.at(0)), e.bitMask) ? Qt::Checked : Qt::Unchecked;
             }
             if (role == Qt::ToolTipRole) {
                 return e.type == mmod::ValueType::Bool ? tr("Tick or untick to switch it") : tr("Double-click to change the value");
@@ -255,6 +259,9 @@ bool AddressListModel::setData(const QModelIndex& index, const QVariant& value, 
                 return false;
             }
             e.frozenBytes = current_.at(row);
+            if (e.type == mmod::ValueType::Bool) {  // kept as true or false (its bits only, see applyFreezes)
+                e.frozenBytes = QByteArray(1, mmod::bool_in_byte(static_cast<std::uint8_t>(e.frozenBytes.at(0)), e.bitMask) ? 1 : 0);
+            }
         }
         e.frozen = freeze;
         emit logMessage(freeze ? tr("Froze %1 at %2.").arg(addressText(e), data(this->index(row, ValueColumn), Qt::DisplayRole).toString())
@@ -315,7 +322,15 @@ bool AddressListModel::setData(const QModelIndex& index, const QVariant& value, 
                 emit errorMessage(tr("Wildcards (??) can't be written."));
                 return false;
             }
-            if (!process_->write(*at, parsed.bytes.data(), parsed.bytes.size())) {
+            bool written = false;
+            if (e.type == mmod::ValueType::Bool && e.bitMask) {
+                // Only its bits: the rest of the byte is other values.
+                const auto byte = process_->read<std::uint8_t>(*at);
+                written = byte && process_->write(*at, mmod::set_bool_in_byte(*byte, e.bitMask, parsed.integer != 0));
+            } else {
+                written = process_->write(*at, parsed.bytes.data(), parsed.bytes.size());
+            }
+            if (!written) {
                 emit errorMessage(tr("Could not write to %1.").arg(formatAddress(*at)));
                 return false;
             }
@@ -402,6 +417,7 @@ void AddressListModel::setType(int row, mmod::ValueType type, int length) {
     AddressEntry& e = entries_[row];
     e.type = type;
     e.length = length;
+    if (type != mmod::ValueType::Bool) e.bitMask = 0;
     e.frozen = false;  // the frozen bytes were for the old type
     e.frozenBytes.clear();
     current_[row].clear();
@@ -433,6 +449,13 @@ std::optional<mmod::Address> AddressListModel::resolve(const AddressEntry& entry
 void AddressListModel::setBackups(int row, const QList<mmod::PointerPath>& backups) {
     if (row < 0 || row >= entries_.size()) return;
     entries_[row].backups = backups;
+    setModified(true);
+    emit dataChanged(index(row, 0), index(row, columnCount() - 1));
+}
+
+void AddressListModel::setBitMask(int row, quint8 mask) {
+    if (row < 0 || row >= entries_.size()) return;
+    entries_[row].bitMask = entries_[row].type == mmod::ValueType::Bool ? mask : 0;
     setModified(true);
     emit dataChanged(index(row, 0), index(row, columnCount() - 1));
 }
@@ -485,7 +508,18 @@ void AddressListModel::applyFreezes() {
     if (!process_) return;
     for (const AddressEntry& e : entries_) {
         if (!e.frozen || e.frozenBytes.isEmpty()) continue;
-        if (const auto at = resolve(e)) process_->write(*at, e.frozenBytes.constData(), e.frozenBytes.size());
+        const auto at = resolve(e);
+        if (!at) continue;
+        if (e.type == mmod::ValueType::Bool && e.bitMask) {
+            // Only its bits, and only when they're wrong (the game may change the others meanwhile).
+            const auto byte = process_->read<std::uint8_t>(*at);
+            const bool want = e.frozenBytes.at(0) != 0;
+            if (byte && mmod::bool_in_byte(*byte, e.bitMask) != want) {
+                process_->write(*at, mmod::set_bool_in_byte(*byte, e.bitMask, want));
+            }
+            continue;
+        }
+        process_->write(*at, e.frozenBytes.constData(), e.frozenBytes.size());
     }
 }
 
@@ -507,6 +541,7 @@ QJsonArray AddressListModel::toJson() const {
         o[QStringLiteral("address")] = addressText(e);
         o[QStringLiteral("type")] = QString::fromUtf8(mmod::to_string(e.type).data());
         o[QStringLiteral("length")] = e.length;
+        if (e.bitMask) o[QStringLiteral("bitMask")] = e.bitMask;
         o[QStringLiteral("frozen")] = e.frozen;
         if (e.frozen) o[QStringLiteral("frozenValue")] = QString::fromLatin1(e.frozenBytes.toHex(' '));
         if (!e.source.isEmpty()) o[QStringLiteral("source")] = e.source;
@@ -615,6 +650,7 @@ bool AddressListModel::entriesFromJson(const QJsonArray& array, QList<AddressEnt
             *error = tr("Entry %1 has an unusable length.").arg(i + 1);
             return false;
         }
+        if (e.type == mmod::ValueType::Bool) e.bitMask = static_cast<quint8>(o.value(QStringLiteral("bitMask")).toInt(0) & 0xFF);
         e.frozenBytes = QByteArray::fromHex(o.value(QStringLiteral("frozenValue")).toString().toLatin1());
         e.frozen = o.value(QStringLiteral("frozen")).toBool() && e.frozenBytes.size() == e.length;
         e.source = o.value(QStringLiteral("source")).toString();
@@ -797,6 +833,14 @@ void AddressListPanel::addFromScan(const QList<quint64>& addresses, mmod::ValueT
 void AddressListPanel::addSourcedPath(const mmod::PointerPath& path, mmod::ValueType type, int length,
                                       const QString& description, const QString& source) {
     const int row = model_->addPath(path, type, length, description, source);
+    emit logMessage(tr("Added %1 to the address list.").arg(addressText(model_->entry(row))));
+    view_->selectRow(row);
+}
+
+void AddressListPanel::addMaskedPath(const mmod::PointerPath& path, mmod::ValueType type, int length,
+                                     const QString& description, quint8 bitMask) {
+    const int row = model_->addPath(path, type, length, description);
+    if (type == mmod::ValueType::Bool) model_->setBitMask(row, bitMask);
     emit logMessage(tr("Added %1 to the address list.").arg(addressText(model_->entry(row))));
     view_->selectRow(row);
 }

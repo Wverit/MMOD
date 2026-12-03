@@ -88,7 +88,8 @@ public:
     bool freeCameraOn() const { return freeCamera_.has_value(); }
 
 signals:
-    void addPath(const mmod::PointerPath& path, mmod::ValueType type, int length, const QString& description);
+    // `bitMask`: for a true/false, its bits in the byte (Unreal bitfield bools; 0: the whole byte).
+    void addPath(const mmod::PointerPath& path, mmod::ValueType type, int length, const QString& description, quint8 bitMask);
     // Right-click "Browse memory" and "Find out what writes/accesses this address".
     void browseMemoryRequested(quint64 address);
     void dissectRequested(const QString& addressText);

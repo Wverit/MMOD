@@ -848,6 +848,7 @@ std::optional<Toolbox::Target> Toolbox::resolveTarget(const QJsonObject& input, 
         t.path = mmod::unreal::value_path(*found);
         t.type = type->first;
         t.length = type->second;
+        if (found->property.type == "BoolProperty") t.bitMask = found->property.bool_mask;
         t.label = QString::fromStdString(found->description);
         return t;
     }
@@ -874,6 +875,9 @@ QString Toolbox::readText(const Target& target) const {
     if (!at) return QStringLiteral("(can't be followed right now)");
     std::vector<std::byte> bytes(static_cast<std::size_t>(target.length));
     if (process_->read(*at, bytes.data(), bytes.size()) != bytes.size()) return QStringLiteral("(unreadable)");
+    if (target.type == mmod::ValueType::Bool) {
+        return mmod::bool_in_byte(static_cast<std::uint8_t>(bytes[0]), target.bitMask) ? QStringLiteral("true") : QStringLiteral("false");
+    }
     return QString::fromStdString(mmod::format_value(target.type, bytes));
 }
 
@@ -1389,6 +1393,7 @@ ToolResult Toolbox::addToAddressList(const QJsonObject& input) {
     }
     const int row = addressList_->addPath(target->path, target->type, target->length,
                                           description.isEmpty() ? target->label : description, target->source);
+    if (target->bitMask) addressList_->setBitMask(row, target->bitMask);
     if (!backups.isEmpty()) addressList_->setBackups(row, backups);
     QString survive;
     if (input.value("survive_updates").toBool()) {
@@ -2150,6 +2155,7 @@ std::variant<ToolResult, Change> Toolbox::prepare(const ToolCall& call) {
     change.kind = call.name == "freeze_value" ? Change::Kind::Freeze : Change::Kind::Write;
     change.path = target->path;
     change.type = target->type;
+    change.bitMask = target->bitMask;
     change.target = target->label;
     change.currentText = readText(*target);
     change.description = input.value("description").toString().trimmed();
@@ -2555,29 +2561,38 @@ ToolResult Toolbox::apply(const Change& change) {
     if (!at) return {change.target + " can't be followed any more.", true};
     QByteArray previous(change.bytes.size(), '\0');
     process_->read(*at, previous.data(), static_cast<std::size_t>(previous.size()));
+    QByteArray bytes = change.bytes;  // what gets written
+    if (change.bitMask && !previous.isEmpty()) {
+        // A true/false in some bits of its byte: only those bits change (the rest are other values).
+        const bool on = !bytes.isEmpty() && bytes.at(0) != 0;
+        bytes = QByteArray(1, static_cast<char>(mmod::set_bool_in_byte(static_cast<std::uint8_t>(previous.at(0)), change.bitMask, on)));
+    }
 
     if (change.kind == Change::Kind::Freeze) {
         if (!addressList_) return {"The address list isn't available.", true};
         // Write first: the new entry reads its value when added, and freezing holds what it read.
-        if (!process_->write(*at, change.bytes.constData(), static_cast<std::size_t>(change.bytes.size()))) {
+        if (!process_->write(*at, bytes.constData(), static_cast<std::size_t>(bytes.size()))) {
             return {"Couldn't write to " + change.target + ".", true};
         }
         auto* model = addressList_;
-        addressList_->addPath(change.path, change.type, change.bytes.size(),
+        addressList_->addPath(change.path, change.type, change.bitMask ? 1 : bytes.size(),
                               change.description.isEmpty() ? change.target : change.description);
         const int row = model->rowCount() - 1;
+        if (change.bitMask) model->setBitMask(row, change.bitMask);
         if (!model->setData(model->index(row, AddressListModel::FreezeColumn), Qt::Checked, Qt::CheckStateRole)) {
             return {"Couldn't freeze " + change.target + ".", true};
         }
         undo_.push_back({change.path, previous, true, change.target});
+        undo_.back().bitMask = change.bitMask;
         return {QStringLiteral("Approved and done: %1 is frozen at %2 (address list row %3).")
                     .arg(change.target, change.valueText).arg(row + 1)};
     }
     const bool written = change.kind == Change::Kind::Patch
-                             ? mmod::write_code(*process_, *at, change.bytes.constData(), static_cast<std::size_t>(change.bytes.size()))
-                             : process_->write(*at, change.bytes.constData(), static_cast<std::size_t>(change.bytes.size()));
+                             ? mmod::write_code(*process_, *at, bytes.constData(), static_cast<std::size_t>(bytes.size()))
+                             : process_->write(*at, bytes.constData(), static_cast<std::size_t>(bytes.size()));
     if (!written) return {"The write to " + change.target + " failed.", true};
     undo_.push_back({change.path, previous, false, change.target});
+    undo_.back().bitMask = change.bitMask;
     if (change.kind == Change::Kind::Patch) {
         return {QStringLiteral("Approved and done: the instruction at %1 (%2) is disabled. Undo restores it.")
                     .arg(change.target, change.currentText)};
@@ -3144,7 +3159,15 @@ QString Toolbox::undoLast() {
         }
     }
     if (const auto at = mmod::resolve(*process_, modules_, entry.path)) {
-        process_->write(*at, entry.previous.constData(), static_cast<std::size_t>(entry.previous.size()));
+        if (entry.bitMask && !entry.previous.isEmpty()) {
+            // Only the true/false's own bits back: the rest of the byte may have changed meanwhile.
+            if (const auto byte = process_->read<std::uint8_t>(*at)) {
+                const bool was = mmod::bool_in_byte(static_cast<std::uint8_t>(entry.previous.at(0)), entry.bitMask);
+                process_->write(*at, mmod::set_bool_in_byte(*byte, entry.bitMask, was));
+            }
+        } else {
+            process_->write(*at, entry.previous.constData(), static_cast<std::size_t>(entry.previous.size()));
+        }
     }
     return entry.label;
 }

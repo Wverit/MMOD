@@ -60,6 +60,17 @@ struct ParsedValue {
 //  - true/false: true, false, on, off, yes, no, 1 or 0 (any case)
 ParsedValue parse_value(ValueType type, std::string_view text);
 
+// True/false values kept in some bits of a byte (Unreal's bitfield bools, several to a byte):
+// `mask` says which bits (0: the whole byte, as for any other true/false).
+inline bool bool_in_byte(std::uint8_t byte, std::uint8_t mask) noexcept {
+    return (byte & (mask ? mask : 0xFF)) != 0;
+}
+// `byte` with the value's bits set to `on` and the other bits left as they are.
+inline std::uint8_t set_bool_in_byte(std::uint8_t byte, std::uint8_t mask, bool on) noexcept {
+    if (!mask) return on ? 1 : 0;
+    return static_cast<std::uint8_t>(on ? byte | mask : byte & ~mask);
+}
+
 // Formats bytes read from memory for display, e.g. "-5", "75.5", "48 8B 05", "Hello", "true".
 std::string format_value(ValueType type, std::span<const std::byte> bytes);
 

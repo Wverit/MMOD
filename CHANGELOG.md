@@ -5,7 +5,11 @@
 - **True/false values:** a value type of its own (scanner, address list, Lua, agents: `bool`). In
   the address list a tick box switches it; in an exported trainer it's an on/off cheat that gives
   the game its own value back when switched off, and with **Can change** people tick it there. C#
-  (Unity) and GDScript bools are added to the list as true/false. Lua reads it as `true`/`false`.
+  (Unity), GDScript and Unreal bools are added to the list as true/false. Lua reads it as
+  `true`/`false`.
+- **Unreal bools that share a byte** (several flags in one byte, as Unreal packs them): changing,
+  freezing or undoing one from the address list, an agent or a trainer now changes only its own
+  bit. Before, the whole byte was written, which could switch the other flags in it.
 
 ## 1.3.0 (2026-12-03)
 

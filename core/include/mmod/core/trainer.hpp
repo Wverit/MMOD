@@ -28,6 +28,9 @@ struct HeldValue {
     bool editable = false;
     // More chains to the same value: the address most of them (and `path`) agree on is used.
     std::vector<PointerPath> backups;
+    // True/false only: the bits of the byte that are this value (Unreal keeps several bools in one
+    // byte); only they are changed, and `bytes` is 0 or 1. 0: the whole byte.
+    std::uint8_t bitMask = 0;
 };
 
 // One of a cheat's settings the player picks from in the trainer (e.g. "2x", "5x"). Value cheats:
