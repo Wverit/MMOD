@@ -58,8 +58,8 @@ Scan for an *unknown initial value*, then *decreased* or *increased* as it chang
 - **Game speed:** make a game run faster or slower.
 - **Load mod DLLs:** inject a DLL made for the game, with a warning that shows who signed it, whether
   it was downloaded, and its SHA-256 to look up first.
-- **Dump game files:** a game's C# code as C# projects you can open, with textures, models and
-  sounds to follow (reads the files on disk; the game isn't touched).
+- **Dump game files:** a Unity game's C# code as C# projects, textures as PNG, models as OBJ and
+  sounds as OGG/WAV/MP3 (reads the files on disk; the game isn't touched).
 - **Trainers:** export what you made as a standalone trainer with hotkeys, settings and game
   functions, for people who don't have MMOD.
 - **AI assistant and agents:** ask Claude to find a value or write a script (every change is shown
@@ -487,14 +487,24 @@ the source and how to contribute.
   them to the address list. Agents get `unity_scene` (read-only, with an object's components) and
   `unity_scene_set` (approved first; undo puts the old value back).
 - **Dump game files:** Tools > **Dump game files** copies what's in a game's files out into a folder
-  you pick (by default `Documents\MMOD Dumps\<game>`), in forms you can open. Unity games using Mono:
-  every class of the game's own assemblies (and its plugins; tick **Also Unity's and .NET's own
-  assemblies** for those too) as a C# project per assembly, a `.csproj` and a `.cs` file per class in
-  folders per namespace, decompiled by ILSpy. IL2CPP games have no C# left in their files (it was
-  compiled to machine code), which it says; decompile their methods one at a time instead.
-  Textures, models and sounds, and Godot and Unreal games, are coming. Only the files on disk are
-  read: the game can be running or not and isn't touched, and nothing is written into its folder.
-  It shows the free space, its progress, and can be stopped. Needs the .NET runtime (8 or newer).
+  you pick (by default `Documents\MMOD Dumps\<game>`), in forms you can open. Unity games:
+  - **C# code** (Mono games): every class of the game's own assemblies (and its plugins; tick
+    **Also Unity's and .NET's own assemblies** for those too) as a C# project per assembly, a
+    `.csproj` and a `.cs` file per class in folders per namespace, decompiled by ILSpy. IL2CPP games
+    have no C# left in their files (it was compiled to machine code), which it says; decompile
+    their methods one at a time instead.
+  - **Textures** as PNG (any format Unity uses on PC, the right way up), **3D models** as OBJ
+    (positions, UVs and normals of each mesh, its sub-meshes as groups; no materials or bones),
+    **sounds** from Unity's FMOD banks as OGG (Vorbis), WAV (PCM and ADPCM) or MP3, **text
+    assets** (data tables, JSON, dialogue; binary ones as `.bytes`), **fonts** (TTF/OTF) and
+    **videos**. From the `.assets` files and asset bundles (Addressables too), in Mono and IL2CPP
+    games alike; where the game keeps its assets' original paths (asset bundles, the Resources
+    folder), they're used for the folders and names. Exact copies are written once; what couldn't
+    be converted is counted and said.
+  Godot and Unreal games are coming. Only the files on disk are read: the game can be running or
+  not and isn't touched, and nothing is written into its folder. Big games can come to many
+  gigabytes: tick only what you want. It shows the free space, its progress, and can be stopped.
+  Needs the .NET runtime (8 or newer).
   Agents: `dump_game` (into a new or empty folder). For your own modding and study only: what's
   dumped belongs to the game's makers.
 - **Save backups:** Tools > **Save backups** watches the save folders you pick while MMOD is open,

@@ -2,10 +2,11 @@
 
 ## Next
 
-- **Dump game files** (Tools > Dump game files…; agents: `dump_game`): copies what's in a game's
-  files out into a folder you pick. First: a Unity (Mono) game's C# code, every class of its own
-  assemblies, as C# projects you can open (ILSpy's decompiler); a big game takes seconds. Only the
-  files on disk are read; the game isn't touched. Textures, models, sounds and other engines next.
+- **Dump game files** (Tools > Dump game files…; agents: `dump_game`): copies what's in a Unity
+  game's files out into a folder you pick, in forms you can open: its C# code as C# projects (Mono
+  games; ILSpy's decompiler), textures as PNG, models as OBJ, sounds as OGG/WAV/MP3, text assets,
+  fonts and videos, named by the game's own asset paths where it keeps them, with exact copies
+  written once. Only the files on disk are read; the game isn't touched. Godot and Unreal next.
 - **Cheat library** (Scripts tab > Cheat library…; agents: `cheat_library`): ready-made Lua cheats
   for Unreal games (Fly, Fly through walls, Slow motion, Double speed, Fast character, Super jump,
   Moon gravity, Many jumps, Save spot and go back, Show FPS) and your own `.lua` files from your

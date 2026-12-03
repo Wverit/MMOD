@@ -149,7 +149,8 @@ internal static class Games
         foreach (var data in Directory.EnumerateDirectories(folder, "*_Data"))
         {
             if (!File.Exists(Path.Combine(data, "globalgamemanagers")) && !File.Exists(Path.Combine(data, "data.unity3d")) &&
-                !Directory.Exists(Path.Combine(data, "Managed")) && !Directory.Exists(Path.Combine(data, "il2cpp_data")))
+                !Directory.Exists(Path.Combine(data, "Managed")) && !Directory.Exists(Path.Combine(data, "il2cpp_data")) &&
+                !Directory.EnumerateFiles(data, "*.assets").Any())
             {
                 continue;
             }

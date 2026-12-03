@@ -2,6 +2,7 @@
 // Unreal player). Uses its own pipe name so it never touches a service the user is running.
 
 #include <QFileInfo>
+#include <QImage>
 #include <QCoreApplication>
 #include <QDir>
 #include <QFile>
@@ -498,8 +499,12 @@ void CliTest::dumpGame() {
     QVERIFY(dir.isValid());
     const QString game = dir.filePath("Game");
     QVERIFY(QDir().mkpath(game + "/Fake_Data/Managed"));
-    QVERIFY(QFile::copy(QFileInfo(QStringLiteral(MMOD_CLI_PATH)).absolutePath() + "/fake_mono/Assembly-CSharp.dll",
-                        game + "/Fake_Data/Managed/Assembly-CSharp.dll"));
+    const QString bin = QFileInfo(QStringLiteral(MMOD_CLI_PATH)).absolutePath();
+    QVERIFY(QFile::copy(bin + "/fake_mono/Assembly-CSharp.dll", game + "/Fake_Data/Managed/Assembly-CSharp.dll"));
+    // Unity asset files (tools/dump_sample): a texture, a text asset, a mesh and a sound.
+    for (const QString& file : {"sharedassets0.assets", "sharedassets0.resource"}) {
+        QVERIFY(QFile::copy(bin + "/fake_unity/Fake_Data/" + file, game + "/Fake_Data/" + file));
+    }
     const QString out = dir.filePath("Out");
     Run r = cli({"dump_game", out, "game=" + game, "kinds=scripts"});
     QVERIFY2(r.exit == 0 && r.out.contains("Unity (Mono)") && r.out.contains("C# code and scripts"), qPrintable(r.out + r.err));
@@ -507,6 +512,27 @@ void CliTest::dumpGame() {
     QVERIFY2(manager.open(QIODevice::ReadOnly), qPrintable(r.out));
     QVERIFY(QString::fromUtf8(manager.readAll()).contains("public const int MaxPlayers = 4;"));
     QVERIFY(QFileInfo::exists(out + "/Scripts/Assembly-CSharp/Assembly-CSharp.csproj"));
+    // Everything else: the texture (the right way up: Unity keeps the bottom row first), the text,
+    // the mesh (x turned round for OBJ, and the triangle's winding with it) and the sound.
+    const QString all = dir.filePath("All");
+    r = cli({"dump_game", all, "game=" + game, "kinds=textures,models,audio,text,other"});
+    QVERIFY2(r.exit == 0 && r.out.contains("4 files written"), qPrintable(r.out + r.err));
+    const QImage checker(all + "/Textures/Checker.png");
+    QCOMPARE(checker.size(), QSize(4, 4));
+    QCOMPARE(checker.pixelColor(0, 0), QColor(255, 0, 0));
+    QCOMPARE(checker.pixelColor(0, 3), QColor(0, 0, 255));
+    QFile items(all + "/Text/items.txt");
+    QVERIFY(items.open(QIODevice::ReadOnly));
+    QCOMPARE(items.readAll(), QByteArray("{\"sword\": 12, \"shield\": 7}"));
+    QFile tri(all + "/Models/Tri.obj");
+    QVERIFY(tri.open(QIODevice::ReadOnly));
+    const QString obj = QString::fromUtf8(tri.readAll());
+    QVERIFY2(obj.contains("v -1 0 0") && obj.contains("v 0 2 0") && obj.contains("f 1 3 2"), qPrintable(obj));
+    QFile beep(all + "/Audio/Beep.wav");
+    QVERIFY(beep.open(QIODevice::ReadOnly));
+    const QByteArray wav = beep.readAll();
+    QVERIFY(wav.startsWith("RIFF") && wav.mid(8, 4) == "WAVE" && wav.size() == 44 + 200);
+
     // Not again into the same folder, not into the game's, nor from a folder that isn't a game.
     r = cli({"dump_game", out, "game=" + game});
     QVERIFY2(r.exit != 0 && (r.out + r.err).contains("already has files"), qPrintable(r.out + r.err));

@@ -24,7 +24,9 @@ if(MMOD_HAVE_CSHARP)
     # Tools > Dump game files.
     install(DIRECTORY ${CMAKE_BINARY_DIR}/bin/dump/ DESTINATION dump COMPONENT mmod
             PATTERN "*.pdb" EXCLUDE)
-    install(FILES licenses/ILSpy-LICENSE.txt licenses/dotnet-runtime-LICENSE.txt DESTINATION licenses COMPONENT mmod)
+    install(FILES licenses/ILSpy-LICENSE.txt licenses/dotnet-runtime-LICENSE.txt licenses/AssetsTools.NET-LICENSE.txt
+                  licenses/AssetRipper.TextureDecoder-LICENSE.txt licenses/UABEA-LICENSE.txt licenses/python-fsb5-LICENSE.txt
+            DESTINATION licenses COMPONENT mmod)
 endif()
 
 set(_lang ${CMAKE_BINARY_DIR}/bin/ghidra/x86)

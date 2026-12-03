@@ -20,7 +20,7 @@ QString dumpKindLabel(const QString& kind) {
     if (kind == QLatin1String("models")) return QObject::tr("3D models");
     if (kind == QLatin1String("audio")) return QObject::tr("Sounds and music");
     if (kind == QLatin1String("text")) return QObject::tr("Text and data files");
-    if (kind == QLatin1String("other")) return QObject::tr("Everything else");
+    if (kind == QLatin1String("other")) return QObject::tr("Fonts and videos");
     return kind;
 }
 

@@ -554,11 +554,13 @@ QJsonArray Toolbox::definitions() {
                               {"max_lines", intProp("Default 400")}},
                              {"class"})));
     tools.append(tool("dump_game",
-                      "Copies what's in a game's files out into a new folder, readable: a Unity (Mono) game's C# code as "
-                      "C# projects (every class of the game's own assemblies, decompiled by ILSpy), with more kinds "
-                      "(textures, models, sounds) as MMOD learns them; what couldn't be dumped is said. Only the files on "
-                      "disk are read (the game isn't touched; attaching isn't needed when `game` is given). Can take "
-                      "minutes for big games. The output folder must be new or empty.",
+                      "Copies what's in a game's files out into a new folder, readable (Unity games): the C# code as C# "
+                      "projects (Mono games; every class of the game's own assemblies, decompiled by ILSpy), textures as "
+                      "PNG, meshes as OBJ, sounds as OGG/WAV/MP3, text assets, fonts and videos, named by the game's own "
+                      "asset paths where it keeps them; exact copies are written once, and what couldn't be dumped is "
+                      "said. Only the files on disk are read (the game isn't touched; attaching isn't needed when `game` "
+                      "is given). Big games can take minutes and many GB: pick `kinds`. The output folder must be new or "
+                      "empty.",
                       schema({{"output", stringProp("The folder to write into (new or empty)")},
                               {"game", stringProp("The game's folder or .exe (default: the attached game's)")},
                               {"kinds", stringProp("Comma-separated: scripts, textures, models, audio, text, other (default: all)")},

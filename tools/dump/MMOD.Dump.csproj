@@ -1,7 +1,8 @@
 <Project Sdk="Microsoft.NET.Sdk">
   <!-- MMOD-Dump.exe: copies a game's files out into a folder of the user's choosing, readable:
        a Unity (Mono) game's C# code as C# projects (ILSpy's decompiler, ICSharpCode.Decompiler, MIT),
-       and more kinds of files as they're added. MMOD runs it; see Program.cs. It reads the game's
+       and Unity games' textures, models and other assets (AssetsTools.NET and AssetRipper.TextureDecoder,
+       both MIT). MMOD runs it; see Program.cs. It reads the game's
        files on disk only (the game itself isn't touched). Uses the installed .NET runtime (8 or newer). -->
   <PropertyGroup>
     <OutputType>Exe</OutputType>
@@ -17,5 +18,13 @@
   </PropertyGroup>
   <ItemGroup>
     <PackageReference Include="ICSharpCode.Decompiler" Version="11.2.0.10050" />
+    <PackageReference Include="AssetsTools.NET" Version="3.0.5" />
+    <PackageReference Include="AssetsTools.NET.Texture" Version="3.0.2" />
+  </ItemGroup>
+  <ItemGroup>
+    <!-- Unity's type information (from UABEA, MIT), for games whose files leave it out. -->
+    <None Include="classdata.tpk" CopyToOutputDirectory="PreserveNewest" />
+    <!-- FMOD's Vorbis setup headers (from python-fsb5, MIT), for rebuilding sounds as .ogg. -->
+    <None Include="fsb-vorbis-setup.bin" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>
 </Project>

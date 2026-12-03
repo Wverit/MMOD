@@ -49,10 +49,11 @@ DumpDialog::DumpDialog(const QString& gameFolder, QWidget* parent) : QDialog(par
     resize(640, 560);
 
     auto* intro = new QLabel(tr("Copies what's in a game's files out into a folder, in forms you can open: its C# code as "
-                                "C# projects, and its textures, models and sounds as MMOD learns each kind. Only the files "
-                                "on disk are read: the game itself isn't touched (it can be running or not), and nothing "
-                                "is written into its folder. For your own modding and study only: what's dumped belongs "
-                                "to the game's makers."));
+                                "C# projects, textures as PNG, 3D models as OBJ, sounds as OGG/WAV/MP3, and its text, "
+                                "fonts and videos (Unity games, for now). Only the files on disk are read: the game "
+                                "itself isn't touched (it can be running or not), and nothing is written into its "
+                                "folder. Big games can come to many gigabytes. For your own modding and study only: "
+                                "what's dumped belongs to the game's makers."));
     intro->setWordWrap(true);
 
     game_ = new QLineEdit(QDir::toNativeSeparators(gameFolder));
@@ -93,6 +94,10 @@ DumpDialog::DumpDialog(const QString& gameFolder, QWidget* parent) : QDialog(par
     kinds_[QStringLiteral("scripts")]->setToolTip(
         tr("Unity (Mono) games: each of the game's assemblies as a C# project (ILSpy's decompiler). IL2CPP games have no "
            "C# left in their files."));
+    kinds_[QStringLiteral("textures")]->setToolTip(tr("Every texture, sprite sheet and font atlas, as a PNG (copies once)."));
+    kinds_[QStringLiteral("models")]->setToolTip(tr("Every mesh, as an OBJ file with its UVs and normals (no materials or bones)."));
+    kinds_[QStringLiteral("audio")]->setToolTip(tr("Every sound and music track: OGG (Vorbis), WAV or MP3, as the game has it."));
+    kinds_[QStringLiteral("text")]->setToolTip(tr("Text assets: data tables, dialogue, JSON, and binary data files the game reads."));
     allAssemblies_ = new QCheckBox(tr("Also Unity's and .NET's own assemblies"));
     allAssemblies_->setObjectName(QStringLiteral("dumpAllAssemblies"));
     allAssemblies_->setToolTip(tr("Unity (Mono) games: normally only the game's own code (and its plugins) is decompiled."));

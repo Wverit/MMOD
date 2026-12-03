@@ -24,11 +24,7 @@ internal sealed class UnityGame : GameFiles
     public override void Dump(DumpJob job)
     {
         if (job.Wants("scripts")) DumpScripts(job);
-        var others = job.Kinds.Where(k => k != "scripts").ToList();
-        if (others.Count > 0)
-        {
-            job.Log.Note($"Unity games' {string.Join(", ", others)} can't be dumped yet (coming in a later version of MMOD).");
-        }
+        UnityAssets.Dump(job, data_);
     }
 
     // Assemblies that come with Unity or .NET rather than the game; left out unless all are wanted.

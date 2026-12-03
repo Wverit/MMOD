@@ -27,11 +27,24 @@ add_custom_command(
     OUTPUT ${CMAKE_BINARY_DIR}/bin/dump/MMOD-Dump.exe
     COMMAND ${MMOD_DOTNET} publish ${_dump}/MMOD.Dump.csproj -c Release -o ${CMAKE_BINARY_DIR}/bin/dump --nologo -v q
             -p:BaseIntermediateOutputPath=${_obj}/dump/obj/ -p:OutputPath=${_obj}/dump/bin/
-    DEPENDS ${_dump_sources} ${_dump}/MMOD.Dump.csproj
+    DEPENDS ${_dump_sources} ${_dump}/MMOD.Dump.csproj ${_dump}/classdata.tpk ${_dump}/fsb-vorbis-setup.bin
     COMMENT "Building MMOD-Dump (.NET)"
     VERBATIM
 )
 add_custom_target(mmod_dump ALL DEPENDS ${CMAKE_BINARY_DIR}/bin/dump/MMOD-Dump.exe)
+
+# For the tests: a fake Unity game's asset files (a texture, text, a mesh and a sound).
+set(_dump_sample ${PROJECT_SOURCE_DIR}/tools/dump_sample)
+add_custom_command(
+    OUTPUT ${CMAKE_BINARY_DIR}/bin/fake_unity/Fake_Data/sharedassets0.assets
+    COMMAND ${MMOD_DOTNET} build ${_dump_sample}/MMOD.DumpSample.csproj -c Release -o ${_obj}/dump_sample/out --nologo -v q
+            -p:BaseIntermediateOutputPath=${_obj}/dump_sample/obj/
+    COMMAND ${_obj}/dump_sample/out/MMOD-DumpSample.exe ${_dump}/classdata.tpk ${CMAKE_BINARY_DIR}/bin/fake_unity
+    DEPENDS ${_dump_sample}/Program.cs ${_dump_sample}/MMOD.DumpSample.csproj ${_dump}/classdata.tpk
+    COMMENT "Making the fake Unity game's asset files (.NET)"
+    VERBATIM
+)
+add_custom_target(mmod_dump_sample ALL DEPENDS ${CMAKE_BINARY_DIR}/bin/fake_unity/Fake_Data/sharedassets0.assets)
 
 set(_sample ${PROJECT_SOURCE_DIR}/tools/csharp_sample)
 add_custom_command(
