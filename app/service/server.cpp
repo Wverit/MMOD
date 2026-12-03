@@ -132,6 +132,10 @@ bool Client::startService(QString* error, bool* window) {
         process.setCreateProcessArgumentsModifier([breakaway, hidden](QProcess::CreateProcessArguments* args) {
             if (hidden) args->flags |= CREATE_NO_WINDOW;
             if (breakaway) args->flags |= CREATE_BREAKAWAY_FROM_JOB;
+            // None of mmod-cli's handles: the service outlives this command, and holding its
+            // output (often a pipe the caller reads to the end) would keep the caller waiting.
+            args->inheritHandles = false;
+            args->startupInfo->dwFlags &= ~STARTF_USESTDHANDLES;
         });
         if (process.startDetached()) return true;
     }

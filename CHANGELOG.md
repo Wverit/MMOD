@@ -36,6 +36,9 @@
   as PNG files that open. Before, they had 4 extra bytes at the start.
 - **Dump game files: Godot normal maps** compressed for PC (DXT5 or ETC2 with green kept in alpha)
   now come out as usual normal-map PNGs instead of being skipped.
+- **mmod-cli in scripts and agents:** a command that started MMOD (or its service) no longer keeps
+  the caller waiting after it's done. MMOD held on to the command's output, so a shell reading
+  it to the end never finished.
 
 ## 1.3.0 (2026-12-03)
 

@@ -56,6 +56,7 @@ private slots:
     void initTestCase();
     void offlineCommandsAndParity();
     void sessionAcrossCommands();
+    void serviceLeavesOutputAlone();
     void stopHungerDraining();
     void usageAndErrors();
     void pointerChains();
@@ -353,6 +354,24 @@ void CliTest::exportTrainer() {
     r = cli({"export_trainer", dir.filePath(QStringLiteral("empty.exe")), "Nothing"});
     QVERIFY(r.exit != 0 && (r.out + r.err).contains("No cheats"));
     QVERIFY(cli({"detach"}).exit == 0);
+}
+
+// mmod-cli started from a shell that reads its output to the end (a pipe): when it starts MMOD's
+// service, the service (which keeps running) mustn't hold that pipe, or the shell waits forever.
+void CliTest::serviceLeavesOutputAlone() {
+    const QByteArray pipe = qgetenv("MMOD_PIPE");
+    qputenv("MMOD_PIPE", pipe + "-fresh");  // a service of its own, started by this command
+    QProcess shell;
+    shell.setProgram(QStringLiteral("cmd.exe"));
+    shell.setNativeArguments(QStringLiteral("/d /c \"\"%1\" status | more\"").arg(QDir::toNativeSeparators(QStringLiteral(MMOD_CLI_PATH))));
+    shell.start();
+    const bool finished = shell.waitForFinished(20000);
+    if (!finished) shell.kill();
+    const QString out = QString::fromUtf8(shell.readAllStandardOutput());
+    cli({"stop"});
+    qputenv("MMOD_PIPE", pipe);
+    QVERIFY2(finished, "mmod-cli's output was still held open after it finished");
+    QVERIFY2(out.contains("Not attached"), qPrintable(out));
 }
 
 void CliTest::sessionAcrossCommands() {
