@@ -8,6 +8,7 @@
 #include <QFileInfo>
 #include <QFontDatabase>
 #include <QFormLayout>
+#include <QHash>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QLabel>
@@ -20,6 +21,7 @@
 #include <QScrollBar>
 #include <QSettings>
 #include <QSplitter>
+#include <QTabWidget>
 #include <QTableWidget>
 #include <QVBoxLayout>
 
@@ -33,6 +35,19 @@ namespace {
 constexpr int kBytesPerRow = 16;
 constexpr int kMaxRowsShown = 2000;
 constexpr qsizetype kMaxResults = 1'000'000;
+constexpr qsizetype kMaxStructured = 64 << 20;  // named values for files up to 64 MB
+
+QString kindName(SaveField::Kind kind) {
+    switch (kind) {
+    case SaveField::Kind::Whole: return SaveEditor::tr("Whole number");
+    case SaveField::Kind::Number: return SaveEditor::tr("Number");
+    case SaveField::Kind::Text: return SaveEditor::tr("Text");
+    case SaveField::Kind::TrueFalse: return SaveEditor::tr("True/false");
+    case SaveField::Kind::Numbers: return SaveEditor::tr("Numbers");
+    case SaveField::Kind::Other: break;
+    }
+    return SaveEditor::tr("Other");
+}
 
 struct TypeChoice {
     mmod::ValueType type;
@@ -177,7 +192,36 @@ SaveEditor::SaveEditor(QWidget* parent) : QDialog(parent) {
     auto* splitter = new QSplitter;
     hex_ = new FileHexView;
     hex_->setData(&data_);
-    splitter->addWidget(hex_);
+    // Named values (saves with structure) and the bytes.
+    views_ = new QTabWidget;
+    views_->setObjectName(QStringLiteral("saveViews"));
+    auto* valuesPage = new QWidget;
+    auto* valuesColumn = new QVBoxLayout(valuesPage);
+    fieldsNote_ = new QLabel;
+    fieldsNote_->setObjectName(QStringLiteral("saveFieldsNote"));
+    fieldsNote_->setWordWrap(true);
+    valuesColumn->addWidget(fieldsNote_);
+    fieldFilter_ = new QLineEdit;
+    fieldFilter_->setObjectName(QStringLiteral("saveFieldFilter"));
+    fieldFilter_->setPlaceholderText(tr("Show only names or values containing…"));
+    fieldFilter_->setClearButtonEnabled(true);
+    valuesColumn->addWidget(fieldFilter_);
+    fieldsTable_ = new QTableWidget(0, 3);
+    fieldsTable_->setObjectName(QStringLiteral("saveFieldsTable"));
+    fieldsTable_->setHorizontalHeaderLabels({tr("Name"), tr("Value"), tr("Kind")});
+    fieldsTable_->horizontalHeader()->setSectionResizeMode(0, QHeaderView::Interactive);
+    fieldsTable_->horizontalHeader()->setSectionResizeMode(1, QHeaderView::Stretch);
+    fieldsTable_->setColumnWidth(0, 280);
+    fieldsTable_->verticalHeader()->hide();
+    fieldsTable_->setSelectionBehavior(QAbstractItemView::SelectRows);
+    fieldsTable_->setSelectionMode(QAbstractItemView::SingleSelection);
+    fieldsTable_->setEditTriggers(QAbstractItemView::DoubleClicked | QAbstractItemView::EditKeyPressed |
+                                  QAbstractItemView::AnyKeyPressed);
+    fieldsTable_->setToolTip(tr("Double-click a value to change it. Save writes the file."));
+    valuesColumn->addWidget(fieldsTable_, 1);
+    views_->addTab(valuesPage, tr("Values"));
+    views_->addTab(hex_, tr("Bytes"));
+    splitter->addWidget(views_);
 
     auto* side = new QWidget;
     auto* column = new QVBoxLayout(side);
@@ -271,7 +315,12 @@ SaveEditor::SaveEditor(QWidget* parent) : QDialog(parent) {
         if (path.isEmpty()) return;
         QString error;
         const int n = compareWith(path, &error);
-        report(n >= 0, error, tr("%n difference(s) from %1.", nullptr, n).arg(QFileInfo(path).fileName()));
+        QString done = tr("%n difference(s) from %1.", nullptr, n).arg(QFileInfo(path).fileName());
+        if (fields_.format != SaveFormat::None) {
+            done += QLatin1Char(' ') + tr("%n named value(s) differ (highlighted in Values).", nullptr,
+                                          static_cast<int>(changedFields_.size()));
+        }
+        report(n >= 0, error, done);
     });
     connect(find, &QPushButton::clicked, this, [this, report] {
         QString error;
@@ -288,6 +337,23 @@ SaveEditor::SaveEditor(QWidget* parent) : QDialog(parent) {
     connect(table_, &QTableWidget::currentCellChanged, this, [this](int row) {
         if (row < 0 || row >= results_.size()) return;
         hex_->select(results_[row], resultLength_);
+        views_->setCurrentWidget(hex_);
+    });
+    connect(fieldFilter_, &QLineEdit::textChanged, this, [this] { filterFields(); });
+    connect(fieldsTable_, &QTableWidget::itemChanged, this, [this](QTableWidgetItem* item) {
+        if (fillingFields_ || item->column() != 1) return;
+        const int index = item->data(Qt::UserRole).toInt();
+        const QString path = index >= 0 && index < fields_.fields.size() ? fields_.fields[index].path : QString();
+        // Later, so the table isn't rebuilt while it's still finishing this edit.
+        QMetaObject::invokeMethod(this, [this, index, text = item->text(), path] {
+            QString error;
+            if (setField(index, text, &error)) {
+                status_->setText(tr("Changed %1. Save to write it to the file.").arg(path));
+            } else {
+                status_->setText(error);
+                refreshFields();  // shows the value as it is again
+            }
+        }, Qt::QueuedConnection);
     });
     connect(apply, &QPushButton::clicked, this, [this, newValue, report] {
         const qint64 offset = hex_->selected();
@@ -337,11 +403,100 @@ bool SaveEditor::openFile(const QString& path, QString* error) {
     path_ = QFileInfo(path).absoluteFilePath();
     modified_ = false;
     results_.clear();
+    changedFields_.clear();
     hex_->setData(&data_);
     hex_->setMarks({});
     hex_->select(-1, 1);
     showResults();
     fileLabel_->setText(tr("%1 (%L2 bytes)").arg(QDir::toNativeSeparators(path_)).arg(data_.size()));
+    refreshFields();
+    views_->setCurrentIndex(fields_.format != SaveFormat::None ? 0 : 1);
+    updateTitle();
+    return true;
+}
+
+void SaveEditor::refreshFields() {
+    fields_ = data_.size() <= kMaxStructured ? read_save_fields(data_) : SaveFields{};
+    QString note;
+    if (path_.isEmpty()) {
+        note = tr("No file open.");
+    } else if (data_.size() > kMaxStructured) {
+        note = tr("This file is too big to show as named values; use Bytes.");
+    } else if (fields_.format == SaveFormat::None) {
+        note = tr("MMOD doesn't see named values in this file (it may be packed or in the game's own format). "
+                  "Use Bytes to find and change values.");
+    } else {
+        note = tr("%1: %Ln value(s). Double-click a value to change it.", nullptr, fields_.fields.size())
+                   .arg(save_format_name(fields_.format));
+        if (fields_.truncated) note += QLatin1Char(' ') + tr("Only the first %L1 are shown.").arg(fields_.fields.size());
+    }
+    fieldsNote_->setText(note);
+    views_->setTabText(0, fields_.format == SaveFormat::None ? tr("Values") : tr("Values (%1)").arg(save_format_name(fields_.format)));
+
+    fillingFields_ = true;
+    fieldsTable_->setRowCount(static_cast<int>(fields_.fields.size()));
+    for (int r = 0; r < fields_.fields.size(); ++r) {
+        const SaveField& f = fields_.fields[r];
+        auto* name = new QTableWidgetItem(f.path);
+        name->setFlags(name->flags() & ~Qt::ItemIsEditable);
+        auto* value = new QTableWidgetItem(f.value);
+        value->setData(Qt::UserRole, r);
+        if (!f.editable) {
+            value->setFlags(value->flags() & ~Qt::ItemIsEditable);
+            value->setToolTip(tr("MMOD can't change this kind of value."));
+        }
+        auto* kind = new QTableWidgetItem(kindName(f.kind));
+        kind->setFlags(kind->flags() & ~Qt::ItemIsEditable);
+        if (changedFields_.contains(f.path)) {
+            for (auto* item : {name, value, kind}) {
+                QFont bold = item->font();
+                bold.setBold(true);
+                item->setFont(bold);
+                item->setBackground(QColor(255, 236, 160));
+                item->setForeground(Qt::black);
+            }
+        }
+        fieldsTable_->setItem(r, 0, name);
+        fieldsTable_->setItem(r, 1, value);
+        fieldsTable_->setItem(r, 2, kind);
+    }
+    fillingFields_ = false;
+    filterFields();
+}
+
+void SaveEditor::filterFields() {
+    const QString filter = fieldFilter_->text().trimmed();
+    for (int r = 0; r < fieldsTable_->rowCount(); ++r) {
+        const bool shown = filter.isEmpty() || fieldsTable_->item(r, 0)->text().contains(filter, Qt::CaseInsensitive) ||
+                           fieldsTable_->item(r, 1)->text().contains(filter, Qt::CaseInsensitive);
+        fieldsTable_->setRowHidden(r, !shown);
+    }
+}
+
+int SaveEditor::fieldIndex(const QString& path) const {
+    for (int i = 0; i < fields_.fields.size(); ++i) {
+        if (fields_.fields[i].path == path) return i;
+    }
+    return -1;
+}
+
+bool SaveEditor::setField(int index, const QString& value, QString* error) {
+    if (path_.isEmpty()) {
+        if (error) *error = tr("Open a save file first.");
+        return false;
+    }
+    if (!set_save_field(data_, fields_, index, value, error)) return false;
+    modified_ = true;
+    // The file may have grown or shrunk: byte results no longer line up.
+    results_.clear();
+    hex_->setData(&data_);
+    hex_->select(-1, 1);
+    showResults();
+    refreshFields();
+    if (fields_.format == SaveFormat::None) {
+        fieldsNote_->setText(tr("After that change MMOD can't read this file's values any more. Undo it by opening the "
+                                "file again without saving."));
+    }
     updateTitle();
     return true;
 }
@@ -402,6 +557,18 @@ int SaveEditor::compareWith(const QString& otherPath, QString* error) {
         return -1;
     }
     const QByteArray other = file.readAll();
+    // Named values: which differ (or are only in one of them).
+    changedFields_.clear();
+    if (fields_.format != SaveFormat::None) {
+        const SaveFields theirs = read_save_fields(other);
+        QHash<QString, QString> values;
+        for (const auto& f : theirs.fields) values.insert(f.path, f.value);
+        for (const auto& f : fields_.fields) {
+            const auto it = values.constFind(f.path);
+            if (it == values.constEnd() || *it != f.value) changedFields_.insert(f.path);
+        }
+        refreshFields();
+    }
     results_.clear();
     const qint64 common = std::min(data_.size(), other.size());
     for (qint64 at = 0; at < common; ++at) {
@@ -459,6 +626,7 @@ bool SaveEditor::setValue(qint64 offset, mmod::ValueType type, const QString& te
     modified_ = true;
     hex_->select(offset, static_cast<int>(value.bytes.size()));
     showResults();
+    refreshFields();
     updateTitle();
     return true;
 }

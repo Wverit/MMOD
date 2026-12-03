@@ -13,6 +13,11 @@
 - **Cheat library for Unity games:** Slow motion, Double speed, Moon gravity and Save spot and go
   back (F6/F7), for any Unity game (Mono or IL2CPP). Each puts back what it changed when switched
   off. Lua scripts can find the player with `unity.player()`, the same way the map does.
+- **Save file editor: named values.** Saves with structure open on a new **Values** tab: JSON,
+  key = value settings files (Godot ConfigFile and text resources, INI) and Godot's binary save
+  format (Godot 3 and 4). Double-click a value to change it. Only that value's bytes change, and the
+  rest of the file stays exactly as it was. **Compare with** highlights the named values that
+  differ.
 
 ## 1.3.0 (2026-12-03)
 

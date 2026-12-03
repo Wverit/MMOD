@@ -88,6 +88,7 @@ private slots:
     void unrealTools();
     void updateCheck();
     void saveEditor();
+    void saveEditorValues();
     void shareEntries();
     void teleportWindow();
     void overheadMap();
@@ -1085,6 +1086,187 @@ void MainWindowTest::updateCheck() {
     QVERIFY(!window.lastUpdateMessage().contains(QStringLiteral("evil.example")));
     QVERIFY(window.lastUpdateMessage().contains(QStringLiteral("github.com/Wverit/MMOD")));
     qunsetenv("MMOD_UPDATE_URL");
+}
+
+// Saves with structure show as named values; a change rewrites only that value's bytes.
+void MainWindowTest::saveEditorValues() {
+    QTemporaryDir dir;
+    auto writeFile = [&dir](const QString& name, const QByteArray& bytes) {
+        const QString path = dir.filePath(name);
+        QFile f(path);
+        if (f.open(QIODevice::WriteOnly)) f.write(bytes);
+        return path;
+    };
+    auto readFile = [](const QString& path) {
+        QFile f(path);
+        return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+    };
+    QString error;
+
+    // JSON (saved as .sav: found by what's in it). Key order, spacing and the rest stay as they were.
+    const QByteArray json = "\xEF\xBB\xBF{\"b\": 1,\r\n  \"a\": {\"gold\": 250, \"name\": \"Gn\\\"ome\"},\r\n"
+                            "  \"list\": [1.5, true, null]}";
+    const QString jsonPath = writeFile(QStringLiteral("slot.sav"), json);
+    {
+        mmod::app::SaveEditor editor;
+        editor.setAttribute(Qt::WA_DeleteOnClose, false);
+        QVERIFY2(editor.openFile(jsonPath, &error), qPrintable(error));
+        QCOMPARE(editor.fields().format, mmod::app::SaveFormat::Json);
+        QCOMPARE(editor.fields().fields.size(), 6);
+        const int gold = editor.fieldIndex(QStringLiteral("a.gold"));
+        const int name = editor.fieldIndex(QStringLiteral("a.name"));
+        QVERIFY(gold >= 0 && name >= 0);
+        QCOMPARE(editor.fields().fields[name].value, QStringLiteral("Gn\"ome"));
+        QVERIFY(!editor.fields().fields[editor.fieldIndex(QStringLiteral("list[2]"))].editable);  // null
+        QVERIFY(!editor.setField(gold, QStringLiteral("2.5"), &error));  // a whole number stays whole
+        QVERIFY(error.contains(QStringLiteral("whole number")));
+        QVERIFY2(editor.setField(gold, QStringLiteral("999999"), &error), qPrintable(error));
+        QVERIFY2(editor.setField(editor.fieldIndex(QStringLiteral("a.name")), QStringLiteral("Hi \"you\""), &error),
+                 qPrintable(error));
+        QVERIFY2(editor.setField(editor.fieldIndex(QStringLiteral("list[1]")), QStringLiteral("false"), &error),
+                 qPrintable(error));
+        QCOMPARE(editor.data(), QByteArray("\xEF\xBB\xBF{\"b\": 1,\r\n  \"a\": {\"gold\": 999999, \"name\": "
+                                           "\"Hi \\\"you\\\"\"},\r\n  \"list\": [1.5, false, null]}"));
+        QCOMPARE(editor.fields().fields[editor.fieldIndex(QStringLiteral("a.name"))].value, QStringLiteral("Hi \"you\""));
+        editor.show();
+        screenshot(&editor, QStringLiteral("save-editor-values"));
+        QVERIFY2(editor.save(&error), qPrintable(error));
+        // Compare with the original: the changed names are the ones highlighted.
+        editor.compareWith(editor.backupPath(), &error);
+        QCOMPARE(editor.changedFields(), (QSet<QString>{QStringLiteral("a.gold"), QStringLiteral("a.name"),
+                                                        QStringLiteral("list[1]")}));
+        // Typing in the table changes the value too.
+        auto* table = editor.findChild<QTableWidget*>(QStringLiteral("saveFieldsTable"));
+        QVERIFY(table);
+        table->item(gold, 1)->setText(QStringLiteral("7"));
+        QTRY_COMPARE(editor.fields().fields[gold].value, QStringLiteral("7"));
+        QVERIFY(editor.modified());
+        auto* filter = editor.findChild<QLineEdit*>(QStringLiteral("saveFieldFilter"));
+        filter->setText(QStringLiteral("gold"));
+        QVERIFY(!table->isRowHidden(gold));
+        QVERIFY(table->isRowHidden(editor.fieldIndex(QStringLiteral("b"))));
+        editor.setField(gold, QStringLiteral("250"));
+        QVERIFY(editor.save(&error));
+    }
+
+    // Godot's ConfigFile: sections, a dictionary over several lines, a value MMOD writes as typed.
+    const QByteArray cfg = "; settings\n[Audio]\n\nmaster_volume=0.51\nmuted=false\n\n[player]\nname=\"Gnome\"\n"
+                           "stats={\n\"hp\": 10,\n\"tags\": [\"a\", \"b\"]\n}\nspot=Vector2(1, 2)\n";
+    {
+        mmod::app::SaveEditor editor;
+        editor.setAttribute(Qt::WA_DeleteOnClose, false);
+        QVERIFY2(editor.openFile(writeFile(QStringLiteral("settings.cfg"), cfg), &error), qPrintable(error));
+        QCOMPARE(editor.fields().format, mmod::app::SaveFormat::Settings);
+        const auto& f = editor.fields();
+        QCOMPARE(f.fields.size(), 7);
+        QCOMPARE(f.fields[editor.fieldIndex(QStringLiteral("[Audio] master_volume"))].kind, mmod::app::SaveField::Kind::Number);
+        QCOMPARE(f.fields[editor.fieldIndex(QStringLiteral("[player] name"))].value, QStringLiteral("Gnome"));
+        QCOMPARE(f.fields[editor.fieldIndex(QStringLiteral("[player] stats.hp"))].value, QStringLiteral("10"));
+        QCOMPARE(f.fields[editor.fieldIndex(QStringLiteral("[player] stats.tags[1]"))].value, QStringLiteral("b"));
+        QCOMPARE(f.fields[editor.fieldIndex(QStringLiteral("[player] spot"))].kind, mmod::app::SaveField::Kind::Other);
+        QVERIFY(editor.setField(editor.fieldIndex(QStringLiteral("[player] stats.hp")), QStringLiteral("99"), &error));
+        QVERIFY(editor.setField(editor.fieldIndex(QStringLiteral("[player] spot")), QStringLiteral("Vector2(5, 6)"), &error));
+        QVERIFY(editor.setField(editor.fieldIndex(QStringLiteral("[Audio] muted")), QStringLiteral("yes"), &error));
+        QByteArray expected = cfg;
+        expected.replace("\"hp\": 10", "\"hp\": 99").replace("Vector2(1, 2)", "Vector2(5, 6)").replace("muted=false", "muted=true");
+        QCOMPARE(editor.data(), expected);
+    }
+
+    // Godot's binary values (FileAccess.store_var): Godot 4, then Godot 3.
+    auto u32 = [](QByteArray& b, quint32 v) { b.append(reinterpret_cast<const char*>(&v), 4); };
+    auto text = [&u32](QByteArray& b, const QByteArray& s) {
+        u32(b, static_cast<quint32>(s.size()));
+        b += s;
+        b += QByteArray((4 - s.size() % 4) % 4, '\0');
+    };
+    auto key = [&](QByteArray& b, const QByteArray& s) {
+        u32(b, 4);
+        text(b, s);
+    };
+    QByteArray v4;
+    u32(v4, 27);  // a dictionary
+    u32(v4, 6);
+    key(v4, "gold");
+    u32(v4, 2);
+    u32(v4, 250);
+    key(v4, "speed");
+    u32(v4, 3);
+    const float speed = 1.5f;
+    v4.append(reinterpret_cast<const char*>(&speed), 4);
+    key(v4, "name");
+    u32(v4, 4);
+    text(v4, "Gnome");
+    key(v4, "alive");
+    u32(v4, 1);
+    u32(v4, 1);
+    key(v4, "spot");
+    u32(v4, 5);  // Vector2
+    const float spot[2] = {1.f, 2.f};
+    v4.append(reinterpret_cast<const char*>(spot), 8);
+    key(v4, "big");
+    u32(v4, 2 | (1u << 16));  // a 64-bit whole number
+    const qint64 big = 5'000'000'000;
+    v4.append(reinterpret_cast<const char*>(&big), 8);
+    QByteArray godot4;
+    u32(godot4, static_cast<quint32>(v4.size()));
+    godot4 += v4;
+    {
+        mmod::app::SaveEditor editor;
+        editor.setAttribute(Qt::WA_DeleteOnClose, false);
+        const QString path = writeFile(QStringLiteral("progress.dat"), godot4);
+        QVERIFY2(editor.openFile(path, &error), qPrintable(error));
+        const auto& f = editor.fields();
+        QCOMPARE(f.format, mmod::app::SaveFormat::GodotBinary);
+        QCOMPARE(f.godotVersion, 4);
+        QCOMPARE(f.fields.size(), 6);
+        QCOMPARE(f.fields[editor.fieldIndex(QStringLiteral("speed"))].value, QStringLiteral("1.5"));
+        QCOMPARE(f.fields[editor.fieldIndex(QStringLiteral("spot"))].value, QStringLiteral("1, 2"));
+        QCOMPARE(f.fields[editor.fieldIndex(QStringLiteral("big"))].value, QStringLiteral("5000000000"));
+        QVERIFY(!editor.setField(editor.fieldIndex(QStringLiteral("gold")), QStringLiteral("5000000000"), &error));
+        QVERIFY(editor.setField(editor.fieldIndex(QStringLiteral("gold")), QStringLiteral("99999"), &error));
+        QVERIFY(editor.setField(editor.fieldIndex(QStringLiteral("spot")), QStringLiteral("(3, -4.5)"), &error));
+        QVERIFY(!editor.setField(editor.fieldIndex(QStringLiteral("spot")), QStringLiteral("3"), &error));
+        QVERIFY(editor.setField(editor.fieldIndex(QStringLiteral("alive")), QStringLiteral("false"), &error));
+        // Longer text: the length in front of the whole record grows with it.
+        QVERIFY2(editor.setField(editor.fieldIndex(QStringLiteral("name")), QStringLiteral("Gnome King"), &error),
+                 qPrintable(error));
+        QCOMPARE(editor.data().size(), godot4.size() + 4);
+        QCOMPARE(editor.fields().format, mmod::app::SaveFormat::GodotBinary);
+        QCOMPARE(editor.fields().fields[editor.fieldIndex(QStringLiteral("name"))].value, QStringLiteral("Gnome King"));
+        QCOMPARE(editor.fields().fields[editor.fieldIndex(QStringLiteral("gold"))].value, QStringLiteral("99999"));
+        QCOMPARE(editor.fields().fields[editor.fieldIndex(QStringLiteral("spot"))].value, QStringLiteral("3, -4.5"));
+        QCOMPARE(editor.fields().fields[editor.fieldIndex(QStringLiteral("alive"))].value, QStringLiteral("false"));
+        QCOMPARE(editor.fields().fields[editor.fieldIndex(QStringLiteral("big"))].value, QStringLiteral("5000000000"));
+        QVERIFY(editor.save(&error));
+        QCOMPARE(readFile(path), editor.data());
+    }
+    QByteArray v3;
+    u32(v3, 18);  // a Godot 3 dictionary
+    u32(v3, 1);
+    key(v3, "level");
+    u32(v3, 2);
+    u32(v3, 7);
+    QByteArray godot3;
+    u32(godot3, static_cast<quint32>(v3.size()));
+    godot3 += v3;
+    {
+        mmod::app::SaveEditor editor;
+        editor.setAttribute(Qt::WA_DeleteOnClose, false);
+        QVERIFY2(editor.openFile(writeFile(QStringLiteral("cupsave.dat"), godot3), &error), qPrintable(error));
+        QCOMPARE(editor.fields().godotVersion, 3);
+        QCOMPARE(editor.fields().fields.size(), 1);
+        QCOMPARE(editor.fields().fields[0].path, QStringLiteral("level"));
+        QCOMPARE(editor.fields().fields[0].value, QStringLiteral("7"));
+    }
+
+    // A file without structure MMOD knows: the bytes only.
+    {
+        mmod::app::SaveEditor editor;
+        editor.setAttribute(Qt::WA_DeleteOnClose, false);
+        QVERIFY(editor.openFile(writeFile(QStringLiteral("packed.bin"), QByteArray("\x01\x02\x00\xFFxyz", 7)), &error));
+        QCOMPARE(editor.fields().format, mmod::app::SaveFormat::None);
+        QCOMPARE(editor.findChild<QTabWidget*>(QStringLiteral("saveViews"))->currentIndex(), 1);
+    }
 }
 
 // Tools > Edit a save file: find a value, narrow after the "game" saves again, change it, save

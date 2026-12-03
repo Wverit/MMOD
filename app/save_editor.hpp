@@ -8,11 +8,14 @@
 
 #include <mmod/core/value.hpp>
 
+#include "save_fields.hpp"
+
 class QComboBox;
 class QLabel;
 class QLineEdit;
 class QPushButton;
 class QTableWidget;
+class QTabWidget;
 
 namespace mmod::app {
 
@@ -53,7 +56,8 @@ private:
 
 // Tools > Edit a save file: open a game's save, find values in it (and narrow them down after
 // saving again in the game), compare it with another save, change values and save it back. The
-// first save keeps a backup of the original next to it. Files only; nothing runs.
+// first save keeps a backup of the original next to it. Files only; nothing runs. Saves with
+// structure (JSON, key=value settings, Godot's binary values) also show as named values.
 class SaveEditor final : public QDialog {
     Q_OBJECT
 
@@ -67,6 +71,13 @@ public:
     // The offsets where `other` differs from this file (runs of changed bytes, by their start).
     int compareWith(const QString& otherPath, QString* error = nullptr);
     bool setValue(qint64 offset, mmod::ValueType type, const QString& value, QString* error = nullptr);
+    // The save's named values (when it has structure MMOD knows), and changing one by its place in
+    // that list, as typed.
+    const SaveFields& fields() const { return fields_; }
+    int fieldIndex(const QString& path) const;
+    bool setField(int index, const QString& value, QString* error = nullptr);
+    // After compareWith: the named values that differ from the other save.
+    const QSet<QString>& changedFields() const { return changedFields_; }
     // Writes the file (keeping a backup of the original first: <name>.mmod-backup).
     bool save(QString* error = nullptr);
 
@@ -84,6 +95,8 @@ private:
     void showResults();
     void updateTitle();
     QString formatAt(qint64 offset, mmod::ValueType type, int length) const;
+    void refreshFields();
+    void filterFields();
 
     QString path_;
     QByteArray data_;
@@ -91,8 +104,15 @@ private:
     mmod::ValueType resultType_ = mmod::ValueType::Int32;
     int resultLength_ = 4;
     bool modified_ = false;
+    SaveFields fields_;
+    QSet<QString> changedFields_;
+    bool fillingFields_ = false;
 
     FileHexView* hex_ = nullptr;
+    QTabWidget* views_ = nullptr;
+    QTableWidget* fieldsTable_ = nullptr;
+    QLineEdit* fieldFilter_ = nullptr;
+    QLabel* fieldsNote_ = nullptr;
     QLabel* fileLabel_ = nullptr;
     QLineEdit* value_ = nullptr;
     QComboBox* type_ = nullptr;
