@@ -33,6 +33,7 @@ qt_add_library(mmod_app STATIC
     godot_panel.cpp
     godot_panel.hpp
     function_notes.hpp
+    class_outlines.cpp
     csharp_names.cpp
     csharp_names.hpp
     getting_started.cpp

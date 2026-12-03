@@ -999,6 +999,22 @@ void CliTest::unityIl2cppGame() {
     Run r = cli({"mono_connect", "Testing the Unity tools on IL2CPP"});
     QVERIFY2(r.exit == 0 && r.out.contains("(GameAssembly.dll, 3 assemblies)"), qPrintable(r.out + r.err));
 
+    // Outlines of the game's classes, written from the running game (no C# is left in its files).
+    {
+        QTemporaryDir outlines;
+        QVERIFY(outlines.isValid());
+        r = cli({"mono_outline_classes", outlines.filePath("Out")});
+        QVERIFY2(r.exit == 0 && r.out.contains("Wrote outlines of"), qPrintable(r.out + r.err));
+        QFile stats(outlines.filePath("Out/Assembly-CSharp/Game/PlayerStats.cs"));
+        QVERIFY2(stats.open(QIODevice::ReadOnly), qPrintable(r.out));
+        const QString text = QString::fromUtf8(stats.readAll());
+        QVERIFY2(text.contains("namespace Game") && text.contains("class PlayerStats") && text.contains("TakeDamage(") &&
+                     text.contains("// Code: GameAssembly.dll+0x") && text.contains("// 0x"),
+                 qPrintable(text));
+        r = cli({"mono_outline_classes", outlines.filePath("Out")});
+        QVERIFY2(r.exit != 0 && (r.out + r.err).contains("already has files"), qPrintable(r.out + r.err));
+    }
+
     // The scene view: the loaded scene's objects, their children, and changes that undo puts back.
     r = cli({"unity_scene"});
     QVERIFY2(r.exit == 0 && r.out.contains("Scene FakeLevel:") && r.out.contains("-1001  Player  children 1  position 1.5,0,-2") &&

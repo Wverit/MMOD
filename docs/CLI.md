@@ -641,7 +641,7 @@ Unity games that use Mono, after mono_connect: a class's (or one method's) real 
 
 ### dump_game
 
-Copies what's in a game's files out into a new folder, readable (Unity and Godot 4 games): the C# code as C# projects (Unity Mono games; every class of the game's own assemblies, decompiled by ILSpy) or a Godot game's GDScript (compiled scripts turned back into text; a Godot C# game's code as C# projects), textures as PNG, meshes as OBJ, sounds as OGG/WAV/MP3, text assets, fonts and videos (`other`: for Godot, every file in its pack as it is), named by the game's own asset paths where it keeps them; exact copies are written once, and what couldn't be dumped is said. Only the files on disk are read (the game isn't touched; attaching isn't needed when `game` is given). Big games can take minutes and many GB: pick `kinds`. The output folder must be new or empty.
+Copies what's in a game's files out into a new folder, readable (Unity and Godot 4 games): the C# code as C# projects (Unity Mono games; every class of the game's own assemblies, decompiled by ILSpy; IL2CPP games: outlines of their classes, when attached to the game and after mono_connect) or a Godot game's GDScript (compiled scripts turned back into text; a Godot C# game's code as C# projects), textures as PNG, meshes as OBJ, sounds as OGG/WAV/MP3, text assets, fonts and videos (`other`: for Godot, every file in its pack as it is), named by the game's own asset paths where it keeps them; exact copies are written once, and what couldn't be dumped is said. Only the files on disk are read (the game isn't touched; attaching isn't needed when `game` is given). Big games can take minutes and many GB: pick `kinds`. The output folder must be new or empty.
 
 `mmod-cli dump_game <output> [all_assemblies=…] [game=…] [kinds=…]`
 
@@ -650,6 +650,17 @@ Copies what's in a game's files out into a new folder, readable (Unity and Godot
 | `all_assemblies` | boolean | no | Unity Mono: also Unity's and .NET's own assemblies |
 | `game` | string | no | The game's folder or .exe (default: the attached game's) |
 | `kinds` | string | no | Comma-separated: scripts, textures, models, audio, text, other (default: all) |
+| `output` | string | yes | The folder to write into (new or empty) |
+
+### mono_outline_classes
+
+Unity games (Mono or IL2CPP), after mono_connect: writes an outline of every class in the game's own assemblies (or all with all_assemblies) as .cs files into `output` (<assembly>/<namespace>/<class>.cs): fields with their offsets in an object, methods with their parameters and (IL2CPP) where their compiled code is, as GameAssembly.dll+0x…; no method bodies. For IL2CPP games this is the most of their C# there is (dump_game writes it too when connected). The output folder must be new or empty.
+
+`mmod-cli mono_outline_classes <output> [all_assemblies=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `all_assemblies` | boolean | no | Also Unity's and .NET's own assemblies |
 | `output` | string | yes | The folder to write into (new or empty) |
 
 ### put_back_game_files

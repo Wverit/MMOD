@@ -1,7 +1,10 @@
 #include "dump_dialog.hpp"
 
+#include "class_outlines.hpp"
 #include "game_dump.hpp"
+#include "mono_link.hpp"
 
+#include <QApplication>
 #include <QCheckBox>
 #include <QDesktopServices>
 #include <QDialogButtonBox>
@@ -17,6 +20,7 @@
 #include <QLocale>
 #include <QMessageBox>
 #include <QPlainTextEdit>
+#include <QPointer>
 #include <QProgressBar>
 #include <QPushButton>
 #include <QSettings>
@@ -24,6 +28,7 @@
 #include <QStorageInfo>
 #include <QUrl>
 #include <QVBoxLayout>
+#include <QtConcurrent/QtConcurrent>
 
 namespace mmod::app {
 
@@ -42,7 +47,8 @@ QString defaultOutput(const QString& game) {
 
 }  // namespace
 
-DumpDialog::DumpDialog(const QString& gameFolder, QWidget* parent) : QDialog(parent), dump_(new GameDump(this)) {
+DumpDialog::DumpDialog(const QString& gameFolder, std::uint32_t pid, QWidget* parent)
+    : QDialog(parent), dump_(new GameDump(this)), pid_(pid), gameFolder_(gameFolder) {
     setWindowTitle(tr("Dump game files"));
     setObjectName(QStringLiteral("dumpDialog"));
     setAttribute(Qt::WA_DeleteOnClose);
@@ -94,7 +100,7 @@ DumpDialog::DumpDialog(const QString& gameFolder, QWidget* parent) : QDialog(par
     }
     kinds_[QStringLiteral("scripts")]->setToolTip(
         tr("Unity (Mono) games: each of the game's assemblies as a C# project (ILSpy's decompiler); IL2CPP games have no "
-           "C# left in their files. Godot 4 games: their GDScript (compiled scripts turned back into text, without "
+           "C# left in their files: connected in the Unity tab, outlines of their classes come from the running game. Godot 4 games: their GDScript (compiled scripts turned back into text, without "
            "comments), or a C# game's code as C# projects."));
     kinds_[QStringLiteral("textures")]->setToolTip(tr("Every texture, sprite sheet and font atlas, as a PNG (copies once)."));
     kinds_[QStringLiteral("models")]->setToolTip(tr("Every mesh, as an OBJ file with its UVs and normals (no materials or bones)."));
@@ -194,6 +200,10 @@ void DumpDialog::startOrStop() {
         dump_->cancel();
         return;
     }
+    if (outlining_) {
+        stopOutlines_ = true;
+        return;
+    }
     DumpRequest request;
     request.game = game_->text().trimmed();
     request.output = output_->text().trimmed();
@@ -234,11 +244,52 @@ void DumpDialog::startOrStop() {
 }
 
 void DumpDialog::finished(const DumpSummary& summary) {
+    // IL2CPP: no C# in the files, but outlines of its classes from the running game, when connected.
+    if (summary.ok && summary.engine.contains(QStringLiteral("IL2CPP")) && kinds_[QStringLiteral("scripts")]->isChecked()) {
+        const bool same = !gameFolder_.isEmpty() &&
+                          QDir::cleanPath(gameFolder_).compare(QDir::cleanPath(game_->text().trimmed()), Qt::CaseInsensitive) == 0;
+        if (!same || !pid_ || !MonoLink::instance().client(pid_)) {
+            log_->appendPlainText(tr("To also get outlines of its C# classes (fields, methods, where their code is), attach to the "
+                                     "running game, connect in the Unity tab, and dump again."));
+        } else {
+            log_->appendPlainText(tr("Writing outlines of the game's C# classes, from the running game…"));
+            outlining_ = true;
+            stopOutlines_ = false;
+            const QString folder = QDir(output_->text().trimmed()).filePath(QStringLiteral("Scripts"));
+            const bool all = allAssemblies_->isChecked();
+            const std::uint32_t pid = pid_;
+            QPointer<DumpDialog> self(this);
+            auto progress = [self](int done, int total, const QString&) {
+                QMetaObject::invokeMethod(qApp, [self, done, total] {
+                    if (!self) return;
+                    self->progress_->setRange(0, std::max(total, 1));
+                    self->progress_->setValue(done);
+                });
+            };
+            auto* watcher = new QFutureWatcher<OutlineSummary>(this);
+            connect(watcher, &QFutureWatcher<OutlineSummary>::finished, this, [this, watcher, summary] {
+                const OutlineSummary outlines = watcher->result();
+                watcher->deleteLater();
+                outlining_ = false;
+                log_->appendPlainText(outlines.text());
+                done(outlines.ok, outlines.ok ? summary.text().section('\n', 0, 0) + ' ' + outlines.text().section('\n', 0, 0)
+                                              : outlines.text());
+            });
+            watcher->setFuture(QtConcurrent::run([pid, folder, all, progress, stop = &stopOutlines_] {
+                return writeClassOutlinesOf(pid, folder, all, stop, progress);
+            }));
+            return;
+        }
+    }
+    done(summary.ok, summary.ok ? summary.text().section('\n', 0, 0) : summary.error);
+}
+
+void DumpDialog::done(bool ok, const QString& text) {
     setRunning(false);
     progress_->setRange(0, 1);
-    progress_->setValue(summary.ok ? 1 : 0);
-    status_->setText(summary.ok ? summary.text().section('\n', 0, 0) : summary.error);
-    if (summary.ok) log_->appendPlainText(tr("Done."));
+    progress_->setValue(ok ? 1 : 0);
+    status_->setText(text);
+    if (ok) log_->appendPlainText(tr("Done."));
     open_->setEnabled(QDir(output_->text()).exists());
     updateSpace();
 }

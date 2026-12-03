@@ -2,6 +2,10 @@
 
 ## Next
 
+- **Dump game files: IL2CPP class outlines.** IL2CPP games keep no C# in their files, so when MMOD
+  is attached to the running game and connected in the Unity tab, the dump now writes an outline of
+  each class instead: its fields with their offsets, and its methods' names and parameters with
+  where their compiled code is (no method bodies). Agents: `mono_outline_classes`.
 - **True/false values:** a value type of its own (scanner, address list, Lua, agents: `bool`). In
   the address list a tick box switches it; in an exported trainer it's an on/off cheat that gives
   the game its own value back when switched off, and with **Can change** people tick it there. C#

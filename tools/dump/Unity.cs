@@ -45,7 +45,8 @@ internal sealed class UnityGame : GameFiles
         if (il2cpp_)
         {
             job.Log.Note("This is an IL2CPP game: its C# was compiled to machine code, so there's no C# code in its files to " +
-                         "dump. Its methods can still be decompiled one at a time (as C) in MMOD's Decompile tab.");
+                         "dump. Connected to the running game (MMOD's Unity tab), MMOD writes outlines of its classes instead (fields, " +
+                         "methods, where their code is); a method can be decompiled (as C) in the Decompile tab.");
             return;
         }
         var managed = Path.Combine(data_, "Managed");

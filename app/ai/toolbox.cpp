@@ -35,6 +35,7 @@
 #include "../lua_runtime.hpp"
 #include "../analysis.hpp"
 #include "../csharp_source.hpp"
+#include "../class_outlines.hpp"
 #include "../game_dump.hpp"
 #include "../decompile_panel.hpp"
 #include "../function_notes.hpp"
@@ -562,7 +563,7 @@ QJsonArray Toolbox::definitions() {
     tools.append(tool("dump_game",
                       "Copies what's in a game's files out into a new folder, readable (Unity and Godot 4 games): the C# "
                       "code as C# projects (Unity Mono games; every class of the game's own assemblies, decompiled by "
-                      "ILSpy) or a Godot game's GDScript (compiled scripts turned back into text; a Godot C# game's "
+                      "ILSpy; IL2CPP games: outlines of their classes, when attached to the game and after mono_connect) or a Godot game's GDScript (compiled scripts turned back into text; a Godot C# game's "
                       "code as C# projects), textures as "
                       "PNG, meshes as OBJ, sounds as OGG/WAV/MP3, text assets, fonts and videos (`other`: for Godot, every file in its pack as it is), named by the game's own "
                       "asset paths where it keeps them; exact copies are written once, and what couldn't be dumped is "
@@ -574,6 +575,17 @@ QJsonArray Toolbox::definitions() {
                               {"kinds", stringProp("Comma-separated: scripts, textures, models, audio, text, other (default: all)")},
                               {"all_assemblies", QJsonObject{{"type", "boolean"},
                                                              {"description", "Unity Mono: also Unity's and .NET's own assemblies"}}}},
+                             {"output"})));
+    tools.append(tool("mono_outline_classes",
+                      "Unity games (Mono or IL2CPP), after mono_connect: writes an outline of every class in the game's "
+                      "own assemblies (or all with all_assemblies) as .cs files into `output` (<assembly>/<namespace>/"
+                      "<class>.cs): fields with their offsets in an object, methods with their parameters and (IL2CPP) "
+                      "where their compiled code is, as GameAssembly.dll+0x…; no method bodies. For IL2CPP games this "
+                      "is the most of their C# there is (dump_game writes it too when connected). The output folder must "
+                      "be new or empty.",
+                      schema({{"output", stringProp("The folder to write into (new or empty)")},
+                              {"all_assemblies", QJsonObject{{"type", "boolean"},
+                                                             {"description", "Also Unity's and .NET's own assemblies"}}}},
                              {"output"})));
     tools.append(tool("put_back_game_files",
                       "Puts edited files back into a game: the files in a folder made by dump_game that were changed "
@@ -708,7 +720,8 @@ bool Toolbox::runsInBackground(const QString& name) {
     return name == QLatin1String("scan_first") || name == QLatin1String("scan_next") ||
            name == QLatin1String("unreal_find_objects") || name == QLatin1String("watch_access") ||
            name == QLatin1String("watch_changes") || name == QLatin1String("pointer_scan") ||
-           name == QLatin1String("pointer_rescan") || name == QLatin1String("dump_game");
+           name == QLatin1String("pointer_rescan") || name == QLatin1String("dump_game") ||
+           name == QLatin1String("mono_outline_classes");
 }
 
 void Toolbox::setProcess(mmod::Process* process, const mmod::ModuleMap& modules) {
@@ -766,6 +779,7 @@ ToolResult Toolbox::run(const ToolCall& call) {
         if (n == "unreal_find_objects") return findObjects(call.input);
         if (n == "unreal_describe") return describe(call.input);
         if (n == "mono_find_classes") return monoFindClasses(call.input);
+        if (n == "mono_outline_classes") return monoOutlineClasses(call.input);
         if (n == "mono_describe") return monoDescribe(call.input);
         if (n == "mono_find_objects") return monoFindObjects(call.input);
         if (n == "unity_scene") return unityScene(call.input);
@@ -2279,7 +2293,35 @@ ToolResult Toolbox::dumpGameTool(const QJsonObject& input) const {
     }
     request.allAssemblies = input.value("all_assemblies").toBool();
     const DumpSummary summary = dumpGame(request);
-    return {summary.text() + (summary.files ? "\nIn: " + request.output : QString()), !summary.ok};
+    QString text = summary.text();
+    // IL2CPP: no C# in the files, but outlines of the classes from the running game, when connected.
+    if (summary.ok && summary.engine.contains(QStringLiteral("IL2CPP")) &&
+        (request.kinds.isEmpty() || request.kinds.contains(QStringLiteral("scripts")))) {
+        const bool same = process_ && QDir::cleanPath(gameFolderOf(QString::fromStdWString(process_->path())))
+                                              .compare(QDir::cleanPath(QFileInfo(game).isDir() ? game : QFileInfo(game).absolutePath()),
+                                                       Qt::CaseInsensitive) == 0;
+        if (same && MonoLink::instance().client(process_->pid())) {
+            const OutlineSummary outlines =
+                writeClassOutlinesOf(process_->pid(), QDir(request.output).filePath(QStringLiteral("Scripts")), request.allAssemblies);
+            text += '\n' + outlines.text();
+        } else {
+            text += QStringLiteral("\nTo also get outlines of its C# classes (fields, methods, where their code is), attach to the "
+                                   "running game, mono_connect, and dump again (or use mono_outline_classes).");
+        }
+    }
+    return {text + (summary.files ? "\nIn: " + request.output : QString()), !summary.ok};
+}
+
+// mono_outline_classes: the classes of the connected game as .cs outlines (on a worker thread, with
+// its own connection to the helper).
+ToolResult Toolbox::monoOutlineClasses(const QJsonObject& input) const {
+    if (!MonoLink::instance().client(process_->pid())) return {"Call mono_connect first.", true};
+    const QString output = input.value("output").toString().trimmed();
+    if (output.isEmpty()) return {"Give `output`: a new or empty folder to write into.", true};
+    const QDir out(QFileInfo(output).absoluteFilePath());
+    if (out.exists() && !out.isEmpty()) return {QDir::toNativeSeparators(out.path()) + " already has files in it; give a new or empty folder.", true};
+    const OutlineSummary summary = writeClassOutlinesOf(process_->pid(), out.path(), input.value("all_assemblies").toBool());
+    return {summary.text() + (summary.files ? "\nIn: " + QDir::toNativeSeparators(out.path()) : QString()), !summary.ok};
 }
 
 // export_trainer: the cheats checked and put together now (so the approval shows them), the file

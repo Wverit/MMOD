@@ -500,8 +500,12 @@ the source and how to contribute.
   - **C# code** (Mono games): every class of the game's own assemblies (and its plugins; tick
     **Also Unity's and .NET's own assemblies** for those too) as a C# project per assembly, a
     `.csproj` and a `.cs` file per class in folders per namespace, decompiled by ILSpy. IL2CPP games
-    have no C# left in their files (it was compiled to machine code), which it says; decompile
-    their methods one at a time instead.
+    have no C# left in their files (it was compiled to machine code). When MMOD is attached to the
+    running game and connected in the Unity tab, the dump writes **outlines** of its classes
+    instead: a `.cs` file per class with its fields (and their offsets in an object) and its
+    methods' names and parameters, each with where its compiled code is (`GameAssembly.dll+0x…`),
+    but no method bodies; decompile a method in the Decompile tab. Agents: `mono_outline_classes`
+    (Mono games too).
   - **Textures** as PNG (any format Unity uses on PC, the right way up), **3D models** as OBJ
     (positions, UVs and normals of each mesh, its sub-meshes as groups; no materials or bones),
     **sounds** from Unity's FMOD banks as OGG (Vorbis), WAV (PCM and ADPCM) or MP3, **text

@@ -626,7 +626,7 @@ void MainWindow::buildMenus() {
     dumpAction->setToolTip(tr("Copy what's in a game's files (C# code, textures, models, sounds) out into a folder"));
     connect(dumpAction, &QAction::triggered, this, [this] {
         const QString exe = process_ ? QString::fromStdWString(process_->path()) : QString();
-        (new DumpDialog(gameFolderOf(exe), this))->show();
+        (new DumpDialog(gameFolderOf(exe), process_ ? process_->pid() : 0, this))->show();
     });
     auto* putBackAction = tools->addAction(tr("Put edited files &back into a game…"));
     putBackAction->setObjectName(QStringLiteral("putBackAction"));
