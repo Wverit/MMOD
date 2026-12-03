@@ -21,6 +21,8 @@ enum class ValueType {
     Text,    // UTF-8 / ASCII text
     Text16,  // UTF-16 text (Windows "wide" strings; Unreal's FString uses these)
     Bytes,   // array of bytes, may contain ?? wildcards when searching
+    Bool,    // true/false: one byte, 0 is false and anything else true (written as 1). Kept last:
+             // the order is part of saved trainers.
 };
 
 // Short identifier, e.g. "int32", "text16". Used in logs, project files and AI tools.
@@ -55,9 +57,10 @@ struct ParsedValue {
 //  - floats: "75.5", "-3", "1e6"; a comma works as the decimal point too
 //  - text: used as-is (not trimmed)
 //  - bytes: "48 8B ?? 05" or "488B05"; ?? (or ?) is a wildcard
+//  - true/false: true, false, on, off, yes, no, 1 or 0 (any case)
 ParsedValue parse_value(ValueType type, std::string_view text);
 
-// Formats bytes read from memory for display, e.g. "-5", "75.5", "48 8B 05", "Hello".
+// Formats bytes read from memory for display, e.g. "-5", "75.5", "48 8B 05", "Hello", "true".
 std::string format_value(ValueType type, std::span<const std::byte> bytes);
 
 }  // namespace mmod

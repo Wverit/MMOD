@@ -359,6 +359,28 @@ void MainWindowTest::attachScanAndDetectExit() {
     QCOMPARE(cellText(1, Model::AddressColumn), QStringLiteral("MMOD-TestTarget.exe+0x0"));
     QTRY_COMPARE_WITH_TIMEOUT(cellText(1, Model::ValueColumn), QStringLiteral("4D 5A"), 2000);
     QCOMPARE(cellText(1, Model::TypeColumn), QStringLiteral("Bytes[2]"));
+
+    // A true/false value: a tick box in the Value column switches it (here a byte of stamina,
+    // put back after).
+    const mmod::Address flagAt = healthAt_ + 4;
+    const std::uint8_t flagBefore = process.read<std::uint8_t>(flagAt).value_or(0);
+    mmod::app::AddressEntry flag;
+    flag.description = QStringLiteral("Flag");
+    flag.offset = flagAt;
+    flag.type = mmod::ValueType::Bool;
+    flag.length = 1;
+    addresses->addEntry(flag);
+    QCOMPARE(cellText(2, Model::TypeColumn), QStringLiteral("True/false"));
+    QVERIFY(addresses->flags(addresses->index(2, Model::ValueColumn)) & Qt::ItemIsUserCheckable);
+    QVERIFY(addresses->setData(addresses->index(2, Model::ValueColumn), Qt::Checked, Qt::CheckStateRole));
+    QCOMPARE(process.read<std::uint8_t>(flagAt).value_or(0), std::uint8_t{1});
+    QTRY_COMPARE_WITH_TIMEOUT(cellText(2, Model::ValueColumn), QStringLiteral("true"), 2000);
+    QCOMPARE(addresses->index(2, Model::ValueColumn).data(Qt::CheckStateRole).toInt(), int(Qt::Checked));
+    QVERIFY(addresses->setData(addresses->index(2, Model::ValueColumn), Qt::Unchecked, Qt::CheckStateRole));
+    QCOMPARE(process.read<std::uint8_t>(flagAt).value_or(1), std::uint8_t{0});
+    QTRY_COMPARE_WITH_TIMEOUT(cellText(2, Model::ValueColumn), QStringLiteral("false"), 2000);
+    QVERIFY(process.write(flagAt, flagBefore));
+    QVERIFY(addresses->removeRows(2, 1));
     screenshot(&window, QStringLiteral("4-address-list"));
 
     // ---- Project files: save, clear, reopen ----

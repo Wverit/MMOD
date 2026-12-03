@@ -73,6 +73,7 @@ const ValueTypeInfo kValueTypes[] = {
     {mmod::ValueType::Text, QT_TRANSLATE_NOOP("ScanPanel", "Text")},
     {mmod::ValueType::Text16, QT_TRANSLATE_NOOP("ScanPanel", "Text (UTF-16)")},
     {mmod::ValueType::Bytes, QT_TRANSLATE_NOOP("ScanPanel", "Array of bytes")},
+    {mmod::ValueType::Bool, QT_TRANSLATE_NOOP("ScanPanel", "True/false")},
 };
 
 constexpr int kTypeRole = Qt::UserRole + 7;  // a result's type (All number types)

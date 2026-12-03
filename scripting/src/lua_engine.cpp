@@ -359,7 +359,7 @@ ValueType numberTypeArg(lua_State* L, int index) {
     const char* name = luaL_checkstring(L, index);
     const auto type = value_type_from_string(lower(name));
     if (!type || !is_numeric(*type)) {
-        luaL_argerror(L, index, "expected a number type: int8, int16, int32, int64, float or double");
+        luaL_argerror(L, index, "expected a number type: int8, int16, int32, int64, float, double or bool");
     }
     return *type;
 }
@@ -373,6 +373,12 @@ void pushTyped(lua_State* L, Address at, ValueType type) {
         case ValueType::Int64: if (auto v = p.read<std::int64_t>(at)) return pushNumber(L, *v); break;
         case ValueType::Float: if (auto v = p.read<float>(at)) return pushNumber(L, *v); break;
         case ValueType::Double: if (auto v = p.read<double>(at)) return pushNumber(L, *v); break;
+        case ValueType::Bool:
+            if (auto v = p.read<std::uint8_t>(at)) {
+                lua_pushboolean(L, *v != 0);
+                return;
+            }
+            break;
         default: break;
     }
     lua_pushnil(L);
@@ -387,6 +393,11 @@ bool writeTyped(lua_State* L, Address at, ValueType type, int valueIndex) {
         case ValueType::Int64: { const auto v = numberArg<std::int64_t>(L, valueIndex); return e.write(at, &v, sizeof v); }
         case ValueType::Float: { const auto v = numberArg<float>(L, valueIndex); return e.write(at, &v, sizeof v); }
         case ValueType::Double: { const auto v = numberArg<double>(L, valueIndex); return e.write(at, &v, sizeof v); }
+        case ValueType::Bool: {  // true/false (or a number: 0 is false)
+            const std::uint8_t v = lua_isboolean(L, valueIndex) ? (lua_toboolean(L, valueIndex) ? 1 : 0)
+                                                                 : (luaL_checknumber(L, valueIndex) != 0 ? 1 : 0);
+            return e.write(at, &v, sizeof v);
+        }
         default: return false;
     }
 }
@@ -728,6 +739,7 @@ ScanType scanTypeArg(lua_State* L, int index, const char* fallback) {
 
 std::string valueArg(lua_State* L, int index) {
     if (lua_isnoneornil(L, index)) return {};
+    if (lua_isboolean(L, index)) return lua_toboolean(L, index) ? "true" : "false";
     if (lua_isinteger(L, index)) return std::to_string(lua_tointeger(L, index));
     if (lua_type(L, index) == LUA_TNUMBER) {
         char buffer[64];
@@ -741,7 +753,7 @@ std::string valueArg(lua_State* L, int index) {
 int l_scanFirst(lua_State* L) {
     Scanner& s = needScanner(L);
     const auto type = value_type_from_string(lower(luaL_checkstring(L, 1)));
-    if (!type) luaL_argerror(L, 1, "unknown value type (int8, int16, int32, int64, float, double, text, text16, bytes)");
+    if (!type) luaL_argerror(L, 1, "unknown value type (int8, int16, int32, int64, float, double, text, text16, bytes, bool)");
     const ScanRequest request{scanTypeArg(L, 2, "exact"), valueArg(L, 3), valueArg(L, 4)};
     const auto began = std::chrono::steady_clock::now();
     const auto stats = s.first_scan(*type, request);
@@ -1952,6 +1964,7 @@ int l_readStruct(lua_State* L) {
         } else if (is_numeric(f.type) && bytes.size() >= fixed_size(f.type)) {
             switch (f.type) {
                 case ValueType::Int8: { std::int8_t v; std::memcpy(&v, bytes.data(), 1); lua_pushinteger(L, v); break; }
+                case ValueType::Bool: lua_pushboolean(L, static_cast<int>(bytes[0]) != 0); break;
                 case ValueType::Int16: { std::int16_t v; std::memcpy(&v, bytes.data(), 2); lua_pushinteger(L, v); break; }
                 case ValueType::Int32: { std::int32_t v; std::memcpy(&v, bytes.data(), 4); lua_pushinteger(L, v); break; }
                 case ValueType::Int64: { std::int64_t v; std::memcpy(&v, bytes.data(), 8); lua_pushinteger(L, v); break; }

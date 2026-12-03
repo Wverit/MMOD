@@ -146,7 +146,7 @@ ExportTrainerDialog::ExportTrainerDialog(const AddressListModel& entries, const 
             editableItem->setText(tr("Can change"));
             editableItem->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
             editableItem->setCheckState(Qt::Unchecked);
-            editableItem->setToolTip(tr("Ticked: people can type their own value for it in the trainer (numbers only)."));
+            editableItem->setToolTip(tr("Ticked: people can type their own value for it in the trainer (numbers, or tick true/false)."));
             restoreItem->setText(tr("Put back"));
             restoreItem->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsUserCheckable);
             restoreItem->setCheckState(Qt::Unchecked);
@@ -189,6 +189,10 @@ ExportTrainerDialog::ExportTrainerDialog(const AddressListModel& entries, const 
         row.entry = i;
         const QString name = e.description.isEmpty() ? addressText(e) : e.description;
         addRow(row, name, tr("Keep at value (%1)").arg(typeLabel(e.type, e.length)), value, e.frozen, unusable(e));
+        // A true/false value is a switch: off puts back what the game had.
+        if (e.type == mmod::ValueType::Bool && unusable(e).isEmpty()) {
+            table_->item(table_->rowCount() - 1, RestoreColumn)->setCheckState(Qt::Checked);
+        }
     }
     for (const auto& s : scripts) {
         Row row;
@@ -352,7 +356,7 @@ std::optional<mmod::trainer::Spec> ExportTrainerDialog::spec(QString* error) con
             held.label = (e.description.isEmpty() ? addressText(e) : e.description).toStdString();
             if (held.editable && (e.type == mmod::ValueType::Text || e.type == mmod::ValueType::Text16 ||
                                   e.type == mmod::ValueType::Bytes)) {
-                return fail(tr("%1: only numbers can be changed in the trainer.").arg(name));
+                return fail(tr("%1: only numbers and true/false can be changed in the trainer.").arg(name));
             }
             if (joins) {
                 for (auto it = rowsOf.begin(); it != rowsOf.end(); ++it) {

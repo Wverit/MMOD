@@ -640,9 +640,14 @@ TEST_CASE("a trainer cheat's choices and typed values change what it keeps, and 
     fixed.values[0].editable = false;
     fixed.choices.clear();
     Spec spec;
+    // A true/false value (here health's lowest byte), which people can switch in the trainer.
+    Cheat flag;
+    flag.kind = Cheat::Kind::Value;
+    flag.name = "Flag";
+    flag.values = {{{exe.name, slot - exe.base, {0}}, mmod::ValueType::Bool, {1}, true, "Flag", true}};
     spec.title = "Choices";
     spec.process = exeName();
-    spec.cheats = {c, fixed};
+    spec.cheats = {c, fixed, flag};
 
     Runtime runtime(spec);
     runtime.setKeysForTests([](int) { return false; });
@@ -681,6 +686,19 @@ TEST_CASE("a trainer cheat's choices and typed values change what it keeps, and 
     CHECK_FALSE(runtime.setChoice(1, 0, &error));
     CHECK_FALSE(runtime.setChoice(0, 2, &error));
     CHECK(runtime.valueText(0) == "1234");
+
+    // True/false: switched with true or false (the trainer's tick box), shown so, put back when off.
+    process.write(health, std::int32_t{256});  // its lowest byte is 0: false
+    CHECK(runtime.valueText(2) == "true");
+    REQUIRE(runtime.setValue(2, 0, "false", &error));
+    CHECK(runtime.valueText(2) == "false");
+    REQUIRE(runtime.setValue(2, 0, "true", &error));
+    REQUIRE(runtime.set(2, true, &error));
+    CHECK(process.read<std::uint8_t>(health).value_or(0) == 1);
+    REQUIRE(runtime.set(2, false, &error));
+    CHECK(process.read<std::int32_t>(health).value_or(0) == 256);
+    CHECK_FALSE(runtime.setValue(2, 0, "maybe", &error));
+    process.write(health, healthBefore);
 }
 
 TEST_CASE("a trainer runs a Unity game's functions, once per press, with the picked choice's arguments") {

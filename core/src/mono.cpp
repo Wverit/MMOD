@@ -1773,6 +1773,7 @@ std::optional<PathTarget> resolve_path(Client& client, const Process& process, s
 std::optional<std::pair<ValueType, int>> value_type_of(const Field& field) {
     switch (field.type_code) {
         case type_code::Boolean:
+            return std::pair{ValueType::Bool, 1};
         case type_code::I1:
         case type_code::U1:
             return std::pair{ValueType::Int8, 1};

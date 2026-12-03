@@ -603,7 +603,10 @@ bool Window::applyValues(ValueEditor& e) {
     for (const auto& [k, edit] : e.edits) {
         std::wstring text(static_cast<std::size_t>(GetWindowTextLengthW(edit)) + 1, L'\0');
         text.resize(static_cast<std::size_t>(GetWindowTextW(edit, text.data(), static_cast<int>(text.size()))));
-        const std::string value = utf8(text);
+        std::string value = utf8(text);
+        if (c.values[k].type == mmod::ValueType::Bool) {
+            value = SendMessageW(edit, BM_GETCHECK, 0, 0) == BST_CHECKED ? "true" : "false";
+        }
         try {
             const auto parsed = mmod::parse_value(c.values[k].type, value);
             if (parsed.has_wildcards() || parsed.bytes.size() != c.values[k].bytes.size()) throw std::invalid_argument("x");
@@ -677,7 +680,13 @@ void Window::editValues(std::size_t index) {
         make(WC_STATICW, name, SS_NOPREFIX | SS_ENDELLIPSIS, 12, y + 4, 220, 22, 0);
         const auto* b = reinterpret_cast<const std::byte*>(v.bytes.data());
         const std::wstring now = wide(mmod::format_value(v.type, std::span<const std::byte>(b, v.bytes.size())));
-        e.edits.emplace_back(k, make(WC_EDITW, now, WS_TABSTOP | ES_AUTOHSCROLL, 240, y, 148, 26, 0, WS_EX_CLIENTEDGE));
+        if (v.type == mmod::ValueType::Bool) {  // true/false: a tick box
+            HWND box = make(WC_BUTTONW, L"True", WS_TABSTOP | BS_AUTOCHECKBOX, 240, y, 148, 26, 0);
+            SendMessageW(box, BM_SETCHECK, now == L"true" ? BST_CHECKED : BST_UNCHECKED, 0);
+            e.edits.emplace_back(k, box);
+        } else {
+            e.edits.emplace_back(k, make(WC_EDITW, now, WS_TABSTOP | ES_AUTOHSCROLL, 240, y, 148, 26, 0, WS_EX_CLIENTEDGE));
+        }
         y += rowHeight;
     }
     e.note = make(WC_STATICW, L"", SS_NOPREFIX, 12, y + 4, 376, 28, 0);

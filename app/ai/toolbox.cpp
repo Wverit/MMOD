@@ -77,8 +77,8 @@ QJsonObject tool(const QString& name, const QString& description, const QJsonObj
     return {{"name", name}, {"description", description}, {"input_schema", inputSchema}};
 }
 
-const QStringList kNumberTypes{"int8", "int16", "int32", "int64", "float", "double"};
-const QStringList kScanValueTypes{"int8", "int16", "int32", "int64", "float", "double", "text", "text16", "bytes"};
+const QStringList kNumberTypes{"int8", "int16", "int32", "int64", "float", "double", "bool"};
+const QStringList kScanValueTypes{"int8", "int16", "int32", "int64", "float", "double", "text", "text16", "bytes", "bool"};
 
 const QString kTargetHelp =
     "Either an Unreal path (player.PlayerInventory.CurrentHealth, MovementSpeeds[Sprinting], world..., object:N...), "
@@ -859,7 +859,7 @@ std::optional<Toolbox::Target> Toolbox::resolveTarget(const QJsonObject& input, 
     }
     const auto type = mmod::value_type_from_string(input.value("type").toString().toStdString());
     if (!type || !mmod::is_numeric(*type)) {
-        *error = "Give a type (int8, int16, int32, int64, float or double) for an address.";
+        *error = "Give a type (int8, int16, int32, int64, float, double or bool) for an address.";
         return std::nullopt;
     }
     t.path = e.path();
@@ -1268,7 +1268,7 @@ ToolResult Toolbox::scan(const QJsonObject& input, bool first) {
     if (scanBusy_) {
         if (const QString why = scanBusy_(); !why.isEmpty()) return {why, true};
     }
-    mmod::ScanRequest request{*scanType, input.value("value").toString().toStdString(),
+    mmod::ScanRequest request{*scanType, input.value("value").toVariant().toString().toStdString(),
                               input.value("value2").toString().toStdString()};
     scanProgress_.cancel = false;
     mmod::ScanStats stats;
@@ -2154,7 +2154,7 @@ std::variant<ToolResult, Change> Toolbox::prepare(const ToolCall& call) {
     change.currentText = readText(*target);
     change.description = input.value("description").toString().trimmed();
     change.reason = input.value("reason").toString().trimmed();
-    QString value = input.value("value").toString().trimmed();
+    QString value = input.value("value").toVariant().toString().trimmed();
     if (value.isEmpty()) {
         if (change.kind == Change::Kind::Write) return ToolResult{"Missing value.", true};
         value = change.currentText;  // freeze at the current value

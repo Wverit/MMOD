@@ -199,7 +199,7 @@ Reads a value right now. Either an Unreal path (player.PlayerInventory.CurrentHe
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `target` | string | yes | What to read |
-| `type` | string: int8, int16, int32, int64, float, double | no | Needed for addresses; Unreal paths know their type |
+| `type` | string: int8, int16, int32, int64, float, double, bool | no | Needed for addresses; Unreal paths know their type |
 
 ### scan_first
 
@@ -212,7 +212,7 @@ Starts a new memory scan of the game's writable memory (replaces earlier results
 | `scan_type` | string: exact, bigger, smaller, between, unknown, group | yes | How to compare |
 | `value` | string | no | The value (not needed for unknown). Group: values with a type prefix each, 1: 2: 4: 8: f: d:, separated by spaces |
 | `value2` | string | no | Upper bound for between |
-| `value_type` | string: int8, int16, int32, int64, float, double, text, text16, bytes | yes | How the value is stored; games mostly use int32 or float (group: ignored) |
+| `value_type` | string: int8, int16, int32, int64, float, double, text, text16, bytes, bool | yes | How the value is stored; games mostly use int32 or float (group: ignored) |
 | `within` | integer | no | Group: how many bytes apart the values may be, default 64 |
 
 ### scan_next
@@ -249,7 +249,7 @@ Adds a value to the user's address list with a description, so they can watch, e
 | `description` | string | yes | Short label, e.g. Health |
 | `survive_updates` | boolean | no | Chains starting in a module (Game.exe+...): also find their start by the game's code that uses it, so they keep working after a game update moves it (also in trainers) |
 | `target` | string | yes | What to add |
-| `type` | string: int8, int16, int32, int64, float, double | no | Needed for addresses; Unreal paths know their type |
+| `type` | string: int8, int16, int32, int64, float, double, bool | no | Needed for addresses; Unreal paths know their type |
 
 ### write_value
 
@@ -261,7 +261,7 @@ Changes a value in the game. The user is asked to approve it first; read the cur
 |---|---|---|---|
 | `reason` | string | yes | One sentence for the user explaining the change |
 | `target` | string | yes | What to change |
-| `type` | string: int8, int16, int32, int64, float, double | no | Needed for addresses; Unreal paths know their type |
+| `type` | string: int8, int16, int32, int64, float, double, bool | no | Needed for addresses; Unreal paths know their type |
 | `value` | string | yes | The new value |
 
 ### freeze_value
@@ -275,7 +275,7 @@ Adds the value to the address list and freezes it (MMOD keeps writing it back, e
 | `description` | string | yes | Address list label, e.g. Health |
 | `reason` | string | yes | One sentence for the user explaining the change |
 | `target` | string | yes | What to freeze |
-| `type` | string: int8, int16, int32, int64, float, double | no | Needed for addresses; Unreal paths know their type |
+| `type` | string: int8, int16, int32, int64, float, double, bool | no | Needed for addresses; Unreal paths know their type |
 | `value` | string | no | Value to hold; default is the current value |
 
 ### read_memory
@@ -358,7 +358,7 @@ Finds the game code that writes (or reads, or runs) a value: watches it with a C
 | `kind` | string: writes, accesses, executes | no | Default writes |
 | `seconds` | integer | no | How long to watch; default 5, 1 to 30 |
 | `target` | string | yes | The value (or, for executes, the code address) |
-| `type` | string: int8, int16, int32, int64, float, double | no | Size of the value for addresses; Unreal paths know it |
+| `type` | string: int8, int16, int32, int64, float, double, bool | no | Size of the value for addresses; Unreal paths know it |
 
 ### dissect
 

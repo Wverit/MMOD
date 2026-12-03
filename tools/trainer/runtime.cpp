@@ -421,8 +421,9 @@ bool Runtime::setValue(std::size_t index, std::size_t value, const std::string& 
     case ValueType::Int32:
     case ValueType::Int64:
     case ValueType::Float:
-    case ValueType::Double: break;
-    default: return fail("Only numbers can be changed in the trainer.");
+    case ValueType::Double:
+    case ValueType::Bool: break;
+    default: return fail("Only numbers and true/false can be changed in the trainer.");
     }
     std::vector<std::uint8_t> bytes;
     try {

@@ -188,6 +188,7 @@ void with_test(ValueType type, ScanType scan, std::size_t size, const ParsedValu
 
     switch (type) {
         case ValueType::Int8: number(std::type_identity<std::int8_t>{}); return;
+        case ValueType::Bool: number(std::type_identity<std::uint8_t>{}); return;
         case ValueType::Int16: number(std::type_identity<std::int16_t>{}); return;
         case ValueType::Int32: number(std::type_identity<std::int32_t>{}); return;
         case ValueType::Int64: number(std::type_identity<std::int64_t>{}); return;
@@ -429,6 +430,11 @@ bool allowed_in_next_scan(ScanType type) noexcept {
 }
 
 bool allowed_for_type(ValueType value, ScanType scan) noexcept {
+    // True/false: it is or isn't, or it changed (bigger, smaller or "by" mean nothing for it).
+    if (value == ValueType::Bool) {
+        return scan == ScanType::Exact || scan == ScanType::Unknown || scan == ScanType::Changed ||
+               scan == ScanType::Unchanged;
+    }
     if (is_numeric(value)) return true;
     return scan == ScanType::Exact || scan == ScanType::Changed || scan == ScanType::Unchanged;
 }

@@ -35,7 +35,7 @@ namespace {
 const mmod::ValueType kAllTypes[] = {
     mmod::ValueType::Int8,  mmod::ValueType::Int16, mmod::ValueType::Int32,
     mmod::ValueType::Int64, mmod::ValueType::Float, mmod::ValueType::Double,
-    mmod::ValueType::Text,  mmod::ValueType::Text16, mmod::ValueType::Bytes,
+    mmod::ValueType::Text,  mmod::ValueType::Text16, mmod::ValueType::Bytes, mmod::ValueType::Bool,
 };
 
 QByteArray toByteArray(const std::vector<std::byte>& bytes) {
@@ -130,6 +130,7 @@ QString typeLabel(mmod::ValueType type, int length) {
         case mmod::ValueType::Text: return QObject::tr("Text[%1]").arg(length);
         case mmod::ValueType::Text16: return QObject::tr("Text16[%1]").arg(length / 2);
         case mmod::ValueType::Bytes: return QObject::tr("Bytes[%1]").arg(length);
+        case mmod::ValueType::Bool: return QObject::tr("True/false");
     }
     return {};
 }
@@ -213,7 +214,13 @@ QVariant AddressListModel::data(const QModelIndex& index, int role) const {
                 if (current.isEmpty()) return QStringLiteral("??");
                 return QString::fromStdString(mmod::format_value(e.type, toBytes(current)));
             }
-            if (role == Qt::ToolTipRole) return tr("Double-click to change the value");
+            // True/false: a tick box to switch it.
+            if (role == Qt::CheckStateRole && e.type == mmod::ValueType::Bool && process_ && !current.isEmpty()) {
+                return current.at(0) != 0 ? Qt::Checked : Qt::Unchecked;
+            }
+            if (role == Qt::ToolTipRole) {
+                return e.type == mmod::ValueType::Bool ? tr("Tick or untick to switch it") : tr("Double-click to change the value");
+            }
             break;
         default: break;
     }
@@ -226,8 +233,10 @@ Qt::ItemFlags AddressListModel::flags(const QModelIndex& index) const {
     switch (index.column()) {
         case FreezeColumn: return f | Qt::ItemIsUserCheckable;
         case DescriptionColumn:
-        case AddressColumn:
-        case ValueColumn: return f | Qt::ItemIsEditable;
+        case AddressColumn: return f | Qt::ItemIsEditable;
+        case ValueColumn:
+            if (entries_.at(index.row()).type == mmod::ValueType::Bool) return f | Qt::ItemIsEditable | Qt::ItemIsUserCheckable;
+            return f | Qt::ItemIsEditable;
         default: return f;
     }
 }
@@ -253,6 +262,10 @@ bool AddressListModel::setData(const QModelIndex& index, const QVariant& value, 
         emit dataChanged(index, index, {Qt::CheckStateRole});
         changed();
         return true;
+    }
+    // A true/false value's tick box: written like typing true or false.
+    if (index.column() == ValueColumn && role == Qt::CheckStateRole && e.type == mmod::ValueType::Bool) {
+        return setData(index, value.toInt() == Qt::Checked ? QStringLiteral("true") : QStringLiteral("false"), Qt::EditRole);
     }
     if (role != Qt::EditRole) return false;
 
@@ -463,7 +476,7 @@ void AddressListModel::refresh() {
         }
         if (value != current_.at(row)) {
             current_[row] = value;
-            emit dataChanged(index(row, ValueColumn), index(row, ValueColumn), {Qt::DisplayRole});
+            emit dataChanged(index(row, ValueColumn), index(row, ValueColumn), {Qt::DisplayRole, Qt::CheckStateRole});
         }
     }
 }

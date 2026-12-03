@@ -48,6 +48,7 @@ const TypeChoice kTypes[] = {
     {mmod::ValueType::Text, QT_TRANSLATE_NOOP("SaveEditor", "Text")},
     {mmod::ValueType::Text16, QT_TRANSLATE_NOOP("SaveEditor", "Text (UTF-16)")},
     {mmod::ValueType::Bytes, QT_TRANSLATE_NOOP("SaveEditor", "Bytes")},
+    {mmod::ValueType::Bool, QT_TRANSLATE_NOOP("SaveEditor", "True/false")},
 };
 
 bool matches(const mmod::ParsedValue& v, const char* p) {

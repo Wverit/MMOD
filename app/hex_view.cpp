@@ -252,7 +252,8 @@ void HexView::contextMenuEvent(QContextMenuEvent* event) {
     auto* add = menu.addMenu(tr("Add to address list as"));
     for (const auto& [type, label] : {std::pair{mmod::ValueType::Int32, tr("4 Bytes")}, std::pair{mmod::ValueType::Float, tr("Float")},
                                       std::pair{mmod::ValueType::Double, tr("Double")}, std::pair{mmod::ValueType::Int64, tr("8 Bytes")},
-                                      std::pair{mmod::ValueType::Int16, tr("2 Bytes")}, std::pair{mmod::ValueType::Int8, tr("Byte")}}) {
+                                      std::pair{mmod::ValueType::Int16, tr("2 Bytes")}, std::pair{mmod::ValueType::Int8, tr("Byte")},
+                                      std::pair{mmod::ValueType::Bool, tr("True/false")}}) {
         add->addAction(label, this, [this, at, type] { emit addRequested(at, type); });
     }
     menu.addAction(tr("Find out what writes to this address"), this, [this, at] { emit watchRequested(at, 4, mmod::WatchKind::Writes); });

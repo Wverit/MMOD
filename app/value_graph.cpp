@@ -156,9 +156,13 @@ void ValueGraphDialog::sample() {
             if (const auto at = model_->resolve(entry_)) {
                 std::vector<std::byte> bytes(static_cast<std::size_t>(entry_.length));
                 if (process->read(*at, bytes.data(), bytes.size()) == bytes.size()) {
-                    bool ok = false;
-                    const double v = QString::fromStdString(mmod::format_value(entry_.type, bytes)).toDouble(&ok);
-                    if (ok && std::isfinite(v)) value = v;
+                    if (entry_.type == mmod::ValueType::Bool) {
+                        value = bytes.at(0) != std::byte{0} ? 1.0 : 0.0;  // true is drawn as 1, false as 0
+                    } else {
+                        bool ok = false;
+                        const double v = QString::fromStdString(mmod::format_value(entry_.type, bytes)).toDouble(&ok);
+                        if (ok && std::isfinite(v)) value = v;
+                    }
                 }
             }
         }

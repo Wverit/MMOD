@@ -521,7 +521,7 @@ std::optional<PathTarget> resolve_path(const Reader& reader, std::string_view te
     target.path.offsets.push_back(layout.script_instance);
     target.path.offsets.push_back(layout.instance_members);
     target.path.offsets.push_back(static_cast<std::int64_t>(v->index) * 24 + 8);  // the value, after the type
-    if (v->type == Bool) target.value_type = std::make_pair(ValueType::Int8, 1);
+    if (v->type == Bool) target.value_type = std::make_pair(ValueType::Bool, 1);
     if (v->type == Int) target.value_type = std::make_pair(ValueType::Int64, 8);
     if (v->type == Float) target.value_type = std::make_pair(ValueType::Double, 8);
     return target;

@@ -47,7 +47,7 @@ constexpr TypeChoice kTypes[] = {
     {"Double", mmod::ValueType::Double, 8, false},  {"8 Bytes", mmod::ValueType::Int64, 8, false},
     {"Pointer", mmod::ValueType::Int64, 8, true},   {"2 Bytes", mmod::ValueType::Int16, 2, false},
     {"Byte", mmod::ValueType::Int8, 1, false},      {"Text (16 chars)", mmod::ValueType::Text, 16, false},
-    {"UTF-16 text (16 chars)", mmod::ValueType::Text16, 32, false},
+    {"UTF-16 text (16 chars)", mmod::ValueType::Text16, 32, false}, {"True/false", mmod::ValueType::Bool, 1, false},
 };
 
 QString typeName(const mmod::StructField& f) {

@@ -191,6 +191,7 @@ std::string_view to_string(ValueType type) noexcept {
         case ValueType::Text: return "text";
         case ValueType::Text16: return "text16";
         case ValueType::Bytes: return "bytes";
+        case ValueType::Bool: return "bool";
     }
     return "unknown";
 }
@@ -198,7 +199,7 @@ std::string_view to_string(ValueType type) noexcept {
 std::optional<ValueType> value_type_from_string(std::string_view id) noexcept {
     for (const auto type : {ValueType::Int8, ValueType::Int16, ValueType::Int32, ValueType::Int64,
                             ValueType::Float, ValueType::Double, ValueType::Text, ValueType::Text16,
-                            ValueType::Bytes}) {
+                            ValueType::Bytes, ValueType::Bool}) {
         if (to_string(type) == id) return type;
     }
     return std::nullopt;
@@ -214,7 +215,8 @@ bool is_floating(ValueType type) noexcept {
 
 std::size_t fixed_size(ValueType type) noexcept {
     switch (type) {
-        case ValueType::Int8: return 1;
+        case ValueType::Int8:
+        case ValueType::Bool: return 1;
         case ValueType::Int16: return 2;
         case ValueType::Int32: return 4;
         case ValueType::Int64: return 8;
@@ -285,6 +287,21 @@ ParsedValue parse_value(ValueType type, std::string_view text) {
         case ValueType::Bytes:
             parse_bytes(text, out);
             break;
+        case ValueType::Bool: {
+            std::string word(text);
+            word.erase(0, word.find_first_not_of(" \t"));
+            word.erase(word.find_last_not_of(" \t") + 1);
+            for (char& c : word) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            if (word == "true" || word == "on" || word == "yes" || word == "1") {
+                out.integer = 1;
+            } else if (word == "false" || word == "off" || word == "no" || word == "0") {
+                out.integer = 0;
+            } else {
+                fail("Enter true or false.");
+            }
+            append(out.bytes, static_cast<std::uint8_t>(out.integer));
+            break;
+        }
     }
     if (out.mask.empty()) out.mask.assign(out.bytes.size(), 1);
     return out;
@@ -296,6 +313,7 @@ std::string format_value(ValueType type, std::span<const std::byte> bytes) {
 
     switch (type) {
         case ValueType::Int8: return std::to_string(load<std::int8_t>(bytes));
+        case ValueType::Bool: return load<std::uint8_t>(bytes) ? "true" : "false";
         case ValueType::Int16: return std::to_string(load<std::int16_t>(bytes));
         case ValueType::Int32: return std::to_string(load<std::int32_t>(bytes));
         case ValueType::Int64: return std::to_string(load<std::int64_t>(bytes));

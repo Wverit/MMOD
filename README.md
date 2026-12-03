@@ -164,6 +164,10 @@ the source and how to contribute.
   name are combined), **When off: Put back** restores what a value was before the cheat went on,
   **Choices…** gives a cheat settings people pick from in the trainer's **Setting** dropdown (e.g.
   Speed: 1.5x, 2x, 5x), and **Player: Can change** lets them type their own value (**Change value…**).
+  A **True/false** value (address list > Change type > True/false; C# and GDScript bools are added
+  as one) has a tick box in the address list, makes an on/off cheat in the trainer (Put back is
+  ticked for it, so off gives the game its own value back), and with Can change people tick it in
+  the trainer.
   **Game function…** adds a cheat that runs one of a Unity game's own C# functions
   each time it's switched on, such as one of the game's debug commands, with its arguments or
   several sets of them to pick from (Give gold: 100 / 1000 / ...); **Try it** runs it once in
@@ -459,7 +463,8 @@ the source and how to contribute.
 
 - **Scanner:** exact, bigger/smaller, between and unknown-initial-value first scans, then
   increased/decreased (by), changed/unchanged next scans, for 1/2/4/8-byte integers, floats,
-  doubles, text, UTF-16 text and byte patterns with `??` wildcards. Uses every CPU core (about
+  doubles, **true/false** (a byte that's 0 or 1: is it on, or did it change), text, UTF-16 text and
+  byte patterns with `??` wildcards. Uses every CPU core (about
   10 GB/s on the development PC).
 - **All number types:** Value type > **All number types** looks for the number as a 2, 4 and 8-byte
   whole number, a float and a double at once, for when you don't know how the game keeps it. Each

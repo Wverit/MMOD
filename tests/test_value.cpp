@@ -102,10 +102,23 @@ TEST_CASE("values format for display") {
     CHECK(format_value(ValueType::Int32, hex({1, 2})) == "??");  // too short
 }
 
+TEST_CASE("true/false values: words in, true or false out") {
+    for (const char* yes : {"true", "TRUE", " on ", "yes", "1"}) CHECK(parse_value(ValueType::Bool, yes).bytes == hex({1}));
+    for (const char* no : {"false", "Off", "no", "0"}) CHECK(parse_value(ValueType::Bool, no).bytes == hex({0}));
+    CHECK(parse_value(ValueType::Bool, "true").integer == 1);
+    CHECK_THROWS_AS(parse_value(ValueType::Bool, "maybe"), std::invalid_argument);
+    CHECK_THROWS_AS(parse_value(ValueType::Bool, "2"), std::invalid_argument);
+    CHECK(format_value(ValueType::Bool, hex({0})) == "false");
+    CHECK(format_value(ValueType::Bool, hex({1})) == "true");
+    CHECK(format_value(ValueType::Bool, hex({0x40})) == "true");  // anything but 0
+    CHECK(mmod::fixed_size(ValueType::Bool) == 1);
+    CHECK(mmod::is_numeric(ValueType::Bool));
+}
+
 TEST_CASE("value type ids round-trip") {
     for (const auto type : {ValueType::Int8, ValueType::Int16, ValueType::Int32, ValueType::Int64,
                             ValueType::Float, ValueType::Double, ValueType::Text, ValueType::Text16,
-                            ValueType::Bytes}) {
+                            ValueType::Bytes, ValueType::Bool}) {
         CHECK(mmod::value_type_from_string(mmod::to_string(type)) == type);
     }
     CHECK_FALSE(mmod::value_type_from_string("nope").has_value());

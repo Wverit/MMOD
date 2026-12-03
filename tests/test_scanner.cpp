@@ -155,6 +155,24 @@ TEST_CASE("unknown initial value, then changed and unchanged") {
     CHECK(previous == 9'000'000'001);
 }
 
+TEST_CASE("true/false: unknown, then changed, then exact") {
+    auto process = Process::open(GetCurrentProcessId());
+    auto t = std::make_unique<Target>();
+    Scanner scanner(process);
+    CHECK_FALSE(mmod::allowed_for_type(ValueType::Bool, ScanType::Bigger));
+    CHECK(mmod::allowed_for_type(ValueType::Bool, ScanType::Changed));
+
+    scanner.first_scan(ValueType::Bool, request(ScanType::Unknown), around(*t));
+    CHECK(contains(scanner, &t->pad));
+    t->pad = 1;  // switched on
+    scanner.next_scan(request(ScanType::Changed));
+    CHECK(contains(scanner, &t->pad));
+    scanner.next_scan(request(ScanType::Exact, "true"));
+    CHECK(contains(scanner, &t->pad));
+    scanner.next_scan(request(ScanType::Exact, "false"));
+    CHECK_FALSE(contains(scanner, &t->pad));
+}
+
 TEST_CASE("unknown initial value over a big buffer narrows correctly") {
     auto process = Process::open(GetCurrentProcessId());
     // 40 MB spans several 16 MB chunks; a handful of values change.
