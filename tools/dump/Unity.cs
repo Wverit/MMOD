@@ -59,6 +59,13 @@ internal sealed class UnityGame : GameFiles
                              .OrderBy(f => Path.GetFileName(f).StartsWith("Assembly-CSharp", StringComparison.OrdinalIgnoreCase) ? 0 : 1)
                              .ThenBy(f => f, StringComparer.OrdinalIgnoreCase)
                              .ToList();
+        DecompileAll(job, assemblies, managed);
+        if (assemblies.Count == 0) job.Log.Note("No game assemblies were found in the Managed folder.");
+    }
+
+    // Each of `assemblies` (in `folder`) as a C# project under Scripts.
+    public static void DecompileAll(DumpJob job, IReadOnlyList<string> assemblies, string folder)
+    {
         var scripts = Path.Combine(job.Output, "Scripts");
         for (var i = 0; i < assemblies.Count; ++i)
         {
@@ -68,7 +75,7 @@ internal sealed class UnityGame : GameFiles
             var target = Path.Combine(scripts, name);
             try
             {
-                DecompileProject(file, managed, target);
+                DecompileProject(file, folder, target);
                 job.Log.WroteFolder("scripts", target);
             }
             catch (Exception e) when (e is BadImageFormatException || e is MetadataFileNotSupportedException)
@@ -81,7 +88,6 @@ internal sealed class UnityGame : GameFiles
             }
         }
         job.Log.Progress(assemblies.Count, assemblies.Count, "C# code");
-        if (assemblies.Count == 0) job.Log.Note("No game assemblies were found in the Managed folder.");
     }
 
     // One assembly as a C# project (a .csproj and a .cs file per class, folders per namespace).

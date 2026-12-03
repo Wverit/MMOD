@@ -559,6 +559,10 @@ void CliTest::dumpGame() {
     const QString godot = dir.filePath("Godot");
     QVERIFY(QDir().mkpath(godot));
     QVERIFY(QFile::copy(bin + "/fake_godot/Fake.pck", godot + "/Fake.pck"));
+    // A Godot .NET game's code: its assemblies next to it (Godot's own left out).
+    QVERIFY(QDir().mkpath(godot + "/data_Fake_windows_x86_64"));
+    QVERIFY(QFile::copy(bin + "/fake_mono/Assembly-CSharp.dll", godot + "/data_Fake_windows_x86_64/Fake.dll"));
+    QVERIFY(QFile::copy(bin + "/fake_mono/Assembly-CSharp.dll", godot + "/data_Fake_windows_x86_64/GodotSharp.dll"));
     const QString godotOut = dir.filePath("GodotOut");
     r = cli({"dump_game", godotOut, "game=" + godot, "kinds=scripts,textures,text"});
     QVERIFY2(r.exit == 0 && r.out.contains("Godot 4.5.0"), qPrintable(r.out + r.err));
@@ -571,6 +575,9 @@ void CliTest::dumpGame() {
     QCOMPARE(icon.size(), QSize(2, 2));
     QCOMPARE(icon.pixelColor(0, 0), QColor(255, 0, 0));
     QCOMPARE(icon.pixelColor(0, 1), QColor(0, 0, 255));
+    QVERIFY2(QFileInfo::exists(godotOut + "/Scripts/Fake/Game/GameManager.cs") &&
+                 !QFileInfo::exists(godotOut + "/Scripts/GodotSharp"),
+             qPrintable(r.out));
     QFile json(godotOut + "/Text/data/items.json");
     QVERIFY(json.open(QIODevice::ReadOnly));
     QCOMPARE(json.readAll(), QByteArray("{\"sword\": 12}"));

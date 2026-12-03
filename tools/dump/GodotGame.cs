@@ -1,4 +1,5 @@
-// A Godot game's pack, dumped: scripts as text (compiled ones decompiled), textures as PNG (or the
+// A Godot game's pack, dumped: scripts as text (compiled ones decompiled; a C# game's assemblies,
+// in the data_* folder next to it, as C# projects), textures as PNG (or the
 // WebP the game has), sounds as OGG/WAV/MP3, 3D models as OBJ, text files as they are, and with
 // "everything else", every file in the pack as it is. Files are named by the game's own paths: the .import and .remap files say which
 // original file (e.g. art/player.png, player.gd) each imported or compiled one came from.
@@ -53,6 +54,8 @@ internal sealed class GodotGame : GameFiles
             var text = Encoding.UTF8.GetString(pack_.ReadFile(entry));
             foreach (Match m in pathLine.Matches(text)) original.TryAdd(m.Groups[2].Value, entry.Path[..entry.Path.LastIndexOf('.')]);
         }
+
+        if (job.Wants("scripts")) CSharp(job);
 
         var encrypted = 0;
         var entries = pack_.Entries;
@@ -132,6 +135,45 @@ internal sealed class GodotGame : GameFiles
         var path = names_.Take(Path.Combine(job.Output, folder), relative, Path.GetExtension(relative));
         File.WriteAllBytes(path, bytes);
         job.Log.Wrote(kind, path);
+    }
+
+    // ---- C# (Godot .NET games) ---------------------------------------------------------------------
+
+    // Assemblies that come with Godot or .NET rather than the game.
+    private static readonly string[] NotTheGames = { "GodotSharp", "GodotPlugins", "Godot." };
+
+    // A Godot .NET game's code is in data_<name>_<platform>_<arch> next to it, as .NET assemblies.
+    private void CSharp(DumpJob job)
+    {
+        var folder = Path.GetDirectoryName(Path.GetFullPath(pack_.File)) ?? ".";
+        var data = Directory.EnumerateDirectories(folder, "data_*")
+                            .Where(d => Directory.EnumerateFiles(d, "*.dll").Any())
+                            .ToList();
+        if (data.Count == 0) return;
+        var assemblies = data.SelectMany(d => Directory.EnumerateFiles(d, "*.dll"))
+                             .Where(f => job.AllAssemblies ||
+                                         (UnityGame.IsGameAssembly(f) &&
+                                          !NotTheGames.Any(p => Path.GetFileNameWithoutExtension(f).StartsWith(p, StringComparison.OrdinalIgnoreCase))))
+                             .OrderBy(f => f, StringComparer.OrdinalIgnoreCase)
+                             .ToList();
+        // Native libraries (the .NET runtime's own) sit there too: only .NET assemblies are decompiled.
+        assemblies = assemblies.Where(IsManaged).ToList();
+        UnityGame.DecompileAll(job, assemblies, Path.GetDirectoryName(assemblies.FirstOrDefault() ?? data[0])!);
+        if (assemblies.Count == 0) job.Log.Note("This Godot game has a .NET folder, but none of the game's own C# assemblies were found in it.");
+    }
+
+    private static bool IsManaged(string file)
+    {
+        try
+        {
+            using var stream = File.OpenRead(file);
+            using var pe = new System.Reflection.PortableExecutable.PEReader(stream);
+            return pe.HasMetadata;
+        }
+        catch (Exception)
+        {
+            return false;
+        }
     }
 
     // ---- Sounds and models (Godot 4's binary resources) ------------------------------------------

@@ -94,7 +94,7 @@ DumpDialog::DumpDialog(const QString& gameFolder, QWidget* parent) : QDialog(par
     kinds_[QStringLiteral("scripts")]->setToolTip(
         tr("Unity (Mono) games: each of the game's assemblies as a C# project (ILSpy's decompiler); IL2CPP games have no "
            "C# left in their files. Godot 4 games: their GDScript (compiled scripts turned back into text, without "
-           "comments)."));
+           "comments), or a C# game's code as C# projects."));
     kinds_[QStringLiteral("textures")]->setToolTip(tr("Every texture, sprite sheet and font atlas, as a PNG (copies once)."));
     kinds_[QStringLiteral("models")]->setToolTip(tr("Every mesh, as an OBJ file with its UVs and normals (no materials or bones)."));
     kinds_[QStringLiteral("audio")]->setToolTip(tr("Every sound and music track: OGG (Vorbis), WAV or MP3, as the game has it."));

@@ -510,7 +510,7 @@ the source and how to contribute.
     be converted is counted and said.
   Godot 4 games (the `.pck` next to the game, or the pack inside its `.exe`): **GDScript** (compiled
   scripts turned back into text: names, values, lines and indentation are the game's, comments are
-  gone), **textures** as PNG or WebP, **sounds** as OGG, WAV (QOA-compressed ones decoded) or MP3,
+  gone; a C# game's code, from the `data_*` folder next to it, as C# projects), **textures** as PNG or WebP, **sounds** as OGG, WAV (QOA-compressed ones decoded) or MP3,
   **3D models** as OBJ (each mesh in the game's imported models and scenes, with UVs and normals;
   the same mesh in several scenes once), **text** files (scenes, resources, JSON, shaders), and
   with **Fonts, videos and other files** every file in the pack as it is; files are named by the

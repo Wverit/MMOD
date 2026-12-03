@@ -24,6 +24,8 @@
 - **Dump game files: Godot sounds and 3D models.** Godot 4 games' sounds come out as OGG, WAV
   (QOA-compressed ones decoded) or MP3, and the meshes in their models and scenes as OBJ with UVs
   and normals (compressed resources and compressed meshes included).
+- **Dump game files: Godot C# games.** Their code (the .NET assemblies in the `data_*` folder next
+  to the game) comes out as C# projects, as Unity Mono games' does.
 
 ## 1.3.0 (2026-12-03)
 
