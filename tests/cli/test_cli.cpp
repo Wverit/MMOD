@@ -724,6 +724,10 @@ void CliTest::programFiles() {
     QVERIFY2(r.exit != 0 && (r.out + r.err).contains("Not defined") && (r.out + r.err).contains("struct Broken"), qPrintable(r.out + r.err));
     r = cli({"define_types", "c=struct Title {\n    int length;   // 0x10\n};\nenum Mode { Quiet, Loud = 3 };"});
     QVERIFY2(r.exit == 0 && r.out.contains("struct Title, enum Mode"), qPrintable(r.out + r.err));
+    // A struct another one uses can be defined again (both are checked as they'd be).
+    QVERIFY(cli({"define_types", "c=struct Holder { Title title; int mode; };"}).exit == 0);
+    r = cli({"define_types", "c=struct Title { int length; // 0x10\n int capacity; // 0x14\n };"});
+    QVERIFY2(r.exit == 0 && r.out.contains("Defined struct Title."), qPrintable(r.out + r.err));
     r = cli({"set_function_signature", "target=SetsTheTitle", "signature=void SetsTheTitle(Title *title, NoSuchType x)", "file=" + exe});
     QVERIFY2(r.exit != 0 && (r.out + r.err).contains("doesn't read as C"), qPrintable(r.out + r.err));
     r = cli({"set_function_signature", "target=SetsTheTitle", "signature=void SetsTheTitle(Title *title)", "file=" + exe});

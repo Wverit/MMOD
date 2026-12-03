@@ -447,7 +447,27 @@ bool Decompiler::define_types(const std::string& text, std::string* error) {
     const bool x86 = arch.getDefaultCodeSpace()->getAddrSize() == 4;
     static const std::regex structHead(R"(^\s*struct\s+([A-Za-z_]\w*)\s*\{)");
     static const std::regex placedField(R"(([A-Za-z_]\w*)\s*(\[[^\]]*\]\s*)*;[ \t]*//[ \t]*(?:at[ \t]+|offset[ \t]+)?(0[xX][0-9A-Fa-f]+)\b)");
-    const std::string all = plainC(withoutBlockComments(text), x86);
+    std::string all = plainC(withoutBlockComments(text), x86);
+    // typedef struct Tag { ... } Name;  ->  struct Name { ... };  (and typedef Name Tag;)
+    {
+        static const std::regex typedefStruct(R"(\btypedef\s+struct\s*([A-Za-z_]\w*)?\s*\{([^{}]*)\}\s*([A-Za-z_]\w*)\s*;)");
+        std::string out;
+        auto from = all.cbegin();
+        for (std::sregex_iterator it(all.begin(), all.end(), typedefStruct), end; it != end; ++it) {
+            const auto& m = *it;
+            out.append(from, m[0].first);
+            const std::string tag = m[1].str(), name = m[3].str();
+            out += "struct " + name + " {" + m[2].str() + "};";
+            if (!tag.empty() && tag != name) out += "\ntypedef " + name + " " + tag + ";";
+            from = m[0].second;
+        }
+        out.append(from, all.cend());
+        all = out;
+    }
+    // struct Name;  (declared, defined later or never): its name is known, nothing to read.
+    static const std::regex forward(R"(\bstruct\s+([A-Za-z_]\w*)\s*;)");
+    for (std::sregex_iterator it(all.begin(), all.end(), forward), end; it != end; ++it) structNamed(arch, identifier((*it)[1].str()));
+    all = std::regex_replace(all, forward, "");
     // Every struct's name is known before any is read, so they can point to each other and to
     // themselves (Player* next), in any order.
     static const std::regex anyStructHead(R"(\bstruct\s+([A-Za-z_]\w*)\s*\{)");

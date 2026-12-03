@@ -212,10 +212,21 @@ ToolResult searchTool(const QJsonObject& input, const std::atomic<bool>* cancel)
     if (text.trimmed().isEmpty()) return {"Give `text` to look for in the decompiled code.", true};
     const auto max = static_cast<std::size_t>(std::clamp(input.value("max_results").toInt(100), 1, 2000));
     const QString filter = input.value("filter").toString().trimmed();
-    const auto matches = file->search(text, filter, max + 1, cancel);
+    std::vector<mmod::Address> skipped;
+    const auto matches = file->search(text, filter, max + 1, cancel, {}, &skipped);
+    QString left;
+    if (!skipped.empty()) {
+        QStringList names;
+        for (std::size_t i = 0; i < skipped.size() && i < 10; ++i) names << file->name(skipped[i]);
+        left = QStringLiteral("\n(Not searched: %1 very big function(s), which can take minutes each to decompile: %2%3. "
+                              "file_decompile one, and it's searched from then on.)")
+                   .arg(skipped.size())
+                   .arg(names.join(", "), skipped.size() > 10 ? ", ..." : "");
+    }
     if (matches.empty()) {
         return {QStringLiteral("No decompiled code in %1%2 contains '%3'.")
-                    .arg(file->fileName(), filter.isEmpty() ? QString() : QStringLiteral(" (functions matching '%1')").arg(filter), text)};
+                    .arg(file->fileName(), filter.isEmpty() ? QString() : QStringLiteral(" (functions matching '%1')").arg(filter), text) +
+                left};
     }
     QStringList lines{QStringLiteral("Lines of decompiled code in %1 containing '%2':").arg(file->fileName(), text)};
     for (std::size_t i = 0; i < matches.size() && i < max; ++i) {
@@ -225,6 +236,7 @@ ToolResult searchTool(const QJsonObject& input, const std::atomic<bool>* cancel)
     }
     if (matches.size() > max) lines << "  ... more; narrow it with `filter` or more text.";
     if (cancel && *cancel) lines << "(Stopped before going through every function.)";
+    if (!left.isEmpty()) lines << left.mid(1);
     return {lines.join('\n')};
 }
 
@@ -286,7 +298,7 @@ ToolResult setSignature(const QString& key, const QString& prototype, bool x86) 
     static const QRegularExpression named(QStringLiteral(R"(([A-Za-z_]\w*)\s*\()"));
     const auto m = named.match(p);
     QString also;
-    if (m.hasMatch() && !FunctionNotes::instance().find(key)) {
+    if (m.hasMatch() && !m.captured(1).startsWith(QStringLiteral("FUN_")) && !FunctionNotes::instance().find(key)) {
         FunctionNotes::instance().set(key, {m.captured(1), {}});
         also = QStringLiteral(" and named it %1").arg(m.captured(1));
     }
@@ -300,16 +312,14 @@ ToolResult defineTypes(const QJsonObject& input) {
     const bool replace = input.value("replace").toBool();
     if (c.trimmed().isEmpty() && !replace) return {"Give `c`: C declarations (struct, union, enum, typedef).", true};
     auto& types = UserTypes::instance();
-    if (const QString problem = UserTypes::check(c, replace ? QString() : types.text()); !problem.isEmpty()) {
+    // All of them as they'd be, checked together (a struct used by another can be redefined).
+    QStringList given;
+    const QString all = replace ? c : types.merged(c, &given);
+    if (const QString problem = UserTypes::check(all); !problem.isEmpty()) {
         return {QStringLiteral("Not defined: %1").arg(problem), true};
     }
-    QStringList given;
-    if (replace) {
-        types.setText(c);
-        given = types.names();
-    } else {
-        given = types.merge(c);
-    }
+    types.setText(all);
+    if (replace) given = types.names();
     return {QStringLiteral("Defined %1. Saved with the project; the decompiler uses them now (give a function a signature "
                            "with set_function_signature so its parameters get these types).")
                 .arg(given.isEmpty() ? QStringLiteral("nothing") : given.join(", "))};

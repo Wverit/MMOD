@@ -1725,8 +1725,14 @@ ToolResult Toolbox::setFunctionSignature(const QJsonObject& input) const {
     if (!at) return {error, true};
     mmod::Address start = *at;
     if (const auto s = mmod::function_start(*process_, modules_, *at)) start = *s;
-    return setSignature(FunctionNotes::keyFor(*process_, modules_, start), input.value("signature").toString(),
-                        process_->pointer_size() == 4);
+    const QString key = FunctionNotes::keyFor(*process_, modules_, start);
+    if (!key.contains('+')) {
+        return {QStringLiteral("The code at %1 isn't in one of the game's modules (it's %2), so a signature for it wouldn't "
+                               "last; C# methods of Unity games get theirs from the game already.")
+                    .arg(where(*at), key),
+                true};
+    }
+    return setSignature(key, input.value("signature").toString(), process_->pointer_size() == 4);
 }
 
 ToolResult Toolbox::findStrings(const QJsonObject& input) const {

@@ -31,8 +31,10 @@ public:
     QString text() const;
     // Replaces all the definitions (not checked: check() first).
     void setText(const QString& c);
-    // Adds definitions, replacing ones of the same name. The names given.
+    // Adds definitions, replacing ones of the same name (in place). The names given.
     QStringList merge(const QString& c);
+    // What text() would be after merge(c), without changing anything.
+    QString merged(const QString& c, QStringList* names = nullptr) const;
     // The names defined ("struct Player", "enum State", ...).
     QStringList names() const;
 
@@ -76,5 +78,8 @@ struct CDeclaration {
     QString text;
 };
 std::vector<CDeclaration> splitDeclarations(const QString& c);
+
+// "// Not all your types applied: ..." lines to put above decompiled code (empty if none).
+QString typeProblemsComment(const QStringList& problems);
 
 }  // namespace mmod::app

@@ -83,6 +83,12 @@ std::vector<CDeclaration> splitDeclarations(const QString& c) {
     return out;
 }
 
+QString typeProblemsComment(const QStringList& problems) {
+    QString out;
+    for (const QString& p : problems) out += QStringLiteral("// Not applied (your types): ") + QString(p).replace(QChar(10), QChar(32)) + QChar(10);
+    return out;
+}
+
 UserTypes& UserTypes::instance() {
     static UserTypes types;
     return types;
@@ -107,26 +113,26 @@ void UserTypes::setText(const QString& c) {
     bump();
 }
 
+QString UserTypes::merged(const QString& c, QStringList* names) const {
+    auto existing = splitDeclarations(text());
+    for (const auto& d : splitDeclarations(c)) {
+        if (names) *names << (d.name.isEmpty() ? d.text.left(40) : d.name);
+        auto same = std::find_if(existing.begin(), existing.end(),
+                                 [&](const CDeclaration& e) { return !d.name.isEmpty() && e.name == d.name; });
+        if (same != existing.end()) {
+            same->text = d.text;
+        } else {
+            existing.push_back(d);
+        }
+    }
+    QStringList parts;
+    for (const auto& d : existing) parts << d.text;
+    return parts.join(QStringLiteral("\n\n"));
+}
+
 QStringList UserTypes::merge(const QString& c) {
     QStringList given;
-    {
-        std::lock_guard guard(lock_);
-        auto existing = splitDeclarations(text_);
-        for (const auto& d : splitDeclarations(c)) {
-            given << (d.name.isEmpty() ? d.text.left(40) : d.name);
-            auto same = std::find_if(existing.begin(), existing.end(),
-                                     [&](const CDeclaration& e) { return !d.name.isEmpty() && e.name == d.name; });
-            if (same != existing.end()) {
-                same->text = d.text;
-            } else {
-                existing.push_back(d);
-            }
-        }
-        QStringList parts;
-        for (const auto& d : existing) parts << d.text;
-        text_ = parts.join(QStringLiteral("\n\n"));
-    }
-    bump();
+    setText(merged(c, &given));
     return given;
 }
 

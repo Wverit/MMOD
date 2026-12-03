@@ -107,6 +107,7 @@ struct GameDecompiler {
     const mmod::Process* process = nullptr;
     std::unique_ptr<mmod::decompiler::Decompiler> decompiler;
     std::shared_ptr<mmod::ModuleMap> modules;
+    QStringList typeProblems;  // your types or signatures that didn't apply
 };
 std::map<std::uint32_t, GameDecompiler>& games() {
     static std::map<std::uint32_t, GameDecompiler> map;
@@ -342,7 +343,7 @@ Decompiled decompileInGame(const mmod::Process& process, const mmod::ModuleMap& 
             return d;
         }
         // Your types and signatures (before the C# classes, so yours win).
-        UserTypes::instance().applyTo(*entry.decompiler, [&process, &modules](const QString& key) -> std::optional<mmod::Address> {
+        entry.typeProblems = UserTypes::instance().applyTo(*entry.decompiler, [&process, &modules](const QString& key) -> std::optional<mmod::Address> {
             QString ignored;
             return resolveTargetText(key, &process, modules, nullptr, &ignored);
         });
@@ -443,6 +444,7 @@ Decompiled decompileInGame(const mmod::Process& process, const mmod::ModuleMap& 
     d.ok = r.ok;
     d.code = QString::fromStdString(r.code).trimmed();
     if (!sharedNote.isEmpty()) d.code = sharedNote + d.code;
+    if (d.ok) d.code = typeProblemsComment(entry.typeProblems) + d.code;
     if (note && !note->note.isEmpty()) d.code = QStringLiteral("// Note: ") + QString(note->note).replace('\n', QStringLiteral("\n// ")) + "\n" + d.code;
     d.error = QString::fromStdString(r.error);
     d.start = start;
@@ -522,7 +524,8 @@ DecompilePanel::DecompilePanel(QWidget* parent) : QWidget(parent) {
                                                    tr("This function in C, e.g. void TakeDamage(Player *this, float amount)\n"
                                                       "(empty: none of yours):"),
                                                    QLineEdit::Normal, shownSignature(), &ok);
-        if (!ok) return;
+        // OK on the decompiler's own guess, unchanged, isn't a signature of yours.
+        if (!ok || (text.trimmed() == shownSignature() && !UserTypes::instance().signature(shownKey()))) return;
         QString error;
         if (!setShownSignature(text, &error)) QMessageBox::warning(this, tr("Signature"), error);
     });
@@ -1182,8 +1185,9 @@ bool DecompilePanel::startSearch(const QString& text, const QString& filter, QSt
             if (self && self->busy_) self->whatLabel_->setText(tr("Searching: %1 of %2 functions…").arg(done).arg(total));
         });
     };
+    auto skipped = std::make_shared<std::vector<mmod::Address>>();
     auto* watcher = new QFutureWatcher<std::vector<ProgramFile::Match>>(this);
-    connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, file, text, stop] {
+    connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, file, text, stop, skipped] {
         const auto matches = watcher->result();
         watcher->deleteLater();
         setBusy(false);
@@ -1196,13 +1200,17 @@ bool DecompilePanel::startSearch(const QString& text, const QString& filter, QSt
         }
         const QString found = tr("%n line(s) of decompiled code contain '%1'%2. Double-click one to open its function.", nullptr,
                                  static_cast<int>(matches.size()))
-                                  .arg(text, *stop ? tr(" (stopped before the end)") : QString());
+                                  .arg(text, *stop ? tr(" (stopped before the end)") : QString()) +
+                              (skipped->empty() ? QString()
+                                                : tr(" %n very big function(s) weren't searched (one can take minutes to "
+                                                     "decompile): decompile one on its own and it's searched from then on.",
+                                                     nullptr, static_cast<int>(skipped->size())));
         resultsLabel_->setText(found);
         whatLabel_->setText(found);
         results_->parentWidget()->show();
     });
-    watcher->setFuture(QtConcurrent::run([file, text, filter, stop, progress] {
-        return file->search(text, filter, 2000, stop.get(), progress);
+    watcher->setFuture(QtConcurrent::run([file, text, filter, stop, progress, skipped] {
+        return file->search(text, filter, 2000, stop.get(), progress, skipped.get());
     }));
     return true;
 }

@@ -164,7 +164,7 @@ bool ProgramFile::makeDecompiler(QString* error) {
     for (const auto& f : map_.functions()) decompiler_->name_function(f.start, name(f.start).toStdString());
     // Your types and the signatures you gave this file's functions.
     const QString prefix = fileName_ + '+';
-    UserTypes::instance().applyTo(*decompiler_, [this, &prefix](const QString& key) -> std::optional<mmod::Address> {
+    typeProblems_ = UserTypes::instance().applyTo(*decompiler_, [this, &prefix](const QString& key) -> std::optional<mmod::Address> {
         if (!key.startsWith(prefix, Qt::CaseInsensitive)) return std::nullopt;
         bool ok = false;
         const auto rva = key.mid(prefix.size()).toULongLong(&ok, 16);
@@ -195,6 +195,7 @@ Decompiled ProgramFile::decompile(mmod::Address address) {
     d.ok = r.ok;
     d.code = QString::fromStdString(r.code).trimmed();
     d.error = QString::fromStdString(r.error);
+    if (d.ok) d.code = typeProblemsComment(typeProblems_) + d.code;
     if (decompiled_.size() < kKeepDecompiled) decompiled_[d.start] = d;
     return d;
 }
@@ -220,6 +221,11 @@ std::vector<mmod::Address> ProgramFile::tailJumps(mmod::Address start) const {
     return out;
 }
 
+bool ProgramFile::isDecompiled(mmod::Address start) {
+    std::lock_guard guard(lock_);
+    return decompiler_ && current() && decompiled_.count(start) > 0;
+}
+
 std::vector<const mmod::ProgramFunction*> ProgramFile::functions(const QString& filter) const {
     std::vector<const mmod::ProgramFunction*> out;
     for (const auto& f : map_.functions()) {
@@ -233,12 +239,17 @@ std::vector<const mmod::ProgramFunction*> ProgramFile::functions(const QString& 
 
 std::vector<ProgramFile::Match> ProgramFile::search(const QString& text, const QString& filter, std::size_t max,
                                                     const std::atomic<bool>* cancel,
-                                                    const std::function<void(std::size_t, std::size_t)>& progress) {
+                                                    const std::function<void(std::size_t, std::size_t)>& progress,
+                                                    std::vector<mmod::Address>* skipped) {
     std::vector<Match> out;
     const auto picked = functions(filter);
     std::size_t done = 0;
     for (const auto* f : picked) {
         if ((cancel && *cancel) || out.size() >= max) break;
+        if (f->instructions > kBulkMaxInstructions && !isDecompiled(f->start)) {
+            if (skipped) skipped->push_back(f->start);
+            continue;
+        }
         const Decompiled d = decompile(f->start);
         if (d.ok) {
             const QStringList lines = d.code.split('\n');
@@ -255,6 +266,9 @@ QString ProgramFile::ExportSummary::text() const {
     if (!ok) return error;
     QString t = QStringLiteral("Wrote %1 function(s) as C").arg(functions);
     if (failed) t += QStringLiteral(" (%1 couldn't be decompiled; their files say why)").arg(failed);
+    if (skipped) {
+        t += QStringLiteral("; %1 very big one(s) were left out (their files say which: decompile them on their own)").arg(skipped);
+    }
     if (stopped) t += QStringLiteral("; stopped before the end");
     return t + '.';
 }
@@ -315,6 +329,11 @@ ProgramFile::ExportSummary ProgramFile::exportTo(const QString& folder, const QS
             }
             if (const auto it = decompiled_.find(f->start); it != decompiled_.end()) {
                 d = it->second;
+            } else if (f->instructions > kBulkMaxInstructions) {
+                d.error = QStringLiteral("not decompiled in this batch: it has %1 instructions, and one this big can take "
+                                         "minutes. Decompile it on its own (Decompile tab or file_decompile).")
+                              .arg(f->instructions);
+                ++summary.skipped;
             } else {
                 const QString n = name(f->start);
                 const auto r = decompiler_->decompile(f->start, n.startsWith(QStringLiteral("FUN_")) ? std::string() : n.toStdString(),
@@ -330,7 +349,7 @@ ProgramFile::ExportSummary ProgramFile::exportTo(const QString& folder, const QS
         }
         if (d.ok) {
             ++summary.functions;
-        } else {
+        } else if (f->instructions <= kBulkMaxInstructions || decompiled_.count(f->start)) {
             ++summary.failed;
         }
         const QStringList strs = strings(*f);

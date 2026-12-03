@@ -82,14 +82,19 @@ public:
     // Lines of decompiled code containing `text` (case-insensitive), going through the functions
     // `filter` picks. Decompiles what hasn't been yet (slow the first time on big programs).
     // `progress(done, total)`. At most `max` matches.
+    // Functions bigger than kBulkMaxInstructions aren't decompiled for it (one can take minutes)
+    // unless they already were: they're added to *skipped.
     std::vector<Match> search(const QString& text, const QString& filter, std::size_t max, const std::atomic<bool>* cancel,
-                              const std::function<void(std::size_t, std::size_t)>& progress = {});
+                              const std::function<void(std::size_t, std::size_t)>& progress = {},
+                              std::vector<mmod::Address>* skipped = nullptr);
+    static constexpr std::uint32_t kBulkMaxInstructions = 2500;
 
     struct ExportSummary {
         bool ok = false;
         QString error;
         std::size_t functions = 0;  // written
         std::size_t failed = 0;     // couldn't be decompiled (written with the reason)
+        std::size_t skipped = 0;    // too big to decompile in a batch (written with a note)
         bool stopped = false;
         QString text() const;
     };
@@ -111,6 +116,8 @@ private:
     int namesVersion_ = -1;  // FunctionNotes' version the decompiler was made with
     int typesVersion_ = -1;  // and UserTypes'
     bool current() const;
+    bool isDecompiled(mmod::Address start);
+    QStringList typeProblems_;  // your types or signatures that didn't apply
     std::map<mmod::Address, Decompiled> decompiled_;  // made with namesVersion_'s names
     bool makeDecompiler(QString* error);
     // Jumps in the function to other functions' starts (tail calls, thunks).

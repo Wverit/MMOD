@@ -143,6 +143,19 @@ TEST_CASE("types written in C, and a prototype, turn offsets into field names") 
     CHECK_THAT(r.code, ContainsSubstring("this->current"));
     CHECK_THAT(r.code, ContainsSubstring("this->maximum"));
 
+    // The usual C ways of writing a struct: typedef'd, and declared before it's defined.
+    const bool more = decompiler->define_types(R"(
+        struct Node;
+        typedef struct Item { int count; Node *owner; } Item;
+        typedef struct { float x; float y; } Vector2;
+        struct Node { Node *next; Item item; Vector2 at; };
+    )", &error);
+    INFO(error);
+    CHECK(more);
+    CHECK(decompiler->has_struct("Item"));
+    CHECK(decompiler->has_struct("Vector2"));
+    CHECK(decompiler->has_struct("Node"));
+
     // Mistakes say where.
     CHECK_FALSE(decompiler->define_types("struct Broken { NoSuchType x; };", &error));
     CHECK_THAT(error, ContainsSubstring("struct Broken"));
