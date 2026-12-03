@@ -3,14 +3,24 @@
 //   MMOD-Dump <game folder or .exe> <output folder> [--kinds scripts,textures,models,audio,text,other]
 //             [--all-assemblies]
 //
-// It only reads the game's files (never the running game), and never writes into the game's folder.
+// Dumping only reads the game's files (never the running game), and never writes into the game's
+// folder. What it wrote is listed in mmod-dump.json in the output folder (Manifest.cs).
+//
+// Putting edited files back (PutBack.cs) is the one thing that writes into a game's folder, and only
+// when asked for by name; the game's own files are backed up first (Backups.cs):
+//
+//   MMOD-Dump --put-back <dump folder> [--game <game folder>] [--dry-run]
+//   MMOD-Dump --restore <game folder>          (puts the game's own files back)
+//
 // What it does goes to standard output, one line each (UTF-8), for MMOD to show:
 //
 //   engine <what the game is made with>
 //   progress <done> <total> <what>
 //   wrote <kind> <file, relative to the output folder>
+//   change <file in the dump folder that goes back into the game>    (--put-back)
+//   skip <changed file in the dump folder that can't go back yet>    (--put-back)
 //   note <something the user should know, e.g. what couldn't be dumped and why>
-//   done <files written> <bytes written>
+//   done <files written, put back or restored> <bytes written>
 //
 // On a problem that stops it, a one-line message goes to standard error and the exit code is 2.
 // MMOD cancels it by ending the process.
@@ -28,6 +38,7 @@ internal static class Program
         Console.OutputEncoding = new UTF8Encoding(false);
         try
         {
+            if (args.Length > 0 && (args[0] == "--put-back" || args[0] == "--restore")) return Change(args);
             var positional = new List<string>();
             var kinds = new HashSet<string>(AllKinds);
             var allAssemblies = false;
@@ -63,13 +74,49 @@ internal static class Program
                             "Pick the folder the game's .exe is in.");
             }
             log.Line($"engine {found.Description}");
-            found.Dump(new DumpJob(game, output, kinds, allAssemblies, log));
+            var job = new DumpJob(game, output, kinds, allAssemblies, log);
+            job.Manifest.Engine = found.Description;
+            job.Manifest.Game = game;
+            found.Dump(job);
+            job.Manifest.Save(output);
             log.Line($"done {log.Files} {log.Bytes}");
             return 0;
         }
         catch (Exception e)
         {
             return Fail($"The dump stopped: {e.Message}");
+        }
+    }
+
+    // --put-back and --restore.
+    private static int Change(string[] args)
+    {
+        var positional = new List<string>();
+        string? game = null;
+        var dryRun = false;
+        for (var i = 1; i < args.Length; ++i)
+        {
+            if (args[i] == "--game" && i + 1 < args.Length) game = args[++i];
+            else if (args[i] == "--dry-run") dryRun = true;
+            else positional.Add(args[i]);
+        }
+        if (positional.Count != 1)
+        {
+            return Fail("Usage: MMOD-Dump --put-back <dump folder> [--game <game folder>] [--dry-run], or MMOD-Dump --restore <game folder>");
+        }
+        var log = new Log(positional[0]);
+        try
+        {
+            var count = args[0] == "--put-back"
+                ? PutBack.Run(Path.GetFullPath(positional[0]), game, dryRun, log)
+                : PutBack.Restore(positional[0], log);
+            log.Line($"done {count} 0");
+            return 0;
+        }
+        catch (Exception e) when (e is IOException || e is UnauthorizedAccessException || e is InvalidOperationException ||
+                                  e is InvalidDataException || e is NotSupportedException || e is KeyNotFoundException)
+        {
+            return Fail(e.Message);
         }
     }
 
@@ -132,6 +179,7 @@ internal sealed class Log
 
 internal sealed record DumpJob(string Game, string Output, HashSet<string> Kinds, bool AllAssemblies, Log Log)
 {
+    public DumpManifest Manifest { get; } = new();
     public bool Wants(string kind) => Kinds.Contains(kind);
 }
 

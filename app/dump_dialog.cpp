@@ -52,7 +52,8 @@ DumpDialog::DumpDialog(const QString& gameFolder, QWidget* parent) : QDialog(par
                                 "C# projects, textures as PNG, 3D models as OBJ, sounds as OGG/WAV/MP3, and its text, "
                                 "fonts and videos (Unity and Godot 4 games). Only the files on disk are read: the game "
                                 "itself isn't touched (it can be running or not), and nothing is written into its "
-                                "folder. Big games can come to many gigabytes. For your own modding and study only: "
+                                "folder (Tools > Put edited files back into a game does that, for files you change "
+                                "here). Big games can come to many gigabytes. For your own modding and study only: "
                                 "what's dumped belongs to the game's makers."));
     intro->setWordWrap(true);
 

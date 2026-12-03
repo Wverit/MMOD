@@ -60,6 +60,7 @@ Scan for an *unknown initial value*, then *decreased* or *increased* as it chang
   it was downloaded, and its SHA-256 to look up first.
 - **Dump game files:** a Unity game's C# code as C# projects or a Godot game's GDScript, textures
   as PNG, models as OBJ and sounds as OGG/WAV/MP3 (reads the files on disk; the game isn't touched).
+  Then put the files you edited back into the game (Godot 4 games), with a backup and undo.
 - **Trainers:** export what you made as a standalone trainer with hotkeys, settings and game
   functions, for people who don't have MMOD.
 - **AI assistant and agents:** ask Claude to find a value or write a script (every change is shown
@@ -522,6 +523,18 @@ the source and how to contribute.
   Needs the .NET runtime (8 or newer).
   Agents: `dump_game` (into a new or empty folder). For your own modding and study only: what's
   dumped belongs to the game's makers.
+- **Put edited files back into a game:** Tools > **Put edited files back into a game** takes a
+  folder you dumped a game into (it keeps a list of what it wrote, `mmod-dump.json`) and puts the
+  files you changed there back into the game. **See what changed** lists them first. Godot 4 games'
+  `.pck` so far: files dumped as they are (text, data, everything under `Files`), textures (edit
+  the PNG or WebP; the game gets it without mipmaps) and GDScript (your text goes in place of the
+  compiled script). Converted sounds and models can't go back yet. Close the game first. The game's
+  own pack is copied to `%LOCALAPPDATA%\MMOD\Game backups` before the first change, and each time
+  the new pack is made from that copy, so an edit you undo in the dump folder is undone in the game
+  too. **Undo** puts the game's own pack back exactly. If the game was updated since, its new files
+  are kept, and a dump of another version isn't put back (dump it again). Not for games with
+  anti-cheat, encrypted packs or packs inside the `.exe`. Agents: `put_back_game_files` and
+  `restore_game_files` (both approved first).
 - **Save backups:** Tools > **Save backups** watches the save folders you pick while MMOD is open,
   and a few seconds after a game saves into one, copies it to `%LOCALAPPDATA%\MMOD\SaveBackups`
   (the newest 20 copies are kept). **Put this copy back** restores one, after copying what's there

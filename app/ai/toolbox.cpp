@@ -162,6 +162,12 @@ QString Change::summary() const {
             return QObject::tr("Set %1's %2 to %3 (it's %4 now; undo puts it back)").arg(target, sceneField, valueText, currentText);
         case Kind::Trainer:
             return QObject::tr("Write the trainer %1 (a program) for %2 with these cheats: %3").arg(target, currentText, valueText);
+        case Kind::PutBack:
+            return QObject::tr("Put these edited files from %1 back into the game in %2 (its own files are backed up first; "
+                               "restore_game_files puts them back): %3")
+                .arg(target, currentText, arguments.join(QStringLiteral(", ")));
+        case Kind::Restore:
+            return QObject::tr("Put back the game's own files that MMOD changed in %1").arg(target);
         case Kind::Call:
             if (on.isEmpty()) {
                 return QObject::tr("Run the game's C# method %1(%2) on its main thread (undo can't take this back)")
@@ -569,6 +575,28 @@ QJsonArray Toolbox::definitions() {
                               {"all_assemblies", QJsonObject{{"type", "boolean"},
                                                              {"description", "Unity Mono: also Unity's and .NET's own assemblies"}}}},
                              {"output"})));
+    tools.append(tool("put_back_game_files",
+                      "Puts edited files back into a game: the files in a folder made by dump_game that were changed "
+                      "since (found by their checksums in the folder's mmod-dump.json) go back into the game file they "
+                      "came from. Godot 4 games' .pck packs so far: files dumped as they are (text, data, files under "
+                      "Files), textures (a PNG or WebP, made into the game's texture again, without mipmaps) and "
+                      "decompiled GDScript (the text goes in place of the compiled script). Converted sounds and models "
+                      "can't go back yet. The game must be closed. The game's own pack is backed up first (outside its "
+                      "folder) and each time the new one is made from that backup, so files changed back to as dumped "
+                      "go back to the game's own; restore_game_files undoes it all. Refused for games with anti-cheat, "
+                      "encrypted packs, packs inside the .exe, and dumps made from another version of the game. "
+                      "The user approves it first, with the list of files.",
+                      schema({{"dump_folder", stringProp("The folder dump_game wrote (it has mmod-dump.json in it)")},
+                              {"game", stringProp("The game's folder, only if it moved since the dump")},
+                              {"reason", stringProp("One sentence for the user")}},
+                             {"dump_folder", "reason"})));
+    tools.append(tool("restore_game_files",
+                      "Undoes put_back_game_files: puts the game's own files back from MMOD's backups. Files that "
+                      "changed since MMOD wrote them (the game was updated) are left alone and said. The game must be "
+                      "closed. The user approves it first.",
+                      schema({{"game", stringProp("The game's folder")},
+                              {"reason", stringProp("One sentence for the user")}},
+                             {"game", "reason"})));
     tools.append(tool("mono_method",
                       "Unity games (Mono or IL2CPP), after mono_connect. The address of a C# method's compiled code "
                       "(Mono compiles it first if it hasn't run yet), for disassemble, watch_access results or "
@@ -671,7 +699,8 @@ bool Toolbox::needsApproval(const QString& name) {
            name == QLatin1String("unity_scene_set") || name == QLatin1String("unreal_console") ||
            name == QLatin1String("unreal_unlock_console") || name == QLatin1String("unreal_call") ||
            name == QLatin1String("unreal_teleport") || name == QLatin1String("unreal_fly") ||
-           name == QLatin1String("export_trainer");
+           name == QLatin1String("export_trainer") || name == QLatin1String("put_back_game_files") ||
+           name == QLatin1String("restore_game_files");
 }
 
 bool Toolbox::runsInBackground(const QString& name) {
@@ -1880,6 +1909,29 @@ std::variant<ToolResult, Change> Toolbox::prepare(const ToolCall& call) {
                               : "The user has switched off changes to the game. Tell them what you'd change instead.",
                           true};
     }
+    // A game's files (no attaching needed).
+    if (call.name == "put_back_game_files") {
+        Change change;
+        change.kind = Change::Kind::PutBack;
+        change.target = QDir::toNativeSeparators(QFileInfo(call.input.value("dump_folder").toString().trimmed()).absoluteFilePath());
+        change.on = call.input.value("game").toString().trimmed();
+        change.reason = call.input.value("reason").toString().trimmed();
+        // Which files would go back, so the user approves those.
+        const PutBackSummary check = putBackGameFiles(change.target, change.on, true);
+        if (!check.ok) return ToolResult{check.text(), true};
+        if (check.changed.isEmpty()) return ToolResult{check.text(), true};
+        change.currentText = check.game;
+        change.arguments = check.changed;
+        return change;
+    }
+    if (call.name == "restore_game_files") {
+        Change change;
+        change.kind = Change::Kind::Restore;
+        change.target = QDir::toNativeSeparators(QFileInfo(call.input.value("game").toString().trimmed()).absoluteFilePath());
+        change.reason = call.input.value("reason").toString().trimmed();
+        if (!QFileInfo(change.target).isDir()) return ToolResult{change.target + " isn't a folder; give the game's folder.", true};
+        return change;
+    }
     if (!process_) return ToolResult{"Not attached to a game.", true};
     QString error;
 
@@ -2338,6 +2390,20 @@ std::variant<ToolResult, Change> Toolbox::exportTrainer(const QJsonObject& input
 }
 
 ToolResult Toolbox::apply(const Change& change) {
+    if (change.kind == Change::Kind::PutBack) {
+        const PutBackSummary done = putBackGameFiles(change.target, change.on, false);
+        if (!done.ok) return {done.text(), true};
+        return {QStringLiteral("Approved and done: put %1 file(s) back into the game in %2 (restore_game_files undoes it).\n%3")
+                    .arg(done.count)
+                    .arg(done.game, done.text())};
+    }
+    if (change.kind == Change::Kind::Restore) {
+        const PutBackSummary done = restoreGameFiles(change.target);
+        if (!done.ok) return {done.text(), true};
+        return {QStringLiteral("Approved and done: %1 of the game's own files put back.%2")
+                    .arg(done.count)
+                    .arg(done.notes.isEmpty() ? QString() : "\n" + done.notes.join('\n'))};
+    }
     if (change.kind == Change::Kind::Clock) {
         if (!clock_) return {"The speedhack isn't available here.", true};
         const double previous = clock_->speed();

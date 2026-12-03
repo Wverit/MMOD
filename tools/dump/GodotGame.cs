@@ -55,6 +55,15 @@ internal sealed class GodotGame : GameFiles
             foreach (Match m in pathLine.Matches(text)) original.TryAdd(m.Groups[2].Value, entry.Path[..entry.Path.LastIndexOf('.')]);
         }
 
+        job.Manifest.Pack = Path.GetRelativePath(job.Game, pack_.File);
+        job.Manifest.PackSize = new FileInfo(pack_.File).Length;
+        job.Manifest.PackSha256 = DumpManifest.Sha256Of(pack_.File);
+        // Each source's imported files (a texture can have several, one per kind of graphics card).
+        var inPack = pack_.Entries.Select(e => e.Path).ToHashSet();
+        var imported = original.Where(p => inPack.Contains(p.Key))
+                               .GroupBy(p => p.Value, StringComparer.OrdinalIgnoreCase)
+                               .ToDictionary(g => g.Key, g => g.Select(p => p.Key).ToList(), StringComparer.OrdinalIgnoreCase);
+
         if (job.Wants("scripts")) CSharp(job);
 
         var encrypted = 0;
@@ -75,15 +84,16 @@ internal sealed class GodotGame : GameFiles
                 if (ext == ".gdc" && job.Wants("scripts") && pack_.FormatVersion >= 2)
                 {
                     var text = GodotScript.Decompile(pack_.ReadFile(entry));
-                    Write(job, "scripts", "Scripts", Path.ChangeExtension(source, ".gd"), Encoding.UTF8.GetBytes(text));
+                    var script = Path.ChangeExtension(source, ".gd");
+                    Write(job, "scripts", "Scripts", script, Encoding.UTF8.GetBytes(text), DumpManifest.Put.Script, entry.Path, script);
                 }
                 else if (ext == ".gd" && job.Wants("scripts"))
                 {
-                    Write(job, "scripts", "Scripts", entry.Path, pack_.ReadFile(entry));
+                    Write(job, "scripts", "Scripts", entry.Path, pack_.ReadFile(entry), DumpManifest.Put.Raw, entry.Path);
                 }
                 else if (ext == ".ctex" && job.Wants("textures"))
                 {
-                    Texture(job, entry, source);
+                    Texture(job, entry, source, imported.GetValueOrDefault(source) ?? new List<string> { entry.Path });
                 }
                 else if (ResourceExtensions.Contains(ext) && pack_.FormatVersion >= 2 &&
                          (job.Wants("audio") || job.Wants("models")))
@@ -92,7 +102,7 @@ internal sealed class GodotGame : GameFiles
                 }
                 else if (TextExtensions.Contains(ext) && job.Wants("text"))
                 {
-                    Write(job, "text", "Text", entry.Path, pack_.ReadFile(entry));
+                    Write(job, "text", "Text", entry.Path, pack_.ReadFile(entry), DumpManifest.Put.Raw, entry.Path);
                 }
             }
             catch (Exception e)
@@ -113,7 +123,7 @@ internal sealed class GodotGame : GameFiles
             {
                 try
                 {
-                    Write(job, "other", "Files", entry.Path, pack_.ReadFile(entry));
+                    Write(job, "other", "Files", entry.Path, pack_.ReadFile(entry), DumpManifest.Put.Raw, entry.Path);
                 }
                 catch (IOException e)
                 {
@@ -130,11 +140,14 @@ internal sealed class GodotGame : GameFiles
         }
     }
 
-    private void Write(DumpJob job, string kind, string folder, string relative, byte[] bytes)
+    // `put` and `entry`: how it can go back into the game, and where (mmod-dump.json).
+    private void Write(DumpJob job, string kind, string folder, string relative, byte[] bytes, string put, string entry,
+                       string? source = null)
     {
         var path = names_.Take(Path.Combine(job.Output, folder), relative, Path.GetExtension(relative));
         File.WriteAllBytes(path, bytes);
         job.Log.Wrote(kind, path);
+        job.Manifest.Add(job.Output, path, kind, put, new[] { entry }, source);
     }
 
     // ---- C# (Godot .NET games) ---------------------------------------------------------------------
@@ -203,7 +216,7 @@ internal sealed class GodotGame : GameFiles
                 var relative = soundFile && r == file.Resources[^1]
                     ? name
                     : $"{name}/{(string.IsNullOrEmpty(own) ? $"sound_{sounds}" : own)}";
-                Write(job, "audio", "Audio", relative + sound.Value.Extension, sound.Value.Data);
+                Write(job, "audio", "Audio", relative + sound.Value.Extension, sound.Value.Data, DumpManifest.Put.None, entry.Path);
             }
             else if (r.Type == "ArrayMesh" && job.Wants("models") && !shadows.Contains(r))
             {
@@ -222,13 +235,15 @@ internal sealed class GodotGame : GameFiles
                                        $"{name}/{(string.IsNullOrEmpty(own) ? $"mesh_{models}" : own)}", ".obj");
                 GodotMedia.WriteObj(mesh, path, Path.GetFileNameWithoutExtension(path));
                 job.Log.Wrote("models", path);
+                job.Manifest.Add(job.Output, path, "models", DumpManifest.Put.None, new[] { entry.Path });
             }
         }
     }
 
     // ---- Textures (.ctex, Godot 4's CompressedTexture2D) ---------------------------------------
 
-    private void Texture(DumpJob job, GodotPack.Entry entry, string source)
+    // `variants`: every imported texture of the same source (all of them go back as the one edited).
+    private void Texture(DumpJob job, GodotPack.Entry entry, string source, List<string> variants)
     {
         var b = pack_.ReadFile(entry);
         if (b.Length < 56 || Encoding.ASCII.GetString(b, 0, 4) != "GST2") throw new InvalidDataException("not a Godot 4 texture");
@@ -246,7 +261,10 @@ internal sealed class GodotGame : GameFiles
             {
                 var size = BinaryPrimitives.ReadInt32LittleEndian(b.AsSpan(at));
                 var image = b.AsSpan(at + 4, size).ToArray();
-                Write(job, "textures", "Textures", name + (dataFormat == 1 ? ".png" : ".webp"), image);
+                var path = names_.Take(Path.Combine(job.Output, "Textures"), name, dataFormat == 1 ? ".png" : ".webp");
+                File.WriteAllBytes(path, image);
+                job.Log.Wrote("textures", path);
+                job.Manifest.Add(job.Output, path, "textures", DumpManifest.Put.Texture, variants);
                 break;
             }
             case 0:  // the image's own data
@@ -255,6 +273,7 @@ internal sealed class GodotGame : GameFiles
                 var path = names_.Take(Path.Combine(job.Output, "Textures"), name, ".png");
                 Png.Write(path, rgba, width, height);
                 job.Log.Wrote("textures", path);
+                job.Manifest.Add(job.Output, path, "textures", DumpManifest.Put.Texture, variants);
                 break;
             }
             default:

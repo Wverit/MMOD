@@ -45,6 +45,8 @@
 
 #include "address_list.hpp"
 #include "dump_dialog.hpp"
+#include "game_dump.hpp"
+#include "put_back_dialog.hpp"
 #include "export_trainer.hpp"
 #include "format.hpp"
 #include "godot_panel.hpp"
@@ -91,6 +93,7 @@ private slots:
     void findValueGuide();
     void saveBackups();
     void dumpGameFiles();
+    void putBackFiles();
     void unrealTools();
     void updateCheck();
     void saveEditor();
@@ -1837,6 +1840,72 @@ void MainWindowTest::dumpGameFiles() {
     screenshot(dialog, QStringLiteral("dump-dialog"));
     dialog->close();
     QSettings().remove(QStringLiteral("dump"));
+}
+
+// Tools > Put edited files back into a game: a copy of the fake Godot game, dumped, one file edited;
+// the dialog lists it, puts it back, and undo puts the game's own pack back.
+void MainWindowTest::putBackFiles() {
+    QTemporaryDir dir;
+    QTemporaryDir backups;
+    qputenv("MMOD_GAME_BACKUP_DIR", backups.path().toUtf8());
+    const QString game = dir.filePath(QStringLiteral("Game"));
+    QVERIFY(QDir().mkpath(game));
+    const QString pack = game + QStringLiteral("/Fake.pck");
+    QVERIFY(QFile::copy(QCoreApplication::applicationDirPath() + QStringLiteral("/fake_godot/Fake.pck"), pack));
+    auto read = [](const QString& path) {
+        QFile f(path);
+        return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+    };
+    const QByteArray original = read(pack);
+    mmod::app::DumpRequest request;
+    request.game = game;
+    request.output = dir.filePath(QStringLiteral("Dump"));
+    request.kinds = QStringList{QStringLiteral("text"), QStringLiteral("audio")};
+    const auto dumped = mmod::app::dumpGame(request);
+    QVERIFY2(dumped.ok, qPrintable(dumped.text()));
+    {
+        QFile items(request.output + QStringLiteral("/Text/data/items.json"));
+        QVERIFY(items.open(QIODevice::WriteOnly | QIODevice::Truncate));
+        items.write("{\"sword\": 99}");
+        QFile shot(request.output + QStringLiteral("/Audio/sounds/shot.wav"));
+        QVERIFY(shot.open(QIODevice::Append));
+        shot.write("xx");
+    }
+
+    QSettings().remove(QStringLiteral("putBack"));
+    auto* dialog = new mmod::app::PutBackDialog;
+    dialog->show();
+    auto* folder = dialog->findChild<QLineEdit*>(QStringLiteral("putBackFolder"));
+    auto* gameLabel = dialog->findChild<QLabel*>(QStringLiteral("putBackGame"));
+    auto* list = dialog->findChild<QListWidget*>(QStringLiteral("putBackList"));
+    auto* status = dialog->findChild<QLabel*>(QStringLiteral("putBackStatus"));
+    auto* check = dialog->findChild<QPushButton*>(QStringLiteral("putBackCheck"));
+    auto* apply = dialog->findChild<QPushButton*>(QStringLiteral("putBackApply"));
+    auto* restore = dialog->findChild<QPushButton*>(QStringLiteral("putBackRestore"));
+    QVERIFY(folder && gameLabel && list && status && check && apply && restore);
+    QVERIFY(!check->isEnabled() && !apply->isEnabled());
+    folder->setText(QDir::toNativeSeparators(request.output));
+    QCOMPARE(gameLabel->text(), QDir::toNativeSeparators(game));
+    check->click();
+    QTRY_VERIFY_WITH_TIMEOUT(check->isEnabled(), 60000);
+    QVERIFY2(status->text().contains(QStringLiteral("1 file(s) will go back")), qPrintable(status->text()));
+    QCOMPARE(list->count(), 2);
+    QCOMPARE(list->item(0)->text(), QStringLiteral("Text\\data\\items.json"));
+    QVERIFY(list->item(1)->text().contains(QStringLiteral("can't go back yet")));
+    QVERIFY(apply->isEnabled());
+    screenshot(dialog, QStringLiteral("put-back-dialog"));
+    apply->click();
+    QTRY_VERIFY_WITH_TIMEOUT(check->isEnabled(), 60000);
+    QVERIFY2(status->text().contains(QStringLiteral("Done: 1 file(s) put back")), qPrintable(status->text()));
+    QVERIFY(read(pack) != original);
+    QVERIFY(!apply->isEnabled());
+    restore->click();
+    QTRY_VERIFY_WITH_TIMEOUT(check->isEnabled(), 60000);
+    QVERIFY2(status->text().contains(QStringLiteral("Done: 1 of the game's own file(s) put back")), qPrintable(status->text()));
+    QCOMPARE(read(pack), original);
+    dialog->close();
+    QSettings().remove(QStringLiteral("putBack"));
+    qunsetenv("MMOD_GAME_BACKUP_DIR");
 }
 
 void MainWindowTest::saveBackups() {

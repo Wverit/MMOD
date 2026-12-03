@@ -1,0 +1,206 @@
+// Putting edited files back into a game: the files in a dump folder that were changed since the dump
+// (by their SHA-256 in mmod-dump.json) go back into the game file they came from, and an undo that
+// puts the game's own files back. Godot 4 games' packs so far: files as they were in the pack (text,
+// data, scripts the game kept as text, and every file under Files), textures (a PNG or WebP made into
+// the game's texture again) and decompiled scripts (the text goes in place of the compiled script).
+// The game's own pack is backed up first (Backups.cs) and the new one is always made from it.
+
+using System.Buffers.Binary;
+
+namespace MMOD.Dump;
+
+internal static class PutBack
+{
+    // Puts the dump's changed files back into the game; with `dryRun`, only says which ones would go
+    // back. Returns how many went back.
+    public static int Run(string dump, string? gameFolder, bool dryRun, Log log)
+    {
+        var manifest = DumpManifest.Load(dump);
+        var game = Path.GetFullPath(gameFolder ?? manifest.Game);
+        if (!Directory.Exists(game)) throw new DirectoryNotFoundException($"The game isn't in {game} any more: say where it is now.");
+        if (manifest.Pack == null || manifest.PackSha256 == null)
+        {
+            throw new NotSupportedException($"MMOD can't put files back into this game yet ({manifest.Engine}); it can into Godot 4 games.");
+        }
+
+        // What was changed since the dump.
+        var changed = new List<DumpManifest.Item>();
+        var missing = 0;
+        foreach (var item in manifest.Files)
+        {
+            var path = Path.Combine(dump, item.File);
+            if (!File.Exists(path))
+            {
+                ++missing;
+                continue;
+            }
+            if (DumpManifest.Sha256Of(path) != item.Sha256) changed.Add(item);
+        }
+        if (missing > 0) log.Note($"{missing} dumped files aren't in the folder any more; the game's own are kept for those.");
+        var cant = changed.Where(i => i.Put == DumpManifest.Put.None).ToList();
+        if (cant.Count > 0)
+        {
+            log.Note($"{cant.Count} changed files can't be put back yet (converted sounds and 3D models), e.g. {cant[0].File}.");
+            foreach (var item in cant) log.Line($"skip {item.File}");
+        }
+        changed = changed.Where(i => i.Put != DumpManifest.Put.None).ToList();
+        // One game file from two dumped files (e.g. under Text and under Files): which one is meant?
+        // (A script's compiled file counts too: it is in Files as it is.)
+        var targets = new Dictionary<string, string>();
+        foreach (var item in changed)
+        {
+            foreach (var entry in item.Entries.Append(item.Put == DumpManifest.Put.Script ? item.Source ?? "" : "").Where(e => e != ""))
+            {
+                if (targets.TryGetValue(entry, out var other))
+                {
+                    throw new InvalidOperationException($"{other} and {item.File} are both the game's {entry}: change only one of them (put the other back as it was).");
+                }
+                targets[entry] = item.File;
+            }
+        }
+        foreach (var item in changed) log.Line($"change {item.File}");
+        if (changed.Count == 0)
+        {
+            log.Note("None of the dumped files were changed, so there's nothing to put back.");
+            return 0;
+        }
+        if (dryRun) return changed.Count;
+
+        var packFile = Path.Combine(game, manifest.Pack);
+        if (!File.Exists(packFile)) throw new FileNotFoundException($"The game's {manifest.Pack} isn't there any more.");
+        GameBackup.EnsureGameClosed(game, packFile);
+        _ = new GodotPackWriter(packFile);  // says now (before anything is copied) if it can't be written
+        var backup = GameBackup.For(game);
+        var (original, sha) = backup.Original(manifest.Pack, log.Note);
+        if (!string.Equals(sha, manifest.PackSha256, StringComparison.OrdinalIgnoreCase))
+        {
+            throw new InvalidOperationException(
+                "This dump was made from a different version of the game's files (the game was updated since, or it was dumped with " +
+                "MMOD's changes in it). Undo MMOD's changes to the game, dump it again, and make your changes in the new dump.");
+        }
+
+        log.Progress(0, changed.Count, "Putting files back");
+        var writer = new GodotPackWriter(original);
+        long added = 0;
+        foreach (var item in changed)
+        {
+            var bytes = File.ReadAllBytes(Path.Combine(dump, item.File));
+            added += bytes.Length;
+            switch (item.Put)
+            {
+                case DumpManifest.Put.Raw:
+                    foreach (var entry in item.Entries) writer.Replace(entry, bytes);
+                    break;
+                case DumpManifest.Put.Texture:
+                    foreach (var entry in item.Entries) writer.Replace(entry, GodotTexture(writer.Read(entry), bytes, item.File));
+                    break;
+                case DumpManifest.Put.Script:
+                {
+                    var source = item.Source ?? throw new InvalidDataException($"mmod-dump.json doesn't say where {item.File} goes.");
+                    if (!writer.Has(source + ".remap")) throw new InvalidDataException($"The game's pack has no {source}.remap, so {item.File} can't go back.");
+                    // Godot loads res://x.gd through x.gd.remap (to the compiled x.gdc): without it, the text.
+                    writer.Add(source, bytes);
+                    writer.Remove(source + ".remap");
+                    foreach (var entry in item.Entries) writer.Remove(entry);  // the compiled script, now unused
+                    break;
+                }
+                default:
+                    throw new InvalidDataException($"mmod-dump.json says {item.File} goes back as \"{item.Put}\", which MMOD doesn't know.");
+            }
+        }
+        GameBackup.EnsureSpace(game, new FileInfo(original).Length + added, "the game's new pack");
+        var temp = backup.TempFor(manifest.Pack);
+        try
+        {
+            writer.Write(temp);
+            writer.Check(temp);
+            backup.Replace(manifest.Pack);
+        }
+        finally
+        {
+            if (File.Exists(temp)) File.Delete(temp);
+        }
+        log.Progress(changed.Count, changed.Count, "Putting files back");
+        return changed.Count;
+    }
+
+    // Puts the game's own files back (undoes everything MMOD put in). Returns how many files.
+    public static int Restore(string game, Log log)
+    {
+        game = Path.GetFullPath(game);
+        var backup = GameBackup.For(game);
+        if (backup.Files.Count == 0)
+        {
+            log.Note("MMOD hasn't changed this game's files (or they were already put back).");
+            return 0;
+        }
+        GameBackup.EnsureGameClosed(game);
+        foreach (var entry in backup.Files)
+        {
+            var path = Path.Combine(game, entry.Path);
+            if (File.Exists(path)) GameBackup.EnsureGameClosed(game, path);
+        }
+        return backup.Restore(log.Note);
+    }
+
+    // ---- Godot textures --------------------------------------------------------------------------
+
+    private const uint StreamBit = 1u << 22, MipmapsBit = 1u << 23;
+
+    // A Godot 4 texture (.ctex) with `image` (a PNG or WebP file) in it, keeping the rest of `old`'s
+    // header. CompressedTexture2D::load_image_from_file reads PNG/WebP data as: data format, width
+    // and height (16 bits each), mipmap count, image format, then each level's size and file.
+    public static byte[] GodotTexture(byte[] old, byte[] image, string name)
+    {
+        if (old.Length < 52 || old[0] != 'G' || old[1] != 'S' || old[2] != 'T' || old[3] != '2')
+        {
+            throw new InvalidDataException($"The game's texture for {name} isn't a Godot 4 texture.");
+        }
+        var (format, width, height) = ImageSize(image) ??
+            throw new InvalidDataException($"{name} isn't a PNG or WebP image (save it as PNG).");
+        if (width > ushort.MaxValue || height > ushort.MaxValue) throw new InvalidDataException($"{name} is too big for a Godot texture.");
+        using var m = new MemoryStream();
+        using var w = new BinaryWriter(m);
+        w.Write(old, 0, 8);  // "GST2", version
+        w.Write(width);
+        w.Write(height);
+        var flags = BinaryPrimitives.ReadUInt32LittleEndian(old.AsSpan(16));
+        w.Write(flags & ~(StreamBit | MipmapsBit));
+        w.Write(old, 20, 16);  // mipmap limit, reserved
+        w.Write(format);       // 1 PNG, 2 WebP
+        w.Write((ushort)width);
+        w.Write((ushort)height);
+        w.Write(0u);           // no smaller versions (mipmaps)
+        w.Write(5u);           // Image::FORMAT_RGBA8 (Godot takes the image's own)
+        w.Write((uint)image.Length);
+        w.Write(image);
+        return m.ToArray();
+    }
+
+    // (1 for PNG or 2 for WebP, width, height), or null if it's neither.
+    private static (uint, uint, uint)? ImageSize(byte[] b)
+    {
+        if (b.Length >= 24 && b[0] == 0x89 && b[1] == 'P' && b[2] == 'N' && b[3] == 'G')
+        {
+            return (1, BinaryPrimitives.ReadUInt32BigEndian(b.AsSpan(16)), BinaryPrimitives.ReadUInt32BigEndian(b.AsSpan(20)));
+        }
+        if (b.Length >= 30 && b[0] == 'R' && b[1] == 'I' && b[2] == 'F' && b[3] == 'F' && b[8] == 'W' && b[9] == 'E' && b[10] == 'B' && b[11] == 'P')
+        {
+            var chunk = System.Text.Encoding.ASCII.GetString(b, 12, 4);
+            switch (chunk)
+            {
+                case "VP8X":
+                    return (2, (uint)(b[24] | b[25] << 8 | b[26] << 16) + 1, (uint)(b[27] | b[28] << 8 | b[29] << 16) + 1);
+                case "VP8L":
+                {
+                    var bits = BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan(21));
+                    return (2, (bits & 0x3FFF) + 1, ((bits >> 14) & 0x3FFF) + 1);
+                }
+                case "VP8 ":
+                    return (2, BinaryPrimitives.ReadUInt16LittleEndian(b.AsSpan(26)) & 0x3FFFu,
+                            BinaryPrimitives.ReadUInt16LittleEndian(b.AsSpan(28)) & 0x3FFFu);
+            }
+        }
+        return null;
+    }
+}

@@ -26,6 +26,12 @@
   and normals (compressed resources and compressed meshes included).
 - **Dump game files: Godot C# games.** Their code (the .NET assemblies in the `data_*` folder next
   to the game) comes out as C# projects, as Unity Mono games' does.
+- **Put edited files back into a game** (Tools > Put edited files back into a game…; agents:
+  `put_back_game_files`, `restore_game_files`): the files you changed in a dump folder go back into
+  the game. Godot 4 games' `.pck` for now: text and data files, textures (from PNG or WebP) and
+  GDScript. The game's own pack is backed up first, outside its folder, and **Undo** puts it back
+  exactly. Not for games with anti-cheat. Dumps now keep a list of what they wrote
+  (`mmod-dump.json`).
 
 ## 1.3.0 (2026-12-03)
 

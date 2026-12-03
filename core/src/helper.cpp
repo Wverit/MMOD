@@ -94,14 +94,14 @@ std::vector<AntiCheatFinding> detect_anti_cheat(const Process& process, const Mo
     return out;
 }
 
-std::vector<AntiCheatFinding> detect_anti_cheat_files(const std::filesystem::path& exe) {
+std::vector<AntiCheatFinding> detect_anti_cheat_files(const std::filesystem::path& exe, int levelsUp) {
     std::vector<AntiCheatFinding> out;
     // Files in the game's folder or up to three folders above it (Unreal games keep the EXE in
     // <game>\Binaries\Win64 and anti-cheat at the top).
     std::error_code ec;
     if (exe.empty()) return out;
     std::filesystem::path folder = exe.parent_path();
-    for (int up = 0; up < 4 && !folder.empty(); ++up, folder = folder.parent_path()) {
+    for (int up = 0; up <= levelsUp && !folder.empty(); ++up, folder = folder.parent_path()) {
         for (const auto& sig : signatures()) {
             const bool known = std::any_of(out.begin(), out.end(), [&](const auto& f) { return f.name == sig.name; });
             if (known) continue;

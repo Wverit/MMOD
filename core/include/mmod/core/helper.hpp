@@ -30,8 +30,9 @@ struct AntiCheatFinding {
 std::vector<AntiCheatFinding> detect_anti_cheat(const Process& process, const ModuleMap& modules);
 // Only the loaded modules (no file checks).
 std::vector<AntiCheatFinding> detect_anti_cheat_modules(const ModuleMap& modules);
-// Only anti-cheat files next to the game's EXE or up to three folders above it.
-std::vector<AntiCheatFinding> detect_anti_cheat_files(const std::filesystem::path& exe);
+// Only anti-cheat files next to the game's EXE or up to `levelsUp` folders above it (Unreal games
+// keep the EXE in <game>\Binaries\Win64; 0 when `exe`'s folder is already the game's top folder).
+std::vector<AntiCheatFinding> detect_anti_cheat_files(const std::filesystem::path& exe, int levelsUp = 3);
 bool anti_cheat_running(const std::vector<AntiCheatFinding>& findings);
 // One line for people, e.g. "None found." or "Easy Anti-Cheat is running in this game (...)".
 std::string describe_anti_cheat(const std::vector<AntiCheatFinding>& findings);

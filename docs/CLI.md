@@ -652,6 +652,29 @@ Copies what's in a game's files out into a new folder, readable (Unity and Godot
 | `kinds` | string | no | Comma-separated: scripts, textures, models, audio, text, other (default: all) |
 | `output` | string | yes | The folder to write into (new or empty) |
 
+### put_back_game_files
+
+Puts edited files back into a game: the files in a folder made by dump_game that were changed since (found by their checksums in the folder's mmod-dump.json) go back into the game file they came from. Godot 4 games' .pck packs so far: files dumped as they are (text, data, files under Files), textures (a PNG or WebP, made into the game's texture again, without mipmaps) and decompiled GDScript (the text goes in place of the compiled script). Converted sounds and models can't go back yet. The game must be closed. The game's own pack is backed up first (outside its folder) and each time the new one is made from that backup, so files changed back to as dumped go back to the game's own; restore_game_files undoes it all. Refused for games with anti-cheat, encrypted packs, packs inside the .exe, and dumps made from another version of the game. The user approves it first, with the list of files.
+
+`mmod-cli put_back_game_files <dump_folder> <reason> [game=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `dump_folder` | string | yes | The folder dump_game wrote (it has mmod-dump.json in it) |
+| `game` | string | no | The game's folder, only if it moved since the dump |
+| `reason` | string | yes | One sentence for the user |
+
+### restore_game_files
+
+Undoes put_back_game_files: puts the game's own files back from MMOD's backups. Files that changed since MMOD wrote them (the game was updated) are left alone and said. The game must be closed. The user approves it first.
+
+`mmod-cli restore_game_files <game> <reason>`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `game` | string | yes | The game's folder |
+| `reason` | string | yes | One sentence for the user |
+
 ### mono_method
 
 Unity games (Mono or IL2CPP), after mono_connect. The address of a C# method's compiled code (Mono compiles it first if it hasn't run yet), for disassemble, watch_access results or Auto Assembler scripts (which can also write "mono:Namespace.Class:Method" as an address).

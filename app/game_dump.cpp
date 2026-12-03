@@ -1,10 +1,16 @@
 #include "game_dump.hpp"
 
+#include "mmod/core/helper.hpp"
+
 #include <QCoreApplication>
 #include <QDir>
 #include <QElapsedTimer>
 #include <QFileInfo>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QLocale>
+
+#include <functional>
 
 namespace mmod::app {
 
@@ -184,44 +190,133 @@ void GameDump::handle(const QString& line) {
     }
 }
 
-DumpSummary dumpGame(const DumpRequest& request, const std::atomic<bool>* cancelled, int timeoutMs) {
-    DumpSummary summary;
-    if (!checkTool(&summary.error)) return summary;
+namespace {
+
+// Runs MMOD-Dump.exe with `args` and waits, each line of its output to `line`. Returns whether it
+// finished well; `error` says why not (`stopped`: cancelled or out of time).
+bool runTool(const QStringList& args, const std::function<void(const QString&)>& line, const std::atomic<bool>* cancelled,
+             int timeoutMs, QString* error, bool* stopped) {
+    *stopped = false;
+    if (!checkTool(error)) return false;
     QProcess p;
-    p.start(dumpToolPath(), arguments(request));
+    p.start(dumpToolPath(), args);
     if (!p.waitForStarted(10000)) {
-        summary.error = QObject::tr("MMOD-Dump.exe couldn't be started: %1").arg(p.errorString());
-        return summary;
+        *error = QObject::tr("MMOD-Dump.exe couldn't be started: %1").arg(p.errorString());
+        return false;
     }
     QByteArray pending;
     auto drain = [&] {
         pending += p.readAllStandardOutput();
         qsizetype end;
         while ((end = pending.indexOf('\n')) >= 0) {
-            parse(QString::fromUtf8(pending.left(end)).trimmed(), &summary);
+            line(QString::fromUtf8(pending.left(end)).trimmed());
             pending.remove(0, end + 1);
         }
     };
     QElapsedTimer clock;
     clock.start();
-    bool stopped = false;
     while (p.state() != QProcess::NotRunning) {
         p.waitForReadyRead(200);
         drain();
         if ((cancelled && cancelled->load()) || clock.elapsed() > timeoutMs) {
-            stopped = true;
+            *stopped = true;
             p.kill();
             p.waitForFinished(5000);
             break;
         }
     }
     drain();
-    if (!pending.isEmpty()) parse(QString::fromUtf8(pending).trimmed(), &summary);
+    if (!pending.isEmpty()) line(QString::fromUtf8(pending).trimmed());
     const QString err = QString::fromUtf8(p.readAllStandardError()).trimmed();
-    summary.ok = !stopped && p.exitStatus() == QProcess::NormalExit && p.exitCode() == 0;
+    const bool ok = !*stopped && p.exitStatus() == QProcess::NormalExit && p.exitCode() == 0;
+    if (!ok && !*stopped) *error = explain(err, p.exitCode());
+    return ok;
+}
+
+}  // namespace
+
+DumpSummary dumpGame(const DumpRequest& request, const std::atomic<bool>* cancelled, int timeoutMs) {
+    DumpSummary summary;
+    bool stopped = false;
+    summary.ok = runTool(arguments(request), [&](const QString& line) { parse(line, &summary); }, cancelled, timeoutMs,
+                         &summary.error, &stopped);
     if (stopped) summary.error = QObject::tr("The dump was stopped (cancelled or took over %1 minutes); what was written "
                                              "so far is still in the folder.").arg(timeoutMs / 60000);
-    else if (!summary.ok) summary.error = explain(err, p.exitCode());
+    return summary;
+}
+
+QString PutBackSummary::text() const {
+    QStringList lines;
+    if (!ok) lines << error;
+    if (!changed.isEmpty()) {
+        lines << QObject::tr("Changed since the dump: %1").arg(changed.join(QStringLiteral(", ")));
+    }
+    if (!skipped.isEmpty()) lines << QObject::tr("Can't go back yet: %1").arg(skipped.join(QStringLiteral(", ")));
+    lines << notes;
+    return lines.join('\n');
+}
+
+QString dumpedGameFolder(const QString& dumpFolder) {
+    QFile file(QDir(dumpFolder).filePath(QStringLiteral("mmod-dump.json")));
+    if (!file.open(QIODevice::ReadOnly)) return {};
+    return QDir::toNativeSeparators(QJsonDocument::fromJson(file.readAll()).object().value("game").toString());
+}
+
+namespace {
+
+PutBackSummary runChange(const QStringList& args) {
+    PutBackSummary summary;
+    bool stopped = false;
+    summary.ok = runTool(
+        args,
+        [&](const QString& line) {
+            const QString word = line.section(' ', 0, 0);
+            const QString rest = line.section(' ', 1);
+            if (word == QLatin1String("change")) summary.changed << rest;
+            else if (word == QLatin1String("skip")) summary.skipped << rest;
+            else if (word == QLatin1String("note")) summary.notes << rest;
+            else if (word == QLatin1String("done")) summary.count = rest.section(' ', 0, 0).toInt();
+        },
+        nullptr, 60 * 60 * 1000, &summary.error, &stopped);
+    if (stopped) summary.error = QObject::tr("MMOD-Dump.exe took over an hour and was stopped.");
+    return summary;
+}
+
+}  // namespace
+
+PutBackSummary putBackGameFiles(const QString& dumpFolder, const QString& game, bool dryRun) {
+    PutBackSummary summary;
+    summary.game = game.isEmpty() ? dumpedGameFolder(dumpFolder) : QDir::toNativeSeparators(QFileInfo(game).absoluteFilePath());
+    if (summary.game.isEmpty()) {
+        summary.error = QObject::tr("%1 has no mmod-dump.json in it: pick a folder MMOD dumped a game's files into (dumps from "
+                                    "before MMOD could put files back don't have one; dump the game again).")
+                            .arg(QDir::toNativeSeparators(dumpFolder));
+        return summary;
+    }
+    if (!dryRun) {
+        // Games with anti-cheat: their files aren't changed (the check runs before anything is written).
+        // The game's folder is its top folder, so nothing above it is looked at.
+        const auto findings = mmod::detect_anti_cheat_files(QDir(summary.game).filePath(QStringLiteral("game.exe")).toStdWString(), 0);
+        if (!findings.empty()) {
+            QStringList found;
+            for (const auto& f : findings) found << QString::fromStdString(f.evidence);
+            summary.error = QObject::tr("This game has anti-cheat (%1), so MMOD doesn't change its files.").arg(found.join(QStringLiteral("; ")));
+            return summary;
+        }
+    }
+    QStringList args{QStringLiteral("--put-back"), QDir::toNativeSeparators(dumpFolder)};
+    if (!game.isEmpty()) args << QStringLiteral("--game") << summary.game;
+    if (dryRun) args << QStringLiteral("--dry-run");
+    const QString where = summary.game;
+    summary = runChange(args);
+    summary.game = where;
+    return summary;
+}
+
+PutBackSummary restoreGameFiles(const QString& game) {
+    const QString where = QDir::toNativeSeparators(QFileInfo(game).absoluteFilePath());
+    PutBackSummary summary = runChange({QStringLiteral("--restore"), where});
+    summary.game = where;
     return summary;
 }
 

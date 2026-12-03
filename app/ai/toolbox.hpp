@@ -51,8 +51,10 @@ struct Change {
     // Console: run an Unreal console command (target); ConsoleUnlock: make the game's console.
     // UnrealCall: call an Unreal function (target) on an object (on) with arguments.
     // Teleport: move the Unreal player to valueText ("x,y,z"; it's at currentText).
+    // PutBack: put a dump's (target) changed files (arguments) back into its game (currentText, or on
+    // if given). Restore: put back the game's (target) own files that MMOD changed.
     enum class Kind { Write, Freeze, Patch, Script, Lua, Helper, Clock, Mono, Call, Scene, Console, ConsoleUnlock, UnrealCall,
-                      Teleport, Fly, Trainer };
+                      Teleport, Fly, Trainer, PutBack, Restore };
     double speed = 1.0;     // Clock: the new speed
     Kind kind = Kind::Write;
     mmod::PointerPath path;

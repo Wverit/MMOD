@@ -64,6 +64,7 @@ private slots:
     void godotGame();
     void crashReport();
     void dumpGame();
+    void putBackGameFiles();
     void mcpServer();
     void exportTrainer();  // last: it leaves a session of its own
     void cleanupTestCase();
@@ -71,6 +72,7 @@ private slots:
 private:
     QProcess target_;
     std::uint32_t pid_ = 0;
+    QTemporaryDir backups_;  // MMOD's backups of game files (MMOD_GAME_BACKUP_DIR), not the user's
     mmod::Address unrealHealthAt_ = 0;
     mmod::Address hungerAt_ = 0;
     mmod::Address hungerCode_ = 0;
@@ -79,6 +81,8 @@ private:
 void CliTest::initTestCase() {
     qputenv("MMOD_PIPE", QStringLiteral("mmod-test-%1").arg(QCoreApplication::applicationPid()).toUtf8());
     qputenv("MMOD_HEADLESS", "1");  // these tests cover the hidden service; test_agent_window covers the window
+    QVERIFY(backups_.isValid());
+    qputenv("MMOD_GAME_BACKUP_DIR", QDir::toNativeSeparators(backups_.path()).toUtf8());
     target_.start(QStringLiteral(MMOD_TEST_TARGET_PATH), {});
     QVERIFY(target_.waitForStarted(5000));
     pid_ = static_cast<std::uint32_t>(target_.processId());
@@ -623,6 +627,102 @@ void CliTest::dumpGame() {
     QVERIFY(QDir().mkpath(dir.filePath("Il2cpp/Fake_Data/il2cpp_data")));
     r = cli({"dump_game", dir.filePath("Out4"), "game=" + dir.filePath("Il2cpp"), "kinds=scripts"});
     QVERIFY2(r.exit == 0 && r.out.contains("Unity (IL2CPP)") && r.out.contains("compiled to machine code"), qPrintable(r.out + r.err));
+}
+
+// Putting edited files back into a game (a copy of the fake Godot game's pack): only the files
+// changed since the dump go back (a text file, a decompiled script as text in place of the compiled
+// one, a texture from a PNG), converted sounds don't, the rest of the pack stays as it was, and undo
+// puts the game's own pack back exactly. Refused: two dumped files for one game file, a dump made
+// from another version of the pack, a pack inside the .exe, and a game with anti-cheat.
+void CliTest::putBackGameFiles() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString bin = QFileInfo(QStringLiteral(MMOD_CLI_PATH)).absolutePath();
+    const QString game = dir.filePath("Game");
+    QVERIFY(QDir().mkpath(game));
+    const QString pack = game + "/Fake.pck";
+    QVERIFY(QFile::copy(bin + "/fake_godot/Fake.pck", pack));
+    auto read = [](const QString& path) {
+        QFile f(path);
+        return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+    };
+    auto write = [](const QString& path, const QByteArray& bytes) {
+        QFile f(path);
+        return f.open(QIODevice::WriteOnly | QIODevice::Truncate) && f.write(bytes) == bytes.size();
+    };
+    const QByteArray original = read(pack);
+    const QString dump = dir.filePath("Dump");
+    Run r = cli({"dump_game", dump, "game=" + game});
+    QVERIFY2(r.exit == 0 && QFileInfo::exists(dump + "/mmod-dump.json"), qPrintable(r.out + r.err));
+
+    // Nothing changed yet.
+    r = cli({"put_back_game_files", dump, "Testing"});
+    QVERIFY2(r.exit != 0 && (r.out + r.err).contains("nothing to put back"), qPrintable(r.out + r.err));
+
+    QVERIFY(write(dump + "/Text/data/items.json", "{\"sword\": 99}"));
+    QVERIFY(write(dump + "/Scripts/player.gd", "extends Node\nfunc _ready():\n\tprint(\"edited\")\n"));
+    QImage red(3, 2, QImage::Format_RGBA8888);
+    red.fill(QColor(255, 0, 0));
+    QVERIFY(red.save(dump + "/Textures/icon.png"));
+    const QByteArray shot = read(dump + "/Audio/sounds/shot.wav");
+    QVERIFY(write(dump + "/Audio/sounds/shot.wav", shot + QByteArray(2, '\0')));
+    // The same file under Text and under Files: which one is meant isn't guessed.
+    const QByteArray items = read(dump + "/Files/data/items.json");
+    QVERIFY(write(dump + "/Files/data/items.json", "{\"sword\": 1}"));
+    r = cli({"put_back_game_files", dump, "Testing"});
+    QVERIFY2(r.exit != 0 && (r.out + r.err).contains("are both the game's data/items.json"), qPrintable(r.out + r.err));
+    QVERIFY(write(dump + "/Files/data/items.json", items));
+    QCOMPARE(read(pack), original);
+
+    r = cli({"put_back_game_files", dump, "Testing"});
+    QVERIFY2(r.exit == 0 && (r.out + r.err).contains("put 3 file(s) back") && (r.out + r.err).contains("Can't go back yet: Audio/sounds/shot.wav"),
+             qPrintable(r.out + r.err));
+    QVERIFY(read(pack) != original);
+    QVERIFY(!QFileInfo::exists(pack + ".mmod-new"));
+    // Read back from the game: the edits, and the rest as it was.
+    const QString again = dir.filePath("Again");
+    r = cli({"dump_game", again, "game=" + game});
+    QVERIFY2(r.exit == 0, qPrintable(r.out + r.err));
+    QCOMPARE(read(again + "/Text/data/items.json"), QByteArray("{\"sword\": 99}"));
+    QCOMPARE(read(again + "/Scripts/player.gd"), QByteArray("extends Node\nfunc _ready():\n\tprint(\"edited\")\n"));
+    QVERIFY(!QFileInfo::exists(again + "/Scripts/player_2.gd"));  // the compiled one is gone
+    QCOMPARE(QImage(again + "/Textures/icon.png").convertToFormat(QImage::Format_RGBA8888), red);
+    QCOMPARE(read(again + "/Audio/sounds/shot.wav"), shot);
+    QCOMPARE(read(again + "/Audio/sounds/music.ogg"), read(dump + "/Audio/sounds/music.ogg"));
+    QCOMPARE(read(again + "/Models/models/box/Box.obj"), read(dump + "/Models/models/box/Box.obj"));
+    // A dump of the changed game isn't put back over the game's own pack.
+    QVERIFY(write(again + "/Text/data/items.json", "{}"));
+    r = cli({"put_back_game_files", again, "Testing"});
+    QVERIFY2(r.exit != 0 && (r.out + r.err).contains("different version of the game's files"), qPrintable(r.out + r.err));
+    // Putting back again starts from the game's own pack: an edit undone in the dump is undone in the game.
+    QVERIFY(write(dump + "/Text/data/items.json", items));
+    r = cli({"put_back_game_files", dump, "Testing"});
+    QVERIFY2(r.exit == 0 && (r.out + r.err).contains("put 2 file(s) back"), qPrintable(r.out + r.err));
+
+    r = cli({"restore_game_files", game, "Testing"});
+    QVERIFY2(r.exit == 0 && (r.out + r.err).contains("1 of the game's own files put back"), qPrintable(r.out + r.err));
+    QCOMPARE(read(pack), original);
+    r = cli({"restore_game_files", game, "Testing"});
+    QVERIFY2(r.exit == 0 && (r.out + r.err).contains("hasn't changed this game's files"), qPrintable(r.out + r.err));
+
+    // A pack inside the game's .exe (at its end) is dumped, but not written.
+    const QString inExe = dir.filePath("InExe");
+    QVERIFY(QDir().mkpath(inExe));
+    QByteArray size(8, '\0');
+    qToLittleEndian<qint64>(original.size(), size.data());
+    QVERIFY(write(inExe + "/Fake.exe", QByteArray("MZ") + QByteArray(62, '\0') + original + size + "GDPC"));
+    const QString exeDump = dir.filePath("ExeDump");
+    r = cli({"dump_game", exeDump, "game=" + inExe, "kinds=text"});
+    QVERIFY2(r.exit == 0 && (r.out + r.err).contains("Godot"), qPrintable(r.out + r.err));
+    QVERIFY(write(exeDump + "/Text/data/items.json", "{}"));
+    r = cli({"put_back_game_files", exeDump, "Testing"});
+    QVERIFY2(r.exit != 0 && (r.out + r.err).contains("inside its .exe"), qPrintable(r.out + r.err));
+
+    // A game with anti-cheat files in its folder.
+    QVERIFY(write(game + "/start_protected_game.exe", "MZ"));
+    r = cli({"put_back_game_files", dump, "Testing"});
+    QVERIFY2(r.exit != 0 && (r.out + r.err).contains("anti-cheat"), qPrintable(r.out + r.err));
+    QCOMPARE(read(pack), original);
 }
 
 void CliTest::crashReport() {

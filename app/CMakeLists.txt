@@ -24,6 +24,8 @@ qt_add_library(mmod_app STATIC
     dump_dialog.hpp
     game_dump.cpp
     game_dump.hpp
+    put_back_dialog.cpp
+    put_back_dialog.hpp
     format.hpp
     export_trainer.cpp
     export_trainer.hpp
