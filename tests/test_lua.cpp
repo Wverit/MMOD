@@ -677,4 +677,26 @@ TEST_CASE("Lua reads and changes a Unity game's scene (IL2CPP)") {
     CHECK(host.printed[2] == "1.5\t0.0\t-2.0");
     CHECK(host.printed[3] == "true\t4.0\t5.0\t6.0");
     CHECK(host.printed[4] == "true\ttrue");
+
+    // What the cheat library's Unity cheats use: the player, the game's speed and its gravity.
+    host.printed.clear();
+    const auto cheats = lua.run(R"(
+        print(unity.player().name)
+        print(mono.call('UnityEngine.Time:get_timeScale'))
+        mono.call('UnityEngine.Time:set_timeScale', 0.5)
+        print(mono.call('UnityEngine.Time:get_timeScale'))
+        local now = mono.call('UnityEngine.Physics:get_gravity')
+        print(now)
+        local x, y, z = now:match('([-%d.]+)[^-%d.]+([-%d.]+)[^-%d.]+([-%d.]+)')
+        mono.call('UnityEngine.Physics:set_gravity', (x / 3) .. ',' .. (y / 3) .. ',' .. (z / 3))
+        print(mono.call('UnityEngine.Physics:get_gravity'))
+    )", "Unity cheats");
+    INFO(cheats.error);
+    REQUIRE(cheats.ok);
+    REQUIRE(host.printed.size() == 5);
+    CHECK(host.printed[0] == "Player");
+    CHECK(host.printed[1] == "1");
+    CHECK(host.printed[2] == "0.5");
+    CHECK(host.printed[3] == "(0.00, -9.81, 0.00)");
+    CHECK(host.printed[4] == "(0.00, -3.27, 0.00)");
 }

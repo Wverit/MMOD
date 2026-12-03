@@ -875,6 +875,21 @@ void CliTest::unityIl2cppGame() {
     QVERIFY2(r.exit == 0 && r.out.contains("-> Ghost") && r.out.contains("-> Instance") && r.out.contains("Game.GameManager.ghost"),
              qPrintable(r.out + r.err));
     QVERIFY(cli({"mono_describe", "Class_SDM0EEAA"}).out.contains("speed: System.Single"));  // the field keeps its name
+
+    // The cheat library's Unity cheats run in the game, and undoing them puts things back.
+    for (const QString& name : {QStringLiteral("Slow motion (Unity)"), QStringLiteral("Double speed (Unity)"),
+                                QStringLiteral("Moon gravity (Unity)"), QStringLiteral("Save spot and go back (Unity)")}) {
+        r = cli({"cheat_library", "name=" + name});
+        QVERIFY2(r.exit == 0, qPrintable(name + ": " + r.out + r.err));
+        const QString script = r.out.section('\n', 1);
+        r = cli({"run_lua", script, name, "Testing the cheat library"});
+        QVERIFY2(r.exit == 0 && !r.out.contains("error", Qt::CaseInsensitive), qPrintable(name + ": " + r.out + r.err));
+        QVERIFY2(cli({"undo"}).exit == 0, qPrintable(name));
+    }
+    r = cli({"run_lua",
+             "print(mono.call('UnityEngine.Time:get_timeScale'), mono.call('UnityEngine.Physics:get_gravity'))",
+             "Speed and gravity", "Testing the cheat library"});
+    QVERIFY2(r.exit == 0 && r.out.contains("1\t(0.00, -9.81, 0.00)"), qPrintable(r.out + r.err));
     auto process = mmod::Process::open(pid);
     QVERIFY(cli({"detach"}).exit == 0);
     QTRY_VERIFY_WITH_TIMEOUT(!mmod::helper_loaded(process), 5000);

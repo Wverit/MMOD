@@ -1785,6 +1785,20 @@ int l_unityAll(lua_State* L) {
     return pushSceneNodes(L, client.scene_walk(levels, 4000, 250, &error), error);
 }
 
+// unity.player(): the player's object (as MMOD's map finds it), or nil, reason.
+int l_unityPlayer(lua_State* L) {
+    mono::Client& client = needUnity(L);
+    std::string error;
+    const auto node = client.scene_player(&error);
+    if (!node) {
+        lua_pushnil(L);
+        lua_pushlstring(L, error.data(), error.size());
+        return 2;
+    }
+    pushSceneNode(L, *node);
+    return 1;
+}
+
 // unity.position(id): x, y, z of an object.
 int l_unityPosition(lua_State* L) {
     mono::Client& client = needUnity(L);
@@ -2468,7 +2482,7 @@ LuaEngine::LuaEngine(LuaHost& host) : host_(host) {
     lua_setglobal(L_, "unreal");
 
     const luaL_Reg unityFunctions[] = {{"scene", safe<l_unityScene>},           {"children", safe<l_unityChildren>},
-                                    {"all", safe<l_unityAll>},
+                                    {"all", safe<l_unityAll>},               {"player", safe<l_unityPlayer>},
                                        {"position", safe<l_unityPosition>},     {"setPosition", safe<l_unitySetPosition>},
                                        {"setActive", safe<l_unitySetActive>},   {nullptr, nullptr}};
     luaL_newlib(L_, unityFunctions);

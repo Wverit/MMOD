@@ -4,6 +4,7 @@
 
 #include <algorithm>
 #include <cctype>
+#include <cmath>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
@@ -651,6 +652,49 @@ std::optional<SceneNode> Client::scene_root(std::int32_t id, std::string* error)
         return std::nullopt;
     }
     return nodes.front();
+}
+
+std::optional<SceneNode> Client::scene_player(std::string* error) {
+    std::string e;
+    // Games often tag their player "Player".
+    if (const auto tagged = scene_tagged("Player", &e)) {
+        std::vector<SceneNode> shown;
+        for (const auto& n : *tagged) {
+            if (n.active) shown.push_back(n);
+        }
+        if (shown.size() == 1) return shown.front();
+    }
+    // Otherwise what the main camera is part of (first-person and many third-person games keep the
+    // camera inside the player).
+    if (const auto camera = scene_main_camera(&e)) {
+        const auto root = scene_root(camera->id, &e);
+        if (root && root->id != camera->id) return root;
+        // A camera of its own that follows the player (first person): the top-level object right
+        // under it, within 2 m to the side and 3 m down.
+        double cx = 0, cy = 0, cz = 0;
+        if (std::sscanf(camera->position.c_str(), "%lf,%lf,%lf", &cx, &cy, &cz) == 3) {
+            std::optional<SceneNode> best;
+            double bestDistance = 0;
+            if (const auto roots = scene_roots(&e)) {
+                for (const auto& n : *roots) {
+                    double x = 0, y = 0, z = 0;
+                    if (n.id == camera->id || !n.active || std::sscanf(n.position.c_str(), "%lf,%lf,%lf", &x, &y, &z) != 3) continue;
+                    const double side = std::hypot(x - cx, z - cz);
+                    if (side > 2 || y > cy + 0.3 || y < cy - 3) continue;
+                    if (!best || side < bestDistance) {
+                        best = n;
+                        bestDistance = side;
+                    }
+                }
+            }
+            if (best) return best;
+        }
+    }
+    if (error) {
+        *error = "MMOD couldn't tell which object is the player here (nothing is tagged Player and the camera isn't part "
+                 "of anything).";
+    }
+    return std::nullopt;
 }
 
 std::optional<std::array<double, 3>> Client::scene_ray(const std::array<double, 3>& from, const std::array<double, 3>& direction,

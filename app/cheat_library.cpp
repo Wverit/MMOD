@@ -76,6 +76,39 @@ QList<LibraryCheat> builtIns() {
     add(QStringLiteral("Show FPS"), QStringLiteral("Unreal: the game's own frame-rate counter (stat fps)."),
         QStringLiteral("unreal.console('stat fps')\n"
                        "function onDisable() unreal.console('stat fps') end\n"));
+
+    // Unity games (Mono or IL2CPP): Unity's own Time and Physics, and the player as MMOD's map
+    // finds it. They connect to the game's C# code first (loading MMOD's helper).
+    add(QStringLiteral("Slow motion (Unity)"), QStringLiteral("Unity: the whole game at half speed (Time.timeScale)."),
+        QStringLiteral("assert(mono.connect())\n"
+                       "local before = tonumber(mono.call('UnityEngine.Time:get_timeScale')) or 1\n"
+                       "assert(mono.call('UnityEngine.Time:set_timeScale', 0.5))\n"
+                       "function onDisable() mono.call('UnityEngine.Time:set_timeScale', before) end\n"));
+    add(QStringLiteral("Double speed (Unity)"), QStringLiteral("Unity: the whole game twice as fast (Time.timeScale)."),
+        QStringLiteral("assert(mono.connect())\n"
+                       "local before = tonumber(mono.call('UnityEngine.Time:get_timeScale')) or 1\n"
+                       "assert(mono.call('UnityEngine.Time:set_timeScale', 2))\n"
+                       "function onDisable() mono.call('UnityEngine.Time:set_timeScale', before) end\n"));
+    add(QStringLiteral("Moon gravity (Unity)"),
+        QStringLiteral("Unity: things fall slowly (a third of the gravity). Games that move their player with "
+                       "physics; some games do their own falling."),
+        QStringLiteral("assert(mono.connect())\n"
+                       "local now = assert(mono.call('UnityEngine.Physics:get_gravity'))  -- e.g. (0.00, -9.81, 0.00)\n"
+                       "local x, y, z = now:match('([-%d.]+)[^-%d.]+([-%d.]+)[^-%d.]+([-%d.]+)')\n"
+                       "assert(x, 'Unity says the gravity is ' .. now)\n"
+                       "local before = x .. ',' .. y .. ',' .. z\n"
+                       "assert(mono.call('UnityEngine.Physics:set_gravity', (x / 3) .. ',' .. (y / 3) .. ',' .. (z / 3)))\n"
+                       "function onDisable() mono.call('UnityEngine.Physics:set_gravity', before) end\n"));
+    add(QStringLiteral("Save spot and go back (Unity)"),
+        QStringLiteral("Unity: F6 remembers where you are, F7 takes you back there (the player as the map finds it)."),
+        QStringLiteral("assert(mono.connect())\n"
+                       "local spot\n"
+                       "local function player() return assert(unity.player()) end\n"
+                       "createHotkey('F6', function() spot = {unity.position(player().id)} print('Spot saved') end)\n"
+                       "createHotkey('F7', function()\n"
+                       "  if not spot then print('Press F6 first') return end\n"
+                       "  assert(unity.setPosition(player().id, spot[1], spot[2], spot[3]))\n"
+                       "end)\n"));
     return out;
 }
 
@@ -124,7 +157,7 @@ CheatLibraryDialog::CheatLibraryDialog(QWidget* parent) : QDialog(parent) {
     setWindowTitle(tr("Cheat library"));
     resize(820, 520);
     auto* layout = new QVBoxLayout(this);
-    auto* intro = new QLabel(tr("Ready-made Lua cheats. MMOD's own work in Unreal games; your own are the .lua files in "
+    auto* intro = new QLabel(tr("Ready-made Lua cheats. MMOD's own work in Unreal and Unity games; your own are the .lua files in "
                                 "your Cheats folder (a '-- name:', '-- hotkey:' and '-- description:' line each). Add one "
                                 "to the Scripts tab to switch it on and off there, or put it in a trainer."));
     intro->setWordWrap(true);

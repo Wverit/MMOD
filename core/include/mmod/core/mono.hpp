@@ -270,6 +270,10 @@ public:
     std::optional<SceneNode> scene_main_camera(std::string* error = nullptr);
     // The object at the top of this one (itself if it's at the top).
     std::optional<SceneNode> scene_root(std::int32_t id, std::string* error = nullptr);
+    // Which object is the player, as well as MMOD can tell: the one active object tagged "Player"
+    // (Unity's own tag for it), else the top of what the main camera is part of, else (a camera
+    // of its own following the player) the top-level object right under the camera.
+    std::optional<SceneNode> scene_player(std::string* error = nullptr);
     // Where a ray from `from` along `direction` (Unity's x, y, z) first meets something solid (the
     // game's physics), within `most` units. Empty with *missed set if it meets nothing.
     std::optional<std::array<double, 3>> scene_ray(const std::array<double, 3>& from, const std::array<double, 3>& direction,

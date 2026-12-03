@@ -92,6 +92,11 @@ struct BoxObject {  // a boxed int32, what IL2CPP returns for a method returning
     void* monitor;
     std::int32_t value;
 };
+struct FloatBox {  // a boxed float (Time.timeScale)
+    void* klass;
+    void* monitor;
+    float value;
+};
 struct InventoryObject {
     void* klass;
     void* monitor;
@@ -230,6 +235,12 @@ void* callVec2Scale(void* self, void** params, void**) {
 void* callVec2Sum(void* self, void**, void**);
 void* callToString(void* self, void**, void**);
 void* callInt32ToString(void* self, void**, void**);
+void* callSingleToString(void* self, void**, void**);
+void* callVector3ToString(void* self, void**, void**);
+void* timeScale(void*, void**, void**);
+void* setTimeScale(void*, void** params, void**);
+void* gravity(void*, void**, void**);
+void* setGravity(void*, void** params, void**);
 void* callTakeDamage(void* self, void** params, void**);
 void* sceneCount(void*, void**, void**);
 void* sceneAt(void*, void** params, void**);
@@ -290,6 +301,11 @@ struct World {
     Class camera{"UnityEngine", "Camera", &unity, 0x0200000A, &behaviour, nullptr, sizeof(CameraObject), false, nullptr, {}, {}};
     Class renderTexture{"UnityEngine", "RenderTexture", &unity, 0x0200000B, &uobject, nullptr, sizeof(RenderTextureObject), false, nullptr, {}, {}};
     Class physics{"UnityEngine", "Physics", &unity, 0x0200000C, &object, nullptr, kHeader, false, nullptr, {}, {}};
+    // The game's speed and gravity (what the cheat library's Unity cheats change).
+    Class time{"UnityEngine", "Time", &unity, 0x0200000D, &object, nullptr, kHeader, false, nullptr, {}, {}};
+    Class single_box{"System", "Single", &corlib, 0x02000006, &object, nullptr, kHeader + 4, true, nullptr, {}, {}};
+    float time_scale = 1.0f;
+    float gravity_now[3] = {0.0f, -9.81f, 0.0f};
     std::vector<CameraObject*> cameras;
     std::vector<RenderTextureObject*> textures;
     std::int32_t nextId = -5000;
@@ -309,7 +325,7 @@ struct World {
     World() {
         for (Class* c : {&object, &string, &player, &inventory, &manager, &difficulty, &settings, &obf, &int32_box, &vec2,
                          &uobject, &gameObject, &component, &transform, &vector3, &sceneStruct, &sceneManager, &array,
-                         &healthComponent, &behaviour, &camera, &renderTexture, &physics}) {
+                         &healthComponent, &behaviour, &camera, &renderTexture, &physics, &time, &single_box}) {
             c->type = {c->value_type ? 0x11 : 0x12, nullptr, c};
         }
         object.type.name = "System.Object";
@@ -323,9 +339,11 @@ struct World {
         difficulty.enum_base = &int32;
         difficulty.flags = 0x101;
         settings.flags = 0x100002;
-        corlib.classes = {&object, &string, &int32_box, &array};
+        corlib.classes = {&object, &string, &int32_box, &array, &single_box};
         unity.classes = {&uobject, &gameObject, &component, &transform, &vector3, &sceneStruct, &sceneManager,
-                         &behaviour, &camera, &renderTexture, &physics};
+                         &behaviour, &camera, &renderTexture, &physics, &time};
+        time.type.name = "UnityEngine.Time";
+        single_box.type = {0x0C, "System.Single", &single_box};
         behaviour.type.name = "UnityEngine.Behaviour";
         camera.type.name = "UnityEngine.Camera";
         renderTexture.type.name = "UnityEngine.RenderTexture";
@@ -383,6 +401,10 @@ struct World {
             m(transform, "set_rotation", &nothing, {&vector3.type}, 0x886, &nothingCall);
             m(transform, "get_root", &transform.type, {}, 0x886, &tRoot);
             m(uobject, "Destroy", &nothing, {&uobject.type}, 0x96, &objectDestroy);
+            m(time, "get_timeScale", &single, {}, 0x896, &timeScale);
+            m(time, "set_timeScale", &nothing, {&single}, 0x896, &setTimeScale);
+            m(physics, "get_gravity", &vector3.type, {}, 0x896, &gravity);
+            m(physics, "set_gravity", &nothing, {&vector3.type}, 0x896, &setGravity);
             m(physics, "Raycast", &boolean, {&vector3.type, &vector3.type, &object.type, &single, &int32, &int32}, 0x96, &physicsRaycast);
         }
         // The scene: Player (with a Hat), Light, and Secret (switched off).
@@ -437,6 +459,8 @@ struct World {
         object.methods = {{reinterpret_cast<void*>(&callToString), "ToString", &object, &string.type, {}, 0x1C6, {}, &callToString}};
         // A struct's own override: like IL2CPP's, it's called with the struct's data (unboxed), not the box.
         int32_box.methods = {{reinterpret_cast<void*>(&callInt32ToString), "ToString", &int32_box, &string.type, {}, 0x1C6, {}, &callInt32ToString}};
+        single_box.methods = {{reinterpret_cast<void*>(&callSingleToString), "ToString", &single_box, &string.type, {}, 0x1C6, {}, &callSingleToString}};
+        vector3.methods.push_back({reinterpret_cast<void*>(&callVector3ToString), "ToString", &vector3, &string.type, {}, 0x1C6, {}, &callVector3ToString});
         difficulty.fields = {{"value__", &int32, kHeader, 0x606}};
         settings.fields = {{"volume", &single, kHeader, 0x06}};
         obf.fields = {{OBF_INSTANCE, &obf.type, 0x00, 0x16}, {OBF_VALUE, &single, O(ObfObject, value), 0x06},
@@ -724,6 +748,28 @@ void* callToString(void* self, void**, void**) {
 void* callInt32ToString(void* self, void**, void**) {
     return newString(std::to_wstring(*static_cast<std::int32_t*>(self)));
 }
+// As .NET writes them: "0.5", and a Vector3 as Unity does, "(0.00, -9.81, 0.00)".
+void* callSingleToString(void* self, void**, void**) {
+    wchar_t text[64];
+    swprintf(text, 64, L"%g", *static_cast<float*>(self));
+    return newString(text);
+}
+void* callVector3ToString(void* self, void**, void**) {
+    const auto* v = static_cast<const float*>(self);
+    wchar_t text[96];
+    swprintf(text, 96, L"(%.2f, %.2f, %.2f)", v[0], v[1], v[2]);
+    return newString(text);
+}
+void* timeScale(void*, void**, void**) { return new FloatBox{&world().single_box, nullptr, world().time_scale}; }
+void* setTimeScale(void*, void** params, void**) {
+    world().time_scale = *static_cast<float*>(params[0]);
+    return nullptr;
+}
+void* gravity(void*, void**, void**) { return vector(world().gravity_now); }
+void* setGravity(void*, void** params, void**) {
+    std::memcpy(world().gravity_now, params[0], 12);
+    return nullptr;
+}
 
 int g_domain = 0;
 LONG g_attached = 0;
@@ -833,6 +879,8 @@ EXPORT void* il2cpp_runtime_invoke(void* method, void* self, void** params, void
 EXPORT void* il2cpp_object_get_virtual_method(void* object, void* method) {
     auto& w = world();
     if (*static_cast<void**>(object) == &w.int32_box && method == &w.object.methods[0]) return &w.int32_box.methods[0];
+    if (*static_cast<void**>(object) == &w.single_box && method == &w.object.methods[0]) return &w.single_box.methods[0];
+    if (*static_cast<void**>(object) == &w.vector3 && method == &w.object.methods[0]) return &w.vector3.methods.back();
     return method;
 }
 EXPORT void* il2cpp_string_new(const char* text) {

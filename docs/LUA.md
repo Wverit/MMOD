@@ -176,6 +176,7 @@ Unity tab's Scene page. Objects are `{id=, name=, active=, children=, scene=}`.
 | `unity.scene()` | the loaded scenes' top-level objects |
 | `unity.children(id)` | an object's children |
 | `unity.all([levels])` | every shown (active) object down to `levels` (3) below the top, in one call: nearest the top first, at most 4000 |
+| `unity.player()` | the player's object, as the map finds it (tagged Player, else what the main camera is part of); or `nil, reason` |
 | `unity.position(id)` | its world position `x, y, z` |
 | `unity.setPosition(id, x, y, z)`, `unity.setActive(id, on)` | moves it, or hides/shows it with its children; `true`, or `nil, reason` |
 

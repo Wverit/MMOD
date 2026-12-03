@@ -188,7 +188,7 @@ QJsonArray Toolbox::definitions() {
                              {"action"})));
     tools.append(tool("cheat_library",
                       "The cheat library: ready-made Lua cheats (MMOD's own for Unreal games, such as Fly, Slow motion, "
-                      "Super jump, and the user's own .lua files in their Cheats folder), each with its name, what it "
+                      "Super jump, and for Unity games, such as Slow motion (Unity) and Moon gravity (Unity), and the user's own .lua files in their Cheats folder), each with its name, what it "
                       "does and its script. Put them in a trainer with export_trainer library=[names], or run one with "
                       "run_lua. Reads only.",
                       schema({{"name", stringProp("One cheat's name: its whole script")}})));

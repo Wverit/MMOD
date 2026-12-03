@@ -10,6 +10,9 @@
 - **Unreal bools that share a byte** (several flags in one byte, as Unreal packs them): changing,
   freezing or undoing one from the address list, an agent or a trainer now changes only its own
   bit. Before, the whole byte was written, which could switch the other flags in it.
+- **Cheat library for Unity games:** Slow motion, Double speed, Moon gravity and Save spot and go
+  back (F6/F7), for any Unity game (Mono or IL2CPP). Each puts back what it changed when switched
+  off. Lua scripts can find the player with `unity.player()`, the same way the map does.
 
 ## 1.3.0 (2026-12-03)
 

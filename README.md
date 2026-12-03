@@ -151,7 +151,9 @@ the source and how to contribute.
 - **Cheat library (Scripts tab > Cheat library…):** ready-made Lua cheats. MMOD's own work in any
   Unreal game, using only what every Unreal character has: Fly and Fly through walls (Space/Ctrl up
   and down), Slow motion, Double speed, Fast character, Super jump, Moon gravity, Many jumps, Save
-  spot and go back (F6/F7) and Show FPS; each puts back what it changed when switched off. Your own
+  spot and go back (F6/F7) and Show FPS. In any Unity game (Mono or IL2CPP), using Unity's own speed
+  and gravity and the player as the map finds it: Slow motion, Double speed, Moon gravity and Save
+  spot and go back. Each puts back what it changed when switched off. Your own
   are the `.lua` files in your Cheats folder (`%APPDATA%\MMOD\Cheats`, **Open my Cheats folder**),
   named and given a hotkey by `-- name:` and `-- hotkey:` lines. **Add to Scripts** puts one in the
   Scripts tab; agents list them with `cheat_library` and put them in trainers with

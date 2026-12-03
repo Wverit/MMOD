@@ -337,42 +337,7 @@ std::optional<std::pair<qint32, QString>> UnitySceneView::findPlayer(QString* wh
         *why = tr("Connect to the game's C# code first.");
         return std::nullopt;
     }
-    std::string e;
-    // Games often tag their player "Player" (Unity's own tag for it).
-    if (const auto tagged = client_->scene_tagged("Player", &e)) {
-        std::vector<mmod::mono::SceneNode> shown;
-        for (const auto& n : *tagged) {
-            if (n.active) shown.push_back(n);
-        }
-        if (shown.size() == 1) return std::make_pair(shown.front().id, QString::fromStdString(shown.front().name));
-    }
-    // Otherwise what the main camera is part of (first-person and many third-person games keep the
-    // camera inside the player).
-    const auto camera = client_->scene_main_camera(&e);
-    if (camera) {
-        const auto root = client_->scene_root(camera->id, &e);
-        if (root && root->id != camera->id) return std::make_pair(root->id, QString::fromStdString(root->name));
-        // A camera of its own that follows the player (first person): the top-level object right
-        // under it, within 2 m to the side and 3 m down.
-        double cx = 0, cy = 0, cz = 0;
-        if (std::sscanf(camera->position.c_str(), "%lf,%lf,%lf", &cx, &cy, &cz) == 3) {
-            std::optional<mmod::mono::SceneNode> best;
-            double bestDistance = 0;
-            if (const auto roots = client_->scene_roots(&e)) {
-                for (const auto& n : *roots) {
-                    double x = 0, y = 0, z = 0;
-                    if (n.id == camera->id || !n.active || std::sscanf(n.position.c_str(), "%lf,%lf,%lf", &x, &y, &z) != 3) continue;
-                    const double side = std::hypot(x - cx, z - cz);
-                    if (side > 2 || y > cy + 0.3 || y < cy - 3) continue;
-                    if (!best || side < bestDistance) {
-                        best = n;
-                        bestDistance = side;
-                    }
-                }
-            }
-            if (best) return std::make_pair(best->id, QString::fromStdString(best->name));
-        }
-    }
+    if (const auto player = client_->scene_player()) return std::make_pair(player->id, QString::fromStdString(player->name));
     *why = tr("MMOD couldn't tell which object is the player here (nothing is tagged Player and the camera isn't part "
               "of anything). Right-click the player's object in the list and choose Map, with this as the player.");
     return std::nullopt;
