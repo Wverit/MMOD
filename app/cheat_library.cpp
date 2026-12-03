@@ -81,21 +81,29 @@ QList<LibraryCheat> builtIns() {
     // finds it. They connect to the game's C# code first (loading MMOD's helper).
     add(QStringLiteral("Slow motion (Unity)"), QStringLiteral("Unity: the whole game at half speed (Time.timeScale)."),
         QStringLiteral("assert(mono.connect())\n"
-                       "local before = tonumber(mono.call('UnityEngine.Time:get_timeScale')) or 1\n"
+                       "local now = mono.call('UnityEngine.Time:get_timeScale') or ''\n"
+                       "local before = tonumber((now:gsub(',', '.'))) or 1  -- '0,5' in some languages\n"
                        "assert(mono.call('UnityEngine.Time:set_timeScale', 0.5))\n"
                        "function onDisable() mono.call('UnityEngine.Time:set_timeScale', before) end\n"));
     add(QStringLiteral("Double speed (Unity)"), QStringLiteral("Unity: the whole game twice as fast (Time.timeScale)."),
         QStringLiteral("assert(mono.connect())\n"
-                       "local before = tonumber(mono.call('UnityEngine.Time:get_timeScale')) or 1\n"
+                       "local now = mono.call('UnityEngine.Time:get_timeScale') or ''\n"
+                       "local before = tonumber((now:gsub(',', '.'))) or 1  -- '0,5' in some languages\n"
                        "assert(mono.call('UnityEngine.Time:set_timeScale', 2))\n"
                        "function onDisable() mono.call('UnityEngine.Time:set_timeScale', before) end\n"));
     add(QStringLiteral("Moon gravity (Unity)"),
         QStringLiteral("Unity: things fall slowly (a third of the gravity). Games that move their player with "
-                       "physics; some games do their own falling."),
+                       "physics; some games do their own falling. Switching it off puts back the gravity as Unity "
+                       "shows it (to 2 decimals: -9.81 stays -9.81)."),
         QStringLiteral("assert(mono.connect())\n"
                        "local now = assert(mono.call('UnityEngine.Physics:get_gravity'))  -- e.g. (0.00, -9.81, 0.00)\n"
-                       "local x, y, z = now:match('([-%d.]+)[^-%d.]+([-%d.]+)[^-%d.]+([-%d.]+)')\n"
-                       "assert(x, 'Unity says the gravity is ' .. now)\n"
+                       "-- In some languages the decimals are commas: (0,00, -9,81, 0,00)\n"
+                       "local parts = {}\n"
+                       "for p in now:gsub('[()]', ''):gmatch('[^ ]+') do\n"
+                       "  parts[#parts + 1] = tonumber((p:gsub(',$', ''):gsub(',', '.')))\n"
+                       "end\n"
+                       "local x, y, z = parts[1], parts[2], parts[3]\n"
+                       "assert(#parts == 3 and x and y and z, 'Unity says the gravity is ' .. now)\n"
                        "local before = x .. ',' .. y .. ',' .. z\n"
                        "assert(mono.call('UnityEngine.Physics:set_gravity', (x / 3) .. ',' .. (y / 3) .. ',' .. (z / 3)))\n"
                        "function onDisable() mono.call('UnityEngine.Physics:set_gravity', before) end\n"));
