@@ -26,6 +26,12 @@ internal sealed class GameBackup
         [JsonPropertyName("size")] public long Size { get; set; }
         [JsonPropertyName("originalSha256")] public string OriginalSha256 { get; set; } = "";
         [JsonPropertyName("writtenSha256")] public string? WrittenSha256 { get; set; }
+        // Being put in place (saved first, so that if MMOD stops halfway the game's file is still known).
+        [JsonPropertyName("pendingSha256")] public string? PendingSha256 { get; set; }
+        [JsonPropertyName("dump")] public string? Dump { get; set; }  // the folder whose files went in last
+
+        // Whether `sha` is the game's own file or one MMOD wrote.
+        public bool Known(string sha) => sha == OriginalSha256 || sha == WrittenSha256 || sha == PendingSha256;
     }
 
     private sealed class Index
@@ -71,8 +77,16 @@ internal sealed class GameBackup
 
     private string CopyOf(string relative) => System.IO.Path.Combine(Folder, "files", relative);
 
-    private Entry? Find(string relative) =>
+    public Entry? Find(string relative) =>
         index_.Files.FirstOrDefault(e => string.Equals(e.Path, relative, StringComparison.OrdinalIgnoreCase));
+
+    // The SHA-256 of the game's own `relative`, given the SHA-256 it has now (`current`): MMOD's
+    // backup's if the file is one MMOD knows, else `current` (the game was updated, or it's new).
+    public string OriginalSha256(string relative, string current)
+    {
+        var entry = Find(relative);
+        return entry != null && entry.Known(current) ? entry.OriginalSha256 : current;
+    }
 
     private void Save()
     {
@@ -84,15 +98,15 @@ internal sealed class GameBackup
     }
 
     // The game's own copy of `relative` (a path in the game's folder), backed up first if it isn't
-    // yet, and its SHA-256. `note` hears about anything the user should know.
-    public (string Copy, string Sha256) Original(string relative, Action<string> note)
+    // yet, and its SHA-256. `current`: the SHA-256 the file has now. `note` hears about anything the
+    // user should know.
+    public (string Copy, string Sha256) Original(string relative, string current, Action<string> note)
     {
         var path = System.IO.Path.Combine(Game, relative);
-        var current = DumpManifest.Sha256Of(path);
         var entry = Find(relative);
         if (entry != null)
         {
-            if (current == entry.OriginalSha256 || current == entry.WrittenSha256)
+            if (entry.Known(current))
             {
                 if (File.Exists(CopyOf(relative)) && DumpManifest.Sha256Of(CopyOf(relative)) == entry.OriginalSha256)
                 {
@@ -125,14 +139,30 @@ internal sealed class GameBackup
     // into place.
     public string TempFor(string relative) => System.IO.Path.Combine(Game, relative) + ".mmod-new";
 
-    // Puts the new version (written to TempFor(relative)) in place of the game's file.
-    public void Replace(string relative)
+    // Puts the new version (written to TempFor(relative)) in place of the game's file; `dump`: the
+    // folder its changes came from.
+    public void Replace(string relative, string dump)
     {
         var entry = Find(relative) ?? throw new InvalidOperationException($"{relative} wasn't backed up first.");
         var temp = TempFor(relative);
-        entry.WrittenSha256 = DumpManifest.Sha256Of(temp);
-        Save();  // before moving: if the move fails, the game's file is still one of the two known ones
-        File.Move(temp, System.IO.Path.Combine(Game, relative), true);
+        // Saved before moving: whether MMOD stops before, during or after the move, the game's file
+        // is one MMOD knows (its own, the last one written, or this one).
+        entry.PendingSha256 = DumpManifest.Sha256Of(temp);
+        Save();
+        try
+        {
+            File.Move(temp, System.IO.Path.Combine(Game, relative), true);
+        }
+        catch
+        {
+            entry.PendingSha256 = null;
+            Save();
+            throw;
+        }
+        entry.WrittenSha256 = entry.PendingSha256;
+        entry.PendingSha256 = null;
+        entry.Dump = dump;
+        Save();
     }
 
     // Puts the game's own files back. Returns how many were put back; files changed since MMOD wrote
@@ -151,7 +181,7 @@ internal sealed class GameBackup
             var current = DumpManifest.Sha256Of(path);
             if (current != entry.OriginalSha256)
             {
-                if (current != entry.WrittenSha256)
+                if (!entry.Known(current))
                 {
                     note($"{entry.Path} changed since MMOD wrote it (the game was probably updated), so the old copy wasn't put back.");
                     continue;

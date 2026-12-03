@@ -163,7 +163,7 @@ internal sealed class GodotPackWriter
         w.Write(Magic);
         w.Write(format_);
         w.Write(version_);
-        w.Write(flags_ | (format_ == 2 ? RelativeFileBase : 0));
+        w.Write(flags_);  // as found (a standalone pack starts at 0, so offsets are the same either way)
         var headerSize = 4 + 4 + 12 + 4 + 8 + (format_ >= 3 ? 8 : 0) + 16 * 4;
         long fileBase = format_ >= 3 ? Align(headerSize) : Align(headerSize + directorySize);
         w.Write(fileBase);

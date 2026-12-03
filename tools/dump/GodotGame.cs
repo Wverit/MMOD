@@ -261,6 +261,8 @@ internal sealed class GodotGame : GameFiles
             {
                 var size = BinaryPrimitives.ReadInt32LittleEndian(b.AsSpan(at));
                 var image = b.AsSpan(at + 4, size).ToArray();
+                // Godot puts "PNG " before a PNG file (Image::png_packer); a WebP is as it is.
+                if (dataFormat == 1 && image.Length >= 4 && image.AsSpan(0, 4).SequenceEqual("PNG "u8)) image = image[4..];
                 var path = names_.Take(Path.Combine(job.Output, "Textures"), name, dataFormat == 1 ? ".png" : ".webp");
                 File.WriteAllBytes(path, image);
                 job.Log.Wrote("textures", path);

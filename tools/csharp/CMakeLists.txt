@@ -34,10 +34,11 @@ add_custom_command(
 add_custom_target(mmod_dump ALL DEPENDS ${CMAKE_BINARY_DIR}/bin/dump/MMOD-Dump.exe)
 
 # For the tests: a fake Unity game's asset files (a texture, text, a mesh and a sound), and a fake
-# Godot game's pack (a compiled script, a texture and text).
+# Godot game's pack (a compiled script, textures, text, sounds and a model; in pack formats 3, 2 and 4).
 set(_dump_sample ${PROJECT_SOURCE_DIR}/tools/dump_sample)
 add_custom_command(
     OUTPUT ${CMAKE_BINARY_DIR}/bin/fake_unity/Fake_Data/sharedassets0.assets ${CMAKE_BINARY_DIR}/bin/fake_godot/Fake.pck
+           ${CMAKE_BINARY_DIR}/bin/fake_godot/Fake.v2.pck ${CMAKE_BINARY_DIR}/bin/fake_godot/Fake.v4.pck
     COMMAND ${MMOD_DOTNET} build ${_dump_sample}/MMOD.DumpSample.csproj -c Release -o ${_obj}/dump_sample/out --nologo -v q
             -p:BaseIntermediateOutputPath=${_obj}/dump_sample/obj/
     COMMAND ${_obj}/dump_sample/out/MMOD-DumpSample.exe ${_dump}/classdata.tpk ${CMAKE_BINARY_DIR}/bin/fake_unity

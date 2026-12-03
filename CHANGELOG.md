@@ -32,6 +32,8 @@
   GDScript. The game's own pack is backed up first, outside its folder, and **Undo** puts it back
   exactly. Not for games with anti-cheat. Dumps now keep a list of what they wrote
   (`mmod-dump.json`).
+- **Dump game files: Godot textures kept as PNG** (lossless imports with PNG forced) now come out
+  as PNG files that open. Before, they had 4 extra bytes at the start.
 
 ## 1.3.0 (2026-12-03)
 

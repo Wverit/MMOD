@@ -22,6 +22,12 @@ internal static class PutBack
         {
             throw new NotSupportedException($"MMOD can't put files back into this game yet ({manifest.Engine}); it can into Godot 4 games.");
         }
+        // mmod-dump.json is only a file: what it names has to stay in the game's and the dump's folders.
+        if (Path.IsPathRooted(manifest.Pack) || !Program.IsInside(Path.Combine(game, manifest.Pack), game) ||
+            manifest.Files.Any(i => Path.IsPathRooted(i.File) || !Program.IsInside(Path.Combine(dump, i.File), dump)))
+        {
+            throw new InvalidDataException("mmod-dump.json names files outside the game's or the dump's folder; dump the game again.");
+        }
 
         // What was changed since the dump.
         var changed = new List<DumpManifest.Item>();
@@ -71,13 +77,23 @@ internal static class PutBack
         GameBackup.EnsureGameClosed(game, packFile);
         _ = new GodotPackWriter(packFile);  // says now (before anything is copied) if it can't be written
         var backup = GameBackup.For(game);
-        var (original, sha) = backup.Original(manifest.Pack, log.Note);
-        if (!string.Equals(sha, manifest.PackSha256, StringComparison.OrdinalIgnoreCase))
+        // The dump has to be of the game's own pack (checked before anything is copied).
+        var current = DumpManifest.Sha256Of(packFile);
+        if (!string.Equals(backup.OriginalSha256(manifest.Pack, current), manifest.PackSha256, StringComparison.OrdinalIgnoreCase))
         {
             throw new InvalidOperationException(
                 "This dump was made from a different version of the game's files (the game was updated since, or it was dumped with " +
                 "MMOD's changes in it). Undo MMOD's changes to the game, dump it again, and make your changes in the new dump.");
         }
+        var last = backup.Find(manifest.Pack)?.Dump;
+        if (last != null && !string.Equals(Path.TrimEndingDirectorySeparator(last), Path.TrimEndingDirectorySeparator(dump),
+                                           StringComparison.OrdinalIgnoreCase) &&
+            backup.Find(manifest.Pack)!.WrittenSha256 == current)
+        {
+            log.Note($"The changes put in from {last} are replaced by this folder's (each time, the game gets its own pack with " +
+                     "one dump folder's changes).");
+        }
+        var (original, _) = backup.Original(manifest.Pack, current, log.Note);
 
         log.Progress(0, changed.Count, "Putting files back");
         var writer = new GodotPackWriter(original);
@@ -114,7 +130,7 @@ internal static class PutBack
         {
             writer.Write(temp);
             writer.Check(temp);
-            backup.Replace(manifest.Pack);
+            backup.Replace(manifest.Pack, dump);
         }
         finally
         {
@@ -148,8 +164,10 @@ internal static class PutBack
     private const uint StreamBit = 1u << 22, MipmapsBit = 1u << 23;
 
     // A Godot 4 texture (.ctex) with `image` (a PNG or WebP file) in it, keeping the rest of `old`'s
-    // header. CompressedTexture2D::load_image_from_file reads PNG/WebP data as: data format, width
-    // and height (16 bits each), mipmap count, image format, then each level's size and file.
+    // header. As ResourceImporterTexture::save_to_ctex_format writes lossless ones (and
+    // CompressedTexture2D::load_image_from_file reads them): data format, width and height (16 bits
+    // each), mipmap count, image format, then each level's size and data. A PNG's data starts with
+    // Godot's own "PNG " (Image::png_packer); a WebP's is the file as it is.
     public static byte[] GodotTexture(byte[] old, byte[] image, string name)
     {
         if (old.Length < 52 || old[0] != 'G' || old[1] != 'S' || old[2] != 'T' || old[3] != '2')
@@ -172,7 +190,15 @@ internal static class PutBack
         w.Write((ushort)height);
         w.Write(0u);           // no smaller versions (mipmaps)
         w.Write(5u);           // Image::FORMAT_RGBA8 (Godot takes the image's own)
-        w.Write((uint)image.Length);
+        if (format == 1)
+        {
+            w.Write((uint)image.Length + 4);
+            w.Write("PNG "u8);
+        }
+        else
+        {
+            w.Write((uint)image.Length);
+        }
         w.Write(image);
         return m.ToArray();
     }

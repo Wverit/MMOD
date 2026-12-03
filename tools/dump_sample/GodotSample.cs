@@ -7,7 +7,16 @@ using System.Text;
 
 internal static class GodotSample
 {
+    // Fake.pck in pack format 3 (Godot 4.4 and newer), and next to it Fake.v2.pck (Godot 4.0-4.3)
+    // and Fake.v4.pck (Godot 4.6 and newer: format 3's layout) with the same files.
     public static void Write(string file)
+    {
+        Write(file, 3);
+        Write(Path.Combine(Path.GetDirectoryName(file)!, "Fake.v2.pck"), 2);
+        Write(Path.Combine(Path.GetDirectoryName(file)!, "Fake.v4.pck"), 4);
+    }
+
+    private static void Write(string file, int format)
     {
         var files = new List<(string Path, byte[] Bytes)>
         {
@@ -16,6 +25,9 @@ internal static class GodotSample
             ("res://icon.png.import", Encoding.UTF8.GetBytes(
                 "[remap]\n\nimporter=\"texture\"\ntype=\"CompressedTexture2D\"\npath=\"res://.godot/imported/icon.png-0123.ctex\"\n")),
             ("res://.godot/imported/icon.png-0123.ctex", Texture()),
+            ("res://logo.png.import", Encoding.UTF8.GetBytes(
+                "[remap]\n\nimporter=\"texture\"\ntype=\"CompressedTexture2D\"\npath=\"res://.godot/imported/logo.png-1.ctex\"\n")),
+            ("res://.godot/imported/logo.png-1.ctex", PngTexture()),
             ("res://data/items.json", Encoding.UTF8.GetBytes("{\"sword\": 12}")),
             ("res://sounds/shot.wav.import", Encoding.UTF8.GetBytes(
                 "[remap]\n\nimporter=\"wav\"\npath=\"res://.godot/imported/shot.wav-1.sample\"\n")),
@@ -31,14 +43,17 @@ internal static class GodotSample
         using var pack = new MemoryStream();
         using var w = new BinaryWriter(pack);
         w.Write(Encoding.ASCII.GetBytes("GDPC"));
-        w.Write(3);                          // pack format (Godot 4.4 and newer)
+        w.Write(format);                     // pack format
         w.Write(4); w.Write(5); w.Write(0);  // Godot 4.5.0
-        w.Write(0u);                         // flags
+        w.Write(format == 2 ? 2u : 0u);      // flags (format 2: the files' offsets are from the pack's start)
         var fileBaseAt = pack.Position;
         w.Write(0L);                         // where the files start (filled in below)
         var directoryAt = pack.Position;
-        w.Write(0L);                         // where the directory starts (filled in below)
+        if (format >= 3) w.Write(0L);        // where the directory starts (filled in below)
         w.Write(new byte[16 * 4]);           // reserved
+        // Format 2: the directory comes first (its size is known: it's written again below).
+        var directory = pack.Position;
+        if (format == 2) WriteDirectory(w, files, new long[files.Count]);
         var fileBase = pack.Position;
         var offsets = new List<long>();
         foreach (var (_, bytes) in files)
@@ -47,24 +62,18 @@ internal static class GodotSample
             w.Write(bytes);
             while (pack.Position % 16 != 0) w.Write((byte)0);
         }
-        var directory = pack.Position;
-        w.Write(files.Count);
-        for (var i = 0; i < files.Count; ++i)
-        {
-            var path = Encoding.UTF8.GetBytes(files[i].Path);
-            var padded = (path.Length + 3) / 4 * 4;
-            w.Write(padded);
-            w.Write(path);
-            w.Write(new byte[padded - path.Length]);
-            w.Write(offsets[i]);
-            w.Write((long)files[i].Bytes.Length);
-            w.Write(new byte[16]);  // MD5 (not checked)
-            w.Write(0u);            // flags
-        }
+        if (format >= 3) directory = pack.Position;
+        var end = pack.Position;
+        pack.Position = directory;
+        WriteDirectory(w, files, offsets.ToArray());
         pack.Position = fileBaseAt;
         w.Write(fileBase);
-        pack.Position = directoryAt;
-        w.Write(directory);
+        if (format >= 3)
+        {
+            pack.Position = directoryAt;
+            w.Write(directory);
+        }
+        pack.SetLength(Math.Max(end, pack.Length));
         Directory.CreateDirectory(Path.GetDirectoryName(file)!);
         File.WriteAllBytes(file, pack.ToArray());
         Console.WriteLine($"Wrote {file}");
@@ -280,6 +289,89 @@ internal static class GodotSample
                 ("shadow_mesh", Ref(0)),
             }),
             ("PackedScene", new[] { ("_bundled", Dict()) }));
+    }
+
+    private static void WriteDirectory(BinaryWriter w, List<(string Path, byte[] Bytes)> files, long[] offsets)
+    {
+        w.Write(files.Count);
+        for (var i = 0; i < files.Count; ++i)
+        {
+            var path = Encoding.UTF8.GetBytes(files[i].Path);
+            var padded = (path.Length + 3) / 4 * 4;
+            w.Write(padded);
+            w.Write(path);
+            w.Write(new byte[padded - path.Length]);
+            w.Write(offsets[i]);
+            w.Write((long)files[i].Bytes.Length);
+            w.Write(System.Security.Cryptography.MD5.HashData(files[i].Bytes));
+            w.Write(0u);            // flags
+        }
+    }
+
+    // A 2x1 texture imported lossless as PNG, as ResourceImporterTexture::save_to_ctex_format writes
+    // it: the PNG file after Godot's own "PNG " (Image::png_packer). Green, then white.
+    private static byte[] PngTexture()
+    {
+        var png = Png(2, 1, new byte[] { 0, 255, 0, 255, 255, 255, 255, 255 });
+        using var file = new MemoryStream();
+        using var w = new BinaryWriter(file);
+        w.Write("GST2"u8.ToArray());
+        w.Write(1);                // version
+        w.Write(2); w.Write(1);    // size
+        w.Write(0); w.Write(-1);   // flags, mipmap limit
+        w.Write(new byte[12]);     // reserved
+        w.Write(1);                // DATA_FORMAT_PNG
+        w.Write((ushort)2); w.Write((ushort)1);
+        w.Write(0);                // mipmaps
+        w.Write(5);                // Image::FORMAT_RGBA8
+        w.Write(png.Length + 4);
+        w.Write("PNG "u8.ToArray());
+        w.Write(png);
+        return file.ToArray();
+    }
+
+    private static uint Crc(byte[] bytes)
+    {
+        var crc = 0xFFFFFFFFu;
+        foreach (var b in bytes)
+        {
+            crc ^= b;
+            for (var k = 0; k < 8; ++k) crc = (crc & 1) != 0 ? 0xEDB88320u ^ (crc >> 1) : crc >> 1;
+        }
+        return ~crc;
+    }
+
+    // An RGBA PNG file.
+    private static byte[] Png(int width, int height, byte[] rgba)
+    {
+        static void Chunk(BinaryWriter w, string type, byte[] data)
+        {
+            var t = Encoding.ASCII.GetBytes(type);
+            w.Write(System.Buffers.Binary.BinaryPrimitives.ReverseEndianness(data.Length));
+            w.Write(t);
+            w.Write(data);
+            w.Write(System.Buffers.Binary.BinaryPrimitives.ReverseEndianness(Crc(t.Concat(data).ToArray())));
+        }
+        var raw = new MemoryStream();
+        for (var y = 0; y < height; ++y)
+        {
+            raw.WriteByte(0);
+            raw.Write(rgba, y * width * 4, width * 4);
+        }
+        var z = new MemoryStream();
+        using (var zs = new System.IO.Compression.ZLibStream(z, System.IO.Compression.CompressionLevel.Optimal, true)) zs.Write(raw.ToArray());
+        var header = new byte[13];
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(header, width);
+        System.Buffers.Binary.BinaryPrimitives.WriteInt32BigEndian(header.AsSpan(4), height);
+        header[8] = 8;  // bits
+        header[9] = 6;  // RGBA
+        using var file = new MemoryStream();
+        using var w = new BinaryWriter(file);
+        w.Write(new byte[] { 0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A });
+        Chunk(w, "IHDR", header);
+        Chunk(w, "IDAT", z.ToArray());
+        Chunk(w, "IEND", Array.Empty<byte>());
+        return file.ToArray();
     }
 
     // A 2x2 texture kept as raw RGBA8: the top row red, the bottom row blue.

@@ -579,6 +579,11 @@ void CliTest::dumpGame() {
     QCOMPARE(icon.size(), QSize(2, 2));
     QCOMPARE(icon.pixelColor(0, 0), QColor(255, 0, 0));
     QCOMPARE(icon.pixelColor(0, 1), QColor(0, 0, 255));
+    // A texture imported lossless as PNG: the PNG file without the "PNG " Godot puts before it.
+    const QImage logo(godotOut + "/Textures/logo.png");
+    QCOMPARE(logo.size(), QSize(2, 1));
+    QCOMPARE(logo.pixelColor(0, 0), QColor(0, 255, 0));
+    QCOMPARE(logo.pixelColor(1, 0), QColor(255, 255, 255));
     QVERIFY2(QFileInfo::exists(godotOut + "/Scripts/Fake/Game/GameManager.cs") &&
                  !QFileInfo::exists(godotOut + "/Scripts/GodotSharp"),
              qPrintable(r.out));
@@ -704,6 +709,33 @@ void CliTest::putBackGameFiles() {
     QCOMPARE(read(pack), original);
     r = cli({"restore_game_files", game, "Testing"});
     QVERIFY2(r.exit == 0 && (r.out + r.err).contains("hasn't changed this game's files"), qPrintable(r.out + r.err));
+
+    // The other pack formats (2: Godot 4.0 to 4.3, the directory before the files; 4: Godot 4.6 and
+    // newer), with a PNG texture this time: the same, and undo gives the game's own pack back.
+    for (const QString& format : {QStringLiteral("v2"), QStringLiteral("v4")}) {
+        const QString other = dir.filePath("Game_" + format);
+        QVERIFY(QDir().mkpath(other));
+        QVERIFY(QFile::copy(bin + "/fake_godot/Fake." + format + ".pck", other + "/Fake.pck"));
+        const QByteArray own = read(other + "/Fake.pck");
+        const QString otherDump = dir.filePath("Dump_" + format);
+        r = cli({"dump_game", otherDump, "game=" + other, "kinds=text,textures"});
+        QVERIFY2(r.exit == 0, qPrintable(r.out + r.err));
+        QVERIFY(write(otherDump + "/Text/data/items.json", "{\"sword\": 7}"));
+        QImage blue(4, 4, QImage::Format_RGBA8888);
+        blue.fill(QColor(0, 0, 255));
+        QVERIFY(blue.save(otherDump + "/Textures/logo.png"));
+        r = cli({"put_back_game_files", otherDump, "Testing"});
+        QVERIFY2(r.exit == 0 && (r.out + r.err).contains("put 2 file(s) back"), qPrintable(format + r.out + r.err));
+        const QString otherAgain = dir.filePath("Again_" + format);
+        r = cli({"dump_game", otherAgain, "game=" + other, "kinds=text,textures"});
+        QVERIFY2(r.exit == 0, qPrintable(r.out + r.err));
+        QCOMPARE(read(otherAgain + "/Text/data/items.json"), QByteArray("{\"sword\": 7}"));
+        QCOMPARE(QImage(otherAgain + "/Textures/logo.png").convertToFormat(QImage::Format_RGBA8888), blue);
+        QCOMPARE(read(otherAgain + "/Textures/icon.png"), read(otherDump + "/Textures/icon.png"));
+        r = cli({"restore_game_files", other, "Testing"});
+        QVERIFY2(r.exit == 0, qPrintable(r.out + r.err));
+        QCOMPARE(read(other + "/Fake.pck"), own);
+    }
 
     // A pack inside the game's .exe (at its end) is dumped, but not written.
     const QString inExe = dir.filePath("InExe");
