@@ -19,6 +19,7 @@ add_executable(mmod_core_tests
     test_mono.cpp
     test_pe.cpp
     test_pointer.cpp
+    test_program.cpp
     test_process.cpp
     test_scanner.cpp
     test_stepper.cpp

@@ -47,6 +47,7 @@ add_library(mmod_core STATIC
     src/mono.cpp
     src/pe.cpp
     src/xref.cpp
+    src/program.cpp
     src/pointer.cpp
     src/process.cpp
     src/scanner.cpp

@@ -30,7 +30,7 @@ const Zydis& zydis() {
 
 }  // namespace
 
-std::optional<Instruction> decode(std::span<const std::uint8_t> code, Address address, bool x86) {
+std::optional<Instruction> decode(std::span<const std::uint8_t> code, Address address, bool x86, bool with_text) {
     if (code.empty()) return std::nullopt;
     ZydisDecodedInstruction raw;
     ZydisDecodedOperand operands[ZYDIS_MAX_OPERAND_COUNT];
@@ -44,14 +44,23 @@ std::optional<Instruction> decode(std::span<const std::uint8_t> code, Address ad
     std::memcpy(out.bytes.data(), code.data(), raw.length);
 
     char text[256];
-    if (ZYAN_SUCCESS(ZydisFormatterFormatInstruction(&zydis().formatter, &raw, operands, raw.operand_count_visible,
+    if (with_text && ZYAN_SUCCESS(ZydisFormatterFormatInstruction(&zydis().formatter, &raw, operands, raw.operand_count_visible,
                                                      text, sizeof(text), address, nullptr))) {
         out.text = text;
     }
 
     out.is_branch = raw.meta.branch_type != ZYDIS_BRANCH_TYPE_NONE || raw.mnemonic == ZYDIS_MNEMONIC_RET;
+    out.is_call = raw.mnemonic == ZYDIS_MNEMONIC_CALL;
+    out.is_return = raw.mnemonic == ZYDIS_MNEMONIC_RET;
+    out.is_conditional = raw.meta.category == ZYDIS_CATEGORY_COND_BR;
+    out.stops = raw.mnemonic == ZYDIS_MNEMONIC_INT3 || raw.mnemonic == ZYDIS_MNEMONIC_UD2 || raw.mnemonic == ZYDIS_MNEMONIC_HLT;
     for (ZyanU8 i = 0; i < raw.operand_count_visible; ++i) {
         const ZydisDecodedOperand& op = operands[i];
+        // 32-bit immediates in 32-bit code; 64-bit ones (mov rax, imm64) in 64-bit code.
+        if (op.type == ZYDIS_OPERAND_TYPE_IMMEDIATE && !op.imm.is_relative && op.size == (x86 ? 32 : 64)) {
+            const std::uint64_t v = x86 ? static_cast<std::uint32_t>(op.imm.value.u) : op.imm.value.u;
+            if (v >= 0x10000) out.immediate = static_cast<Address>(v);
+        }
         if (op.type == ZYDIS_OPERAND_TYPE_MEMORY && op.mem.type == ZYDIS_MEMOP_TYPE_MEM) {
             if (op.actions & ZYDIS_OPERAND_ACTION_MASK_WRITE) out.writes_memory = true;
             if (op.actions & ZYDIS_OPERAND_ACTION_MASK_READ) out.reads_memory = true;

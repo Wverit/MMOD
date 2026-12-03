@@ -26,6 +26,14 @@ struct Instruction {
     // address), e.g. a global variable, a string or an import slot.
     std::optional<Address> memory_target;
     bool takes_address = false;       // lea: memory_target is computed, not read
+    bool is_call = false;             // call (direct or through memory/a register)
+    bool is_return = false;           // ret
+    bool is_conditional = false;      // jcc, loop, jrcxz: may also fall through
+    bool stops = false;               // int3, ud2, hlt: execution doesn't go on past it
+    // An address-sized constant in the instruction (push 0x4A1000, mov eax, 0x4A1000, mov rax,
+    // imm64): in 32-bit code how strings and callbacks are usually passed. Only values that
+    // could be addresses (at least 0x10000).
+    std::optional<Address> immediate;
 
     std::vector<std::uint8_t> byte_vector() const { return {bytes.begin(), bytes.begin() + length}; }
 };
@@ -33,7 +41,9 @@ struct Instruction {
 // Decodes one instruction from `code`, as if it were at `address` (so relative targets and
 // RIP-relative operands come out as absolute addresses). nullopt if it isn't valid code.
 // `x86`: 32-bit code (32-bit games); memory_target is then an absolute address in the instruction.
-std::optional<Instruction> decode(std::span<const std::uint8_t> code, Address address, bool x86 = false);
+// `with_text`: false leaves `text` empty (much faster, for going through whole programs).
+std::optional<Instruction> decode(std::span<const std::uint8_t> code, Address address, bool x86 = false,
+                                  bool with_text = true);
 
 // Decodes up to `count` instructions starting at `address` in the process (32-bit code in 32-bit games). Stops early at
 // unreadable memory or invalid code.
