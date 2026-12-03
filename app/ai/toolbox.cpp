@@ -995,10 +995,15 @@ QString Toolbox::diagnose() const {
         if (!blocked) {
             works << QStringLiteral("C# classes, objects and fields (Unity tab, mono: paths), the Scene page, calling C# "
                                     "methods, the speedhack.");
-            works << QStringLiteral("The map: the scene's objects from above, double-click to teleport (Unity tab > Scene, "
-                                    "right-click the player's object > Map).");
+            works << QStringLiteral("The map: the scene's objects from above, double-click to teleport (Unity tab > Scene > "
+                                    "Open map).");
+            if (has(L"d3d11.dll") && !has(L"d3d12.dll")) {
+                works << QStringLiteral("The map's Game view: the game's own picture from above (Direct3D 11).");
+            } else {
+                doesnt << QStringLiteral("The map's Game view: it copies the picture in Direct3D 11 games only.");
+            }
         }
-        doesnt << QStringLiteral("Unreal features (fly, the console, the game view on the map): this is a Unity game.");
+        doesnt << QStringLiteral("Unreal features (fly, the console): this is a Unity game.");
     } else if (QString why; godot(&why)) {
         facts << QStringLiteral("Engine: %1.").arg(QString::fromStdString(godot_->engine_name()));
         works << QStringLiteral("The scene tree and GDScript variables (Godot tab, godot: paths).");

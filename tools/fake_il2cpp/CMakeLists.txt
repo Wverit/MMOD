@@ -6,3 +6,5 @@ set_target_properties(mmod_fake_il2cpp PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_RUNTIME_OUTPUT_DIRECTORY}/fake_il2cpp
     MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"
 )
+target_link_libraries(mmod_fake_il2cpp PRIVATE d3d11 dxgi)  # the map's camera draws (see fake_il2cpp.cpp)
+target_compile_features(mmod_fake_il2cpp PRIVATE cxx_std_20)

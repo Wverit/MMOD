@@ -621,6 +621,83 @@ std::optional<std::vector<SceneNode>> Client::scene_walk(int levels, int most, i
     return nodes;
 }
 
+std::optional<std::vector<SceneNode>> Client::scene_tagged(std::string_view tag, std::string* error) {
+    if (tag.empty() || tag.find_first_of("\t\r\n") != std::string_view::npos) {
+        if (error) *error = "Give a tag.";
+        return std::nullopt;
+    }
+    const auto reply = ask("scene tagged\t" + std::string(tag), error);
+    if (!reply) return std::nullopt;
+    return sceneNodes(*reply, nullptr);
+}
+
+std::optional<SceneNode> Client::scene_main_camera(std::string* error) {
+    const auto reply = ask("scene maincamera", error);
+    if (!reply) return std::nullopt;
+    auto nodes = sceneNodes(*reply, nullptr);
+    if (nodes.empty()) {
+        if (error) *error = "There's no main camera.";
+        return std::nullopt;
+    }
+    return nodes.front();
+}
+
+std::optional<SceneNode> Client::scene_root(std::int32_t id, std::string* error) {
+    const auto reply = ask("scene root\t" + std::to_string(id), error);
+    if (!reply) return std::nullopt;
+    auto nodes = sceneNodes(*reply, nullptr);
+    if (nodes.empty()) {
+        if (error) *error = "That object can't be read.";
+        return std::nullopt;
+    }
+    return nodes.front();
+}
+
+std::optional<std::array<double, 3>> Client::scene_ray(const std::array<double, 3>& from, const std::array<double, 3>& direction,
+                                                       double most, std::string* error, bool* missed) {
+    if (missed) *missed = false;
+    char text[256];
+    std::snprintf(text, sizeof text, "scene ray\t%.9g,%.9g,%.9g\t%.9g,%.9g,%.9g\t%.9g", from[0], from[1], from[2], direction[0],
+                  direction[1], direction[2], most);
+    const auto reply = ask(text, error);
+    if (!reply) return std::nullopt;
+    std::array<double, 3> at{};
+    if (*reply == "none" || std::sscanf(reply->c_str(), "%lf,%lf,%lf", &at[0], &at[1], &at[2]) != 3) {
+        if (missed) *missed = true;
+        if (error) *error = "Nothing solid there.";
+        return std::nullopt;
+    }
+    return at;
+}
+
+std::optional<Client::MapCamera> Client::map_camera_start(int width, int height, std::string_view at, double fov,
+                                                          double far_clip, std::string* error) {
+    char numbers[64];
+    std::snprintf(numbers, sizeof numbers, "%.6g\t%.6g", fov, far_clip);
+    const auto reply = ask("scene camera\t" + std::to_string(width) + "\t" + std::to_string(height) + "\t" + std::string(at) +
+                               "\t" + numbers,
+                           error);
+    if (!reply) return std::nullopt;
+    MapCamera camera;
+    if (std::sscanf(reply->c_str(), "%d %d %d", &camera.object, &camera.picture, &camera.camera) != 3 || !camera.object) {
+        if (error) *error = "The helper's answer wasn't understood: " + *reply;
+        return std::nullopt;
+    }
+    return camera;
+}
+
+bool Client::map_camera_draw(const MapCamera& camera, std::string* error) {
+    return ask("scene camdraw\t" + std::to_string(camera.camera), error).has_value();
+}
+
+bool Client::map_camera_enable(const MapCamera& camera, bool on, std::string* error) {
+    return ask("scene camenable\t" + std::to_string(camera.camera) + "\t" + (on ? "1" : "0"), error).has_value();
+}
+
+bool Client::map_camera_stop(const MapCamera& camera, std::string* error) {
+    return ask("scene uncamera\t" + std::to_string(camera.object) + "\t" + std::to_string(camera.picture), error).has_value();
+}
+
 std::optional<SceneNode> Client::scene_object(std::int32_t id, std::string* error) {
     const auto reply = ask("scene get\t" + std::to_string(id), error);
     if (!reply) return std::nullopt;

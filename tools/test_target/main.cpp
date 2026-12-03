@@ -150,6 +150,7 @@ void start_fake_mono(bool il2cpp) {
     static auto frame = reinterpret_cast<void (*)()>(symbol("frame"));
     g_monoPlayer = player();
     g_monoManager = manager();
+    if (auto d3d = reinterpret_cast<void (*)()>(symbol("start_d3d11"))) d3d();  // IL2CPP: the map's camera draws
     CreateThread(nullptr, 0, [](void*) -> DWORD {
         for (;;) {
             frame();

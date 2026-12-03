@@ -5,13 +5,17 @@
 
 #include <algorithm>
 #include <chrono>
+#include <cmath>
+#include <cstring>
 #include <map>
 #include <vector>
 #include <cstdio>
 #include <string>
 
 #include <mmod/core/disasm.hpp>
+#include <mmod/core/helper.hpp>
 #include <mmod/core/live_view.hpp>
+#include <mmod/core/mono.hpp>
 #include <mmod/core/pointer.hpp>
 #include <mmod/core/process.hpp>
 #include <mmod/core/unreal.hpp>
@@ -41,6 +45,135 @@ int wmain(int argc, wchar_t** argv) {
         return 1;
     }
     const mmod::ModuleMap modules(process.modules());
+
+    if (argc >= 4 && std::wstring(argv[2]) == L"unitycam") {
+        // Unity: the map's camera above an object (argv[3]: its instance ID), its picture copied
+        // live, the game's frame rate with and without it; one picture saved; then all taken out.
+        std::string why;
+        auto client = mmod::mono::Client::attach(process, modules, mmod::default_helper_path(), &why);
+        if (!client) {
+            std::printf("connect: %s\n", why.c_str());
+            return 1;
+        }
+        const auto who = client->scene_object(static_cast<std::int32_t>(_wtoi(argv[3])), &why);
+        if (!who) {
+            std::printf("object: %s\n", why.c_str());
+            return 1;
+        }
+        double x = 0, y = 0, z = 0;
+        std::sscanf(who->position.c_str(), "%lf,%lf,%lf", &x, &y, &z);
+        if (const auto tagged = client->scene_tagged("Player", &why)) {
+            for (const auto& n : *tagged) std::printf("tagged Player: %d at %s\n", n.id, n.position.c_str());
+        } else {
+            std::printf("tagged Player: %s\n", why.c_str());
+        }
+        if (const auto main = client->scene_main_camera(&why)) {
+            std::printf("main camera: %d at %s\n", main->id, main->position.c_str());
+        } else {
+            std::printf("main camera: %s\n", why.c_str());
+        }
+        auto& helper = client->helper();
+        auto presents = [&]() -> double {
+            const auto st = helper.request("live status", &why, std::chrono::seconds(5));
+            const auto at2 = st ? st->find("presents=") : std::string::npos;
+            return at2 == std::string::npos ? 0 : std::atof(st->c_str() + at2 + 9);
+        };
+        const int w = 801, h = 451;
+        const auto started = helper.request("live start " + std::to_string(w) + " " + std::to_string(h), &why, std::chrono::seconds(10));
+        std::printf("live start: %s\n", started ? started->c_str() : why.c_str());
+        if (!started || started->rfind("ok ", 0) != 0) return 1;
+        const std::string name = started->substr(3);
+        {
+            const double p0 = presents();
+            Sleep(3000);
+            std::printf("game: %.0f frames a second without the camera\n", (presents() - p0) / 3);
+        }
+        char at[96];
+        std::snprintf(at, sizeof at, "%.6g,%.6g,%.6g", x, y + 30, z);
+        const double fov = 2 * std::atan(static_cast<double>(h) / w) * 180 / 3.14159265358979;  // 90 degrees across
+        const auto cam = client->map_camera_start(w, h, at, fov, 3000, &why);
+        if (!cam) {
+            std::printf("camera: %s\n", why.c_str());
+            helper.request("live stop", &why, std::chrono::seconds(10));
+            return 1;
+        }
+        std::printf("camera %d, picture %d at %s (fov %.1f)\n", cam->object, cam->picture, at, fov);
+        Sleep(500);
+        std::printf("live status: %s\n", helper.request("live status", &why, std::chrono::seconds(5)).value_or(why).c_str());
+        {
+            const double p0 = presents();
+            Sleep(3000);
+            std::printf("game: %.0f frames a second with the camera\n", (presents() - p0) / 3);
+        }
+        const bool onRequest = argc >= 5 && std::wstring(argv[4]) == L"render";
+        if (onRequest) {
+            std::printf("camera off: %s\n", client->map_camera_enable(*cam, false, &why) ? "ok" : why.c_str());
+            const double p0 = presents();
+            Sleep(3000);
+            std::printf("game: %.0f frames a second with the camera off\n", (presents() - p0) / 3);
+        }
+        std::string openError;
+        auto view = mmod::LiveView::open(name, &openError);
+        mmod::LiveView::Frame frame;
+        if (!view) {
+            std::printf("live view: %s\n", openError.c_str());
+        } else {
+          std::uint64_t seen = 0;
+          int drawing = 0;
+          const char* names[] = {"here", "east", "north"};
+          for (int shot = 0; shot < 3; ++shot) {
+            char where[96];
+            std::snprintf(where, sizeof where, "%.6g,%.6g,%.6g", x + (shot == 1 ? 10 : 0), y + 30, z + (shot == 2 ? 10 : 0));
+            client->scene_set(cam->object, "position", where, &why);
+            const auto t = std::chrono::steady_clock::now();
+            for (int i = 0; i < 6; ++i) {
+                ++drawing;
+                if (onRequest && !client->map_camera_draw(*cam, &why)) std::printf("draw: %s\n", why.c_str());
+                helper.request("live want " + std::to_string(drawing), &why, std::chrono::seconds(5));
+                for (int waits = 0; waits < 100 && !(view->latest(seen, &frame) && frame.drawing >= static_cast<std::uint32_t>(drawing)); ++waits) Sleep(3);
+                if (frame.number > seen) seen = frame.number;
+            }
+            bool lit = false;
+            for (std::size_t k = 0; k + 3 < frame.rgba.size() && !lit; k += 4 * 97) lit = frame.rgba[k] || frame.rgba[k + 1] || frame.rgba[k + 2];
+            std::printf("%s: picture %dx%d, %s, 6 pictures in %.0f ms\n", names[shot], frame.width, frame.height, lit ? "drawn" : "ALL BLACK",
+                        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count());
+            char path[MAX_PATH];
+            GetTempPathA(MAX_PATH, path);
+            std::strcat(path, (std::string("mmod-probe-unity-") + names[shot] + ".bmp").c_str());
+            const int row = (w * 3 + 3) & ~3;
+            std::vector<std::uint8_t> bmp(54 + static_cast<std::size_t>(row) * h, 0);
+            const std::uint32_t fileSize = static_cast<std::uint32_t>(bmp.size()), offset = 54, header = 40;
+            bmp[0] = 'B';
+            bmp[1] = 'M';
+            std::memcpy(&bmp[2], &fileSize, 4);
+            std::memcpy(&bmp[10], &offset, 4);
+            std::memcpy(&bmp[14], &header, 4);
+            std::memcpy(&bmp[18], &w, 4);
+            std::memcpy(&bmp[22], &h, 4);
+            bmp[26] = 1;
+            bmp[28] = 24;
+            for (int yy = 0; yy < h && frame.rgba.size() >= static_cast<std::size_t>(w) * h * 4; ++yy) {
+                for (int xx = 0; xx < w; ++xx) {
+                    const std::uint8_t* px = frame.rgba.data() + (static_cast<std::size_t>(yy) * w + xx) * 4;
+                    std::uint8_t* d = &bmp[54 + static_cast<std::size_t>(h - 1 - yy) * row + xx * 3];
+                    d[0] = px[2];
+                    d[1] = px[1];
+                    d[2] = px[0];
+                }
+            }
+            if (FILE* f = std::fopen(path, "wb")) {
+                std::fwrite(bmp.data(), 1, bmp.size(), f);
+                std::fclose(f);
+            }
+            std::printf("saved %s\n", path);
+          }
+        }
+        view.reset();
+        std::printf("stop camera: %s\n", client->map_camera_stop(*cam, &why) ? "ok" : why.c_str());
+        const auto stopped = helper.request("live stop", &why, std::chrono::seconds(10));
+        std::printf("live stop: %s\n", stopped ? stopped->c_str() : why.c_str());
+        return 0;
+    }
 
     const auto start = std::chrono::steady_clock::now();
     std::string error;

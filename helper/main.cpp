@@ -37,7 +37,7 @@
 
 namespace {
 
-constexpr int kProtocolVersion = 15;  // 15: scene walk (the Unity map); 14: the map's live view
+constexpr int kProtocolVersion = 18;  // 16-18: the Unity map camera; 15: scene walk; 14: the map's live view
 
 HMODULE g_module = nullptr;
 

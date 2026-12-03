@@ -163,6 +163,7 @@ public:
         std::function<bool()> live;              // pictures come live (quick): take them all the time
         std::function<std::vector<MapPin>()> pins;  // the game's saved spots (in the level loaded now)
         double unitsPerMetre = 100;  // the world's units: 100 for Unreal (centimetres), 1 for Unity (metres)
+        bool effectsSwitch = true;   // the game view has an Effects switch (Look::effects)
     };
     MapDialog(Hooks hooks, QWidget* parent = nullptr);
     ~MapDialog() override;

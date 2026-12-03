@@ -8,7 +8,11 @@
 // Greet(string), Fail(); System.Object.ToString gives their results as text.
 
 #include <windows.h>
+#include <d3d11.h>
 
+#include <algorithm>
+#include <atomic>
+#include <cmath>
 #include <cstddef>
 #include <cstdint>
 #include <cstdlib>
@@ -145,6 +149,26 @@ struct TransformObject {
     float position[3];
     float scale[3];
 };
+// The map's camera (UnityEngine.Camera : Behaviour : Component) and its picture (RenderTexture):
+// a real Direct3D 11 texture (see the drawing thread below).
+struct RenderTextureObject;
+struct CameraObject {
+    void* klass;
+    void* monitor;
+    GameObjectObject* owner;  // where tOwner (Component.get_gameObject) finds it
+    std::int32_t id;
+    std::uint8_t enabled;
+    std::int32_t renders;
+    RenderTextureObject* target;
+};
+struct RenderTextureObject {
+    void* klass;
+    void* monitor;
+    std::int32_t id;
+    std::int32_t width;
+    std::int32_t height;
+    ID3D11Texture2D* texture;
+};
 struct ArrayObject {  // {class, monitor, bounds, length, items...}
     void* klass;
     void* monitor;
@@ -225,6 +249,17 @@ void* tSetPosition(void* self, void** params, void**);
 void* tScale(void* self, void**, void**);
 void* tSetScale(void* self, void** params, void**);
 void* goComponents(void* self, void** params, void**);
+void* goCtor(void* self, void** params, void**);
+void* goAddComponent(void* self, void** params, void** exception);
+void* goWithTag(void*, void** params, void**);
+void* rtCtor(void* self, void** params, void**);
+void* camSetTarget(void* self, void** params, void**);
+void* camRender(void* self, void**, void**);
+void* camSetEnabled(void* self, void** params, void**);
+void* nothingCall(void*, void**, void**);
+void* objectDestroy(void*, void** params, void**);
+void* tRoot(void* self, void**, void**);
+void* physicsRaycast(void*, void** params, void**);
 
 struct World {
     Image corlib{"mscorlib.dll", "mscorlib.dll"};
@@ -251,6 +286,13 @@ struct World {
     Class sceneManager{"UnityEngine.SceneManagement", "SceneManager", &unity, 0x02000008, &object, nullptr, kHeader, false, nullptr, {}, {}};
     Class array{"System", "Array", &corlib, 0x02000005, &object, nullptr, kHeader, false, nullptr, {}, {}};
     Class healthComponent{"Game", "PlayerHealth", &game, 0x02000009, &component, nullptr, sizeof(HealthComponentObject), false, nullptr, {}, {}};
+    Class behaviour{"UnityEngine", "Behaviour", &unity, 0x02000009, &component, nullptr, kHeader + 8, false, nullptr, {}, {}};
+    Class camera{"UnityEngine", "Camera", &unity, 0x0200000A, &behaviour, nullptr, sizeof(CameraObject), false, nullptr, {}, {}};
+    Class renderTexture{"UnityEngine", "RenderTexture", &unity, 0x0200000B, &uobject, nullptr, sizeof(RenderTextureObject), false, nullptr, {}, {}};
+    Class physics{"UnityEngine", "Physics", &unity, 0x0200000C, &object, nullptr, kHeader, false, nullptr, {}, {}};
+    std::vector<CameraObject*> cameras;
+    std::vector<RenderTextureObject*> textures;
+    std::int32_t nextId = -5000;
     std::vector<GameObjectObject*> sceneObjects;  // every object in the fake scene
     std::vector<TransformObject*> sceneRootList;
     Type single{0x0C, "System.Single"};
@@ -267,7 +309,7 @@ struct World {
     World() {
         for (Class* c : {&object, &string, &player, &inventory, &manager, &difficulty, &settings, &obf, &int32_box, &vec2,
                          &uobject, &gameObject, &component, &transform, &vector3, &sceneStruct, &sceneManager, &array,
-                         &healthComponent}) {
+                         &healthComponent, &behaviour, &camera, &renderTexture, &physics}) {
             c->type = {c->value_type ? 0x11 : 0x12, nullptr, c};
         }
         object.type.name = "System.Object";
@@ -282,7 +324,12 @@ struct World {
         difficulty.flags = 0x101;
         settings.flags = 0x100002;
         corlib.classes = {&object, &string, &int32_box, &array};
-        unity.classes = {&uobject, &gameObject, &component, &transform, &vector3, &sceneStruct, &sceneManager};
+        unity.classes = {&uobject, &gameObject, &component, &transform, &vector3, &sceneStruct, &sceneManager,
+                         &behaviour, &camera, &renderTexture, &physics};
+        behaviour.type.name = "UnityEngine.Behaviour";
+        camera.type.name = "UnityEngine.Camera";
+        renderTexture.type.name = "UnityEngine.RenderTexture";
+        physics.type.name = "UnityEngine.Physics";
         uobject.type.name = "UnityEngine.Object";
         gameObject.type.name = "UnityEngine.GameObject";
         component.type.name = "UnityEngine.Component";
@@ -322,6 +369,21 @@ struct World {
             m(transform, "set_localScale", &nothing, {&vector3.type}, 0x86, &tSetScale);
             m(gameObject, "GetComponentsInternal", &array.type,
               {&object.type, &boolean, &boolean, &boolean, &boolean, &object.type}, 0x81, &goComponents);
+            // The map's camera: making objects, a camera drawing into a picture, physics and tags.
+            m(gameObject, ".ctor", &nothing, {&string.type}, 0x1886, &goCtor);
+            m(gameObject, "AddComponent", &component.type, {&object.type}, 0x86, &goAddComponent);
+            m(gameObject, "FindGameObjectsWithTag", &array.type, {&string.type}, 0x96, &goWithTag);
+            m(renderTexture, ".ctor", &nothing, {&int32, &int32, &int32}, 0x1886, &rtCtor);
+            m(camera, "set_targetTexture", &nothing, {&renderTexture.type}, 0x886, &camSetTarget);
+            m(camera, "set_fieldOfView", &nothing, {&single}, 0x886, &nothingCall);
+            m(camera, "set_nearClipPlane", &nothing, {&single}, 0x886, &nothingCall);
+            m(camera, "set_farClipPlane", &nothing, {&single}, 0x886, &nothingCall);
+            m(camera, "Render", &nothing, {}, 0x86, &camRender);
+            m(behaviour, "set_enabled", &nothing, {&boolean}, 0x886, &camSetEnabled);
+            m(transform, "set_rotation", &nothing, {&vector3.type}, 0x886, &nothingCall);
+            m(transform, "get_root", &transform.type, {}, 0x886, &tRoot);
+            m(uobject, "Destroy", &nothing, {&uobject.type}, 0x96, &objectDestroy);
+            m(physics, "Raycast", &boolean, {&vector3.type, &vector3.type, &object.type, &single, &int32, &int32}, 0x96, &physicsRaycast);
         }
         // The scene: Player (with a Hat), Light, and Secret (switched off).
         auto add = [&](std::int32_t id, const wchar_t* n, bool active, TransformObject* parent, float x, float y, float z) {
@@ -442,9 +504,23 @@ void* sceneRoots(void*, void**, void**) {
     for (auto* t : world().sceneRootList) a->items[a->length++] = t->owner;
     return a;
 }
-void* objectFromId(void*, void** params, void**) { return byId(*static_cast<std::int32_t*>(params[0])); }
+void* objectFromId(void*, void** params, void**) {
+    const std::int32_t id = *static_cast<std::int32_t*>(params[0]);
+    if (void* go = byId(id)) return go;
+    for (auto* c : world().cameras) {
+        if (c->id == id) return c;
+    }
+    for (auto* t : world().textures) {
+        if (t->id == id) return t;
+    }
+    return nullptr;
+}
 void* objectId(void* self, void**, void**) {
-    return new BoxObject{&world().int32_box, nullptr, static_cast<GameObjectObject*>(self)->id};
+    void* klass = *static_cast<void**>(self);
+    std::int32_t id = static_cast<GameObjectObject*>(self)->id;
+    if (klass == &world().camera) id = static_cast<CameraObject*>(self)->id;
+    if (klass == &world().renderTexture) id = static_cast<RenderTextureObject*>(self)->id;
+    return new BoxObject{&world().int32_box, nullptr, id};
 }
 void* objectName(void* self, void**, void**) { return newString(static_cast<GameObjectObject*>(self)->name); }
 void* goTransform(void* self, void**, void**) { return static_cast<GameObjectObject*>(self)->transform; }
@@ -481,6 +557,127 @@ void* goComponents(void* self, void**, void**) {
     if (go->health) a->items[a->length++] = go->health;
     return a;
 }
+// ---- The map's camera ----
+// --il2cpp also draws with Direct3D 11 (WARP: no graphics card needed), on a thread of its own that
+// presents a frame every 16 ms, as a game's rendering thread does; Camera.Render fills the camera's
+// picture: its first half of rows one colour, the rest another (to see which way up it comes).
+ID3D11Device* g_device = nullptr;
+std::atomic<ID3D11Texture2D*> g_drawTarget{nullptr};
+std::atomic<bool> g_drawWanted{false};
+
+void* goCtor(void* self, void** params, void**) {
+    auto& w = world();
+    auto* go = static_cast<GameObjectObject*>(self);
+    const auto* name = static_cast<StringObject*>(params[0]);
+    go->id = w.nextId--;
+    go->name = _wcsdup(name ? name->chars : L"GameObject");
+    go->active = 1;
+    go->transform = new TransformObject{&w.transform, nullptr, go, nullptr, new std::vector<TransformObject*>, {0, 0, 0}, {1, 1, 1}};
+    w.sceneObjects.push_back(go);
+    w.sceneRootList.push_back(go->transform);
+    return nullptr;
+}
+void* goAddComponent(void* self, void** params, void** exception) {
+    auto& w = world();
+    if (static_cast<Type*>(params[0])->klass != &w.camera) {
+        *exception = newString(L"System.ArgumentException: the fake game only adds cameras");
+        return nullptr;
+    }
+    auto* c = new CameraObject{&w.camera, nullptr, static_cast<GameObjectObject*>(self), w.nextId--, 1, 0, nullptr};
+    w.cameras.push_back(c);
+    return c;
+}
+void* goWithTag(void*, void** params, void** exception) {
+    const auto* tag = static_cast<StringObject*>(params[0]);
+    if (!tag || std::wcscmp(tag->chars, L"Player") != 0) {
+        *exception = newString(L"UnityException: Tag is not defined.");
+        return nullptr;
+    }
+    auto* a = new ArrayObject{&world().array, nullptr, nullptr, 0, {}};
+    if (auto* player = byId(-1001)) a->items[a->length++] = player;
+    return a;
+}
+void* rtCtor(void* self, void** params, void**) {
+    auto& w = world();
+    auto* t = static_cast<RenderTextureObject*>(self);
+    t->id = w.nextId--;
+    t->width = *static_cast<std::int32_t*>(params[0]);
+    t->height = *static_cast<std::int32_t*>(params[1]);
+    if (g_device) {
+        D3D11_TEXTURE2D_DESC desc{};
+        desc.Width = static_cast<UINT>(t->width);
+        desc.Height = static_cast<UINT>(t->height);
+        desc.MipLevels = 1;
+        desc.ArraySize = 1;
+        desc.Format = DXGI_FORMAT_R8G8B8A8_TYPELESS;  // as Unity makes them
+        desc.SampleDesc.Count = 1;
+        desc.Usage = D3D11_USAGE_DEFAULT;
+        desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+        g_device->CreateTexture2D(&desc, nullptr, &t->texture);
+    }
+    w.textures.push_back(t);
+    return nullptr;
+}
+void* camSetTarget(void* self, void** params, void**) {
+    static_cast<CameraObject*>(self)->target = static_cast<RenderTextureObject*>(params[0]);
+    return nullptr;
+}
+void* camRender(void* self, void**, void**) {
+    auto* c = static_cast<CameraObject*>(self);
+    ++c->renders;
+    if (c->target && c->target->texture) {
+        g_drawTarget = c->target->texture;
+        g_drawWanted = true;
+    }
+    return nullptr;
+}
+void* camSetEnabled(void* self, void** params, void**) {
+    static_cast<CameraObject*>(self)->enabled = *static_cast<std::uint8_t*>(params[0]);
+    return nullptr;
+}
+void* nothingCall(void*, void**, void**) { return nullptr; }
+void* objectDestroy(void*, void** params, void**) {
+    auto& w = world();
+    void* object = params[0];
+    if (!object) return nullptr;
+    void* klass = *static_cast<void**>(object);
+    if (klass == &w.gameObject) {
+        auto* go = static_cast<GameObjectObject*>(object);
+        std::erase(w.sceneObjects, go);
+        std::erase(w.sceneRootList, go->transform);
+        std::erase_if(w.cameras, [go](CameraObject* c) { return c->owner == go; });
+    } else if (klass == &w.renderTexture) {
+        auto* t = static_cast<RenderTextureObject*>(object);
+        std::erase(w.textures, t);
+        if (g_drawTarget.load() == t->texture) g_drawTarget = nullptr;
+    }
+    return nullptr;
+}
+void* tRoot(void* self, void**, void**) {
+    auto* t = static_cast<TransformObject*>(self);
+    while (t->parent) t = t->parent;
+    return t;
+}
+// The fake world's floor: y = 0 for 50 m around the middle.
+void* physicsRaycast(void*, void** params, void**) {
+    const auto* from = static_cast<const float*>(params[0]);
+    const auto* dir = static_cast<const float*>(params[1]);
+    auto* hit = static_cast<float*>(params[2]);
+    const float most = *static_cast<float*>(params[3]);
+    bool met = false;
+    if (dir[1] < 0 && from[1] >= 0) {
+        const float t = -from[1] / dir[1];
+        const float x = from[0] + dir[0] * t, z = from[2] + dir[2] * t;
+        if (t <= most && std::abs(x) <= 50 && std::abs(z) <= 50) {
+            hit[0] = x;
+            hit[1] = 0;
+            hit[2] = z;
+            met = true;
+        }
+    }
+    return new BoxObject{&world().int32_box, nullptr, met ? 1 : 0};
+}
+
 void* tSetScale(void* self, void** params, void**) {
     std::memcpy(static_cast<TransformObject*>(self)->scale, params[0], 12);
     return nullptr;
@@ -657,6 +854,64 @@ EXPORT std::uint32_t il2cpp_array_length(void* array) {
     return static_cast<std::uint32_t>(*reinterpret_cast<std::uintptr_t*>(static_cast<char*>(array) + 3 * sizeof(void*)));
 }
 EXPORT void* il2cpp_object_get_class(void* object) { return *static_cast<void**>(object); }
+
+EXPORT void* il2cpp_object_new(void* klass) {
+    auto* object = static_cast<void**>(std::calloc(1, static_cast<std::size_t>(std::max(static_cast<Class*>(klass)->size, 64))));
+    object[0] = klass;
+    return object;
+}
+
+// Started by the test target with --il2cpp: the fake game's drawing (see g_device).
+EXPORT void fake_il2cpp_start_d3d11() {
+    HANDLE ready = CreateEventW(nullptr, TRUE, FALSE, nullptr);
+    CreateThread(nullptr, 0, [](void* readyEvent) -> DWORD {
+        WNDCLASSW wc{};
+        wc.lpfnWndProc = DefWindowProcW;
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.lpszClassName = L"MMODFakeUnityD3D";
+        RegisterClassW(&wc);
+        HWND window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, wc.lpszClassName, L"", WS_POPUP, -32000, -32000, 16,
+                                      16, nullptr, nullptr, wc.hInstance, nullptr);
+        DXGI_SWAP_CHAIN_DESC sd{};
+        sd.BufferCount = 1;
+        sd.BufferDesc.Width = 16;
+        sd.BufferDesc.Height = 16;
+        sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+        sd.OutputWindow = window;
+        sd.SampleDesc.Count = 1;
+        sd.Windowed = TRUE;
+        sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
+        IDXGISwapChain* chain = nullptr;
+        ID3D11DeviceContext* context = nullptr;
+        const HRESULT made = D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION,
+                                                           &sd, &chain, &g_device, nullptr, &context);
+        SetEvent(static_cast<HANDLE>(readyEvent));
+        if (FAILED(made)) return 1;
+        std::vector<std::uint32_t> pixels;
+        for (;;) {
+            if (g_drawWanted.exchange(false)) {
+                if (ID3D11Texture2D* target = g_drawTarget.load()) {
+                    D3D11_TEXTURE2D_DESC desc{};
+                    target->GetDesc(&desc);
+                    // Stored upside down, as Unity's are on Direct3D: the first rows are the south.
+                    pixels.assign(static_cast<std::size_t>(desc.Width) * desc.Height, 0);
+                    for (UINT y = 0; y < desc.Height; ++y) {
+                        const std::uint32_t colour = y < desc.Height / 2 ? 0xFF2040C0u : 0xFF60A020u;  // ABGR: south red, north green
+                        std::fill_n(pixels.begin() + static_cast<std::ptrdiff_t>(y) * desc.Width, desc.Width, colour);
+                    }
+                    context->UpdateSubresource(target, 0, nullptr, pixels.data(), desc.Width * 4, 0);
+                }
+            }
+            chain->Present(0, 0);
+            MSG msg;
+            while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
+            Sleep(16);
+        }
+    }, ready, 0, nullptr);
+    WaitForSingleObject(ready, 10000);
+    CloseHandle(ready);
+}
 
 BOOL APIENTRY DllMain(HMODULE, DWORD, LPVOID) {
     return TRUE;

@@ -11,11 +11,13 @@
   it in the game, type the new one, until a few places are left (for a bar: say whether it went up or
   down); then add them to the address list. In Unreal games it first lists the player's fields named
   like it (`player.Health = 87.5`), often found without scanning.
-- **Map for Unity games** (Unity tab > Scene > right-click an object > Map, with this as the player…):
-  the scene's objects from above, in metres, with Nearby, pins and the trail; double-click teleports
-  the object (onto the highest thing nearby, or with Shift at its height). The game reads its whole
-  scene in one go (a fraction of a second, even with thousands of objects); hidden objects are left
-  out. Lua: `unity.all()`.
+- **Map for Unity games** (Unity tab > Scene > **Open map**, which finds the player itself; or
+  right-click an object > Map, with this as the player…): the scene's objects from above, in metres,
+  with Nearby, pins and the trail; double-click teleports onto the ground there (the game's physics),
+  or with Shift at its height. **Game view** in Direct3D 11 games: the game's own picture from above,
+  from a camera of MMOD's that draws only when the map asks (right way up, night scenes brightened);
+  double-click the picture to go there. The game reads its whole scene in one go (a fraction of a
+  second, even with thousands of objects); hidden objects are left out. Lua: `unity.all()`.
 - **Free camera** (Unreal tab): photo mode. The game is shown through a camera you fly with WASD,
   Space and Ctrl (Shift: faster; the mouse looks around) while your character holds still; untick
   to get your own view back.

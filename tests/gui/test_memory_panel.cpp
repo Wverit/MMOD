@@ -728,6 +728,35 @@ void MemoryPanelTest::unitySceneView() {
     QVERIFY2(map->goTo(5, -6, true, &error), qPrintable(error));  // map x 5, y -6: Unity x 5, z 6
     view->refresh();
     QTRY_COMPARE_WITH_TIMEOUT(tree->topLevelItem(0)->child(0)->text(2), QStringLiteral("5, 3, 6"), 5000);
+
+    // Open map finds the player itself (the one object tagged Player).
+    {
+        QString why;
+        const auto found = view->findPlayer(&why);
+        QVERIFY2(found && found->first == -1001 && found->second == QStringLiteral("Player"), qPrintable(why));
+    }
+    // Game view: MMOD's camera above the player, its pictures copied off the graphics card and shown
+    // north up (the fake game stores them upside down, as Unity does: south red, north green).
+    QVERIFY2(map->setGameView(true, &error), qPrintable(error));
+    QTRY_VERIFY_WITH_TIMEOUT(map->picturesTaken() > 0 && !map->gameView()->frame().isNull(), 10000);
+    {
+        const QImage picture = map->gameView()->frame();
+        const QRgb top = picture.pixel(picture.width() / 2, 2);
+        const QRgb bottom = picture.pixel(picture.width() / 2, picture.height() - 3);
+        QVERIFY2(qGreen(top) > qRed(top) && qRed(bottom) > qGreen(bottom),
+                 qPrintable(QStringLiteral("top %1, bottom %2").arg(top, 0, 16).arg(bottom, 0, 16)));
+    }
+    view->refresh();
+    QTRY_VERIFY_WITH_TIMEOUT(!tree->findItems(QStringLiteral("MMOD map camera"), Qt::MatchRecursive).isEmpty(), 5000);
+    // Double-click the picture's middle: onto the floor below the camera (the game's physics: the
+    // fake world's floor is at height 0), standing on it.
+    QVERIFY2(map->goToPicked(0.5, 0.5, &error), qPrintable(error));
+    view->refresh();
+    QTRY_VERIFY_WITH_TIMEOUT(tree->topLevelItem(0)->child(0)->text(2).startsWith(QStringLiteral("5, 1.2")), 5000);
+    // Off: the camera is taken out of the game.
+    QVERIFY(map->setGameView(false, &error));
+    view->refresh();
+    QTRY_VERIFY_WITH_TIMEOUT(tree->findItems(QStringLiteral("MMOD map camera"), Qt::MatchRecursive).isEmpty(), 5000);
     map->close();
     game.kill();
     game.waitForFinished(3000);

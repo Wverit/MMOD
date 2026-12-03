@@ -15,11 +15,20 @@
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
-#include <mmod/core/mono.hpp>
 #include <mmod/core/helper.hpp>
-#include <mutex>
-#include <cmath>
+#include <mmod/core/live_view.hpp>
+#include <mmod/core/mono.hpp>
+
 #include <QDateTime>
+#include <QImage>
+#include <QThread>
+
+#include <algorithm>
+#include <array>
+#include <atomic>
+#include <cmath>
+#include <mutex>
+#include <optional>
 
 namespace mmod::app {
 namespace {
@@ -41,7 +50,13 @@ UnitySceneView::UnitySceneView(QWidget* parent) : QWidget(parent) {
     refresh_ = new QPushButton(tr("Refresh"));
     refresh_->setObjectName(QStringLiteral("unitySceneRefresh"));
     refresh_->setToolTip(tr("Read the loaded scenes again (after the game loads another level)"));
+    mapButton_ = new QPushButton(tr("Open map"));
+    mapButton_->setObjectName(QStringLiteral("unitySceneMap"));
+    mapButton_->setToolTip(tr("The scene from above with you on it: double-click to go somewhere; Game view shows the "
+                              "game's own picture from above. MMOD finds the player itself (or right-click an object "
+                              "> Map, with this as the player)."));
     top->addWidget(status_, 1);
+    top->addWidget(mapButton_);
     top->addWidget(refresh_);
     layout->addLayout(top);
 
@@ -90,6 +105,15 @@ UnitySceneView::UnitySceneView(QWidget* parent) : QWidget(parent) {
         menu.exec(tree_->viewport()->mapToGlobal(pos));
     });
     connect(refresh_, &QPushButton::clicked, this, &UnitySceneView::refresh);
+    connect(mapButton_, &QPushButton::clicked, this, [this] {
+        QString why;
+        const auto player = findPlayer(&why);
+        if (!player) {
+            QMessageBox::information(this, tr("Map"), why);
+            return;
+        }
+        openMap(player->first, player->second);
+    });
     connect(tree_, &QTreeWidget::itemExpanded, this, &UnitySceneView::expand);
     connect(tree_, &QTreeWidget::itemDoubleClicked, this, &UnitySceneView::edit);
     connect(tree_, &QTreeWidget::itemChanged, this, [this](QTreeWidgetItem* item, int column) {
@@ -107,6 +131,7 @@ void UnitySceneView::setClient(std::shared_ptr<mmod::mono::Client> client) {
     client_ = std::move(client);
     tree_->clear();
     refresh_->setEnabled(client_ != nullptr);
+    mapButton_->setEnabled(client_ != nullptr);
     status_->setText(client_ ? tr("Press Refresh to read the game's scenes.")
                              : tr("Connect to the game's C# code to see its scenes."));
 }
@@ -212,15 +237,124 @@ std::optional<mmod::unreal::Position> unityToMap(const std::string& text) {
 
 }  // namespace
 
+namespace {
+
+// The game view's camera and its pictures, shared by the map's hooks (the window's thread turns it
+// on and off; the pictures are taken on another).
+struct UnityGameView {
+    std::mutex callLock;  // one request at a time on `client`
+    std::unique_ptr<mmod::mono::Client> client;  // the pictures' own connection
+    std::optional<mmod::mono::Client::MapCamera> camera;
+    mmod::unreal::Position at;                   // where the camera is (the map's x, y, height)
+    std::mutex aimLock;                          // (the window never waits for callLock)
+    std::optional<mmod::unreal::Position> aim;   // where the window wants it
+    std::atomic<bool> on{false};                 // the camera is in
+    std::string liveName;
+    std::unique_ptr<mmod::LiveView> live;
+    std::uint64_t liveSeen = 0;
+    std::uint32_t drawings = 0;
+    double gain = 1;  // pictures brightened by this (night scenes come out nearly black)
+};
+
+// The map's x, y (north up), height <-> Unity's x, y (up), z (north).
+std::string unityText(const mmod::unreal::Position& p) {
+    char text[96];
+    std::snprintf(text, sizeof text, "%.9g,%.9g,%.9g", p.x, p.z, -p.y);
+    return text;
+}
+
+// The picture as the window shows it: right way up (Unity's pictures come out upside down on
+// Direct3D) and brightened so the darkest scenes can still be read.
+QImage unityPicture(const mmod::LiveView::Frame& frame, double* gain) {
+    QImage image = QImage(frame.rgba.data(), frame.width, frame.height, frame.width * 4, QImage::Format_RGBA8888)
+                       .convertToFormat(QImage::Format_RGB32)
+                       .mirrored(false, true);
+    // The brightness most of the picture is under (95th percentile), lifted towards 200.
+    std::array<int, 256> counts{};
+    int n = 0;
+    for (int y = 0; y < image.height(); y += 4) {
+        const auto* line = reinterpret_cast<const QRgb*>(image.constScanLine(y));
+        for (int x = 0; x < image.width(); x += 4, ++n) ++counts[qGray(line[x])];
+    }
+    int bright = 255;
+    for (int v = 0, seen = 0; v < 256; ++v) {
+        seen += counts[v];
+        if (seen >= n * 95 / 100) {
+            bright = std::max(v, 1);
+            break;
+        }
+    }
+    const double wanted = std::clamp(200.0 / bright, 1.0, 6.0);
+    *gain = *gain * 0.6 + wanted * 0.4;
+    if (*gain > 1.05) {
+        std::array<int, 256> curve{};
+        for (int i = 0; i < 256; ++i) curve[i] = std::min(255, static_cast<int>(i * *gain));
+        for (int y = 0; y < image.height(); ++y) {
+            auto* line = reinterpret_cast<QRgb*>(image.scanLine(y));
+            for (int x = 0; x < image.width(); ++x) line[x] = qRgb(curve[qRed(line[x])], curve[qGreen(line[x])], curve[qBlue(line[x])]);
+        }
+    }
+    return image;
+}
+
+}  // namespace
+
+std::optional<std::pair<qint32, QString>> UnitySceneView::findPlayer(QString* why) {
+    if (!client_) {
+        *why = tr("Connect to the game's C# code first.");
+        return std::nullopt;
+    }
+    std::string e;
+    // Games often tag their player "Player" (Unity's own tag for it).
+    if (const auto tagged = client_->scene_tagged("Player", &e)) {
+        std::vector<mmod::mono::SceneNode> shown;
+        for (const auto& n : *tagged) {
+            if (n.active) shown.push_back(n);
+        }
+        if (shown.size() == 1) return std::make_pair(shown.front().id, QString::fromStdString(shown.front().name));
+    }
+    // Otherwise what the main camera is part of (first-person and many third-person games keep the
+    // camera inside the player).
+    const auto camera = client_->scene_main_camera(&e);
+    if (camera) {
+        const auto root = client_->scene_root(camera->id, &e);
+        if (root && root->id != camera->id) return std::make_pair(root->id, QString::fromStdString(root->name));
+        // A camera of its own that follows the player (first person): the top-level object right
+        // under it, within 2 m to the side and 3 m down.
+        double cx = 0, cy = 0, cz = 0;
+        if (std::sscanf(camera->position.c_str(), "%lf,%lf,%lf", &cx, &cy, &cz) == 3) {
+            std::optional<mmod::mono::SceneNode> best;
+            double bestDistance = 0;
+            if (const auto roots = client_->scene_roots(&e)) {
+                for (const auto& n : *roots) {
+                    double x = 0, y = 0, z = 0;
+                    if (n.id == camera->id || !n.active || std::sscanf(n.position.c_str(), "%lf,%lf,%lf", &x, &y, &z) != 3) continue;
+                    const double side = std::hypot(x - cx, z - cz);
+                    if (side > 2 || y > cy + 0.3 || y < cy - 3) continue;
+                    if (!best || side < bestDistance) {
+                        best = n;
+                        bestDistance = side;
+                    }
+                }
+            }
+            if (best) return std::make_pair(best->id, QString::fromStdString(best->name));
+        }
+    }
+    *why = tr("MMOD couldn't tell which object is the player here (nothing is tagged Player and the camera isn't part "
+              "of anything). Right-click the player's object in the list and choose Map, with this as the player.");
+    return std::nullopt;
+}
+
 MapDialog* UnitySceneView::openMap(qint32 id, const QString& name) {
     if (!client_ || !process_) return nullptr;
     if (map_) map_->close();
     MapDialog::Hooks hooks;
     hooks.unitsPerMetre = 1;  // Unity's units are usually metres
+    hooks.effectsSwitch = false;
     auto seen = std::make_shared<std::vector<mmod::unreal::MapActor>>();  // for the ground
     auto seenLock = std::make_shared<std::mutex>();
     // The scene's objects with a place: read through a connection of the map's own (off the
-    // window's thread), the top-level objects and their children three levels down.
+    // window's thread).
     hooks.actors = [process = process_, id, seen, seenLock] {
         std::vector<mmod::unreal::MapActor> out;
         std::string e;
@@ -228,7 +362,7 @@ MapDialog* UnitySceneView::openMap(qint32 id, const QString& name) {
         if (!helper) return out;
         mmod::mono::Client client(std::move(helper));
         const auto keep = [&](const mmod::mono::SceneNode& node) {
-            if (node.id == id) return;
+            if (node.id == id || node.name == "MMOD map camera") return;  // the player; the game view's camera
             if (const auto at = unityToMap(node.position); at && (at->x != 0 || at->y != 0 || at->z != 0)) {
                 out.push_back({static_cast<mmod::Address>(static_cast<std::uint32_t>(node.id)), *at, node.name, node.name});
             }
@@ -236,26 +370,6 @@ MapDialog* UnitySceneView::openMap(qint32 id, const QString& name) {
         // One call: the game walks its own scene on one frame (hidden objects left out).
         if (const auto all = client.scene_walk(3, 4000, 250, &e)) {
             for (const auto& node : *all) keep(node);
-            std::lock_guard hold(*seenLock);
-            *seen = out;
-            return out;
-        }
-        // An older helper: object by object (one of the game's frames each).
-        const auto roots = client.scene_roots(&e);
-        if (!roots) return out;
-        std::vector<std::pair<mmod::mono::SceneNode, int>> queue;
-        for (const auto& r : *roots) queue.emplace_back(r, 0);
-        int calls = 0;
-        for (std::size_t i = 0; i < queue.size() && out.size() < 4000; ++i) {
-            const auto node = queue[i].first;
-            const int depth = queue[i].second;
-            keep(node);
-            if (node.children > 0 && depth < 3 && calls < 400) {
-                ++calls;
-                if (const auto kids = client.scene_children(node.id, &e)) {
-                    for (const auto& k : *kids) queue.emplace_back(k, depth + 1);
-                }
-            }
         }
         std::lock_guard hold(*seenLock);
         *seen = out;
@@ -276,22 +390,167 @@ MapDialog* UnitySceneView::openMap(qint32 id, const QString& name) {
         cache->where = node ? unityToMap(node->position) : std::nullopt;
         return cache->where;
     };
-    // The ground there: the highest object within 5 m below where the ray starts (Unity games have
-    // no line trace MMOD can ask for).
-    hooks.ground = [seen, seenLock](double x, double y, double fromZ, double, QString* why) -> std::optional<double> {
+    // The ground there: the game's physics (a ray straight down); without it, the highest object
+    // within 5 m below where the ray starts.
+    hooks.ground = [this, seen, seenLock](double x, double y, double fromZ, double toZ, QString* why) -> std::optional<double> {
+        if (client_) {
+            std::string e;
+            bool missed = false;
+            const auto hit = client_->scene_ray({x, fromZ, -y}, {0, -1, 0}, std::max(fromZ - toZ, 1.0), &e, &missed);
+            if (hit) return (*hit)[1];
+            if (missed) {
+                *why = tr("there's nothing solid there");
+                return std::nullopt;
+            }
+        }
         std::lock_guard hold(*seenLock);
         std::optional<double> best;
         for (const auto& a : *seen) {
             if (std::hypot(a.at.x - x, a.at.y - y) <= 5 && a.at.z <= fromZ && (!best || a.at.z > *best)) best = a.at.z;
         }
-        if (!best) *why = QObject::tr("nothing known to stand on there");
+        if (!best) *why = tr("nothing known to stand on there");
         return best;
     };
     hooks.teleport = [this, id, cache](const mmod::unreal::Position& to, QString* why) {
-        char text[96];
-        std::snprintf(text, sizeof text, "%.9g,%.9g,%.9g", to.x, to.z, -to.y);  // back to Unity's x, y (up), z
         cache->at = 0;
-        return setValue(id, QStringLiteral("position"), QString::fromLatin1(text), why);
+        return setValue(id, QStringLiteral("position"), QString::fromStdString(unityText(to)), why);
+    };
+
+    // The game view: a camera of MMOD's above the player, drawing only when the map wants a
+    // picture; the helper copies each picture off the graphics card (Direct3D 11 games).
+    auto view = std::make_shared<UnityGameView>();
+    hooks.cameraOn = [this, view, process = process_](const mmod::unreal::Position& at, QSize picture, QString* why) {
+        std::lock_guard call(view->callLock);
+        std::string e;
+        if (!view->client) {
+            auto helper = mmod::HelperConnection::load(*process, mmod::ModuleMap(process->modules()), mmod::default_helper_path(), &e);
+            if (!helper) {
+                *why = QString::fromStdString(e);
+                return false;
+            }
+            view->client = std::make_unique<mmod::mono::Client>(std::move(helper));
+        }
+        if (view->camera) {
+            if (!view->client->scene_set(view->camera->object, "position", unityText(at), &e)) {
+                *why = QString::fromStdString(e);
+                return false;
+            }
+            view->at = at;
+            return true;
+        }
+        if (picture.isEmpty()) picture = QSize(960, 540);
+        // Odd sizes, which nothing else in a game uses: how the helper knows the camera's picture.
+        const int w = picture.width() | 1, h = picture.height() | 1;
+        const auto started = view->client->helper().request("live start " + std::to_string(w) + " " + std::to_string(h), &e,
+                                                              std::chrono::seconds(10));
+        if (!started || started->rfind("ok ", 0) != 0) {
+            *why = tr("the game view needs a game that draws with Direct3D 11");
+            return false;
+        }
+        // 90 degrees across, as the window expects (Unity's field of view is the height's).
+        const double fov = 2 * std::atan(static_cast<double>(h) / w) * 180 / 3.14159265358979;
+        const auto camera = view->client->map_camera_start(w, h, unityText(at), fov, 5000, &e);
+        if (!camera) {
+            std::string ignored;
+            view->client->helper().request("live stop", &ignored, std::chrono::seconds(10));
+            *why = QString::fromStdString(e);
+            return false;
+        }
+        view->client->map_camera_enable(*camera, false, &e);  // drawn on request from now on
+        view->camera = camera;
+        view->at = at;
+        {
+            std::lock_guard hold(view->aimLock);
+            view->aim.reset();
+        }
+        view->on = true;
+        view->liveName = started->substr(3);
+        view->live.reset();
+        view->liveSeen = 0;
+        emit logMessage(tr("Map: a camera is above the player for the game view."));
+        return true;
+    };
+    hooks.cameraOff = [this, view] {
+        std::lock_guard call(view->callLock);
+        if (!view->camera || !view->client) return;
+        std::string e;
+        view->live.reset();
+        if (!view->client->map_camera_stop(*view->camera, &e)) {
+            emit logMessage(tr("Map: couldn't take the camera out (%1).").arg(QString::fromStdString(e)));
+        }
+        view->client->helper().request("live stop", &e, std::chrono::seconds(10));
+        view->camera.reset();
+        view->on = false;
+        view->liveName.clear();
+    };
+    hooks.aim = [view](const mmod::unreal::Position& to) {
+        std::lock_guard hold(view->aimLock);
+        view->aim = to;
+    };
+    hooks.live = [view] { return view->on.load(); };
+    hooks.frame = [view](MapDialog::Look) -> MapDialog::Picture {
+        std::unique_lock call(view->callLock);
+        if (!view->camera || !view->client) return {};
+        std::string e;
+        std::optional<mmod::unreal::Position> aim;
+        {
+            std::lock_guard hold(view->aimLock);
+            aim = view->aim;
+        }
+        if (aim && (aim->x != view->at.x || aim->y != view->at.y || aim->z != view->at.z) &&
+            view->client->scene_set(view->camera->object, "position", unityText(*aim), &e)) {
+            view->at = *aim;
+        }
+        const mmod::unreal::Position from = view->at;
+        if (!view->live) view->live = mmod::LiveView::open(view->liveName, &e);
+        if (!view->live || !view->client->map_camera_draw(*view->camera, &e)) return {};
+        const std::uint32_t drawing = ++view->drawings;
+        std::string ignored;
+        view->client->helper().request("live want " + std::to_string(drawing), &ignored, std::chrono::seconds(5));
+        mmod::LiveView* live = view->live.get();
+        std::uint64_t seenBefore = view->liveSeen;
+        call.unlock();  // the window can move or stop the camera while the picture comes
+        mmod::LiveView::Frame frame;
+        for (int wait = 0; wait < 100; ++wait) {
+            if (live->latest(seenBefore, &frame) && frame.drawing >= drawing) break;
+            frame.number = 0;
+            QThread::msleep(3);
+        }
+        call.lock();
+        if (!view->camera || view->live.get() != live || !frame.number) return {};
+        view->liveSeen = frame.number;
+        bool drawn = false;
+        for (std::size_t i = 0; i + 3 < frame.rgba.size() && !drawn; i += 4 * 97) {
+            drawn = frame.rgba[i] || frame.rgba[i + 1] || frame.rgba[i + 2];
+        }
+        if (!drawn || frame.rgba.size() < static_cast<std::size_t>(frame.width) * frame.height * 4) return {};
+        return {unityPicture(frame, &view->gain), from};
+    };
+    // What's at a point of a picture taken from `from`: the game's physics along that line of sight.
+    hooks.pick = [this, id](double u, double v, double aspect, const mmod::unreal::Position& from,
+                        QString* why) -> std::optional<mmod::unreal::Position> {
+        // 90 degrees across: the picture's edges are as far out as the camera is high.
+        const double dx = 2 * u - 1, dy = (2 * v - 1) / std::max(aspect, 0.1);
+        const double length = std::sqrt(dx * dx + dy * dy + 1);
+        std::string e;
+        bool missed = false;
+        if (client_) {
+            if (const auto hit = client_->scene_ray({from.x, from.z, -from.y}, {dx / length, -1 / length, -dy / length}, 5000, &e, &missed)) {
+                return mmod::unreal::Position{(*hit)[0], -(*hit)[2], (*hit)[1]};
+            }
+        }
+        if (missed) {
+            *why = tr("there's nothing solid there");
+            return std::nullopt;
+        }
+        // No physics to ask: where that line of sight meets the player's height.
+        std::optional<mmod::unreal::Position> player;
+        if (client_) {
+            if (const auto node = client_->scene_object(id, &e)) player = unityToMap(node->position);
+        }
+        const double height = player ? player->z : from.z - 25;
+        const double down = std::max(from.z - height, 1.0);
+        return mmod::unreal::Position{from.x + dx * down, from.y + dy * down, height};
     };
     map_ = new MapDialog(std::move(hooks), this);
     map_->setWindowTitle(tr("Map: %1").arg(name));

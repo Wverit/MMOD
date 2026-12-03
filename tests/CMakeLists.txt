@@ -73,7 +73,7 @@ get_filename_component(_qt_bin "${_qmake}" DIRECTORY)
 file(TO_CMAKE_PATH "$ENV{WINDIR}/Fonts" _win_fonts)
 add_test(NAME gui_main_window COMMAND mmod_gui_tests -o gui_main_window.log,txt)  # the Qt tests' own report (their console output is lost)
 set_tests_properties(gui_main_window PROPERTIES
-    TIMEOUT 60
+    TIMEOUT 120  # its all-types scan reads the whole test process: slow when the machine is busy
     # Offscreen: no window pops up during the build. Unset it to watch the test run.
     # The build folder only has the Windows platform plugin, so point Qt at its full plugin folder.
     ENVIRONMENT_MODIFICATION

@@ -43,7 +43,7 @@ double percentile(std::vector<double> v, double p) {
     return v[k];
 }
 
-constexpr double kStartHeight = 2500;  // the game view's camera: 25 m above the player
+constexpr double kStartHeight = 25;  // the game view's camera: 25 m above the player (times metre())
 constexpr double kStanding = 120;      // a teleport puts the player this far above the spot
 
 }  // namespace
@@ -524,8 +524,8 @@ MapDialog::MapDialog(Hooks hooks, QWidget* parent) : QDialog(parent), hooks_(std
         if (!camera_ || !dragStart_) return;
         // The camera goes along as the mouse moves: 90° across, the picture is twice the camera's
         // height above the ground (the player's level) wide.
-        const double ground = player_ ? player_->z : dragStart_->z - kStartHeight;
-        const double across = 2 * std::max(dragStart_->z - ground, 100.0);
+        const double ground = player_ ? player_->z : dragStart_->z - kStartHeight * metre();
+        const double across = 2 * std::max(dragStart_->z - ground, metre());
         const double aspect = game_->frame().isNull() ? 16.0 / 9 : double(game_->frame().width()) / game_->frame().height();
         setCameraTarget({dragStart_->x - du * across, dragStart_->y - dv * across / aspect, dragStart_->z});
     });
@@ -668,7 +668,7 @@ void MapDialog::updatePreview() {
     }
     // The picture was taken from frameCamera_; the camera is at camera_ now (and the wheel may want
     // it nearer still): move and scale the picture to match until the next one comes.
-    const double ground = player_ ? player_->z : frameCamera_->z - kStartHeight;
+    const double ground = player_ ? player_->z : frameCamera_->z - kStartHeight * metre();
     const double aboveThen = std::max(frameCamera_->z - ground, 1.0);
     const double aboveNow = std::max(camera_->z - ground, 1.0);
     const double zoom = aboveThen / aboveNow;
@@ -682,8 +682,8 @@ void MapDialog::zoomBy(double factor) {
         return;
     }
     // The camera nearer to the player or further away (between 3 m and 2 km above them).
-    const double ground = player_ ? player_->z : camera_->z - kStartHeight;
-    const double above = std::clamp((camera_->z - ground) / factor, 300.0, 200000.0);
+    const double ground = player_ ? player_->z : camera_->z - kStartHeight * metre();
+    const double above = std::clamp((camera_->z - ground) / factor, 3 * metre(), 2000 * metre());
     setCameraTarget({camera_->x, camera_->y, ground + above});
 }
 
@@ -740,7 +740,7 @@ bool MapDialog::setGameView(bool on, QString* error) {
         return false;
     }
     QString why;
-    const mmod::unreal::Position at{player_->x, player_->y, player_->z + kStartHeight};
+    const mmod::unreal::Position at{player_->x, player_->y, player_->z + kStartHeight * metre()};
     // Pictures in the view's proportions, at most 800 across (bigger ones hold the game up longer).
     const QSize area = pages_->size().isEmpty() ? QSize(16, 9) : pages_->size();
     const int across = std::min(800, std::max(320, area.width()));
@@ -754,7 +754,7 @@ bool MapDialog::setGameView(bool on, QString* error) {
     sentCamera_ = at;
     frameCamera_.reset();
     gameButton_->setChecked(true);
-    effectsBox_->setVisible(true);
+    effectsBox_->setVisible(hooks_.effectsSwitch);
     followBox_->setVisible(true);
     pages_->setCurrentWidget(game_);
     game_->setFrame({});
@@ -812,7 +812,7 @@ bool MapDialog::goToPicked(double u, double v, QString* error) {
         if (error) *error = tr("Didn't go: %1").arg(why);
         return false;
     }
-    const mmod::unreal::Position to{hit->x, hit->y, hit->z + kStanding};
+    const mmod::unreal::Position to{hit->x, hit->y, hit->z + kStanding / 100 * metre()};
     if (!hooks_.teleport(to, &why)) {
         if (error) *error = tr("Didn't go: %1").arg(why);
         return false;

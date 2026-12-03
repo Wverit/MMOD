@@ -4,6 +4,8 @@
 #include <QWidget>
 
 #include <memory>
+#include <optional>
+#include <utility>
 
 namespace mmod::mono {
 class Client;
@@ -47,6 +49,10 @@ public:
     // Right-click an object > Map, with this as the player…: the overhead map of the scene's
     // objects, the object as the player (double-click teleports it).
     MapDialog* openMap(qint32 id, const QString& name);
+    // The player's object, as the Open map button finds it: the one object tagged Player, or what
+    // the main camera is part of, or the top-level object right under the main camera. Empty with
+    // *why if MMOD can't tell.
+    std::optional<std::pair<qint32, QString>> findPlayer(QString* why);
     // Lists an object's components under the tree (also when it's selected); how many.
     int showComponents(qint32 id);
 
@@ -65,6 +71,7 @@ private:
     QPointer<MapDialog> map_;
     QLabel* status_ = nullptr;
     QPushButton* refresh_ = nullptr;
+    QPushButton* mapButton_ = nullptr;
     QTreeWidget* tree_ = nullptr;
     QListWidget* components_ = nullptr;
     bool filling_ = false;

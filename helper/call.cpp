@@ -456,6 +456,178 @@ std::string scene(Runtime& r, const SceneMethods& m, const std::vector<std::stri
         if (w.cut) out += "+\t1\n";
         return out;
     }
+    if (what == "tagged" && request.size() == 2) {
+        if (!m.withTag) return "error this game's Unity can't find objects by tag";
+        void* tag = r.newString(request[1]);
+        void* params[1] = {tag};
+        void* list = nullptr;
+        if (!invokeOk(r, m.withTag, nullptr, params, &list)) return "error there's no tag " + request[1] + " in this game";
+        std::string out = "ok\n";
+        const std::size_t n = list ? r.arrayLength(list) : 0;
+        for (std::size_t i = 0; i < n && i < 64; ++i) {
+            if (void* go = r.arrayItem(list, i)) out += node(r, m, go);
+        }
+        return out;
+    }
+    if (what == "ray" && request.size() == 4) {
+        // Physics.Raycast(origin, direction, out hit, max, all layers, ignoring triggers): where the
+        // ray first meets something solid.
+        if (!m.raycast) return "error this game's Unity can't cast rays (Physics was left out of the build)";
+        alignas(16) float origin[4] = {};
+        alignas(16) float direction[4] = {};
+        if (!readVector3(request[1], origin) || !readVector3(request[2], direction)) return "error give the ray as x,y,z x,y,z";
+        float most = static_cast<float>(std::atof(request[3].c_str()));
+        std::int32_t layers = -1;
+        std::int32_t triggers = 1;  // QueryTriggerInteraction.Ignore
+        alignas(16) std::uint8_t hit[128] = {};
+        void* params[6] = {origin, direction, hit, &most, &layers, &triggers};
+        void* boxed = nullptr;
+        if (!invokeOk(r, m.raycast, nullptr, params, &boxed) || !boxed) return "error Unity couldn't cast the ray (it threw)";
+        if (!*static_cast<std::uint8_t*>(r.unbox(boxed))) return "ok none";
+        const auto* p = reinterpret_cast<const float*>(hit);  // RaycastHit starts with its point
+        char text[96];
+        std::snprintf(text, sizeof text, "ok %.9g,%.9g,%.9g", p[0], p[1], p[2]);
+        return text;
+    }
+    if (what == "maincamera") {
+        if (!m.mainCamera) return "error this game's Unity can't say which camera is the main one";
+        void* cam = nullptr;
+        if (!invokeOk(r, m.mainCamera, nullptr, nullptr, &cam) || !cam) return "error there's no main camera now";
+        void* go = nullptr;
+        if (!invokeOk(r, m.ownerObject, cam, nullptr, &go) || !go) return "error the main camera has no object";
+        return "ok\n" + node(r, m, go);
+    }
+    if (what == "camera" && request.size() == 6) {
+        // The map's camera: a new object with a Camera, looking straight down, drawing into a picture
+        // of its own (never onto the screen).
+        if (!m.newGameObject || !m.addComponent || !m.camera || !m.renderTexture || !m.newRenderTexture ||
+            !m.setTargetTexture || !m.setFieldOfView || !m.setFarClip || !m.setRotation || !m.setPosition) {
+            return "error this game's Unity can't make a camera (parts of it were left out of the build)";
+        }
+        std::int32_t w = std::atoi(request[1].c_str());
+        std::int32_t h = std::atoi(request[2].c_str());
+        alignas(16) float at[4] = {};
+        if (w < 16 || h < 16 || w > 4096 || h > 4096 || !readVector3(request[3], at)) return "error bad camera request";
+        float fov = static_cast<float>(std::atof(request[4].c_str()));
+        float farClip = static_cast<float>(std::atof(request[5].c_str()));
+        float nearClip = 0.3f;
+        void* ignored = nullptr;
+        void* go = r.newObject(m.gameObject);
+        if (!go) return "error Unity couldn't make an object";
+        {
+            void* params[1] = {r.newString("MMOD map camera")};
+            if (!invokeOk(r, m.newGameObject, go, params, &ignored)) return "error Unity couldn't make an object (it threw)";
+        }
+        void* cam = nullptr;
+        {
+            void* params[1] = {r.typeObject(m.camera)};
+            if (!invokeOk(r, m.addComponent, go, params, &cam) || !cam) {
+                if (m.destroy) {
+                    void* dp[1] = {go};
+                    invokeOk(r, m.destroy, nullptr, dp, &ignored);
+                }
+                return "error Unity couldn't add a camera";
+            }
+        }
+        void* picture = r.newObject(m.renderTexture);
+        {
+            std::int32_t depth = 24;
+            void* params[3] = {&w, &h, &depth};
+            if (!picture || !invokeOk(r, m.newRenderTexture, picture, params, &ignored)) {
+                if (m.destroy) {
+                    void* dp[1] = {go};
+                    invokeOk(r, m.destroy, nullptr, dp, &ignored);
+                }
+                return "error Unity couldn't make the camera's picture";
+            }
+        }
+        // Drawn as the game's own camera draws (its culling, clear and render settings: some shaders
+        // only work with them), then placed and aimed as the map's.
+        if (m.copyFrom && m.mainCamera) {
+            void* main = nullptr;
+            if (invokeOk(r, m.mainCamera, nullptr, nullptr, &main) && main) {
+                void* params[1] = {main};
+                invokeOk(r, m.copyFrom, cam, params, &ignored);
+            }
+        }
+        bool fine = true;
+        {
+            void* params[1] = {&fov};
+            fine &= invokeOk(r, m.setFieldOfView, cam, params, &ignored);
+        }
+        {
+            void* params[1] = {&farClip};
+            fine &= invokeOk(r, m.setFarClip, cam, params, &ignored);
+        }
+        if (m.setNearClip) {
+            void* params[1] = {&nearClip};
+            invokeOk(r, m.setNearClip, cam, params, &ignored);
+        }
+        void* t = nullptr;
+        fine &= invokeOk(r, m.transform, go, nullptr, &t) && t;
+        if (t) {
+            // Pitched 90 degrees down about X: looking along -Y, its top towards +Z (north).
+            alignas(16) float q[4] = {0.70710678f, 0, 0, 0.70710678f};
+            void* rp[1] = {q};
+            fine &= invokeOk(r, m.setRotation, t, rp, &ignored);
+            void* pp[1] = {at};
+            fine &= invokeOk(r, m.setPosition, t, pp, &ignored);
+        }
+        {
+            void* params[1] = {picture};  // last: it draws from the next frame on
+            fine &= invokeOk(r, m.setTargetTexture, cam, params, &ignored);
+        }
+        std::int32_t goId = 0;
+        std::int32_t pictureId = 0;
+        std::int32_t camId = 0;
+        intResult(r, m.instanceId, go, &goId);
+        intResult(r, m.instanceId, picture, &pictureId);
+        intResult(r, m.instanceId, cam, &camId);
+        if (!fine) {
+            if (m.destroy) {
+                void* dp[1] = {go};
+                invokeOk(r, m.destroy, nullptr, dp, &ignored);
+                void* dq[1] = {picture};
+                invokeOk(r, m.destroy, nullptr, dq, &ignored);
+            }
+            return "error Unity refused to set the camera up";
+        }
+        return "ok " + std::to_string(goId) + " " + std::to_string(pictureId) + " " + std::to_string(camId);
+    }
+    if ((what == "camdraw" || what == "camenable") && request.size() >= 2) {
+        // The map's camera (its Camera's ID): one picture now (Render), or drawing every frame on/off.
+        char* end = nullptr;
+        std::int32_t id = static_cast<std::int32_t>(std::strtol(request[1].c_str(), &end, 10));
+        void* params[1] = {&id};
+        void* cam = nullptr;
+        if (!invokeOk(r, m.fromId, nullptr, params, &cam) || !cam || !m.camera || !r.isSubclass(r.classOf(cam), m.camera)) {
+            return "error the map's camera is gone (the scene may have changed)";
+        }
+        void* ignored = nullptr;
+        if (what == "camdraw") {
+            if (!m.render) return "error this game's Unity can't draw a camera on request";
+            return invokeOk(r, m.render, cam, nullptr, &ignored) ? "ok" : "error Unity couldn't draw the camera (it threw)";
+        }
+        if (!m.setEnabled || request.size() < 3) return "error this game's Unity can't switch a camera";
+        std::uint8_t on = request[2] == "1" ? 1 : 0;
+        void* ep[1] = {&on};
+        return invokeOk(r, m.setEnabled, cam, ep, &ignored) ? "ok" : "error Unity refused (it threw)";
+    }
+    if (what == "uncamera" && request.size() == 3) {
+        if (!m.destroy) return "error this game's Unity can't take objects out";
+        void* ignored = nullptr;
+        for (int i = 1; i <= 2; ++i) {
+            char* end = nullptr;
+            std::int32_t id = static_cast<std::int32_t>(std::strtol(request[i].c_str(), &end, 10));
+            if (!id) continue;
+            void* params[1] = {&id};
+            void* object = nullptr;
+            if (!invokeOk(r, m.fromId, nullptr, params, &object) || !object) continue;  // gone already
+            void* dp[1] = {object};
+            invokeOk(r, m.destroy, nullptr, dp, &ignored);
+        }
+        return "ok";
+    }
     if (what == "roots") {
         std::int32_t count = 0;
         if (!intResult(r, m.sceneCount, nullptr, &count)) return "error Unity couldn't say which scenes are loaded";
@@ -494,6 +666,18 @@ std::string scene(Runtime& r, const SceneMethods& m, const std::vector<std::stri
     void* go = gameObjectById(r, m, request[1], &error);
     if (!go) return "error " + error;
     if (what == "get") return "ok\n" + node(r, m, go);
+    if (what == "root") {
+        // The object at the top of the one asked about (itself if it's at the top).
+        if (!m.root) return "error this game's Unity can't say what an object is part of";
+        void* t = nullptr;
+        void* top = nullptr;
+        void* topObject = nullptr;
+        if (!invokeOk(r, m.transform, go, nullptr, &t) || !t || !invokeOk(r, m.root, t, nullptr, &top) || !top ||
+            !invokeOk(r, m.ownerObject, top, nullptr, &topObject) || !topObject) {
+            return "error Unity couldn't say what it's part of";
+        }
+        return "ok\n" + node(r, m, topObject);
+    }
     if (what == "components") {
         if (!m.components || !m.component) return "error this game's Unity can't list an object's components";
         // GetComponentsInternal(typeof(Component), useSearchTypeAsArrayReturnType: false, recursive: false,

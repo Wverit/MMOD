@@ -56,6 +56,8 @@ public:
     virtual void* virtualMethod(void* object, void* method) = 0;
     // A boxed struct's (or number's) data.
     virtual void* unbox(void* boxed) = 0;
+    // A new object of a class (its constructor not run yet).
+    virtual void* newObject(void* klass) = 0;
 
     // Found beforehand (under the runtime's lock), for Unity objects by name; null outside Unity.
     void* unityObject = nullptr;  // the class UnityEngine.Object
@@ -110,6 +112,25 @@ struct SceneMethods {
     void* setScale = nullptr;     // Transform:set_localScale(Vector3) (optional)
     void* component = nullptr;    // the class UnityEngine.Component
     void* components = nullptr;   // GameObject:GetComponentsInternal(Type, bool, bool, bool, bool, object) (optional)
+    // The map's camera and finding the player (all optional: a game may have left any out).
+    void* newGameObject = nullptr;     // GameObject:.ctor(string)
+    void* addComponent = nullptr;      // GameObject:AddComponent(Type)
+    void* camera = nullptr;            // the class UnityEngine.Camera
+    void* renderTexture = nullptr;     // the class UnityEngine.RenderTexture
+    void* newRenderTexture = nullptr;  // RenderTexture:.ctor(int, int, int)
+    void* setTargetTexture = nullptr;  // Camera:set_targetTexture
+    void* setFieldOfView = nullptr;    // Camera:set_fieldOfView
+    void* setNearClip = nullptr;       // Camera:set_nearClipPlane
+    void* setFarClip = nullptr;        // Camera:set_farClipPlane
+    void* setRotation = nullptr;       // Transform:set_rotation(Quaternion)
+    void* destroy = nullptr;           // Object:Destroy(Object)
+    void* withTag = nullptr;           // GameObject:FindGameObjectsWithTag(string)
+    void* mainCamera = nullptr;        // Camera:get_main
+    void* render = nullptr;            // Camera:Render()
+    void* copyFrom = nullptr;          // Camera:CopyFrom(Camera)
+    void* root = nullptr;              // Transform:get_root
+    void* raycast = nullptr;           // Physics:Raycast(Vector3, Vector3, out RaycastHit, float, int, QueryTriggerInteraction)
+    void* setEnabled = nullptr;        // Behaviour:set_enabled(bool)
     std::string missing;          // a needed one the game doesn't have ("" if all are there)
 };
 
@@ -120,6 +141,14 @@ struct SceneMethods {
 //   set <id> active <0|1>  -> "ok <old value>"
 //   set <id> position|scale <x,y,z> -> "ok <old x,y,z>"
 //   components <id>        -> "ok\n" + "C\t<address hex>\t<Namespace.Class>" per component
+//   walk <levels> <most> <ms> -> "ok\n" + the shown objects, the top first ("+\t1" if cut short)
+//   camera <w> <h> <x,y,z> <vertical fov> <far> -> "ok <object id> <picture id> <camera id>": the map's camera,
+//                             looking straight down (north up), drawing into a w x h picture
+//   uncamera <object id> <picture id> -> "ok": both taken out again
+//   tagged <tag>           -> "ok\n" + the objects with that tag;  maincamera -> "ok\n" + its object
+//   camdraw <camera id>    -> "ok": one picture now;  camenable <camera id> <0|1> -> "ok"
+//   root <id>              -> "ok\n" + the object at the top of the one asked about
+//   ray <x,y,z> <dx,dy,dz> <max> -> "ok <x,y,z>" where it first meets something solid, or "ok none"
 // An object is "N\t<id>\t<name>\t<active 0/1>\t<children>\t<x,y,z position>\t<x,y,z scale or ->".
 // Long lists stop at kMaxSceneNodes ("+\t<how many more>" says so).
 constexpr int kMaxSceneNodes = 3000;

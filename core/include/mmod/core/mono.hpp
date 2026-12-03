@@ -8,6 +8,7 @@
 // strings, arrays and Lists the same way, so everything below works for both; paths start with
 // mono: or il2cpp: (either works in either kind of game).
 
+#include <array>
 #include <cstdint>
 #include <filesystem>
 #include <map>
@@ -264,6 +265,29 @@ public:
     // game's time (*cut says so).
     std::optional<std::vector<SceneNode>> scene_walk(int levels, int most, int ms, std::string* error = nullptr,
                                                      bool* cut = nullptr);
+    // The objects with a tag (e.g. "Player"), and the main camera's object.
+    std::optional<std::vector<SceneNode>> scene_tagged(std::string_view tag, std::string* error = nullptr);
+    std::optional<SceneNode> scene_main_camera(std::string* error = nullptr);
+    // The object at the top of this one (itself if it's at the top).
+    std::optional<SceneNode> scene_root(std::int32_t id, std::string* error = nullptr);
+    // Where a ray from `from` along `direction` (Unity's x, y, z) first meets something solid (the
+    // game's physics), within `most` units. Empty with *missed set if it meets nothing.
+    std::optional<std::array<double, 3>> scene_ray(const std::array<double, 3>& from, const std::array<double, 3>& direction,
+                                                   double most, std::string* error = nullptr, bool* missed = nullptr);
+    // The map's camera: a new object at `at` ("x,y,z") looking straight down (north up), with a
+    // vertical field of view of `fov` degrees, drawing into a w x h picture of its own (not the
+    // screen). Moved with scene_set(object, "position", ...); map_camera_stop takes both out.
+    struct MapCamera {
+        std::int32_t object = 0;
+        std::int32_t picture = 0;
+        std::int32_t camera = 0;  // its Camera component
+    };
+    std::optional<MapCamera> map_camera_start(int width, int height, std::string_view at, double fov, double far_clip,
+                                              std::string* error = nullptr);
+    bool map_camera_stop(const MapCamera& camera, std::string* error = nullptr);
+    // One picture now (Camera.Render), or the camera drawing every frame (on) or not (off).
+    bool map_camera_draw(const MapCamera& camera, std::string* error = nullptr);
+    bool map_camera_enable(const MapCamera& camera, bool on, std::string* error = nullptr);
     // An object's components (Transform, the game's own scripts): where each is and its class.
     std::optional<std::vector<std::pair<Address, std::string>>> scene_components(std::int32_t id, std::string* error = nullptr);
     // Changes "active" ("0"/"1"), "position" or "scale" ("x,y,z") of an object, on the game's main

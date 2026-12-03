@@ -102,6 +102,7 @@ struct Api {
     void* (*runtime_invoke)(void*, void*, void**, void**) = nullptr;
     void* (*signature_get_params)(void*, void**) = nullptr;
     void* (*string_new)(void*, const char*) = nullptr;
+    void* (*object_new)(void*, void*) = nullptr;
     void* (*object_to_string)(void*, void**) = nullptr;
     char* (*string_to_utf8)(void*) = nullptr;
     void* (*type_get_object)(void*, void*) = nullptr;
@@ -203,6 +204,7 @@ const char* load(std::string* error) {
             look(m, g_api.runtime_invoke, "mono_runtime_invoke");
             look(m, g_api.signature_get_params, "mono_signature_get_params");
             look(m, g_api.string_new, "mono_string_new");
+            look(m, g_api.object_new, "mono_object_new");
             look(m, g_api.object_to_string, "mono_object_to_string");
             look(m, g_api.string_to_utf8, "mono_string_to_utf8");
             look(m, g_api.type_get_object, "mono_type_get_object");
@@ -465,6 +467,7 @@ public:
     void* typeObject(void* klass) override {
         return g_api.type_get_object(g_api.get_root_domain(), g_api.class_get_type(klass));
     }
+    void* newObject(void* klass) override { return g_api.object_new ? g_api.object_new(g_api.get_root_domain(), klass) : nullptr; }
     std::size_t arrayLength(void* array) override { return g_api.array_length(array); }
     void* arrayItem(void* array, std::size_t index) override {
         return *reinterpret_cast<void**>(g_api.array_addr_with_size(array, sizeof(void*), index));
@@ -727,6 +730,24 @@ void findSceneMethods(call::SceneMethods* m, MonoCalls* runtime) {
     m->setScale = need("UnityEngine.Transform:set_localScale", 1, true);
     m->component = findClass("UnityEngine", "Component");
     m->components = need("UnityEngine.GameObject:GetComponentsInternal", 6, true);
+    m->newGameObject = need("UnityEngine.GameObject:.ctor", 1, true);
+    m->addComponent = need("UnityEngine.GameObject:AddComponent", 1, true);
+    m->camera = findClass("UnityEngine", "Camera");
+    m->renderTexture = findClass("UnityEngine", "RenderTexture");
+    m->newRenderTexture = need("UnityEngine.RenderTexture:.ctor", 3, true);
+    m->setTargetTexture = need("UnityEngine.Camera:set_targetTexture", 1, true);
+    m->setFieldOfView = need("UnityEngine.Camera:set_fieldOfView", 1, true);
+    m->setNearClip = need("UnityEngine.Camera:set_nearClipPlane", 1, true);
+    m->setFarClip = need("UnityEngine.Camera:set_farClipPlane", 1, true);
+    m->setRotation = need("UnityEngine.Transform:set_rotation", 1, true);
+    m->destroy = need("UnityEngine.Object:Destroy", 1, true);
+    m->withTag = need("UnityEngine.GameObject:FindGameObjectsWithTag", 1, true);
+    m->mainCamera = need("UnityEngine.Camera:get_main", 0, true);
+    m->render = need("UnityEngine.Camera:Render", 0, true);
+    m->copyFrom = need("UnityEngine.Camera:CopyFrom", 1, true);
+    m->raycast = need("UnityEngine.Physics:Raycast", 6, true);
+    m->root = need("UnityEngine.Transform:get_root", 0, true);
+    m->setEnabled = need("UnityEngine.Behaviour:set_enabled", 1, true);
     runtime->getName = need("UnityEngine.Object:get_name", 0);
 }
 
