@@ -1178,6 +1178,17 @@ void MainWindowTest::saveEditorValues() {
         expected.replace("\"hp\": 10", "\"hp\": 99").replace("Vector2(1, 2)", "Vector2(5, 6)").replace("muted=false", "muted=true");
         QCOMPARE(editor.data(), expected);
     }
+    // An INI file's Windows path in quotes isn't Godot text: shown and written exactly as it is.
+    {
+        mmod::app::SaveEditor editor;
+        editor.setAttribute(Qt::WA_DeleteOnClose, false);
+        QVERIFY(editor.openFile(writeFile(QStringLiteral("game.ini"), "[Paths]\nsaves=\"C:\\Games\\Saves\"\n"), &error));
+        const int saves = editor.fieldIndex(QStringLiteral("[Paths] saves"));
+        QVERIFY(saves >= 0);
+        QCOMPARE(editor.fields().fields[saves].value, QStringLiteral("\"C:\\Games\\Saves\""));
+        QVERIFY(editor.setField(saves, QStringLiteral("\"D:\\Saves\""), &error));
+        QCOMPARE(editor.data(), QByteArray("[Paths]\nsaves=\"D:\\Saves\"\n"));
+    }
 
     // Godot's binary values (FileAccess.store_var): Godot 4, then Godot 3.
     auto u32 = [](QByteArray& b, quint32 v) { b.append(reinterpret_cast<const char*>(&v), 4); };

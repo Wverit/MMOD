@@ -232,6 +232,9 @@ bool unquote(const QByteArray& v, QString* text) {
         if (c == '\\') {
             if (i + 2 >= v.size()) return false;
             const char e = v[++i];
+            // Only Godot's escapes; anything else (a Windows path in an INI file, "C:\Games") is
+            // left as it is: the value is shown and written exactly as in the file.
+            if (e != 'n' && e != 't' && e != 'r' && e != '"' && e != '\\') return false;
             c = e == 'n' ? '\n' : e == 't' ? '\t' : e == 'r' ? '\r' : e;
         }
         raw += c;
