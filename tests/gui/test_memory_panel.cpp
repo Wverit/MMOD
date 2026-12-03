@@ -1022,6 +1022,14 @@ void MemoryPanelTest::decompileTab() {
     QVERIFY2(panel->renameShown(QStringLiteral("DrainHunger"), QStringLiteral("takes 1 off hunger"), &error), qPrintable(error));
     QVERIFY2(panel->code().startsWith(QStringLiteral("// Note: takes 1 off hunger")), qPrintable(panel->code()));
     QVERIFY(panel->code().contains(QStringLiteral("DrainHunger(")));
+    // Your types and a signature: the parameter reads as a struct (saved with the project too).
+    QVERIFY(!panel->setTypes(QStringLiteral("struct Broken { NoSuchType x; };"), &error));
+    QVERIFY2(error.contains(QStringLiteral("struct Broken")), qPrintable(error));
+    QVERIFY2(panel->setTypes(QStringLiteral("struct Hunger {\n    int value;  // 0x0\n};"), &error), qPrintable(error));
+    QVERIFY(!panel->setShownSignature(QStringLiteral("void DrainHunger(NoSuchType *h)"), &error));
+    QVERIFY2(panel->setShownSignature(QStringLiteral("void DrainHunger(Hunger *hunger)"), &error), qPrintable(error));
+    QVERIFY2(panel->code().contains(QStringLiteral("hunger->value")), qPrintable(panel->code()));
+    QCOMPARE(panel->shownSignature(), QStringLiteral("void DrainHunger(Hunger *hunger)"));
     const QString project = QDir::temp().filePath(QStringLiteral("mmod-names-%1.mmod").arg(QCoreApplication::applicationPid()));
     QVERIFY2(window.saveProject(project, &error), qPrintable(error));
     window.newProject();
@@ -1033,6 +1041,7 @@ void MemoryPanelTest::decompileTab() {
     // Who calls it: the hunger thread, which also sleeps (Sleep, through the import table).
     QVERIFY2(panel->decompileAt(hungerCode_, &error), qPrintable(error));
     QVERIFY(panel->code().contains(QStringLiteral("DrainHunger(")));
+    QVERIFY2(panel->code().contains(QStringLiteral("hunger->value")), qPrintable(panel->code()));
     QVERIFY2(panel->showCallers(&error) >= 1, qPrintable(error));
     QVERIFY2(panel->openResult(0, &error), qPrintable(error));
     QVERIFY2(panel->code().contains(QStringLiteral("Sleep")), qPrintable(panel->code()));
@@ -1080,6 +1089,7 @@ void MemoryPanelTest::decompileTab() {
     QVERIFY2(panel->decompileInFile(fileImage->image_base() + (hungerCode_ - exe->base), &error), qPrintable(error));
     QVERIFY2(panel->code().contains(QStringLiteral("DrainHunger(")), qPrintable(panel->code()));
     QVERIFY(panel->code().contains(QStringLiteral("// Called by: ")));
+    QVERIFY2(panel->code().contains(QStringLiteral("hunger->value")), qPrintable(panel->code()));  // your types here too
     const QString hungerStart = window.findChild<QLineEdit*>(QStringLiteral("decompileTargetEdit"))->text();
 
     // Going round the program: its callers, back, forward, and by a name in the code.

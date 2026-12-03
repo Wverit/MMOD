@@ -719,6 +719,25 @@ void CliTest::programFiles() {
     r = cli({"file_decompile", "file=" + exe, "target=SetsTheTitle"});
     QVERIFY2(r.exit == 0 && r.out.contains("SetsTheTitle(") && r.out.contains("// Note: calls SetConsoleTitleW"), qPrintable(r.out + r.err));
 
+    // Your types and a signature for it.
+    r = cli({"define_types", "c=struct Broken { NoSuchType x; };"});
+    QVERIFY2(r.exit != 0 && (r.out + r.err).contains("Not defined") && (r.out + r.err).contains("struct Broken"), qPrintable(r.out + r.err));
+    r = cli({"define_types", "c=struct Title {\n    int length;   // 0x10\n};\nenum Mode { Quiet, Loud = 3 };"});
+    QVERIFY2(r.exit == 0 && r.out.contains("struct Title, enum Mode"), qPrintable(r.out + r.err));
+    r = cli({"set_function_signature", "target=SetsTheTitle", "signature=void SetsTheTitle(Title *title, NoSuchType x)", "file=" + exe});
+    QVERIFY2(r.exit != 0 && (r.out + r.err).contains("doesn't read as C"), qPrintable(r.out + r.err));
+    r = cli({"set_function_signature", "target=SetsTheTitle", "signature=void SetsTheTitle(Title *title)", "file=" + exe});
+    QVERIFY2(r.exit == 0 && r.out.contains("the signature void SetsTheTitle(Title *title)"), qPrintable(r.out + r.err));
+    r = cli({"file_decompile", "file=" + exe, "target=SetsTheTitle"});
+    QVERIFY2(r.exit == 0 && r.out.contains("void SetsTheTitle(Title *title)"), qPrintable(r.out + r.err));
+    r = cli({"list_types"});
+    QVERIFY2(r.exit == 0 && r.out.contains("struct Title {") && r.out.contains("MMOD-TestTarget.exe+") &&
+                 r.out.contains("void SetsTheTitle(Title *title)"),
+             qPrintable(r.out + r.err));
+    QVERIFY(cli({"set_function_signature", "target=SetsTheTitle", "signature=", "file=" + exe}).exit == 0);
+    QVERIFY(cli({"define_types", "c=", "replace=true"}).exit == 0);
+    QVERIFY(cli({"list_types"}).out.contains("No types"));
+
     // Export as C: that function's file, the index, calls and strings.
     QTemporaryDir dir;
     QVERIFY(dir.isValid());

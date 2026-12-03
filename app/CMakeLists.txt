@@ -5,10 +5,12 @@ qt_add_library(mmod_app STATIC
     agent_activity.cpp
     analysis.cpp
     program_file.cpp
+    user_types.cpp
     crash_report.cpp
     crash_report.hpp
     analysis.hpp
     program_file.hpp
+    user_types.hpp
     agent_activity.hpp
     ai/assistant.cpp
     ai/assistant.hpp

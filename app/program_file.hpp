@@ -109,6 +109,8 @@ private:
     std::mutex lock_;
     std::unique_ptr<mmod::decompiler::Decompiler> decompiler_;
     int namesVersion_ = -1;  // FunctionNotes' version the decompiler was made with
+    int typesVersion_ = -1;  // and UserTypes'
+    bool current() const;
     std::map<mmod::Address, Decompiled> decompiled_;  // made with namesVersion_'s names
     bool makeDecompiler(QString* error);
     // Jumps in the function to other functions' starts (tail calls, thunks).

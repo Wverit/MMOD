@@ -5,6 +5,7 @@
 #include "../game_clock.hpp"
 #include "../decompile_panel.hpp"
 #include "../function_notes.hpp"
+#include "../user_types.hpp"
 #include "../csharp_names.hpp"
 #include "../mono_link.hpp"
 
@@ -84,7 +85,7 @@ bool Session::isReadOnly(const QString& tool) {
                                       "watch_changes", "assemble", "check_script", "injection_template", "check_lua",
                                       "mono_find_classes", "mono_describe", "mono_find_objects", "mono_method", "unity_scene", "unreal_functions",
                                       "decompile", "find_references", "find_strings", "csharp_source", "file_functions", "file_decompile",
-                                      "file_references", "file_strings", "file_search_code",
+                                      "file_references", "file_strings", "file_search_code", "list_types",
                                       "pointer_scan", "pointer_rescan"};
     return readOnly.contains(tool);
 }
@@ -377,6 +378,7 @@ ai::ToolResult Session::openProject(const QJsonObject& input) {
     QString processName;
     if (!readProjectFile(path, model_, &processName, &error, &projectExtras_)) return {error, true};
     FunctionNotes::instance().fromJson(projectExtras_.value(QStringLiteral("functions")).toArray());
+    UserTypes::instance().fromJson(projectExtras_.value(QStringLiteral("types")).toObject());
     CSharpNames::instance().fromJson(projectExtras_.value(QStringLiteral("names")).toObject());
     model_->refresh();
     return {QStringLiteral("Opened %1: %2 entries%3.")
@@ -394,6 +396,11 @@ ai::ToolResult Session::saveProject(const QJsonObject& input) {
         projectExtras_[QStringLiteral("functions")] = FunctionNotes::instance().toJson();
     } else {
         projectExtras_.remove(QStringLiteral("functions"));
+    }
+    if (!UserTypes::instance().empty()) {
+        projectExtras_[QStringLiteral("types")] = UserTypes::instance().toJson();
+    } else {
+        projectExtras_.remove(QStringLiteral("types"));
     }
     if (CSharpNames::instance().count() > 0) {
         projectExtras_[QStringLiteral("names")] = CSharpNames::instance().toJson();

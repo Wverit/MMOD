@@ -14,6 +14,7 @@
 
 #include "format.hpp"
 #include "function_notes.hpp"
+#include "user_types.hpp"
 
 namespace mmod::app {
 namespace {
@@ -131,6 +132,10 @@ QString ProgramFile::describe(const mmod::ProgramFunction& f, int maxEach) const
     return lines.join('\n');
 }
 
+bool ProgramFile::current() const {
+    return namesVersion_ == FunctionNotes::instance().version() && typesVersion_ == UserTypes::instance().version();
+}
+
 bool ProgramFile::makeDecompiler(QString* error) {
     const mmod::PeImage* img = &image_;
     mmod::decompiler::CodeSource source;
@@ -144,6 +149,7 @@ bool ProgramFile::makeDecompiler(QString* error) {
     };
     std::string why;
     const int version = FunctionNotes::instance().version();
+    const int typesVersion = UserTypes::instance().version();
     decompiler_ = mmod::decompiler::Decompiler::create(source, mmod::decompiler::default_language_dir(), &why, !img->is_64bit());
     if (!decompiler_) {
         if (error) *error = QString::fromStdString(why);
@@ -156,7 +162,16 @@ bool ProgramFile::makeDecompiler(QString* error) {
     // Every function found has its name in calls to it (FUN_<address>, as in the list), and names
     // you gave functions of this module (in the game or here) apply here too.
     for (const auto& f : map_.functions()) decompiler_->name_function(f.start, name(f.start).toStdString());
+    // Your types and the signatures you gave this file's functions.
+    const QString prefix = fileName_ + '+';
+    UserTypes::instance().applyTo(*decompiler_, [this, &prefix](const QString& key) -> std::optional<mmod::Address> {
+        if (!key.startsWith(prefix, Qt::CaseInsensitive)) return std::nullopt;
+        bool ok = false;
+        const auto rva = key.mid(prefix.size()).toULongLong(&ok, 16);
+        return ok && rva < image_.image_size() ? std::optional<mmod::Address>(base() + rva) : std::nullopt;
+    });
     namesVersion_ = version;
+    typesVersion_ = typesVersion;
     return true;
 }
 
@@ -170,7 +185,7 @@ Decompiled ProgramFile::decompile(mmod::Address address) {
         return d;
     }
     std::lock_guard guard(lock_);
-    if (!decompiler_ || namesVersion_ != FunctionNotes::instance().version()) {
+    if (!decompiler_ || !current()) {
         decompiled_.clear();
         if (!makeDecompiler(&d.error)) return d;
     }
@@ -294,7 +309,7 @@ ProgramFile::ExportSummary ProgramFile::exportTo(const QString& folder, const QS
         {
             // Not kept (an export of a big program would keep it all in memory).
             std::lock_guard guard(lock_);
-            if (!decompiler_ || namesVersion_ != FunctionNotes::instance().version()) {
+            if (!decompiler_ || !current()) {
                 decompiled_.clear();
                 if (!makeDecompiler(&summary.error)) return summary;
             }

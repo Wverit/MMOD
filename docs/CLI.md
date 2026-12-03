@@ -347,6 +347,37 @@ Lists text strings (ASCII or UTF-16) in a module of the game that contain `text`
 | `module` | string | no | Module to search, e.g. Game.exe or UnityPlayer.dll (default: the game's EXE) |
 | `text` | string | no | Part of the text (empty: all strings) |
 
+### define_types
+
+Defines types in C for the decompiler (struct, union, enum, typedef), saved with the project: the game's objects as you work them out. A struct field with a trailing comment giving its offset (int health; // 0x9E8) is put there, so a struct can list just the fields you know. Definitions with the name of one already defined replace it. Then give a function a signature that uses them (set_function_signature) and its code reads player->health instead of *(int *)(param_1 + 0x9e8).
+
+`mmod-cli define_types <c> [replace=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `c` | string | yes | C declarations, one per line, e.g. struct Player { int health; // 0x9E8 (new line) float speed; // 0x9F0 (new line) }; |
+| `replace` | boolean | no | Replace all the types defined so far with these (default: add to them) |
+
+### list_types
+
+Shows the types defined with define_types (as C) and the signatures given to functions.
+
+`mmod-cli list_types`
+
+No arguments.
+
+### set_function_signature
+
+Gives a function a signature in C, saved with the project: its name, return type and parameters (types from define_types or built in: int, uint, float, double, bool, char, byte, short, longlong, void*, ...). The decompiler then shows the function, and calls to it, with these types. In the attached game, or with `file` in an EXE or DLL from disk. An empty signature removes it.
+
+`mmod-cli set_function_signature <target> <signature> [file=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `file` | string | no | Optional: an EXE or DLL from disk instead of the game |
+| `signature` | string | yes | e.g. void TakeDamage(Player *this, float amount) |
+| `target` | string | yes | The function: an address in it, e.g. Game.exe+1A2B0 (with file: also +1A2B0 or a function's name) |
+
 ### file_functions
 
 Studies an EXE or DLL from disk without running it (no game needed): goes through the whole program like Ghidra (from the entry point, exports, function table, the calls between functions and code addresses in data), then lists its functions with how many functions call each and how many it calls. 32-bit programs too. The first call on a file takes a moment; later ones are quick.

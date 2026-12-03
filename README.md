@@ -220,6 +220,10 @@ the source and how to contribute.
   to it, and the back and forward buttons go through what you've looked at. For a file, **Find in
   code…** searches the decompiled C of every function and **Export all…** writes it all into a
   folder as .c files (with an index, who calls what and the strings each uses).
+  **Types…** takes your structs, unions, enums and typedefs in C (a field with a comment giving its
+  offset, `int health; // 0x9E8`, is put there), and **Signature…** gives the function shown its
+  parameters in C, so `*(int *)(param_1 + 0x9e8)` reads `player->health`; both are saved with the
+  project. Agents: `define_types`, `list_types`, `set_function_signature`.
   Agents get `decompile`; Lua `decompile(addr)`. For files from disk (no game needed) agents get
   `file_functions`, `file_decompile`, `file_references`, `file_strings`, `file_search_code`,
   `file_name_function` and `export_decompiled` (every function as a .c file, with an index, a call

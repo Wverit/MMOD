@@ -8,11 +8,15 @@
 #include <set>
 #include <cstdio>
 #include <cstring>
+#include <map>
 #include <mutex>
+#include <regex>
+#include <tuple>
 #include <sstream>
 
 // Ghidra's headers (types.h) define their own integer names; keep them in their namespace.
 #include "funcdata.hh"
+#include "grammar.hh"
 #include "loadimage.hh"
 #include "sleigh_arch.hh"
 
@@ -343,6 +347,210 @@ void Decompiler::set_signature(Address entry, const std::string& name, const std
         fd->getFuncProto().setPieces(pieces);
     } catch (const ghidra::LowlevelError& e) {
         impl_->errors << "Couldn't set the signature of " << name << ": " << e.explain << '\n';
+    }
+}
+
+namespace {
+
+// C as people write it, in the type names Ghidra's parser knows here.
+std::string plainC(std::string c, bool x86) {
+    static const std::vector<std::pair<std::regex, std::string>> spellings = [] {
+        std::vector<std::pair<std::regex, std::string>> v;
+        auto add = [&](const char* re, const char* to) { v.emplace_back(std::regex(re), to); };
+        add(R"(\bunsigned\s+long\s+long(\s+int)?\b)", "ulonglong");
+        add(R"(\b(signed\s+)?long\s+long(\s+int)?\b)", "longlong");
+        add(R"(\bunsigned\s+short(\s+int)?\b)", "ushort");
+        add(R"(\b(signed\s+)?short\s+int\b)", "short");
+        add(R"(\bunsigned\s+char\b)", "byte");
+        add(R"(\bsigned\s+char\b)", "sbyte");
+        add(R"(\bunsigned\s+(long|int)(\s+int)?\b)", "uint");
+        add(R"(\b(signed\s+)?long(\s+int)?\b)", "int");
+        add(R"(\bunsigned\b)", "uint");
+        add(R"(\bsigned\b)", "int");
+        add(R"(\b(int8_t|INT8|CHAR)\b)", "sbyte");
+        add(R"(\b(uint8_t|UINT8|BYTE|UCHAR|BOOLEAN)\b)", "byte");
+        add(R"(\b(int16_t|INT16|SHORT)\b)", "short");
+        add(R"(\b(uint16_t|UINT16|WORD|USHORT|WCHAR)\b)", "ushort");
+        add(R"(\b(int32_t|INT32|INT|LONG|BOOL)\b)", "int");
+        add(R"(\b(uint32_t|UINT32|DWORD|UINT|ULONG)\b)", "uint");
+        add(R"(\b(int64_t|INT64|LONGLONG|__int64)\b)", "longlong");
+        add(R"(\b(uint64_t|UINT64|QWORD|ULONGLONG|DWORD64)\b)", "ulonglong");
+        add(R"(\b_Bool\b)", "bool");
+        return v;
+    }();
+    for (const auto& [re, to] : spellings) c = std::regex_replace(c, re, to);
+    // Pointer-sized integers.
+    c = std::regex_replace(c, std::regex(R"(\b(size_t|uintptr_t|SIZE_T|ULONG_PTR|DWORD_PTR)\b)"), x86 ? "uint" : "ulonglong");
+    c = std::regex_replace(c, std::regex(R"(\b(ptrdiff_t|intptr_t|ssize_t|LONG_PTR|INT_PTR)\b)"), x86 ? "int" : "longlong");
+    return c;
+}
+
+std::string withoutBlockComments(const std::string& c) {
+    return std::regex_replace(c, std::regex(R"(/\*[\s\S]*?\*/)"), " ");
+}
+std::string withoutLineComments(const std::string& c) {
+    return std::regex_replace(c, std::regex(R"(//[^\n]*)"), "");
+}
+
+// The top-level declarations (each up to its ';' outside braces), comments kept.
+std::vector<std::string> declarations(const std::string& c) {
+    std::vector<std::string> out;
+    std::string current;
+    int depth = 0;
+    bool lineComment = false;
+    for (std::size_t i = 0; i < c.size(); ++i) {
+        const char ch = c[i];
+        current += ch;
+        if (lineComment) {
+            if (ch == '\n') lineComment = false;
+            continue;
+        }
+        if (ch == '/' && i + 1 < c.size() && c[i + 1] == '/') {
+            lineComment = true;
+            continue;
+        }
+        if (ch == '{') ++depth;
+        if (ch == '}') --depth;
+        if (ch == ';' && depth <= 0) {
+            // A comment after the ';' on the same line belongs to it.
+            while (i + 1 < c.size() && c[i + 1] != '\n' && std::isspace(static_cast<unsigned char>(c[i + 1]))) current += c[++i];
+            if (i + 2 < c.size() && c[i + 1] == '/' && c[i + 2] == '/') {
+                while (i + 1 < c.size() && c[i + 1] != '\n') current += c[++i];
+            }
+            out.push_back(current);
+            current.clear();
+            depth = 0;
+        }
+    }
+    if (current.find_first_not_of(" \t\r\n") != std::string::npos) {
+        if (withoutLineComments(current).find_first_not_of(" \t\r\n") != std::string::npos) out.push_back(current);
+    }
+    return out;
+}
+
+std::string firstLine(const std::string& text) {
+    std::string t = withoutLineComments(text);
+    const auto start = t.find_first_not_of(" \t\r\n");
+    if (start == std::string::npos) return {};
+    t = t.substr(start);
+    const auto end = t.find_first_of("{\n");
+    t = t.substr(0, end);
+    while (!t.empty() && std::isspace(static_cast<unsigned char>(t.back()))) t.pop_back();
+    return t;
+}
+
+}  // namespace
+
+bool Decompiler::define_types(const std::string& text, std::string* error) {
+    std::lock_guard lock(g_lock);
+    auto& arch = *impl_->arch;
+    const bool x86 = arch.getDefaultCodeSpace()->getAddrSize() == 4;
+    static const std::regex structHead(R"(^\s*struct\s+([A-Za-z_]\w*)\s*\{)");
+    static const std::regex placedField(R"(([A-Za-z_]\w*)\s*(\[[^\]]*\]\s*)*;[ \t]*//[ \t]*(?:at[ \t]+|offset[ \t]+)?(0[xX][0-9A-Fa-f]+)\b)");
+    const std::string all = plainC(withoutBlockComments(text), x86);
+    // Every struct's name is known before any is read, so they can point to each other and to
+    // themselves (Player* next), in any order.
+    static const std::regex anyStructHead(R"(\bstruct\s+([A-Za-z_]\w*)\s*\{)");
+    for (std::sregex_iterator it(all.begin(), all.end(), anyStructHead), end; it != end; ++it) {
+        structNamed(arch, identifier((*it)[1].str()));
+    }
+    // "struct Health" / "enum State" where a type is used: Ghidra's parser wants just the name.
+    static const std::regex keywordUse(R"(\b(struct|union|enum)\s+([A-Za-z_]\w*)\b(?!\s*\{))");
+    for (const auto& raw : declarations(all)) {
+        std::string decl = raw;
+        // A struct is read under a stand-in name, then laid out under its own: each field at the
+        // offset its "// 0x9E8" comment gives, else just after the field before it.
+        std::map<std::string, std::uint32_t> placed;
+        std::smatch head;
+        std::string structName;
+        if (std::regex_search(decl, head, structHead)) {
+            structName = head[1].str();
+            const std::string body = decl.substr(static_cast<std::size_t>(head.position(0) + head.length(0)));
+            for (std::sregex_iterator it(body.begin(), body.end(), placedField), end; it != end; ++it) {
+                placed[(*it)[1].str()] = static_cast<std::uint32_t>(std::stoul((*it)[3].str(), nullptr, 16));
+            }
+        }
+        const std::string standIn = structName + "__mmod_layout";
+        std::string parsed = withoutLineComments(decl);
+        if (!structName.empty()) {
+            parsed = std::regex_replace(parsed, std::regex("^(\\s*struct\\s+)" + structName + "\\b"), "$1" + standIn,
+                                        std::regex_constants::format_first_only);
+        }
+        parsed = std::regex_replace(parsed, keywordUse, "$2");
+        try {
+            std::istringstream in(parsed);
+            ghidra::parse_C(&arch, in);
+            if (!structName.empty()) {
+                auto* laid = dynamic_cast<ghidra::TypeStruct*>(arch.types->findByName(standIn));
+                if (!laid) throw ghidra::LowlevelError("the struct didn't come out as a struct");
+                // Each field at its offset: the one given, else just after the field before it.
+                std::vector<std::tuple<std::uint32_t, std::string, ghidra::Datatype*>> fields;
+                std::uint32_t next = 0;
+                for (auto f = laid->beginField(); f != laid->endField(); ++f) {
+                    const auto align = static_cast<std::uint32_t>(std::max(1, f->type->getAlignment()));
+                    std::uint32_t at = (next + align - 1) / align * align;
+                    if (const auto p = placed.find(f->name); p != placed.end()) at = p->second;
+                    if (at < next) throw ghidra::LowlevelError(f->name + " at 0x" + hex(at) + " overlaps the field before it");
+                    fields.emplace_back(at, f->name, f->type);
+                    next = at + static_cast<std::uint32_t>(f->type->getSize());
+                }
+                ghidra::TypeStruct* real = structNamed(arch, identifier(structName));
+                if (!real->isIncomplete()) throw ghidra::LowlevelError("struct " + structName + " is defined twice");
+                std::vector<ghidra::TypeField> list;
+                std::vector<ghidra::TypeBitField> bits;
+                std::uint32_t covered = 0;
+                auto pad = [&](std::uint32_t upTo) {
+                    if (upTo <= covered) return;
+                    list.emplace_back(-1, -1, "_pad_" + hex(covered),
+                                      arch.types->getTypeArray(static_cast<ghidra::int4>(upTo - covered), arch.types->getBase(1, ghidra::TYPE_UNKNOWN)));
+                    covered = upTo;
+                };
+                std::uint32_t alignment = 1;
+                for (const auto& [at, name, type] : fields) {
+                    pad(at);
+                    list.emplace_back(-1, -1, name, type);
+                    covered = at + static_cast<std::uint32_t>(type->getSize());
+                    alignment = std::max(alignment, static_cast<std::uint32_t>(std::max(1, type->getAlignment())));
+                }
+                if (fields.empty()) throw ghidra::LowlevelError("struct " + structName + " has no fields");
+                pad((covered + alignment - 1) / alignment * alignment);
+                arch.types->assignRawFields(real, list, bits);
+            }
+        } catch (const ghidra::LowlevelError& e) {
+            if (error) *error = "In \"" + firstLine(decl) + "\": " + e.explain;
+            return false;
+        }
+    }
+    return true;
+}
+
+bool Decompiler::set_prototype(Address entry, const std::string& prototype, std::string* error) {
+    std::lock_guard lock(g_lock);
+    auto& arch = *impl_->arch;
+    try {
+        std::string text = plainC(withoutLineComments(withoutBlockComments(prototype)), arch.getDefaultCodeSpace()->getAddrSize() == 4);
+        while (!text.empty() && (std::isspace(static_cast<unsigned char>(text.back())) || text.back() == ';')) text.pop_back();
+        std::istringstream in(text + ";");
+        ghidra::PrototypePieces pieces;
+        ghidra::parse_protopieces(pieces, in, &arch);
+        if (!pieces.model) pieces.model = arch.defaultfp;
+        const ghidra::Address addr(arch.getDefaultCodeSpace(), entry);
+        ghidra::Scope* scope = arch.symboltab->getGlobalScope();
+        ghidra::Funcdata* fd = scope->findFunction(addr);
+        if (!fd) {
+            fd = scope->addFunction(addr, pieces.name.empty() ? "FUN_" + hex(entry) : pieces.name)->getFunction();
+        } else if (!pieces.name.empty() && fd->getName() != pieces.name) {
+            fd = renameFunction(arch, fd, pieces.name, false);
+        }
+        pieces.name = fd->getName();
+        for (std::size_t i = 0; i < pieces.innames.size(); ++i) {
+            if (pieces.innames[i].empty()) pieces.innames[i] = "param_" + std::to_string(i + 1);
+        }
+        fd->getFuncProto().setPieces(pieces);
+        return true;
+    } catch (const ghidra::LowlevelError& e) {
+        if (error) *error = e.explain;
+        return false;
     }
 }
 

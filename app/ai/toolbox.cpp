@@ -335,6 +335,28 @@ QJsonArray Toolbox::definitions() {
                               {"module", stringProp("Module to search, e.g. Game.exe or UnityPlayer.dll (default: the game's EXE)")},
                               {"max_results", intProp("Default 100, at most 2000")}},
                              {})));
+    tools.append(tool("define_types",
+                      "Defines types in C for the decompiler (struct, union, enum, typedef), saved with the project: the "
+                      "game's objects as you work them out. A struct field with a trailing comment giving its offset "
+                      "(int health; // 0x9E8) is put there, so a struct can list just the fields you know. Definitions "
+                      "with the name of one already defined replace it. Then give a function a signature that uses them "
+                      "(set_function_signature) and its code reads player->health instead of *(int *)(param_1 + 0x9e8).",
+                      schema({{"c", stringProp("C declarations, one per line, e.g. struct Player { int health; // 0x9E8 (new "
+                                               "line) float speed; // 0x9F0 (new line) };")},
+                              {"replace", boolProp("Replace all the types defined so far with these (default: add to them)")}},
+                             {"c"})));
+    tools.append(tool("list_types", "Shows the types defined with define_types (as C) and the signatures given to functions.",
+                      schema({}, {})));
+    tools.append(tool("set_function_signature",
+                      "Gives a function a signature in C, saved with the project: its name, return type and parameters "
+                      "(types from define_types or built in: int, uint, float, double, bool, char, byte, short, longlong, "
+                      "void*, ...). The decompiler then shows the function, and calls to it, with these types. In the "
+                      "attached game, or with `file` in an EXE or DLL from disk. An empty signature removes it.",
+                      schema({{"target", stringProp("The function: an address in it, e.g. Game.exe+1A2B0 (with file: also +1A2B0 "
+                                                    "or a function's name)")},
+                              {"signature", stringProp("e.g. void TakeDamage(Player *this, float amount)")},
+                              {"file", stringProp("Optional: an EXE or DLL from disk instead of the game")}},
+                             {"target", "signature"})));
     // Programs from disk, studied without running them (no game needed), as Ghidra does.
     const QJsonObject fileProp = stringProp("Path of an EXE or DLL, e.g. C:\\Games\\Game\\Game.exe (64-bit or 32-bit)");
     const QString fileTarget = "An address (0x140001000), an offset in the file (+1A2B0 or Game.exe+1A2B0), FUN_140001000, "
@@ -836,6 +858,11 @@ ToolResult Toolbox::run(const ToolCall& call) {
         if (runsInBackground(n)) scanProgress_.cancel = false;
         return runFileTool(n, call.input, &scanProgress_.cancel);
     }
+    if (n == "define_types") return defineTypes(call.input);
+    if (n == "list_types") return listTypes();
+    if (n == "set_function_signature" && !call.input.value("file").toString().trimmed().isEmpty()) {
+        return runFileTool("file_set_signature", call.input, nullptr);
+    }
     if (!process_) {
         return {frontend_ == Frontend::Agent ? "Not attached to a game. Use attach with the game's process name or PID."
                                              : "Not attached to a game. Ask the user to pick their game in the Processes tab.",
@@ -867,6 +894,7 @@ ToolResult Toolbox::run(const ToolCall& call) {
         if (n == "find_references") return findReferences(call.input);
         if (n == "find_strings") return findStrings(call.input);
         if (n == "name_function") return nameFunction(call.input);
+        if (n == "set_function_signature") return setFunctionSignature(call.input);
         if (n == "watch_access") return watchAccess(call.input);
         if (n == "dissect") return dissect(call.input);
         if (n == "assemble") return assembleCode(call.input);
@@ -1689,6 +1717,16 @@ ToolResult Toolbox::nameFunction(const QJsonObject& input) const {
     if (name.isEmpty() && note.isEmpty()) return {QStringLiteral("Removed the name of the function at %1.").arg(key)};
     return {QStringLiteral("Named the function at %1 (it starts at %2) \"%3\"%4. It's saved with the project.")
                 .arg(where(*at), key, name, note.isEmpty() ? QString() : QStringLiteral(" with a note"))};
+}
+
+ToolResult Toolbox::setFunctionSignature(const QJsonObject& input) const {
+    QString error;
+    const auto at = resolveAddress(input.value("target").toString(), &error);
+    if (!at) return {error, true};
+    mmod::Address start = *at;
+    if (const auto s = mmod::function_start(*process_, modules_, *at)) start = *s;
+    return setSignature(FunctionNotes::keyFor(*process_, modules_, start), input.value("signature").toString(),
+                        process_->pointer_size() == 4);
 }
 
 ToolResult Toolbox::findStrings(const QJsonObject& input) const {

@@ -10,6 +10,8 @@
 #include <QTextCursor>
 #include <QtConcurrent>
 #include <QClipboard>
+#include <QDialog>
+#include <QDialogButtonBox>
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QFontDatabase>
@@ -43,6 +45,7 @@
 #include "mono_link.hpp"
 #include "target_text.hpp"
 #include "theme.hpp"
+#include "user_types.hpp"
 
 namespace mmod::app {
 namespace {
@@ -338,6 +341,11 @@ Decompiled decompileInGame(const mmod::Process& process, const mmod::ModuleMap& 
             games().erase(process.pid());
             return d;
         }
+        // Your types and signatures (before the C# classes, so yours win).
+        UserTypes::instance().applyTo(*entry.decompiler, [&process, &modules](const QString& key) -> std::optional<mmod::Address> {
+            QString ignored;
+            return resolveTargetText(key, &process, modules, nullptr, &ignored);
+        });
     }
     *entry.modules = modules;
     // Where the function starts.
@@ -496,6 +504,29 @@ DecompilePanel::DecompilePanel(QWidget* parent) : QWidget(parent) {
     top->addWidget(calls);
     top->addWidget(strings);
     top->addWidget(rename);
+    auto* signature = new QPushButton(tr("Signature…"), this);
+    signature->setObjectName(QStringLiteral("decompileSignatureButton"));
+    signature->setToolTip(tr("Give the function shown its return type and parameters in C (saved with the project)"));
+    auto* types = new QPushButton(tr("Types…"), this);
+    types->setObjectName(QStringLiteral("decompileTypesButton"));
+    types->setToolTip(tr("Your types in C (structs, enums): parameters of these types read as player->health"));
+    top->addWidget(signature);
+    top->addWidget(types);
+    connect(signature, &QPushButton::clicked, this, [this] {
+        if (!shownStart_ || shownKey().isEmpty()) {
+            QMessageBox::information(this, tr("Signature"), tr("Decompile a function first."));
+            return;
+        }
+        bool ok = false;
+        const QString text = QInputDialog::getText(this, tr("Signature"),
+                                                   tr("This function in C, e.g. void TakeDamage(Player *this, float amount)\n"
+                                                      "(empty: none of yours):"),
+                                                   QLineEdit::Normal, shownSignature(), &ok);
+        if (!ok) return;
+        QString error;
+        if (!setShownSignature(text, &error)) QMessageBox::warning(this, tr("Signature"), error);
+    });
+    connect(types, &QPushButton::clicked, this, &DecompilePanel::editTypes);
     layout->addLayout(top);
     whatLabel_ = new QLabel(tr("Decompile a function of the attached game (right-click code in the Memory tab), or open "
                                "a file from disk."),
@@ -587,6 +618,7 @@ DecompilePanel::DecompilePanel(QWidget* parent) : QWidget(parent) {
     connect(copy, &QPushButton::clicked, this, [this] { QApplication::clipboard()->setText(view_->toPlainText()); });
     connect(filterEdit_, &QLineEdit::textChanged, this, &DecompilePanel::fillFunctions);
     connect(&CSharpNames::instance(), &CSharpNames::changed, this, [this] { forgetGameDecompilers(); });
+    connect(&UserTypes::instance(), &UserTypes::changed, this, [] { forgetGameDecompilers(); });
     connect(&FunctionNotes::instance(), &FunctionNotes::changed, this, [this] {
         forgetGameDecompilers();
         if (file_) fillFunctions(filterEdit_->text());
@@ -1213,6 +1245,106 @@ bool DecompilePanel::startExport(const QString& folder, const QString& filter, Q
         return file->exportTo(path, filter, stop.get(), progress);
     }));
     return true;
+}
+
+// ---- Your types and signatures ------------------------------------------------------------------
+
+QString DecompilePanel::shownSignature() const {
+    if (const auto s = UserTypes::instance().signature(shownKey())) return *s;
+    // The function's first line as decompiled ("void FUN_140001000(longlong param_1)").
+    for (const QString& line : code().split('\n')) {
+        const QString t = line.trimmed();
+        if (t.startsWith('{')) break;
+        if (t.isEmpty() || t.startsWith(QStringLiteral("//")) || t.startsWith(QStringLiteral("/*")) || t.startsWith('*')) continue;
+        if (t.contains('(')) return t;
+    }
+    return {};
+}
+
+bool DecompilePanel::setShownSignature(const QString& prototype, QString* error) {
+    const QString key = shownKey();
+    if (!shownStart_ || key.isEmpty()) {
+        if (error) *error = tr("Decompile a function first.");
+        return false;
+    }
+    const QString p = prototype.trimmed();
+    const bool x86 = shownInFile_ && file_ ? !file_->image().is_64bit() : (process_ && process_->pointer_size() == 4);
+    if (!p.isEmpty()) {
+        QApplication::setOverrideCursor(Qt::WaitCursor);
+        const QString problem = UserTypes::checkSignature(p, UserTypes::instance().text(), x86);
+        QApplication::restoreOverrideCursor();
+        if (!problem.isEmpty()) {
+            if (error) *error = tr("That doesn't read as a C function: %1").arg(problem);
+            return false;
+        }
+    }
+    UserTypes::instance().setSignature(key, p);
+    // Its name too, if you haven't named it.
+    static const QRegularExpression named(QStringLiteral(R"(([A-Za-z_]\w*)\s*\()"));
+    if (const auto m = named.match(p); m.hasMatch() && !m.captured(1).startsWith(QStringLiteral("FUN_")) &&
+                                       !FunctionNotes::instance().find(key)) {
+        FunctionNotes::instance().set(key, {m.captured(1), {}});
+    }
+    emit logMessage(p.isEmpty() ? tr("Removed your signature for %1.").arg(key) : tr("%1: %2").arg(key, p));
+    return shownInFile_ ? decompileInFile(shownStart_, error) : decompileAt(shownStart_, error);
+}
+
+bool DecompilePanel::setTypes(const QString& c, QString* error) {
+    QApplication::setOverrideCursor(Qt::WaitCursor);
+    const QString problem = UserTypes::check(c, {}, shownInFile_ && file_ ? !file_->image().is_64bit()
+                                                                          : (process_ && process_->pointer_size() == 4));
+    QApplication::restoreOverrideCursor();
+    if (!problem.isEmpty()) {
+        if (error) *error = problem;
+        return false;
+    }
+    UserTypes::instance().setText(c);
+    emit logMessage(tr("Your types: %1.").arg(UserTypes::instance().names().join(QStringLiteral(", "))));
+    if (!shownStart_) return true;
+    return shownInFile_ ? decompileInFile(shownStart_, error) : decompileAt(shownStart_, error);
+}
+
+void DecompilePanel::editTypes() {
+    QDialog dialog(this);
+    dialog.setObjectName(QStringLiteral("typesDialog"));
+    dialog.setWindowTitle(tr("Your types"));
+    auto* layout = new QVBoxLayout(&dialog);
+    auto* help = new QLabel(tr("Structs, unions, enums and typedefs in C, for the decompiler. A field with a comment "
+                               "giving its offset (<code>int health; // 0x9E8</code>) is put there, so list just the fields "
+                               "you know. Then give a function a signature that uses them (<b>Signature…</b>) and its "
+                               "code reads <code>player-&gt;health</code>. Saved with the project."),
+                            &dialog);
+    help->setWordWrap(true);
+    auto* edit = new QPlainTextEdit(&dialog);
+    edit->setObjectName(QStringLiteral("typesEdit"));
+    edit->setFont(QFontDatabase::systemFont(QFontDatabase::FixedFont));
+    edit->setLineWrapMode(QPlainTextEdit::NoWrap);
+    edit->setPlaceholderText(QStringLiteral("struct Player {\n    int health;      // 0x9E8\n    float speed;     // 0x9F0\n};\n\n"
+                                            "enum State { Idle, Running, Dead };"));
+    edit->setPlainText(UserTypes::instance().text());
+    new CHighlighter(edit->document());
+    auto* problem = new QLabel(&dialog);
+    problem->setObjectName(QStringLiteral("typesProblem"));
+    problem->setWordWrap(true);
+    problem->setStyleSheet(QStringLiteral("color: #c0392b;"));
+    problem->hide();
+    auto* buttons = new QDialogButtonBox(QDialogButtonBox::Save | QDialogButtonBox::Cancel, &dialog);
+    layout->addWidget(help);
+    layout->addWidget(edit, 1);
+    layout->addWidget(problem);
+    layout->addWidget(buttons);
+    dialog.resize(720, 520);
+    connect(buttons, &QDialogButtonBox::rejected, &dialog, &QDialog::reject);
+    connect(buttons, &QDialogButtonBox::accepted, &dialog, [&] {
+        QString error;
+        if (setTypes(edit->toPlainText(), &error)) {
+            dialog.accept();
+        } else {
+            problem->setText(tr("Not saved: %1").arg(error));
+            problem->show();
+        }
+    });
+    dialog.exec();
 }
 
 }  // namespace mmod::app

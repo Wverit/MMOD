@@ -104,6 +104,54 @@ TEST_CASE("structs and signatures turn offsets into field names") {
     CHECK_THAT(r.code, ContainsSubstring("this->maximum"));
 }
 
+TEST_CASE("types written in C, and a prototype, turn offsets into field names") {
+    auto self = mmod::Process::open(GetCurrentProcessId());
+    const mmod::ModuleMap modules(self.modules());
+    std::string error;
+    auto decompiler = mmod::decompiler::Decompiler::create(mmod::decompiler::process_source(self, modules), languages(), &error);
+    REQUIRE(decompiler);
+    // Natural layout, an enum, C spellings, and a struct placed by offset comments.
+    const std::string types = R"(
+        /* What a game keeps for its player. */
+        enum State { Idle, Running = 5, Dead };
+        struct Stats {
+            unsigned int level;
+            DWORD flags;
+        };
+        struct Health {
+            int current;   // 0x0
+            int maximum;   // 0x4
+        };
+        struct Player {
+            Player* next;           // 0x8
+            struct Health health;   // 0x40
+            enum State state;       // 0x48
+        };
+    )";
+    const bool defined = decompiler->define_types(types, &error);
+    INFO(error);
+    REQUIRE(defined);
+    CHECK(decompiler->has_struct("Stats"));
+    CHECK(decompiler->has_struct("Player"));
+    const auto entry = reinterpret_cast<mmod::Address>(&take_damage_for_test);
+    REQUIRE(decompiler->set_prototype(entry, "int TakeDamage(Health *this, int amount);", &error));
+    const auto r = decompiler->decompile(entry);
+    INFO(r.error);
+    REQUIRE(r.ok);
+    INFO(r.code);
+    CHECK_THAT(r.code, ContainsSubstring("int TakeDamage(Health *this,int amount)"));
+    CHECK_THAT(r.code, ContainsSubstring("this->current"));
+    CHECK_THAT(r.code, ContainsSubstring("this->maximum"));
+
+    // Mistakes say where.
+    CHECK_FALSE(decompiler->define_types("struct Broken { NoSuchType x; };", &error));
+    CHECK_THAT(error, ContainsSubstring("struct Broken"));
+    CHECK_FALSE(decompiler->define_types("struct Overlap { int a; // 0x8\n int b; // 0x4\n };", &error));
+    CHECK_THAT(error, ContainsSubstring("overlaps"));
+    CHECK_FALSE(decompiler->set_prototype(entry, "int (", &error));
+    CHECK_FALSE(error.empty());
+}
+
 TEST_CASE("the decompiler says what's missing") {
     std::string error;
     CHECK_FALSE(mmod::decompiler::Decompiler::create({}, "C:\nowhere", &error));

@@ -15,6 +15,13 @@
   through the functions shown. For a file, **Find in code…** searches the decompiled C of every
   function listed and **Export all…** writes them all as C into a folder, both in the background
   with a Stop button.
+- **Your own types, as in Ghidra:** **Types…** in the Decompile tab takes structs, unions, enums
+  and typedefs written in C (read by Ghidra's own C parser; `unsigned int`, `uint8_t`, `DWORD` and
+  the like work). A field with a comment giving its offset (`int health; // 0x9E8`) is put there,
+  so a struct can list just the fields you know. **Signature…** gives the function shown its
+  return type and parameters in C; then `*(int *)(param_1 + 0x9e8)` reads `player->health`. Both
+  are saved with the project and apply in the game and in files from disk. Agents:
+  `define_types`, `list_types`, `set_function_signature`.
 - **Agents can study programs from disk without running them:** `file_functions`,
   `file_decompile`, `file_references`, `file_strings`, `file_search_code` (search all the
   decompiled C), `file_name_function` and `export_decompiled` (every function as a .c file, with an

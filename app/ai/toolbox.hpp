@@ -193,6 +193,7 @@ private:
     ToolResult findReferences(const QJsonObject& input) const;
     ToolResult findStrings(const QJsonObject& input) const;
     ToolResult nameFunction(const QJsonObject& input) const;
+    ToolResult setFunctionSignature(const QJsonObject& input) const;
     ToolResult monoFindClasses(const QJsonObject& input) const;
     ToolResult monoDescribe(const QJsonObject& input) const;
     ToolResult monoFindObjects(const QJsonObject& input) const;

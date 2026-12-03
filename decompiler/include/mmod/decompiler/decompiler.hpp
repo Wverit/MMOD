@@ -82,6 +82,16 @@ public:
     // Fields may come in any order; overlapping ones and ones past `size` are left out.
     void define_struct(const std::string& name, std::uint32_t size, const std::vector<StructField>& fields);
     bool has_struct(const std::string& name);
+    // Types written in C (struct, union, enum, typedef), read by Ghidra's C parser, for the code
+    // to use: a parameter of type Player* then reads as player->health. A struct field with a
+    // trailing "// 0x9E8" comment is put at that offset (the gaps before it left unknown), so a
+    // struct can name just the fields you know. On a mistake, false with *error (naming the
+    // declaration); the declarations before it stay defined.
+    // Common C spellings work too: unsigned int, long long, uint8_t ... int64_t, DWORD, BOOL.
+    bool define_types(const std::string& c, std::string* error);
+    // The function at `entry` is declared by `prototype`, in C ("void TakeDamage(Player *this,
+    // float amount)"), its types from define_types or the built-in ones. False with *error.
+    bool set_prototype(Address entry, const std::string& prototype, std::string* error);
     // The function at `entry` takes these parameters and returns this (e.g. a C# method:
     // PlayerHealth* this, float amount). Named `name` if it has no name yet.
     void set_signature(Address entry, const std::string& name, const std::string& return_type,

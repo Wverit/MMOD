@@ -10,6 +10,7 @@
 #include "../format.hpp"
 #include "../function_notes.hpp"
 #include "../program_file.hpp"
+#include "../user_types.hpp"
 
 namespace mmod::app::ai {
 namespace {
@@ -255,7 +256,78 @@ ToolResult nameTool(const QJsonObject& input) {
                 .arg(key, name, note.isEmpty() ? QString() : QStringLiteral(" with a note"))};
 }
 
+ToolResult signatureTool(const QJsonObject& input) {
+    QString error;
+    const auto file = openFor(input, &error);
+    if (!file) return {error, true};
+    const auto at = fileTarget(*file, input.value("target").toString(), &error);
+    if (!at) return {error, true};
+    const mmod::Address start = file->functionStart(*at).value_or(*at);
+    return setSignature(file->key(start), input.value("signature").toString(), !file->image().is_64bit());
+}
+
 }  // namespace
+
+ToolResult setSignature(const QString& key, const QString& prototype, bool x86) {
+    const QString p = prototype.trimmed();
+    if (p.isEmpty()) {
+        UserTypes::instance().setSignature(key, {});
+        return {QStringLiteral("Removed the signature of the function at %1.").arg(key)};
+    }
+    if (const QString problem = UserTypes::checkSignature(p, UserTypes::instance().text(), x86); !problem.isEmpty()) {
+        return {QStringLiteral("That signature doesn't read as C: %1. Write it like: void TakeDamage(Player *this, float amount) "
+                               "(types from define_types, or int, uint, float, double, bool, char, byte, short, longlong, "
+                               "void*, ...).")
+                    .arg(problem),
+                true};
+    }
+    UserTypes::instance().setSignature(key, p);
+    // Its name, if it has none of yours yet.
+    static const QRegularExpression named(QStringLiteral(R"(([A-Za-z_]\w*)\s*\()"));
+    const auto m = named.match(p);
+    QString also;
+    if (m.hasMatch() && !FunctionNotes::instance().find(key)) {
+        FunctionNotes::instance().set(key, {m.captured(1), {}});
+        also = QStringLiteral(" and named it %1").arg(m.captured(1));
+    }
+    return {QStringLiteral("Gave the function at %1 the signature %2%3. It's saved with the project; decompiling it and code "
+                           "that calls it now use it.")
+                .arg(key, p, also)};
+}
+
+ToolResult defineTypes(const QJsonObject& input) {
+    const QString c = input.value("c").toString();
+    const bool replace = input.value("replace").toBool();
+    if (c.trimmed().isEmpty() && !replace) return {"Give `c`: C declarations (struct, union, enum, typedef).", true};
+    auto& types = UserTypes::instance();
+    if (const QString problem = UserTypes::check(c, replace ? QString() : types.text()); !problem.isEmpty()) {
+        return {QStringLiteral("Not defined: %1").arg(problem), true};
+    }
+    QStringList given;
+    if (replace) {
+        types.setText(c);
+        given = types.names();
+    } else {
+        given = types.merge(c);
+    }
+    return {QStringLiteral("Defined %1. Saved with the project; the decompiler uses them now (give a function a signature "
+                           "with set_function_signature so its parameters get these types).")
+                .arg(given.isEmpty() ? QStringLiteral("nothing") : given.join(", "))};
+}
+
+ToolResult listTypes() {
+    const auto& types = UserTypes::instance();
+    const QString c = types.text();
+    const auto sigs = types.signatures();
+    if (c.isEmpty() && sigs.empty()) return {"No types or signatures defined yet (define_types, set_function_signature)."};
+    QStringList lines;
+    if (!c.isEmpty()) lines << "Types (C):" << c;
+    if (!sigs.empty()) {
+        lines << "Signatures:";
+        for (const auto& [key, p] : sigs) lines << QStringLiteral("  %1  %2").arg(key, p);
+    }
+    return {lines.join('\n')};
+}
 
 bool isFileTool(const QString& name) {
     return name.startsWith(QLatin1String("file_")) || name == QLatin1String("export_decompiled");
@@ -269,6 +341,7 @@ ToolResult runFileTool(const QString& name, const QJsonObject& input, const std:
     if (name == "file_search_code") return searchTool(input, cancel);
     if (name == "file_name_function") return nameTool(input);
     if (name == "export_decompiled") return exportTool(input, cancel);
+    if (name == "file_set_signature") return signatureTool(input);
     return {"Unknown tool: " + name, true};
 }
 

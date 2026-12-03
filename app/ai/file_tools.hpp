@@ -16,4 +16,10 @@ bool isFileTool(const QString& name);
 // `cancel`: stops a long one (export_decompiled).
 ToolResult runFileTool(const QString& name, const QJsonObject& input, const std::atomic<bool>* cancel);
 
+// Your types and signatures (no game needed either): define_types, list_types, and giving the
+// function with FunctionNotes key `key` a signature (x86: checked for 32-bit code).
+ToolResult defineTypes(const QJsonObject& input);
+ToolResult listTypes();
+ToolResult setSignature(const QString& key, const QString& prototype, bool x86);
+
 }  // namespace mmod::app::ai

@@ -75,6 +75,15 @@ public:
     // Gives the function shown your name and note (saved with the project), and shows it again.
     bool renameShown(const QString& name, const QString& note, QString* error = nullptr);
 
+    // The signature of the function shown: yours, else its first line as decompiled.
+    QString shownSignature() const;
+    // Gives the function shown a signature in C (empty: removes yours), and shows it again.
+    bool setShownSignature(const QString& prototype, QString* error = nullptr);
+    // Your types (Types… button): replaces them with `c` if it reads as C, and shows the
+    // function again. False with *error saying what's wrong.
+    bool setTypes(const QString& c, QString* error = nullptr);
+    void editTypes();
+
     // What the function shown calls (functions and imports). Returns how many.
     int showCalls(QString* error = nullptr);
     // Goes to a function named in the code: FUN_140001000, func_0x140001000, Game_exe_1A2B0, or a
