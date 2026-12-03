@@ -1,6 +1,6 @@
 # Changes
 
-## Next
+## 1.4.0 (2026-12-03)
 
 - **Dump game files: Godot 3 games.** Their compiled scripts (Godot 3.1 to 3.6) come out as GDScript
   text and their textures as PNG or WebP, as for Godot 4 games. Their sounds and models aren't
