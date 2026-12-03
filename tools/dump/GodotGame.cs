@@ -33,6 +33,11 @@ internal sealed class GodotGame : GameFiles
             job.Log.Note("This game's pack is encrypted, so its files can't be read.");
             return;
         }
+        if (pack_.FormatVersion < 2)
+        {
+            job.Log.Note("This is a Godot 3 game: its text files, and with \"Fonts, videos and other files\" every file in " +
+                         "its pack, are copied; its compiled scripts and textures can't be converted yet.");
+        }
         // Where each imported or compiled file came from.
         var original = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
         var pathLine = new Regex("^path(\\.[a-z0-9_]+)?=\"res://([^\"]+)\"", RegexOptions.Multiline);
@@ -59,7 +64,7 @@ internal sealed class GodotGame : GameFiles
             var source = original.GetValueOrDefault(entry.Path, entry.Path);
             try
             {
-                if (ext == ".gdc" && job.Wants("scripts"))
+                if (ext == ".gdc" && job.Wants("scripts") && pack_.FormatVersion >= 2)
                 {
                     var text = GodotScript.Decompile(pack_.ReadFile(entry));
                     Write(job, "scripts", "Scripts", Path.ChangeExtension(source, ".gd"), Encoding.UTF8.GetBytes(text));
@@ -184,6 +189,7 @@ internal sealed class GodotGame : GameFiles
             11 => TextureFormat.RGBAFloat,
             15 => TextureFormat.RGBAHalf,
             17 => TextureFormat.DXT1,
+            18 => TextureFormat.DXT3,
             19 => TextureFormat.DXT5,
             20 => TextureFormat.BC4,
             21 => TextureFormat.BC5,

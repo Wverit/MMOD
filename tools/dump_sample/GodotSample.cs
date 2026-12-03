@@ -61,32 +61,36 @@ internal static class GodotSample
         Console.WriteLine($"Wrote {file}");
     }
 
-    // player.gd, compiled (token format 101, Godot 4.5, not compressed):
+    // player.gd, compiled (token format 101, Godot 4.5, not compressed), indented with 2 spaces:
     //   extends Node
     //   var speed: int = 5
     //   func _ready():
-    //   	print("hi")
+    //     if speed > 1:
+    //       print("hi")
+    //     speed = 2
+    // As Godot writes it: no newline or indent tokens, but each line's first token and its column
+    // (from 1; the first token's isn't kept).
     private static byte[] Script()
     {
         // Godot's token types used here (GDScriptTokenizer::Token::Type).
-        const int Identifier = 2, Literal = 3, Equal = 28, Extends = 59, Func = 60, Var = 70,
-            ParenOpen = 77, ParenClose = 78, Colon = 84, Newline = 88, Indent = 89, Dedent = 90, Eof = 99;
+        const int Identifier = 2, Literal = 3, Greater = 6, Equal = 28, If = 40, Extends = 59, Func = 60, Var = 70,
+            ParenOpen = 77, ParenClose = 78, Colon = 84;
         string[] identifiers = { "Node", "speed", "int", "_ready", "print" };
         var tokens = new List<(int Type, int Index, int Line)>
         {
-            (Extends, 0, 1), (Identifier, 0, 1), (Newline, 0, 1),
-            (Var, 0, 2), (Identifier, 1, 2), (Colon, 0, 2), (Identifier, 2, 2), (Equal, 0, 2), (Literal, 0, 2), (Newline, 0, 2),
-            (Func, 0, 3), (Identifier, 3, 3), (ParenOpen, 0, 3), (ParenClose, 0, 3), (Colon, 0, 3), (Newline, 0, 3),
-            (Indent, 0, 4), (Identifier, 4, 4), (ParenOpen, 0, 4), (Literal, 1, 4), (ParenClose, 0, 4), (Newline, 0, 4),
-            (Dedent, 0, 5), (Eof, 0, 5),
+            (Extends, 0, 1), (Identifier, 0, 1),
+            (Var, 0, 2), (Identifier, 1, 2), (Colon, 0, 2), (Identifier, 2, 2), (Equal, 0, 2), (Literal, 0, 2),
+            (Func, 0, 3), (Identifier, 3, 3), (ParenOpen, 0, 3), (ParenClose, 0, 3), (Colon, 0, 3),
+            (If, 0, 4), (Identifier, 1, 4), (Greater, 0, 4), (Literal, 2, 4), (Colon, 0, 4),
+            (Identifier, 4, 5), (ParenOpen, 0, 5), (Literal, 1, 5), (ParenClose, 0, 5),
+            (Identifier, 1, 6), (Equal, 0, 6), (Literal, 3, 6),
         };
-        // Each line's first token, and its column (tabs count 4).
-        (int Token, int Line, int Column)[] lines = { (0, 1, 1), (3, 2, 1), (10, 3, 1), (17, 4, 5) };
+        (int Token, int Line, int Column)[] lines = { (2, 2, 1), (8, 3, 1), (13, 4, 3), (18, 5, 5), (22, 6, 3) };
 
         using var body = new MemoryStream();
         using var w = new BinaryWriter(body);
         w.Write(identifiers.Length);
-        w.Write(2);  // constants
+        w.Write(4);  // constants
         w.Write(lines.Length);
         w.Write(tokens.Count);
         foreach (var id in identifiers)
@@ -99,6 +103,8 @@ internal static class GodotSample
         }
         w.Write(2); w.Write(5);                                   // int 5
         w.Write(4); w.Write(2); w.Write("hi"u8.ToArray()); w.Write((short)0);  // "hi"
+        w.Write(2); w.Write(1);                                   // int 1
+        w.Write(2); w.Write(2);                                   // int 2
         foreach (var l in lines) { w.Write(l.Token); w.Write(l.Line); }
         foreach (var l in lines) { w.Write(l.Token); w.Write(l.Column); }
         foreach (var t in tokens)

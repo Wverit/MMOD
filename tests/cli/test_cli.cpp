@@ -534,8 +534,9 @@ void CliTest::dumpGame() {
     const QByteArray wav = beep.readAll();
     QVERIFY(wav.startsWith("RIFF") && wav.mid(8, 4) == "WAVE" && wav.size() == 44 + 200);
 
-    // A Godot game's pack (tools/dump_sample): its compiled script as GDScript again, and its
-    // texture, each under the name the game's .remap or .import file gives it.
+    // A Godot game's pack (tools/dump_sample): its compiled script as GDScript again (indented with
+    // spaces in the game; its blocks come back as tabs), and its texture, each under the name the
+    // game's .remap or .import file gives it.
     const QString godot = dir.filePath("Godot");
     QVERIFY(QDir().mkpath(godot));
     QVERIFY(QFile::copy(bin + "/fake_godot/Fake.pck", godot + "/Fake.pck"));
@@ -545,7 +546,8 @@ void CliTest::dumpGame() {
     QFile player(godotOut + "/Scripts/player.gd");
     QVERIFY2(player.open(QIODevice::ReadOnly), qPrintable(r.out));
     const QString script = QString::fromUtf8(player.readAll());
-    QVERIFY2(script.contains("extends Node\nvar speed: int = 5\nfunc _ready():\n\tprint(\"hi\")\n"), qPrintable(script));
+    QVERIFY2(script.contains("extends Node\nvar speed: int = 5\nfunc _ready():\n\tif speed > 1:\n\t\tprint(\"hi\")\n\tspeed = 2\n"),
+             qPrintable(script));
     const QImage icon(godotOut + "/Textures/icon.png");
     QCOMPARE(icon.size(), QSize(2, 2));
     QCOMPARE(icon.pixelColor(0, 0), QColor(255, 0, 0));

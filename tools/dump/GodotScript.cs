@@ -103,6 +103,12 @@ internal static class GodotScript
         string? previous = null;
         var previousType = "";
         var twoBack = "";
+        // Indentation the way Godot reads it back: the columns of the open blocks (a column counts
+        // a tab as the game's editor's indent size and a space as one, so it can't simply be divided).
+        // Inside brackets the blocks don't change; their lines (and a lambda's) get their own stack.
+        var blocks = new List<int>();
+        List<int>? inner = null;
+        var brackets = 0;
         for (var i = 0; i < tokenCount; ++i)
         {
             uint raw;
@@ -133,10 +139,29 @@ internal static class GodotScript
 
             if (tokenLine > line && previous != null)
             {
-                text.Append('\n', Math.Min(tokenLine - line, 3));
+                int depth;
+                if (!columns.TryGetValue(i, out var column))
+                {
+                    // A line the script continued with "\" (Godot leaves those out of its table).
+                    text.Append(" \\\n");
+                    depth = (inner ?? blocks).Count + 1;
+                }
+                else
+                {
+                    text.Append('\n', Math.Min(tokenLine - line, 3));
+                    if (brackets == 0)
+                    {
+                        depth = Indent(blocks, column - 1);
+                        inner = null;
+                    }
+                    else
+                    {
+                        inner ??= new List<int>(blocks);
+                        depth = Indent(inner, column - 1);
+                    }
+                }
                 line = tokenLine;
-                var column = columns.TryGetValue(i, out var c) ? c : 1;
-                text.Append('\t', Math.Max(0, (column - 1) / 4));
+                text.Append('\t', depth);
                 previousType = "";
             }
             else if (previous != null && Space(twoBack, previousType, name))
@@ -145,6 +170,8 @@ internal static class GodotScript
             }
             if (previous == null && tokenLine > line) line = tokenLine;
             text.Append(word);
+            if (name is "(" or "[" or "{") ++brackets;
+            else if (name is ")" or "]" or "}" && brackets > 0) --brackets;
             previous = word;
             twoBack = previousType;
             previousType = name;
@@ -153,7 +180,22 @@ internal static class GodotScript
         return text.ToString();
     }
 
-    private static readonly HashSet<string> Values = new() { "id", "lit", ")", "]", "}", "self", "PI", "TAU", "INF", "NAN" };
+    // A line starting at `column` (0-based): a deeper one opens a block, a shallower one closes
+    // blocks down to it (GDScriptTokenizerBuffer::scan). The line's depth in tabs.
+    private static int Indent(List<int> stack, int column)
+    {
+        if (column > (stack.Count > 0 ? stack[^1] : 0))
+        {
+            stack.Add(column);
+        }
+        else
+        {
+            while (stack.Count > 0 && column < stack[^1]) stack.RemoveAt(stack.Count - 1);
+        }
+        return stack.Count;
+    }
+
+    private static readonly HashSet<string> Values =new() { "id", "lit", ")", "]", "}", "self", "PI", "TAU", "INF", "NAN" };
 
     // Whether a space goes between two tokens (Godot's style guide, roughly). `twoBack` tells a
     // sign ("= -1") from a minus ("a - 1").
