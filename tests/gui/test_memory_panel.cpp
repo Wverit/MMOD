@@ -1050,6 +1050,9 @@ void MemoryPanelTest::decompileTab() {
     QCOMPARE(results->topLevelItem(0)->text(1), QStringLiteral("address"));
     QVERIFY2(panel->openResult(0, &error), qPrintable(error));  // the function that sets the title
     QVERIFY2(panel->code().contains(QStringLiteral("SetConsoleTitleW")), qPrintable(panel->code().left(1500)));
+    // What it calls, in the game: SetConsoleTitleW through its import slot.
+    QVERIFY2(panel->showCalls(&error) >= 1, qPrintable(error));
+    QVERIFY(!results->findItems(QStringLiteral("SetConsoleTitleW"), Qt::MatchContains).isEmpty());
 
     // The practice program from disk.
     QVERIFY2(panel->openFile(QStringLiteral(MMOD_TEST_TARGET_PATH), &error), qPrintable(error));
@@ -1076,8 +1079,43 @@ void MemoryPanelTest::decompileTab() {
     QVERIFY(fileImage);
     QVERIFY2(panel->decompileInFile(fileImage->image_base() + (hungerCode_ - exe->base), &error), qPrintable(error));
     QVERIFY2(panel->code().contains(QStringLiteral("DrainHunger(")), qPrintable(panel->code()));
-    // Strings in the file, and who uses one.
     QVERIFY(panel->code().contains(QStringLiteral("// Called by: ")));
+    const QString hungerStart = window.findChild<QLineEdit*>(QStringLiteral("decompileTargetEdit"))->text();
+
+    // Going round the program: its callers, back, forward, and by a name in the code.
+    QVERIFY2(panel->showCallers(&error) >= 1, qPrintable(error));
+    QVERIFY2(panel->openResult(0, &error), qPrintable(error));  // the function calling it
+    const QString caller = panel->code();
+    QVERIFY(!caller.contains(QStringLiteral("void DrainHunger(")));
+    QVERIFY2(panel->showCalls(&error) >= 1, qPrintable(error));
+    QVERIFY(panel->canGoBack());
+    QVERIFY(panel->goBack());
+    QVERIFY(panel->code().contains(QStringLiteral("DrainHunger(")));
+    QVERIFY(panel->canGoForward());
+    QVERIFY(panel->goForward());
+    QCOMPARE(panel->code(), caller);
+    QVERIFY2(panel->openName(QStringLiteral("DrainHunger"), &error), qPrintable(error));
+    QVERIFY(panel->code().contains(QStringLiteral("DrainHunger(")));
+    QVERIFY(!panel->openName(QStringLiteral("NoSuchFunctionAnywhere"), &error));
+
+    // Searching the decompiled code, and writing it out as C (of that one function: all of them
+    // would take a while).
+    QVERIFY2(panel->startSearch(QStringLiteral("DrainHunger"), hungerStart, &error), qPrintable(error));
+    QTRY_VERIFY_WITH_TIMEOUT(!panel->busy(), 60000);
+    auto* found = window.findChild<QTreeWidget*>(QStringLiteral("decompileResults"));
+    QVERIFY(found->topLevelItemCount() >= 1);
+    QVERIFY(found->topLevelItem(0)->text(1).startsWith(QStringLiteral("line ")));
+    QVERIFY2(panel->openResult(0, &error), qPrintable(error));
+    QTemporaryDir exportDir;
+    QVERIFY(exportDir.isValid());
+    QVERIFY2(panel->startExport(exportDir.filePath(QStringLiteral("C")), hungerStart, &error), qPrintable(error));
+    QTRY_VERIFY_WITH_TIMEOUT(!panel->busy(), 60000);
+    QVERIFY(QFileInfo::exists(exportDir.filePath(QStringLiteral("C/functions/DrainHunger.c"))));
+    QVERIFY(QFileInfo::exists(exportDir.filePath(QStringLiteral("C/index.tsv"))));
+    QVERIFY(!panel->startExport(exportDir.filePath(QStringLiteral("C")), {}, &error));
+    QVERIFY(error.contains(QStringLiteral("already has files")));
+
+    // Strings in the file, and who uses one.
     QVERIFY(panel->decompileInFile(entries[0]->data(0, Qt::UserRole).toULongLong()));
     QVERIFY2(panel->code().contains(QStringLiteral("found by its entry point")), qPrintable(panel->code().left(500)));
     QVERIFY2(panel->showStrings(QStringLiteral("MMOD test target"), &error) >= 1, qPrintable(error));

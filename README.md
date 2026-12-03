@@ -216,6 +216,10 @@ the source and how to contribute.
   exports and function table, following the calls between functions and code addresses kept in
   data, so 32-bit programs work too) and lists every function with how many functions call it;
   double-clicking one decompiles it, headed by who calls it, what it calls and the strings it uses.
+  **Calls** lists what the function shown calls, double-clicking a function's name in the code goes
+  to it, and the back and forward buttons go through what you've looked at. For a file, **Find in
+  code…** searches the decompiled C of every function and **Export all…** writes it all into a
+  folder as .c files (with an index, who calls what and the strings each uses).
   Agents get `decompile`; Lua `decompile(addr)`. For files from disk (no game needed) agents get
   `file_functions`, `file_decompile`, `file_references`, `file_strings`, `file_search_code`,
   `file_name_function` and `export_decompiled` (every function as a .c file, with an index, a call

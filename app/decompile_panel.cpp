@@ -1,6 +1,14 @@
 #include "decompile_panel.hpp"
 
 #include <QApplication>
+#include <QDir>
+#include <QFutureWatcher>
+#include <QJsonArray>
+#include <QJsonObject>
+#include <QMouseEvent>
+#include <QPointer>
+#include <QTextCursor>
+#include <QtConcurrent>
 #include <QClipboard>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -22,6 +30,7 @@
 #include <algorithm>
 #include <map>
 #include <optional>
+#include <set>
 
 #include <mmod/core/disasm.hpp>
 #include <mmod/core/mono.hpp>
@@ -456,6 +465,17 @@ DecompilePanel::DecompilePanel(QWidget* parent) : QWidget(parent) {
     openButton_->setToolTip(tr("Open an EXE or DLL from disk to study it without running it"));
     auto* copy = new QPushButton(tr("Copy"), this);
     copy->setObjectName(QStringLiteral("decompileCopyButton"));
+    backButton_ = new QPushButton(QStringLiteral("◀"), this);
+    backButton_->setObjectName(QStringLiteral("decompileBackButton"));
+    backButton_->setToolTip(tr("Back to the function shown before"));
+    forwardButton_ = new QPushButton(QStringLiteral("▶"), this);
+    forwardButton_->setObjectName(QStringLiteral("decompileForwardButton"));
+    forwardButton_->setToolTip(tr("Forward again"));
+    for (auto* b : {backButton_, forwardButton_}) {
+        b->setFixedWidth(b->fontMetrics().horizontalAdvance(QStringLiteral("◀")) + 24);
+        b->setEnabled(false);
+        top->addWidget(b);
+    }
     top->addWidget(targetEdit_, 1);
     top->addWidget(decompileButton_);
     top->addWidget(openButton_);
@@ -469,7 +489,11 @@ DecompilePanel::DecompilePanel(QWidget* parent) : QWidget(parent) {
     auto* rename = new QPushButton(tr("Rename…"), this);
     rename->setObjectName(QStringLiteral("decompileRenameButton"));
     rename->setToolTip(tr("Give the function shown a name and a note (saved with the project)"));
+    auto* calls = new QPushButton(tr("Calls"), this);
+    calls->setObjectName(QStringLiteral("decompileCallsButton"));
+    calls->setToolTip(tr("What the function shown calls (double-click a name in the code to go to it)"));
     top->addWidget(callers);
+    top->addWidget(calls);
     top->addWidget(strings);
     top->addWidget(rename);
     layout->addLayout(top);
@@ -500,8 +524,24 @@ DecompilePanel::DecompilePanel(QWidget* parent) : QWidget(parent) {
     functions_->setColumnWidth(0, 240);
     auto* close = new QPushButton(tr("Close file"), fileSide_);
     close->setObjectName(QStringLiteral("decompileCloseFileButton"));
+    searchButton_ = new QPushButton(tr("Find in code…"), fileSide_);
+    searchButton_->setObjectName(QStringLiteral("decompileSearchButton"));
+    searchButton_->setToolTip(tr("Search the decompiled C of every function listed (decompiles them all the first time, "
+                                 "which takes a while for big programs)"));
+    exportButton_ = new QPushButton(tr("Export all…"), fileSide_);
+    exportButton_->setObjectName(QStringLiteral("decompileExportButton"));
+    exportButton_->setToolTip(tr("Write every function listed as C into a folder, with an index, who calls what, and "
+                                 "the strings each uses"));
+    stopButton_ = new QPushButton(tr("Stop"), fileSide_);
+    stopButton_->setObjectName(QStringLiteral("decompileStopButton"));
+    stopButton_->hide();
+    auto* fileButtons = new QHBoxLayout;
+    fileButtons->addWidget(searchButton_);
+    fileButtons->addWidget(exportButton_);
+    fileButtons->addWidget(stopButton_);
     side->addWidget(filterEdit_);
     side->addWidget(functions_, 1);
+    side->addLayout(fileButtons);
     side->addWidget(close);
     fileSide_->hide();
     view_ = new QPlainTextEdit(splitter);
@@ -555,6 +595,29 @@ DecompilePanel::DecompilePanel(QWidget* parent) : QWidget(parent) {
         QString error;
         if (showCallers(&error) < 0) QMessageBox::warning(this, tr("Callers"), error);
     });
+    connect(calls, &QPushButton::clicked, this, [this] {
+        QString error;
+        if (showCalls(&error) < 0) QMessageBox::warning(this, tr("Calls"), error);
+    });
+    connect(backButton_, &QPushButton::clicked, this, &DecompilePanel::goBack);
+    connect(forwardButton_, &QPushButton::clicked, this, &DecompilePanel::goForward);
+    connect(stopButton_, &QPushButton::clicked, this, &DecompilePanel::stopWork);
+    connect(searchButton_, &QPushButton::clicked, this, [this] {
+        bool ok = false;
+        const QString text = QInputDialog::getText(this, tr("Find in code"),
+                                                   tr("Text to find in the decompiled C (e.g. a number like 0x9e8, or Sleep):"),
+                                                   QLineEdit::Normal, QString(), &ok);
+        if (!ok || text.trimmed().isEmpty()) return;
+        QString error;
+        if (!startSearch(text, filterEdit_->text(), &error)) QMessageBox::warning(this, tr("Find in code"), error);
+    });
+    connect(exportButton_, &QPushButton::clicked, this, [this] {
+        const QString folder = QFileDialog::getExistingDirectory(this, tr("A new or empty folder for the C files"));
+        if (folder.isEmpty()) return;
+        QString error;
+        if (!startExport(folder, filterEdit_->text(), &error)) QMessageBox::warning(this, tr("Export all"), error);
+    });
+    view_->viewport()->installEventFilter(this);
     connect(strings, &QPushButton::clicked, this, [this] {
         bool ok = false;
         const QString text = QInputDialog::getText(this, tr("Strings"), tr("Text to look for (empty: all strings):"),
@@ -590,7 +653,9 @@ DecompilePanel::DecompilePanel(QWidget* parent) : QWidget(parent) {
     });
 }
 
-DecompilePanel::~DecompilePanel() = default;
+DecompilePanel::~DecompilePanel() {
+    stopWork();  // a search or export still running stops (it keeps its own hold on the file)
+}
 
 void DecompilePanel::setProcess(mmod::Process* process, const mmod::ModuleMap& modules) {
     if (process_ && process_ != process) forgetGameDecompiler(process_->pid());
@@ -624,6 +689,7 @@ bool DecompilePanel::decompileAt(mmod::Address address, QString* error, const QS
                                                     ? tr("The function at %1").arg(addressWhere(d.start, modules_))
                                                     : tr("%1 at %2").arg(d.name, addressWhere(d.start, modules_)));
     show(d, where);
+    if (d.ok) remember(false, d.start);
     targetEdit_->setText(addressWhere(d.start, modules_));
     if (!d.ok && error) *error = d.error;
     emit logMessage(d.ok ? tr("Decompiled %1.").arg(addressWhere(d.start, modules_))
@@ -741,6 +807,7 @@ bool DecompilePanel::decompileInFile(mmod::Address address, QString* error) {
     show(d, tr("%1 in %2 (from disk) at %3 (+%4)")
                 .arg(d.name, file_->fileName(), formatAddress(d.start), hex(d.start - file_->base())));
     shownInFile_ = true;
+    if (d.ok) remember(true, d.start);
     targetEdit_->setText(formatAddress(d.start));
     if (!d.ok && error) *error = d.error;
     return d.ok;
@@ -854,7 +921,12 @@ bool DecompilePanel::openResult(int row, QString* error) {
         if (error) *error = tr("That result is from a file that's been closed.");
         return false;
     }
-    if (item->data(0, Qt::UserRole + 1).toString() == QLatin1String("string")) return showReferencesIn(at, inFile, error) >= 0;
+    const QString kind = item->data(0, Qt::UserRole + 1).toString();
+    if (kind == QLatin1String("string")) return showReferencesIn(at, inFile, error) >= 0;
+    if (kind == QLatin1String("import")) {
+        if (error) *error = tr("%1 is an import: its code is in another DLL.").arg(item->text(0));
+        return false;
+    }
     return inFile ? decompileInFile(at, error) : decompileAt(at, error);
 }
 
@@ -883,6 +955,264 @@ void DecompilePanel::showText(const QString& title, const QString& text) {
     shownInFile_ = false;
     whatLabel_->setText(title);
     view_->setPlainText(text.trimmed());
+}
+
+// ---- Navigation -------------------------------------------------------------------------------
+
+void DecompilePanel::remember(bool inFile, mmod::Address at) {
+    if (navigating_) return;
+    if (historyAt_ >= 0 && history_[historyAt_].inFile == inFile && history_[historyAt_].at == at) return;
+    history_.resize(static_cast<std::size_t>(historyAt_ + 1));
+    history_.push_back({inFile, at});
+    if (history_.size() > 200) history_.erase(history_.begin());
+    historyAt_ = static_cast<int>(history_.size()) - 1;
+    updateHistoryButtons();
+}
+
+void DecompilePanel::updateHistoryButtons() {
+    backButton_->setEnabled(canGoBack());
+    forwardButton_->setEnabled(canGoForward());
+}
+
+bool DecompilePanel::goBack() {
+    if (!canGoBack()) return false;
+    const Place p = history_[--historyAt_];
+    navigating_ = true;
+    const bool ok = p.inFile ? decompileInFile(p.at) : decompileAt(p.at);
+    navigating_ = false;
+    updateHistoryButtons();
+    return ok;
+}
+
+bool DecompilePanel::goForward() {
+    if (!canGoForward()) return false;
+    const Place p = history_[++historyAt_];
+    navigating_ = true;
+    const bool ok = p.inFile ? decompileInFile(p.at) : decompileAt(p.at);
+    navigating_ = false;
+    updateHistoryButtons();
+    return ok;
+}
+
+bool DecompilePanel::openName(const QString& word, QString* error) {
+    const QString w = word.trimmed();
+    const bool inFile = shownInFile_ && file_;
+    auto fail = [&] {
+        if (error) *error = tr("'%1' isn't the name of a function MMOD knows.").arg(w);
+        return false;
+    };
+    if (w.isEmpty()) return fail();
+    auto go = [&](mmod::Address at) { return inFile ? decompileInFile(at, error) : decompileAt(at, error); };
+    // FUN_140001000 / func_0x140001000: Ghidra's names for functions by address.
+    static const QRegularExpression byAddress(QStringLiteral(R"(^(?:FUN_|func_0x|thunk_FUN_)([0-9A-Fa-f]{4,16})$)"));
+    if (const auto m = byAddress.match(w); m.hasMatch()) return go(m.captured(1).toULongLong(nullptr, 16));
+    if (inFile) {
+        for (const auto& f : file_->map().functions()) {
+            if (file_->name(f.start) == w) return go(f.start);
+        }
+        return fail();
+    }
+    if (!process_) return fail();
+    // Game_exe_1A2B0: a module's name and an offset, as calls in the game are named.
+    for (const auto& m : modules_.modules()) {
+        QString id = QString::fromStdWString(m.name);
+        id.replace(QRegularExpression(QStringLiteral("[^A-Za-z0-9_]")), QStringLiteral("_"));
+        if (w.startsWith(id + '_', Qt::CaseInsensitive)) {
+            bool ok = false;
+            const auto offset = w.mid(id.size() + 1).toULongLong(&ok, 16);
+            if (ok && offset < m.size) return go(m.base + offset);
+        }
+    }
+    // A name you gave a function.
+    for (const auto& v : FunctionNotes::instance().toJson()) {
+        const QJsonObject o = v.toObject();
+        if (o.value(QStringLiteral("name")).toString() != w) continue;
+        QString why;
+        if (const auto at = resolveTargetText(o.value(QStringLiteral("function")).toString(), process_, modules_, nullptr, &why)) {
+            return go(*at);
+        }
+    }
+    return fail();
+}
+
+bool DecompilePanel::eventFilter(QObject* watched, QEvent* event) {
+    if (watched == view_->viewport() && event->type() == QEvent::MouseButtonDblClick) {
+        const auto* mouse = static_cast<QMouseEvent*>(event);
+        QTextCursor cursor = view_->cursorForPosition(mouse->position().toPoint());
+        cursor.select(QTextCursor::WordUnderCursor);
+        const QString word = cursor.selectedText();
+        QString ignored;
+        if (!word.isEmpty() && (shownStart_ || shownInFile_) && openName(word, &ignored)) return true;
+    }
+    return QWidget::eventFilter(watched, event);
+}
+
+int DecompilePanel::showCalls(QString* error) {
+    if (!shownStart_) {
+        if (error) *error = tr("Decompile a function first.");
+        return -1;
+    }
+    results_->clear();
+    int count = 0;
+    auto add = [&](const QString& where, const QString& kind, const QString& text, mmod::Address at, bool inFile) {
+        auto* item = new QTreeWidgetItem(results_, {where, kind, text});
+        item->setData(0, Qt::UserRole, static_cast<qulonglong>(at));
+        item->setData(0, Qt::UserRole + 1, kind == tr("import") ? QStringLiteral("import") : QStringLiteral("call"));
+        item->setData(0, Qt::UserRole + 2, inFile);
+        ++count;
+    };
+    QString name;
+    if (shownInFile_ && file_) {
+        const auto* f = file_->map().at(shownStart_);
+        name = file_->name(shownStart_);
+        if (f) {
+            for (const mmod::Address c : f->calls) add(file_->name(c), tr("call"), formatAddress(c), c, true);
+            for (const mmod::Address s : f->slot_calls) {
+                const QString n = file_->slotName(s);
+                add(n.isEmpty() ? formatAddress(s) : n, tr("import"), tr("through the pointer at %1").arg(formatAddress(s)), s, true);
+            }
+        }
+    } else if (process_) {
+        // The game's code: what the function's instructions call (to the end of the function, as
+        // its module's function table says, or its first return).
+        name = addressWhere(shownStart_, modules_);
+        const auto bounds = mmod::function_bounds(*process_, modules_, shownStart_);
+        std::set<mmod::Address> seen;
+        mmod::Address at = shownStart_;
+        for (int n = 0; n < 20000; ) {
+            const auto code = mmod::disassemble(*process_, at, 64);
+            if (code.empty()) break;
+            bool done = false;
+            for (const auto& i : code) {
+                ++n;
+                if (bounds && i.address >= bounds->second) {
+                    done = true;
+                    break;
+                }
+                if (i.is_call && seen.insert(i.target.value_or(i.memory_target.value_or(0))).second) {
+                    if (i.target) {
+                        add(addressWhere(*i.target, modules_), tr("call"), QString::fromStdString(i.text), *i.target, false);
+                    } else if (i.memory_target) {
+                        const std::string symbol = mmod::module_symbol(*process_, modules_, *i.memory_target);
+                        add(symbol.empty() ? QString::fromStdString(i.text) : QString::fromStdString(symbol), tr("import"),
+                            QString::fromStdString(i.text), *i.memory_target, false);
+                    }
+                }
+                at = i.address + i.length;
+                if (!bounds && i.is_return) {
+                    done = true;
+                    break;
+                }
+            }
+            if (done) break;
+        }
+    } else {
+        if (error) *error = tr("Attach to a game or open a file first.");
+        return -1;
+    }
+    resultsLabel_->setText(count ? tr("%1 calls %n function(s). Double-click one to go to it.", nullptr, count).arg(name)
+                                 : tr("%1 calls nothing directly.").arg(name));
+    results_->parentWidget()->show();
+    return count;
+}
+
+// ---- Searching and exporting the open file (in the background) ------------------------------
+
+void DecompilePanel::setBusy(bool busy, const QString& text) {
+    busy_ = busy;
+    stopButton_->setVisible(busy);
+    searchButton_->setEnabled(!busy);
+    exportButton_->setEnabled(!busy);
+    openButton_->setEnabled(!busy);
+    if (!text.isEmpty()) whatLabel_->setText(text);
+}
+
+void DecompilePanel::stopWork() {
+    if (stop_) *stop_ = true;
+}
+
+bool DecompilePanel::startSearch(const QString& text, const QString& filter, QString* error) {
+    if (!file_) {
+        if (error) *error = tr("Open a file first.");
+        return false;
+    }
+    if (busy_) {
+        if (error) *error = tr("Wait for the search or export running now (or stop it).");
+        return false;
+    }
+    stop_ = std::make_shared<std::atomic<bool>>(false);
+    setBusy(true, tr("Searching the decompiled code of %1 for '%2'…").arg(file_->fileName(), text));
+    QPointer<DecompilePanel> self(this);
+    auto file = file_;
+    auto stop = stop_;
+    auto progress = [self](std::size_t done, std::size_t total) {
+        QMetaObject::invokeMethod(qApp, [self, done, total] {
+            if (self && self->busy_) self->whatLabel_->setText(tr("Searching: %1 of %2 functions…").arg(done).arg(total));
+        });
+    };
+    auto* watcher = new QFutureWatcher<std::vector<ProgramFile::Match>>(this);
+    connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, file, text, stop] {
+        const auto matches = watcher->result();
+        watcher->deleteLater();
+        setBusy(false);
+        results_->clear();
+        for (const auto& m : matches) {
+            auto* item = new QTreeWidgetItem(results_, {file->name(m.start), tr("line %1").arg(m.line), m.text});
+            item->setData(0, Qt::UserRole, static_cast<qulonglong>(m.start));
+            item->setData(0, Qt::UserRole + 1, QStringLiteral("code"));
+            item->setData(0, Qt::UserRole + 2, true);
+        }
+        const QString found = tr("%n line(s) of decompiled code contain '%1'%2. Double-click one to open its function.", nullptr,
+                                 static_cast<int>(matches.size()))
+                                  .arg(text, *stop ? tr(" (stopped before the end)") : QString());
+        resultsLabel_->setText(found);
+        whatLabel_->setText(found);
+        results_->parentWidget()->show();
+    });
+    watcher->setFuture(QtConcurrent::run([file, text, filter, stop, progress] {
+        return file->search(text, filter, 2000, stop.get(), progress);
+    }));
+    return true;
+}
+
+bool DecompilePanel::startExport(const QString& folder, const QString& filter, QString* error) {
+    if (!file_) {
+        if (error) *error = tr("Open a file first.");
+        return false;
+    }
+    if (busy_) {
+        if (error) *error = tr("Wait for the search or export running now (or stop it).");
+        return false;
+    }
+    const QDir out(QFileInfo(folder).absoluteFilePath());
+    if (out.exists() && !out.isEmpty()) {
+        if (error) *error = tr("%1 already has files in it; choose a new or empty folder.").arg(QDir::toNativeSeparators(out.path()));
+        return false;
+    }
+    stop_ = std::make_shared<std::atomic<bool>>(false);
+    setBusy(true, tr("Writing the functions of %1 as C…").arg(file_->fileName()));
+    QPointer<DecompilePanel> self(this);
+    auto file = file_;
+    auto stop = stop_;
+    auto progress = [self](std::size_t done, std::size_t total) {
+        QMetaObject::invokeMethod(qApp, [self, done, total] {
+            if (self && self->busy_) self->whatLabel_->setText(tr("Writing C: %1 of %2 functions…").arg(done).arg(total));
+        });
+    };
+    auto* watcher = new QFutureWatcher<ProgramFile::ExportSummary>(this);
+    const QString path = out.path();
+    connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, path] {
+        const auto summary = watcher->result();
+        watcher->deleteLater();
+        setBusy(false);
+        const QString text = summary.ok ? summary.text() + tr(" In %1.").arg(QDir::toNativeSeparators(path)) : summary.error;
+        whatLabel_->setText(text);
+        emit logMessage(text);
+    });
+    watcher->setFuture(QtConcurrent::run([file, path, filter, stop, progress] {
+        return file->exportTo(path, filter, stop.get(), progress);
+    }));
+    return true;
 }
 
 }  // namespace mmod::app

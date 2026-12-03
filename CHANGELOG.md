@@ -10,6 +10,11 @@
   shows how many functions call each one, and a decompiled function starts with its callers, its
   calls and its strings. A function that only jumps to another (a thunk) or ends by jumping to
   another is shown calling it, instead of with the other function's code inside it.
+- **Decompile tab: getting around.** **Calls** lists what the function shown calls (in the game or
+  a file); double-clicking a function's name in the code goes to it; back and forward buttons go
+  through the functions shown. For a file, **Find in code…** searches the decompiled C of every
+  function listed and **Export all…** writes them all as C into a folder, both in the background
+  with a Stop button.
 - **Agents can study programs from disk without running them:** `file_functions`,
   `file_decompile`, `file_references`, `file_strings`, `file_search_code` (search all the
   decompiled C), `file_name_function` and `export_decompiled` (every function as a .c file, with an

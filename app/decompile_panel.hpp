@@ -2,7 +2,9 @@
 
 #include <QWidget>
 
+#include <atomic>
 #include <memory>
+#include <vector>
 #include <optional>
 
 #include <mmod/core/pe.hpp>
@@ -73,6 +75,24 @@ public:
     // Gives the function shown your name and note (saved with the project), and shows it again.
     bool renameShown(const QString& name, const QString& note, QString* error = nullptr);
 
+    // What the function shown calls (functions and imports). Returns how many.
+    int showCalls(QString* error = nullptr);
+    // Goes to a function named in the code: FUN_140001000, func_0x140001000, Game_exe_1A2B0, or a
+    // name you gave or an export's. False if `word` names no function.
+    bool openName(const QString& word, QString* error = nullptr);
+    // The functions shown before and after this one (as a browser's back and forward).
+    bool goBack();
+    bool goForward();
+    bool canGoBack() const { return historyAt_ > 0; }
+    bool canGoForward() const { return historyAt_ + 1 < static_cast<int>(history_.size()); }
+
+    // In the background, on the open file: lines of decompiled code containing `text` (shown in
+    // the results), or every function written as C into `folder`. busy() while it runs.
+    bool startSearch(const QString& text, const QString& filter, QString* error = nullptr);
+    bool startExport(const QString& folder, const QString& filter, QString* error = nullptr);
+    bool busy() const { return busy_; }
+    void stopWork();
+
 signals:
     void logMessage(const QString& message);
     void browseMemoryRequested(quint64 address);
@@ -85,6 +105,24 @@ private:
     mmod::Process* process_ = nullptr;
     mmod::ModuleMap modules_;
     std::shared_ptr<ProgramFile> file_;
+    struct Place {
+        bool inFile = false;
+        mmod::Address at = 0;
+    };
+    std::vector<Place> history_;
+    int historyAt_ = -1;
+    bool navigating_ = false;
+    void remember(bool inFile, mmod::Address at);
+    void updateHistoryButtons();
+    bool busy_ = false;
+    std::shared_ptr<std::atomic<bool>> stop_;
+    void setBusy(bool busy, const QString& text = {});
+    bool eventFilter(QObject* watched, QEvent* event) override;
+    QPushButton* backButton_ = nullptr;
+    QPushButton* forwardButton_ = nullptr;
+    QPushButton* stopButton_ = nullptr;
+    QPushButton* exportButton_ = nullptr;
+    QPushButton* searchButton_ = nullptr;
     mmod::Address shownStart_ = 0;
     bool shownInFile_ = false;
     void showResults(const QString& title, const std::vector<mmod::CodeReference>& refs, bool inFile);
