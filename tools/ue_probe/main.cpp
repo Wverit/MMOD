@@ -121,6 +121,9 @@ int wmain(int argc, wchar_t** argv) {
           std::uint64_t seen = 0;
           int drawing = 0;
           const char* names[] = {"here", "east", "north"};
+          helper.request("live times", &why, std::chrono::seconds(5));  // (from here on)
+          const double framesBefore = presents();
+          const auto loopStart = std::chrono::steady_clock::now();
           for (int shot = 0; shot < 3; ++shot) {
             char where[96];
             std::snprintf(where, sizeof where, "%.6g,%.6g,%.6g", x + (shot == 1 ? 10 : 0), y + 30, z + (shot == 2 ? 10 : 0));
@@ -167,6 +170,9 @@ int wmain(int argc, wchar_t** argv) {
             }
             std::printf("saved %s\n", path);
           }
+          const double loopSecs = std::chrono::duration<double>(std::chrono::steady_clock::now() - loopStart).count();
+          std::printf("game: %.0f frames a second while taking pictures\n", (presents() - framesBefore) / loopSecs);
+          std::printf("frame times: %s\n", helper.request("live times", &why, std::chrono::seconds(5)).value_or(why).c_str());
         }
         view.reset();
         std::printf("stop camera: %s\n", client->map_camera_stop(*cam, &why) ? "ok" : why.c_str());

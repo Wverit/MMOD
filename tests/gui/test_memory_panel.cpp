@@ -68,6 +68,7 @@ private slots:
     void gameClockSpeed();
     void unityPanel();
     void unitySceneView();
+    void unityGameViewWithoutPictures();
     void decompileTab();
     void screenshots();
     void liveGame();
@@ -657,6 +658,49 @@ void MemoryPanelTest::inGameHelper() {
 // game restarts. Detaching takes the helper out of the game.
 // Unity tab > Scene: the loaded scene's objects (the fake IL2CPP game's), opened like folders, and
 // changed from the window.
+// A game that doesn't draw with Direct3D 11: the game view says so, and takes its camera out again.
+void MemoryPanelTest::unityGameViewWithoutPictures() {
+    QProcess game;
+    auto env = QProcessEnvironment::systemEnvironment();
+    env.insert(QStringLiteral("MMOD_FAKE_NO_D3D"), QStringLiteral("1"));
+    game.setProcessEnvironment(env);
+    game.start(QStringLiteral(MMOD_TEST_TARGET_PATH), {QStringLiteral("--il2cpp")});
+    QVERIFY(game.waitForStarted(5000));
+    QString output;
+    for (int i = 0; i < 50 && !output.contains(QStringLiteral("[q] quit")); ++i) {
+        game.waitForReadyRead(100);
+        output += QString::fromLocal8Bit(game.readAllStandardOutput());
+    }
+    mmod::app::MainWindow window;
+    window.resize(1440, 900);
+    window.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&window));
+    window.findChild<QAction*>(QStringLiteral("refreshProcessesAction"))->trigger();
+    window.findChild<QLineEdit*>(QStringLiteral("searchBox"))->setText(QStringLiteral("MMOD-TestTarget"));
+    auto* processes = window.findChild<QTableView*>(QStringLiteral("processView"));
+    for (int r = 0; r < processes->model()->rowCount(); ++r) {
+        if (processes->model()->index(r, 1).data().toString() == QString::number(game.processId())) processes->selectRow(r);
+    }
+    window.findChild<QAction*>(QStringLiteral("attachAction"))->trigger();
+    auto* panel = window.findChild<mmod::app::UnityPanel*>(QStringLiteral("unityPanel"));
+    QVERIFY(panel && panel->isUnityGame());
+    QString error;
+    QVERIFY2(panel->connectToGame(&error), qPrintable(error));
+    auto* view = panel->findChild<mmod::app::UnitySceneView*>(QStringLiteral("unitySceneView"));
+    auto* map = view->openMap(-1001, QStringLiteral("Player"));
+    QVERIFY(map);
+    QVERIFY(!map->setGameView(true, &error));
+    QVERIFY2(error.contains(QStringLiteral("Direct3D 11")), qPrintable(error));
+    QVERIFY(!map->gameViewOn());
+    view->refresh();
+    auto* tree = view->findChild<QTreeWidget*>(QStringLiteral("unitySceneTree"));
+    QTRY_VERIFY_WITH_TIMEOUT(tree->topLevelItemCount() == 1, 5000);
+    QVERIFY(tree->findItems(QStringLiteral("MMOD map camera"), Qt::MatchRecursive).isEmpty());
+    map->close();
+    game.kill();
+    game.waitForFinished(3000);
+}
+
 void MemoryPanelTest::unitySceneView() {
     QProcess game;
     game.start(QStringLiteral(MMOD_TEST_TARGET_PATH), {QStringLiteral("--il2cpp")});

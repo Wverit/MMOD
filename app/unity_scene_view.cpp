@@ -254,7 +254,39 @@ struct UnityGameView {
     std::uint64_t liveSeen = 0;
     std::uint32_t drawings = 0;
     double gain = 1;  // pictures brightened by this (night scenes come out nearly black)
+    bool onRequest = true;  // drawn with Camera.Render for each picture (else: every frame)
 };
+
+// One picture from the map's camera, copied off the graphics card (the lock is let go while it
+// comes); empty if none came within `waitMs` or it came out black.
+std::optional<mmod::LiveView::Frame> grabPicture(UnityGameView& view, std::unique_lock<std::mutex>& call, int waitMs) {
+    std::string e;
+    if (!view.camera || !view.client) return std::nullopt;
+    if (!view.live) view.live = mmod::LiveView::open(view.liveName, &e);
+    if (!view.live) return std::nullopt;
+    if (view.onRequest && !view.client->map_camera_draw(*view.camera, &e)) return std::nullopt;
+    const std::uint32_t drawing = ++view.drawings;
+    std::string ignored;
+    view.client->helper().request("live want " + std::to_string(drawing), &ignored, std::chrono::seconds(5));
+    mmod::LiveView* live = view.live.get();
+    const std::uint64_t seenBefore = view.liveSeen;
+    call.unlock();  // the window can move or stop the camera while the picture comes
+    mmod::LiveView::Frame frame;
+    for (int wait = 0; wait < waitMs / 3; ++wait) {
+        if (live->latest(seenBefore, &frame) && frame.drawing >= drawing) break;
+        frame.number = 0;
+        QThread::msleep(3);
+    }
+    call.lock();
+    if (!view.camera || view.live.get() != live || !frame.number) return std::nullopt;
+    view.liveSeen = frame.number;
+    bool drawn = false;
+    for (std::size_t i = 0; i + 3 < frame.rgba.size() && !drawn; i += 4 * 97) {
+        drawn = frame.rgba[i] || frame.rgba[i + 1] || frame.rgba[i + 2];
+    }
+    if (!drawn || frame.rgba.size() < static_cast<std::size_t>(frame.width) * frame.height * 4) return std::nullopt;
+    return frame;
+}
 
 // The map's x, y (north up), height <-> Unity's x, y (up), z (north).
 std::string unityText(const mmod::unreal::Position& p) {
@@ -392,12 +424,23 @@ MapDialog* UnitySceneView::openMap(qint32 id, const QString& name) {
     };
     // The ground there: the game's physics (a ray straight down); without it, the highest object
     // within 5 m below where the ray starts.
-    hooks.ground = [this, seen, seenLock](double x, double y, double fromZ, double toZ, QString* why) -> std::optional<double> {
+    hooks.ground = [this, seen, seenLock, cache](double x, double y, double fromZ, double toZ, QString* why) -> std::optional<double> {
         if (client_) {
             std::string e;
             bool missed = false;
-            const auto hit = client_->scene_ray({x, fromZ, -y}, {0, -1, 0}, std::max(fromZ - toZ, 1.0), &e, &missed);
-            if (hit) return (*hit)[1];
+            double top = fromZ;
+            for (int tries = 0; tries < 4; ++tries) {
+                const auto hit = client_->scene_ray({x, top, -y}, {0, -1, 0}, std::max(top - toZ, 1.0), &e, &missed);
+                if (!hit) break;
+                // The player's own body (about 2 m tall, where they stand): look again from inside it.
+                const auto player = cache->where;
+                if (player && std::hypot(player->x - x, player->y - y) < 0.6 && (*hit)[1] > player->z + 0.05 &&
+                    (*hit)[1] < player->z + 2.2) {
+                    top = (*hit)[1] - 0.05;
+                    continue;
+                }
+                return (*hit)[1];
+            }
             if (missed) {
                 *why = tr("there's nothing solid there");
                 return std::nullopt;
@@ -420,7 +463,7 @@ MapDialog* UnitySceneView::openMap(qint32 id, const QString& name) {
     // picture; the helper copies each picture off the graphics card (Direct3D 11 games).
     auto view = std::make_shared<UnityGameView>();
     hooks.cameraOn = [this, view, process = process_](const mmod::unreal::Position& at, QSize picture, QString* why) {
-        std::lock_guard call(view->callLock);
+        std::unique_lock call(view->callLock);
         std::string e;
         if (!view->client) {
             auto helper = mmod::HelperConnection::load(*process, mmod::ModuleMap(process->modules()), mmod::default_helper_path(), &e);
@@ -456,17 +499,32 @@ MapDialog* UnitySceneView::openMap(qint32 id, const QString& name) {
             *why = QString::fromStdString(e);
             return false;
         }
-        view->client->map_camera_enable(*camera, false, &e);  // drawn on request from now on
         view->camera = camera;
         view->at = at;
         {
             std::lock_guard hold(view->aimLock);
             view->aim.reset();
         }
-        view->on = true;
         view->liveName = started->substr(3);
         view->live.reset();
         view->liveSeen = 0;
+        // Drawn only when a picture is wanted (no cost to the game otherwise); a game whose build
+        // left out Camera.Render keeps it drawing every frame.
+        view->onRequest = view->client->map_camera_draw(*camera, &e) && view->client->map_camera_enable(*camera, false, &e);
+        if (!view->onRequest) view->client->map_camera_enable(*camera, true, &e);
+        // A first picture, or none at all: a game can load Direct3D 11 and draw with something else.
+        bool came = false;
+        for (int attempt = 0; attempt < 4 && !came && view->camera; ++attempt) came = grabPicture(*view, call, 400).has_value();
+        if (!came) {
+            std::string ignored;
+            view->live.reset();
+            if (view->camera) view->client->map_camera_stop(*view->camera, &ignored);
+            view->client->helper().request("live stop", &ignored, std::chrono::seconds(10));
+            view->camera.reset();
+            *why = tr("no picture came from the game's graphics (the game view needs a game that draws with Direct3D 11)");
+            return false;
+        }
+        view->on = true;
         emit logMessage(tr("Map: a camera is above the player for the game view."));
         return true;
     };
@@ -502,29 +560,9 @@ MapDialog* UnitySceneView::openMap(qint32 id, const QString& name) {
             view->at = *aim;
         }
         const mmod::unreal::Position from = view->at;
-        if (!view->live) view->live = mmod::LiveView::open(view->liveName, &e);
-        if (!view->live || !view->client->map_camera_draw(*view->camera, &e)) return {};
-        const std::uint32_t drawing = ++view->drawings;
-        std::string ignored;
-        view->client->helper().request("live want " + std::to_string(drawing), &ignored, std::chrono::seconds(5));
-        mmod::LiveView* live = view->live.get();
-        std::uint64_t seenBefore = view->liveSeen;
-        call.unlock();  // the window can move or stop the camera while the picture comes
-        mmod::LiveView::Frame frame;
-        for (int wait = 0; wait < 100; ++wait) {
-            if (live->latest(seenBefore, &frame) && frame.drawing >= drawing) break;
-            frame.number = 0;
-            QThread::msleep(3);
-        }
-        call.lock();
-        if (!view->camera || view->live.get() != live || !frame.number) return {};
-        view->liveSeen = frame.number;
-        bool drawn = false;
-        for (std::size_t i = 0; i + 3 < frame.rgba.size() && !drawn; i += 4 * 97) {
-            drawn = frame.rgba[i] || frame.rgba[i + 1] || frame.rgba[i + 2];
-        }
-        if (!drawn || frame.rgba.size() < static_cast<std::size_t>(frame.width) * frame.height * 4) return {};
-        return {unityPicture(frame, &view->gain), from};
+        const auto frame = grabPicture(*view, call, 300);
+        if (!frame) return {};
+        return {unityPicture(*frame, &view->gain), from};
     };
     // What's at a point of a picture taken from `from`: the game's physics along that line of sight.
     hooks.pick = [this, id](double u, double v, double aspect, const mmod::unreal::Position& from,
