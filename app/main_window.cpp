@@ -6,6 +6,7 @@
 #include "cheat_table.hpp"
 #include "debugger_dialog.hpp"
 #include "update_check.hpp"
+#include "player_prefs.hpp"
 #include "save_editor.hpp"
 #include "save_backups.hpp"
 
@@ -647,6 +648,10 @@ void MainWindow::buildMenus() {
         }
         editor->show();
     });
+    auto* prefsAction = tools->addAction(tr("Edit Unity &PlayerPrefs…"));
+    prefsAction->setObjectName(QStringLiteral("playerPrefsAction"));
+    prefsAction->setToolTip(tr("Change the settings and progress Unity games keep in Windows' registry (keeps a backup)"));
+    connect(prefsAction, &QAction::triggered, this, [this] { (new PlayerPrefsDialog(this))->show(); });
     tools->addSeparator();
     agentAccessAction_ = tools->addAction(tr("Let &agents control MMOD (mmod-cli / MCP)"));
     agentAccessAction_->setObjectName(QStringLiteral("agentAccessAction"));

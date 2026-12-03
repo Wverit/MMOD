@@ -18,6 +18,9 @@
   format (Godot 3 and 4). Double-click a value to change it. Only that value's bytes change, and the
   rest of the file stays exactly as it was. **Compare with** highlights the named values that
   differ.
+- **Unity PlayerPrefs** (Tools > Edit Unity PlayerPrefs): see and change the settings and
+  progress Unity games keep in Windows' registry, by name. Save keeps a backup of all the game's
+  values first, and **Put back from a backup** restores one.
 
 ## 1.3.0 (2026-12-03)
 

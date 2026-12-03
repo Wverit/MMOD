@@ -535,6 +535,11 @@ the source and how to contribute.
   than its name. Double-click a value to change it; only that value's bytes change, so the rest of
   the file (order, spacing, comments) stays as it was. A whole number stays whole. **Compare with**
   also highlights the named values that differ from the other save. **Bytes** is the hex view.
+- **Unity PlayerPrefs:** Tools > **Edit Unity PlayerPrefs** lists the Unity games on this PC that
+  keep settings or progress in Windows' registry, and shows a game's values by name (whole
+  numbers, numbers and text, written back the way Unity writes them). Close the game first, since
+  Unity writes them again when it closes. **Save** keeps a backup of all the game's values first
+  (in `MMOD/PlayerPrefs backups` in your local app data); **Put back from a backup** restores one.
 - **Graph a value:** right-click a number in the address list > **Graph this value over time**.
   A window draws the last minute (read 10 times a second) with the lowest, highest and current
   value; Pause holds it. Useful for telling which of a few candidates really moves with the game.

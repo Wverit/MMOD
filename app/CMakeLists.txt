@@ -72,6 +72,8 @@ qt_add_library(mmod_app STATIC
     save_editor.hpp
     save_fields.cpp
     save_fields.hpp
+    player_prefs.cpp
+    player_prefs.hpp
     unity_scene_view.cpp
     unity_scene_view.hpp
     unreal_call_dialog.cpp

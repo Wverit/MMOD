@@ -55,6 +55,7 @@
 #include "value_graph.hpp"
 #include "scan_panel.hpp"
 #include "update_check.hpp"
+#include "player_prefs.hpp"
 #include "save_editor.hpp"
 #include "teleport_dialog.hpp"
 #include "save_backups.hpp"
@@ -63,6 +64,11 @@
 #include "pointer_scan_dialog.hpp"
 #include "theme.hpp"
 #include "unreal_panel.hpp"
+
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
 
 class MainWindowTest : public QObject {
     Q_OBJECT
@@ -89,6 +95,7 @@ private slots:
     void updateCheck();
     void saveEditor();
     void saveEditorValues();
+    void playerPrefs();
     void shareEntries();
     void teleportWindow();
     void overheadMap();
@@ -1267,6 +1274,103 @@ void MainWindowTest::saveEditorValues() {
         QCOMPARE(editor.fields().format, mmod::app::SaveFormat::None);
         QCOMPARE(editor.findChild<QTabWidget*>(QStringLiteral("saveViews"))->currentIndex(), 1);
     }
+}
+
+// Tools > Edit Unity PlayerPrefs, on a made-up game's values in a key of the test's own (deleted
+// afterwards): Unity's three kinds read and written as Unity does, a backup first, and putting it
+// back.
+void MainWindowTest::playerPrefs() {
+    const QString base = QStringLiteral("Software\\MMOD-Tests-%1").arg(QCoreApplication::applicationPid());
+    const QString key = base + QStringLiteral("\\Fake Co\\Fake Game");
+    struct Cleanup {
+        QString base;
+        ~Cleanup() { RegDeleteTreeW(HKEY_CURRENT_USER, reinterpret_cast<const wchar_t*>(base.utf16())); }
+    } cleanup{base};
+    HKEY h = nullptr;
+    QCOMPARE(RegCreateKeyExW(HKEY_CURRENT_USER, reinterpret_cast<const wchar_t*>(key.utf16()), 0, nullptr, 0, KEY_ALL_ACCESS,
+                             nullptr, &h, nullptr),
+             LONG(ERROR_SUCCESS));
+    auto set = [h](const wchar_t* name, DWORD type, const void* data, DWORD size) {
+        RegSetValueExW(h, name, 0, type, static_cast<const BYTE*>(data), size);
+    };
+    const std::int32_t gold = 250;
+    const double volume = 0.75;
+    set(L"gold_h193410979", REG_DWORD, &gold, 4);
+    set(L"volume_h3349735468", REG_DWORD, &volume, 8);  // Unity keeps decimals as 8 bytes in a DWORD
+    set(L"name_h2090536006", REG_BINARY, "Gnome", 6);
+    set(L"blob_h1", REG_BINARY, "\x01\x02\x03", 3);
+    RegCloseKey(h);
+    // Something else's key (no _h names) isn't a game.
+    const QString other = base + QStringLiteral("\\Other Co\\Tool");
+    QCOMPARE(RegCreateKeyExW(HKEY_CURRENT_USER, reinterpret_cast<const wchar_t*>(other.utf16()), 0, nullptr, 0, KEY_ALL_ACCESS,
+                             nullptr, &h, nullptr),
+             LONG(ERROR_SUCCESS));
+    RegSetValueExW(h, L"Setting", 0, REG_DWORD, reinterpret_cast<const BYTE*>(&gold), 4);
+    RegCloseKey(h);
+
+    QTemporaryDir backups;
+    qputenv("MMOD_PREFS_BACKUP_DIR", backups.path().toUtf8());
+    QCOMPARE(mmod::app::player_prefs_games(base), QStringList{QStringLiteral("Fake Co\\Fake Game")});
+    mmod::app::PlayerPrefsDialog dialog(nullptr, base);
+    dialog.setAttribute(Qt::WA_DeleteOnClose, false);
+    using Kind = mmod::app::PlayerPref::Kind;
+    QCOMPARE(dialog.prefs().size(), 4);
+    const int g = dialog.prefIndex(QStringLiteral("gold"));
+    const int v = dialog.prefIndex(QStringLiteral("volume"));
+    const int n = dialog.prefIndex(QStringLiteral("name"));
+    const int b = dialog.prefIndex(QStringLiteral("blob"));
+    QVERIFY(g >= 0 && v >= 0 && n >= 0 && b >= 0);
+    QCOMPARE(dialog.prefs()[g].kind, Kind::Whole);
+    QCOMPARE(dialog.prefs()[g].value, QStringLiteral("250"));
+    QCOMPARE(dialog.prefs()[v].kind, Kind::Number);
+    QCOMPARE(dialog.prefs()[v].value, QStringLiteral("0.75"));
+    QCOMPARE(dialog.prefs()[n].kind, Kind::Text);
+    QCOMPARE(dialog.prefs()[n].value, QStringLiteral("Gnome"));
+    QCOMPARE(dialog.prefs()[b].kind, Kind::Bytes);
+    QString error;
+    QVERIFY(!dialog.setPending(g, QStringLiteral("2.5"), &error));
+    QVERIFY(!dialog.setPending(b, QStringLiteral("x"), &error));
+    QVERIFY(dialog.setPending(g, QStringLiteral("99999"), &error));
+    QVERIFY(dialog.setPending(v, QStringLiteral("0.5"), &error));
+    QVERIFY(dialog.setPending(n, QStringLiteral("Gnome King"), &error));
+    QVERIFY(dialog.modified());
+    dialog.show();
+    QTest::qWait(50);
+    screenshot(&dialog, QStringLiteral("player-prefs"));
+    QVERIFY2(dialog.save(&error), qPrintable(error));
+    QVERIFY(!dialog.modified());
+    QVERIFY(QFileInfo::exists(dialog.lastBackup()));
+
+    // In the registry as Unity writes them: same kinds and sizes.
+    auto raw = [&key](const wchar_t* name, DWORD* type) {
+        QByteArray data(64, '\0');
+        DWORD size = 64;
+        RegGetValueW(HKEY_CURRENT_USER, reinterpret_cast<const wchar_t*>(key.utf16()), name, RRF_RT_ANY | RRF_NOEXPAND, type,
+                     data.data(), &size);
+        data.resize(size);
+        return data;
+    };
+    DWORD type = 0;
+    QByteArray data = raw(L"gold_h193410979", &type);
+    QCOMPARE(type, DWORD(REG_DWORD));
+    QCOMPARE(data.size(), 4);
+    QCOMPARE(*reinterpret_cast<const std::int32_t*>(data.constData()), 99999);
+    data = raw(L"volume_h3349735468", &type);
+    QCOMPARE(type, DWORD(REG_DWORD));
+    QCOMPARE(data.size(), 8);
+    QCOMPARE(*reinterpret_cast<const double*>(data.constData()), 0.5);
+    data = raw(L"name_h2090536006", &type);
+    QCOMPARE(type, DWORD(REG_BINARY));
+    QCOMPARE(data, QByteArray("Gnome King", 11));
+    QCOMPARE(dialog.prefs()[dialog.prefIndex(QStringLiteral("name"))].value, QStringLiteral("Gnome King"));
+
+    // Putting the backup back.
+    QCOMPARE(mmod::app::restore_player_prefs_backup(key, dialog.lastBackup(), &error), 4);
+    QCOMPARE(*reinterpret_cast<const std::int32_t*>(raw(L"gold_h193410979", &type).constData()), 250);
+    QCOMPARE(raw(L"name_h2090536006", &type), QByteArray("Gnome", 6));
+    QCOMPARE(raw(L"volume_h3349735468", &type).size(), 8);
+    QVERIFY(mmod::app::restore_player_prefs_backup(base + QStringLiteral("\\Other Co\\Tool"), dialog.lastBackup(), &error) < 0);
+    qunsetenv("MMOD_PREFS_BACKUP_DIR");
 }
 
 // Tools > Edit a save file: find a value, narrow after the "game" saves again, change it, save
