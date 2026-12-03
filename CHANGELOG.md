@@ -1,10 +1,10 @@
 # Changes
 
-## Next
+## 1.3.0 (2026-12-03)
 
 - **Dump game files** (Tools > Dump game files…; agents: `dump_game`): copies what's in a Unity
-  or Godot 4 game's files out into a folder you pick, in forms you can open: its C# code as C# projects (Mono
-  games; ILSpy's decompiler), textures as PNG, models as OBJ, sounds as OGG/WAV/MP3, text assets,
+  or Godot 4 game's files out into a folder you pick, in forms you can open: its C# code as C#
+  projects (Mono games; ILSpy's decompiler), textures as PNG, models as OBJ, sounds as OGG/WAV/MP3, text assets,
   fonts and videos, named by the game's own asset paths where it keeps them, with exact copies
   written once. Godot 4 games: their GDScript (compiled scripts turned back into text), textures,
   text files and every file in the pack, under the game's own paths. Only the files on disk are
