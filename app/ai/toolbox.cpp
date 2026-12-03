@@ -35,6 +35,7 @@
 #include "../lua_runtime.hpp"
 #include "../analysis.hpp"
 #include "../csharp_source.hpp"
+#include "../game_dump.hpp"
 #include "../decompile_panel.hpp"
 #include "../function_notes.hpp"
 #include "../csharp_names.hpp"
@@ -552,6 +553,18 @@ QJsonArray Toolbox::definitions() {
                               {"method", stringProp("Optional: one method or property")},
                               {"max_lines", intProp("Default 400")}},
                              {"class"})));
+    tools.append(tool("dump_game",
+                      "Copies what's in a game's files out into a new folder, readable: a Unity (Mono) game's C# code as "
+                      "C# projects (every class of the game's own assemblies, decompiled by ILSpy), with more kinds "
+                      "(textures, models, sounds) as MMOD learns them; what couldn't be dumped is said. Only the files on "
+                      "disk are read (the game isn't touched; attaching isn't needed when `game` is given). Can take "
+                      "minutes for big games. The output folder must be new or empty.",
+                      schema({{"output", stringProp("The folder to write into (new or empty)")},
+                              {"game", stringProp("The game's folder or .exe (default: the attached game's)")},
+                              {"kinds", stringProp("Comma-separated: scripts, textures, models, audio, text, other (default: all)")},
+                              {"all_assemblies", QJsonObject{{"type", "boolean"},
+                                                             {"description", "Unity Mono: also Unity's and .NET's own assemblies"}}}},
+                             {"output"})));
     tools.append(tool("mono_method",
                       "Unity games (Mono or IL2CPP), after mono_connect. The address of a C# method's compiled code "
                       "(Mono compiles it first if it hasn't run yet), for disassemble, watch_access results or "
@@ -661,7 +674,7 @@ bool Toolbox::runsInBackground(const QString& name) {
     return name == QLatin1String("scan_first") || name == QLatin1String("scan_next") ||
            name == QLatin1String("unreal_find_objects") || name == QLatin1String("watch_access") ||
            name == QLatin1String("watch_changes") || name == QLatin1String("pointer_scan") ||
-           name == QLatin1String("pointer_rescan");
+           name == QLatin1String("pointer_rescan") || name == QLatin1String("dump_game");
 }
 
 void Toolbox::setProcess(mmod::Process* process, const mmod::ModuleMap& modules) {
@@ -709,6 +722,7 @@ ToolResult Toolbox::run(const ToolCall& call) {
     }
     if (n == "unreal_changes") return unrealChanges(call.input);
     if (n == "check_lua") return checkLua(call.input);
+    if (n == "dump_game") return dumpGameTool(call.input);
     if (!process_) {
         return {frontend_ == Frontend::Agent ? "Not attached to a game. Use attach with the game's process name or PID."
                                              : "Not attached to a game. Ask the user to pick their game in the Processes tab.",
@@ -2172,6 +2186,37 @@ ToolResult Toolbox::testHelper(const mmod::Process& process, const mmod::ModuleM
     }
     return {QStringLiteral("MMOD can run code in %1: its helper loaded, answered (%2) and was removed again.")
                 .arg(QString::fromStdWString(process.name()), QString::fromStdString(*pong))};
+}
+
+// dump_game: MMOD-Dump.exe, waited for (it runs on a worker thread).
+ToolResult Toolbox::dumpGameTool(const QJsonObject& input) const {
+    QString game = input.value("game").toString().trimmed();
+    if (game.isEmpty()) {
+        if (!process_) {
+            return {frontend_ == Frontend::Agent ? "Give `game` (the game's folder) or attach to the game first."
+                                                 : "Give `game` (the game's folder), or ask the user to pick their game in the Processes tab.",
+                    true};
+        }
+        game = gameFolderOf(QString::fromStdWString(process_->path()));
+        if (game.isEmpty()) return {"Windows won't tell MMOD where this game's files are; give `game` (its folder).", true};
+    }
+    const QString output = input.value("output").toString().trimmed();
+    if (output.isEmpty()) return {"Give `output`: a new or empty folder to write into.", true};
+    const QDir out(QFileInfo(output).absoluteFilePath());
+    if (out.exists() && !out.isEmpty()) return {QDir::toNativeSeparators(out.path()) + " already has files in it; give a new or empty folder.", true};
+    DumpRequest request;
+    request.game = game;
+    request.output = QDir::toNativeSeparators(out.path());
+    const QJsonValue kinds = input.value("kinds");
+    const QStringList wanted = kinds.isArray() ? kinds.toVariant().toStringList() : kinds.toString().split(',', Qt::SkipEmptyParts);
+    for (const QString& kind : wanted) {
+        const QString k = kind.trimmed().toLower();
+        if (!dumpKinds().contains(k)) return {"Unknown kind " + k + " (kinds: " + dumpKinds().join(", ") + ").", true};
+        request.kinds << k;
+    }
+    request.allAssemblies = input.value("all_assemblies").toBool();
+    const DumpSummary summary = dumpGame(request);
+    return {summary.text() + (summary.files ? "\nIn: " + request.output : QString()), !summary.ok};
 }
 
 // export_trainer: the cheats checked and put together now (so the approval shows them), the file

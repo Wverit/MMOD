@@ -62,6 +62,7 @@ private slots:
     void unityIl2cppGame();
     void godotGame();
     void crashReport();
+    void dumpGame();
     void mcpServer();
     void exportTrainer();  // last: it leaves a session of its own
     void cleanupTestCase();
@@ -490,6 +491,37 @@ void CliTest::sessionAcrossCommands() {
 // A Godot 4 game: the practice program's fake one. Its tree, a variable read, changed and put back,
 // and godot: paths where any address goes (watching what writes it).
 // When MMOD crashes it leaves a crash report (a text file and a minidump) for a bug report.
+// Dumping a game's files (MMOD-Dump.exe) without attaching: a Unity Mono game's C# as projects,
+// an IL2CPP game (nothing to dump, said why), and the folders it refuses.
+void CliTest::dumpGame() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    const QString game = dir.filePath("Game");
+    QVERIFY(QDir().mkpath(game + "/Fake_Data/Managed"));
+    QVERIFY(QFile::copy(QFileInfo(QStringLiteral(MMOD_CLI_PATH)).absolutePath() + "/fake_mono/Assembly-CSharp.dll",
+                        game + "/Fake_Data/Managed/Assembly-CSharp.dll"));
+    const QString out = dir.filePath("Out");
+    Run r = cli({"dump_game", out, "game=" + game, "kinds=scripts"});
+    QVERIFY2(r.exit == 0 && r.out.contains("Unity (Mono)") && r.out.contains("C# code and scripts"), qPrintable(r.out + r.err));
+    QFile manager(out + "/Scripts/Assembly-CSharp/Game/GameManager.cs");
+    QVERIFY2(manager.open(QIODevice::ReadOnly), qPrintable(r.out));
+    QVERIFY(QString::fromUtf8(manager.readAll()).contains("public const int MaxPlayers = 4;"));
+    QVERIFY(QFileInfo::exists(out + "/Scripts/Assembly-CSharp/Assembly-CSharp.csproj"));
+    // Not again into the same folder, not into the game's, nor from a folder that isn't a game.
+    r = cli({"dump_game", out, "game=" + game});
+    QVERIFY2(r.exit != 0 && (r.out + r.err).contains("already has files"), qPrintable(r.out + r.err));
+    r = cli({"dump_game", game + "/Dumped", "game=" + game});
+    QVERIFY2(r.exit != 0 && (r.out + r.err).contains("outside the game's folder"), qPrintable(r.out + r.err));
+    r = cli({"dump_game", dir.filePath("Out2"), "game=" + out});
+    QVERIFY2(r.exit != 0 && (r.out + r.err).contains("doesn't recognise"), qPrintable(r.out + r.err));
+    r = cli({"dump_game", dir.filePath("Out3"), "game=" + game, "kinds=scripts,maps"});
+    QVERIFY2(r.exit != 0 && (r.out + r.err).contains("Unknown kind maps"), qPrintable(r.out + r.err));
+    // IL2CPP: no C# in the files, and it says so.
+    QVERIFY(QDir().mkpath(dir.filePath("Il2cpp/Fake_Data/il2cpp_data")));
+    r = cli({"dump_game", dir.filePath("Out4"), "game=" + dir.filePath("Il2cpp"), "kinds=scripts"});
+    QVERIFY2(r.exit == 0 && r.out.contains("Unity (IL2CPP)") && r.out.contains("compiled to machine code"), qPrintable(r.out + r.err));
+}
+
 void CliTest::crashReport() {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());

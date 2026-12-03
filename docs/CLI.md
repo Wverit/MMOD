@@ -639,6 +639,19 @@ Unity games that use Mono, after mono_connect: a class's (or one method's) real 
 | `max_lines` | integer | no | Default 400 |
 | `method` | string | no | Optional: one method or property |
 
+### dump_game
+
+Copies what's in a game's files out into a new folder, readable: a Unity (Mono) game's C# code as C# projects (every class of the game's own assemblies, decompiled by ILSpy), with more kinds (textures, models, sounds) as MMOD learns them; what couldn't be dumped is said. Only the files on disk are read (the game isn't touched; attaching isn't needed when `game` is given). Can take minutes for big games. The output folder must be new or empty.
+
+`mmod-cli dump_game <output> [all_assemblies=…] [game=…] [kinds=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `all_assemblies` | boolean | no | Unity Mono: also Unity's and .NET's own assemblies |
+| `game` | string | no | The game's folder or .exe (default: the attached game's) |
+| `kinds` | string | no | Comma-separated: scripts, textures, models, audio, text, other (default: all) |
+| `output` | string | yes | The folder to write into (new or empty) |
+
 ### mono_method
 
 Unity games (Mono or IL2CPP), after mono_connect. The address of a C# method's compiled code (Mono compiles it first if it hasn't run yet), for disassemble, watch_access results or Auto Assembler scripts (which can also write "mono:Namespace.Class:Method" as an address).

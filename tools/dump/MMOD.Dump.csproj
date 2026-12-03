@@ -1,0 +1,21 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <!-- MMOD-Dump.exe: copies a game's files out into a folder of the user's choosing, readable:
+       a Unity (Mono) game's C# code as C# projects (ILSpy's decompiler, ICSharpCode.Decompiler, MIT),
+       and more kinds of files as they're added. MMOD runs it; see Program.cs. It reads the game's
+       files on disk only (the game itself isn't touched). Uses the installed .NET runtime (8 or newer). -->
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net8.0</TargetFramework>
+    <RollForward>Major</RollForward>
+    <AssemblyName>MMOD-Dump</AssemblyName>
+    <RootNamespace>MMOD.Dump</RootNamespace>
+    <Nullable>enable</Nullable>
+    <ImplicitUsings>enable</ImplicitUsings>
+    <InvariantGlobalization>true</InvariantGlobalization>
+    <SatelliteResourceLanguages>en</SatelliteResourceLanguages>
+    <GenerateDocumentationFile>false</GenerateDocumentationFile>
+  </PropertyGroup>
+  <ItemGroup>
+    <PackageReference Include="ICSharpCode.Decompiler" Version="11.2.0.10050" />
+  </ItemGroup>
+</Project>

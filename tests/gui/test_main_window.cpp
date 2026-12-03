@@ -44,6 +44,7 @@
 #include <mmod/core/unreal_path.hpp>
 
 #include "address_list.hpp"
+#include "dump_dialog.hpp"
 #include "export_trainer.hpp"
 #include "format.hpp"
 #include "godot_panel.hpp"
@@ -83,6 +84,7 @@ private slots:
     void allTypesScan();
     void findValueGuide();
     void saveBackups();
+    void dumpGameFiles();
     void unrealTools();
     void updateCheck();
     void saveEditor();
@@ -1486,6 +1488,38 @@ void MainWindowTest::allTypesScan() {
 
 // Tools > Save backups: a watched save folder is copied when it changes (after it goes quiet), not
 // when it doesn't, and a copy can be put back (after the folder as it is is copied too).
+// Tools > Dump game files: a Unity Mono game's C# code dumped from the dialog.
+void MainWindowTest::dumpGameFiles() {
+    QTemporaryDir dir;
+    const QString game = dir.filePath(QStringLiteral("Game"));
+    QVERIFY(QDir().mkpath(game + QStringLiteral("/Fake_Data/Managed")));
+    QVERIFY(QFile::copy(QCoreApplication::applicationDirPath() + QStringLiteral("/fake_mono/Assembly-CSharp.dll"),
+                        game + QStringLiteral("/Fake_Data/Managed/Assembly-CSharp.dll")));
+    QSettings().remove(QStringLiteral("dump"));
+    auto* dialog = new mmod::app::DumpDialog(game);
+    dialog->show();
+    auto* output = dialog->findChild<QLineEdit*>(QStringLiteral("dumpOutputFolder"));
+    QVERIFY(output->text().endsWith(QStringLiteral("Game")));  // named after the game's folder
+    output->setText(dir.filePath(QStringLiteral("Out")));
+    for (const QString& kind : {"textures", "models", "audio", "text", "other"}) {
+        dialog->findChild<QCheckBox*>(QStringLiteral("dumpKind_") + kind)->setChecked(false);
+    }
+    auto* start = dialog->findChild<QPushButton*>(QStringLiteral("dumpStart"));
+    auto* open = dialog->findChild<QPushButton*>(QStringLiteral("dumpOpenFolder"));
+    auto* status = dialog->findChild<QLabel*>(QStringLiteral("dumpStatus"));
+    auto* log = dialog->findChild<QPlainTextEdit*>(QStringLiteral("dumpLog"));
+    start->click();
+    QCOMPARE(start->text(), QStringLiteral("Stop"));
+    QTRY_VERIFY_WITH_TIMEOUT(open->isEnabled(), 60000);
+    QVERIFY2(status->text().contains(QStringLiteral("files written")), qPrintable(status->text() + log->toPlainText()));
+    QVERIFY(log->toPlainText().contains(QStringLiteral("Unity (Mono)")));
+    QCOMPARE(start->text(), QStringLiteral("Dump"));
+    QVERIFY(QFileInfo::exists(dir.filePath(QStringLiteral("Out/Scripts/Assembly-CSharp/Game/PlayerStats.cs"))));
+    screenshot(dialog, QStringLiteral("dump-dialog"));
+    dialog->close();
+    QSettings().remove(QStringLiteral("dump"));
+}
+
 void MainWindowTest::saveBackups() {
     QTemporaryDir store;
     QTemporaryDir saves;

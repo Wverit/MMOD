@@ -58,6 +58,8 @@ Scan for an *unknown initial value*, then *decreased* or *increased* as it chang
 - **Game speed:** make a game run faster or slower.
 - **Load mod DLLs:** inject a DLL made for the game, with a warning that shows who signed it, whether
   it was downloaded, and its SHA-256 to look up first.
+- **Dump game files:** a game's C# code as C# projects you can open, with textures, models and
+  sounds to follow (reads the files on disk; the game isn't touched).
 - **Trainers:** export what you made as a standalone trainer with hotkeys, settings and game
   functions, for people who don't have MMOD.
 - **AI assistant and agents:** ask Claude to find a value or write a script (every change is shown
@@ -484,6 +486,17 @@ the source and how to contribute.
   scripts); double-click one to open it in the Classes page with its fields, to change them or add
   them to the address list. Agents get `unity_scene` (read-only, with an object's components) and
   `unity_scene_set` (approved first; undo puts the old value back).
+- **Dump game files:** Tools > **Dump game files** copies what's in a game's files out into a folder
+  you pick (by default `Documents\MMOD Dumps\<game>`), in forms you can open. Unity games using Mono:
+  every class of the game's own assemblies (and its plugins; tick **Also Unity's and .NET's own
+  assemblies** for those too) as a C# project per assembly, a `.csproj` and a `.cs` file per class in
+  folders per namespace, decompiled by ILSpy. IL2CPP games have no C# left in their files (it was
+  compiled to machine code), which it says; decompile their methods one at a time instead.
+  Textures, models and sounds, and Godot and Unreal games, are coming. Only the files on disk are
+  read: the game can be running or not and isn't touched, and nothing is written into its folder.
+  It shows the free space, its progress, and can be stopped. Needs the .NET runtime (8 or newer).
+  Agents: `dump_game` (into a new or empty folder). For your own modding and study only: what's
+  dumped belongs to the game's makers.
 - **Save backups:** Tools > **Save backups** watches the save folders you pick while MMOD is open,
   and a few seconds after a game saves into one, copies it to `%LOCALAPPDATA%\MMOD\SaveBackups`
   (the newest 20 copies are kept). **Put this copy back** restores one, after copying what's there

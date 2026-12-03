@@ -86,7 +86,9 @@
 #include "csharp_source.hpp"
 #include "decompile_panel.hpp"
 #include "getting_started.hpp"
+#include "dump_dialog.hpp"
 #include "export_trainer.hpp"
+#include "game_dump.hpp"
 #include "function_notes.hpp"
 #include "godot_panel.hpp"
 #include <mmod/core/godot.hpp>
@@ -616,6 +618,13 @@ void MainWindow::buildMenus() {
         if (path.isEmpty()) return;
         QSettings().setValue("injectDll/folder", QFileInfo(path).absolutePath());
         injectDll(path);
+    });
+    auto* dumpAction = tools->addAction(tr("D&ump game files…"));
+    dumpAction->setObjectName(QStringLiteral("dumpGameAction"));
+    dumpAction->setToolTip(tr("Copy what's in a game's files (C# code, textures, models, sounds) out into a folder"));
+    connect(dumpAction, &QAction::triggered, this, [this] {
+        const QString exe = process_ ? QString::fromStdWString(process_->path()) : QString();
+        (new DumpDialog(gameFolderOf(exe), this))->show();
     });
     auto* backupsAction = tools->addAction(tr("Save &backups…"));
     backupsAction->setObjectName(QStringLiteral("saveBackupsAction"));

@@ -3,6 +3,7 @@
 #   x86\MMOD-Helper32.dll                        the helper for 32-bit games
 #   MMOD-TestTarget.exe                            the practice program
 #   MMOD-Trainer.exe                               what exported trainers are made from
+#   csharp/, dump/                                 C# source and Tools > Dump game files (.NET)
 #   ghidra/x86/                                    the decompiler's x86-64 and x86 language files
 #   Qt DLLs and plugins (windeployqt), the Visual C++ runtime DLLs (app-local)
 #   README.md, CHANGELOG.md, LICENSE, docs/CLI.md, docs/LUA.md, THIRD_PARTY_NOTICES.txt
@@ -19,6 +20,9 @@ install(PROGRAMS ${CMAKE_BINARY_DIR}/bin/MMOD-Trainer.exe DESTINATION . COMPONEN
 # C# source for Unity Mono games (built when the .NET SDK is there).
 if(MMOD_HAVE_CSHARP)
     install(DIRECTORY ${CMAKE_BINARY_DIR}/bin/csharp/ DESTINATION csharp COMPONENT mmod
+            PATTERN "*.pdb" EXCLUDE)
+    # Tools > Dump game files.
+    install(DIRECTORY ${CMAKE_BINARY_DIR}/bin/dump/ DESTINATION dump COMPONENT mmod
             PATTERN "*.pdb" EXCLUDE)
     install(FILES licenses/ILSpy-LICENSE.txt licenses/dotnet-runtime-LICENSE.txt DESTINATION licenses COMPONENT mmod)
 endif()

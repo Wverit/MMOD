@@ -20,6 +20,19 @@ add_custom_command(
 )
 add_custom_target(mmod_csharp ALL DEPENDS ${_out}/MMOD-CSharp.exe)
 
+# MMOD-Dump.exe (Tools > Dump game files, see tools/dump/Program.cs), in its own folder.
+set(_dump ${PROJECT_SOURCE_DIR}/tools/dump)
+file(GLOB _dump_sources CONFIGURE_DEPENDS ${_dump}/*.cs)
+add_custom_command(
+    OUTPUT ${CMAKE_BINARY_DIR}/bin/dump/MMOD-Dump.exe
+    COMMAND ${MMOD_DOTNET} publish ${_dump}/MMOD.Dump.csproj -c Release -o ${CMAKE_BINARY_DIR}/bin/dump --nologo -v q
+            -p:BaseIntermediateOutputPath=${_obj}/dump/obj/ -p:OutputPath=${_obj}/dump/bin/
+    DEPENDS ${_dump_sources} ${_dump}/MMOD.Dump.csproj
+    COMMENT "Building MMOD-Dump (.NET)"
+    VERBATIM
+)
+add_custom_target(mmod_dump ALL DEPENDS ${CMAKE_BINARY_DIR}/bin/dump/MMOD-Dump.exe)
+
 set(_sample ${PROJECT_SOURCE_DIR}/tools/csharp_sample)
 add_custom_command(
     OUTPUT ${CMAKE_BINARY_DIR}/bin/fake_mono/Assembly-CSharp.dll
