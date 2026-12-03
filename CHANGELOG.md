@@ -2,6 +2,9 @@
 
 ## Next
 
+- **Dump game files: Godot 3 games.** Their compiled scripts (Godot 3.1 to 3.6) come out as GDScript
+  text and their textures as PNG or WebP, as for Godot 4 games. Their sounds and models aren't
+  converted yet.
 - **Dump game files: IL2CPP class outlines.** IL2CPP games keep no C# in their files, so when MMOD
   is attached to the running game and connected in the Unity tab, the dump now writes an outline of
   each class instead: its fields with their offsets, and its methods' names and parameters with

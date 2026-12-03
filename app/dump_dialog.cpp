@@ -100,7 +100,7 @@ DumpDialog::DumpDialog(const QString& gameFolder, std::uint32_t pid, QWidget* pa
     }
     kinds_[QStringLiteral("scripts")]->setToolTip(
         tr("Unity (Mono) games: each of the game's assemblies as a C# project (ILSpy's decompiler); IL2CPP games have no "
-           "C# left in their files: connected in the Unity tab, outlines of their classes come from the running game. Godot 4 games: their GDScript (compiled scripts turned back into text, without "
+           "C# left in their files: connected in the Unity tab, outlines of their classes come from the running game. Godot games: their GDScript (compiled scripts turned back into text, without "
            "comments), or a C# game's code as C# projects."));
     kinds_[QStringLiteral("textures")]->setToolTip(tr("Every texture, sprite sheet and font atlas, as a PNG (copies once)."));
     kinds_[QStringLiteral("models")]->setToolTip(tr("Every mesh, as an OBJ file with its UVs and normals (no materials or bones)."));

@@ -211,7 +211,7 @@ internal static class GodotScript
     }
 
     // One of the script's constants (Godot's encode_variant): written as GDScript.
-    private static string Variant(byte[] b, ref int at)
+    public static string Variant(byte[] b, ref int at)
     {
         var header = BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan(at));
         at += 4;
@@ -265,6 +265,39 @@ internal static class GodotScript
                 var path = ((flags & 1) != 0 ? "/" : "") + string.Join("/", parts);
                 for (var i = 0; i < subnames; ++i) path += ":" + String(b, ref at);
                 return "^" + Quote(path);
+            }
+            default:
+                throw new NotSupportedException($"a constant of Variant type {header & 0xFF}");
+        }
+    }
+
+    // The same in Godot 3 (its Variant types are numbered differently; NodePath is 15).
+    public static string Variant3(byte[] b, ref int at)
+    {
+        var header = BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan(at));
+        switch (header & 0xFF)
+        {
+            case <= 4:
+                return Variant(b, ref at);
+            case 15:
+            {
+                // Godot 4's NodePath (22) is written the same way.
+                var copy = (byte[])b.Clone();
+                BinaryPrimitives.WriteUInt32LittleEndian(copy.AsSpan(at), (header & ~0xFFu) | 22);
+                return "@" + Variant(copy, ref at)[1..];
+            }
+            case 5 or 7 or 14:
+            {
+                at += 4;
+                var (name, count) = (header & 0xFF) switch { 5 => ("Vector2", 2), 7 => ("Vector3", 3), _ => ("Color", 4) };
+                var parts = new List<string>();
+                for (var i = 0; i < count; ++i)
+                {
+                    var v = BinaryPrimitives.ReadSingleLittleEndian(b.AsSpan(at));
+                    at += 4;
+                    parts.Add(v.ToString("R", CultureInfo.InvariantCulture));
+                }
+                return $"{name}({string.Join(", ", parts)})";
             }
             default:
                 throw new NotSupportedException($"a constant of Variant type {header & 0xFF}");

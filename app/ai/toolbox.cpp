@@ -561,7 +561,7 @@ QJsonArray Toolbox::definitions() {
                               {"max_lines", intProp("Default 400")}},
                              {"class"})));
     tools.append(tool("dump_game",
-                      "Copies what's in a game's files out into a new folder, readable (Unity and Godot 4 games): the C# "
+                      "Copies what's in a game's files out into a new folder, readable (Unity and Godot 3 and 4 games): the C# "
                       "code as C# projects (Unity Mono games; every class of the game's own assemblies, decompiled by "
                       "ILSpy; IL2CPP games: outlines of their classes, when attached to the game and after mono_connect) or a Godot game's GDScript (compiled scripts turned back into text; a Godot C# game's "
                       "code as C# projects), textures as "

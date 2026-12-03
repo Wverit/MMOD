@@ -643,6 +643,31 @@ void CliTest::dumpGame() {
              qPrintable(boxObj));
     QVERIFY(QDir(godotMedia + "/Models/models/box").entryList(QDir::Files).size() == 1);  // not the shadow copy
 
+    // A Godot 3.5 game: its compiled script as text, its textures (raw and PNG) and text files.
+    const QString godot3 = dir.filePath("Godot3");
+    QVERIFY(QDir().mkpath(godot3));
+    QVERIFY(QFile::copy(bin + "/fake_godot/Fake.v1.pck", godot3 + "/Fake.pck"));
+    const QString godot3Out = dir.filePath("Godot3Out");
+    r = cli({"dump_game", godot3Out, "game=" + godot3, "kinds=scripts,textures,text"});
+    QVERIFY2(r.exit == 0 && r.out.contains("Godot 3.5.2") && !r.out.contains("couldn't"), qPrintable(r.out + r.err));
+    QFile player3(godot3Out + "/Scripts/player.gd");
+    QVERIFY2(player3.open(QIODevice::ReadOnly), qPrintable(r.out));
+    const QString player3Text = QString::fromUtf8(player3.readAll());
+    QVERIFY2(player3Text.endsWith("extends Node2D\n\nexport(int) var health = 100\nonready var label = $Label\n\n"
+                                  "func take_damage(amount):\n\thealth -= amount\n\tif health <= 0:\n\t\tprint(\"dead\")\n"
+                                  "\treturn clamp(health, 0, 100)\n"),
+             qPrintable(player3Text));
+    const QImage icon3(godot3Out + "/Textures/icon.png");
+    QCOMPARE(icon3.size(), QSize(2, 2));
+    QCOMPARE(icon3.pixelColor(0, 0), QColor(255, 0, 0));
+    QCOMPARE(icon3.pixelColor(0, 1), QColor(0, 0, 255));
+    const QImage logo3(godot3Out + "/Textures/logo.png");
+    QCOMPARE(logo3.size(), QSize(2, 1));
+    QCOMPARE(logo3.pixelColor(0, 0), QColor(0, 255, 0));
+    QFile json3(godot3Out + "/Text/data/items.json");
+    QVERIFY(json3.open(QIODevice::ReadOnly));
+    QCOMPARE(json3.readAll(), QByteArray("{\"sword\": 3}"));
+
     // Not again into the same folder, not into the game's, nor from a folder that isn't a game.
     r = cli({"dump_game", out, "game=" + game});
     QVERIFY2(r.exit != 0 && (r.out + r.err).contains("already has files"), qPrintable(r.out + r.err));

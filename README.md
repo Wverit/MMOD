@@ -520,8 +520,9 @@ the source and how to contribute.
   **3D models** as OBJ (each mesh in the game's imported models and scenes, with UVs and normals;
   the same mesh in several scenes once), **text** files (scenes, resources, JSON, shaders), and
   with **Fonts, videos and other files** every file in the pack as it is; files are named by the
-  game's own paths. Godot 3 games' scripts, textures, sounds and models aren't converted;
-  encrypted packs can't be read.
+  game's own paths. Godot 3 games (3.1 to 3.6): their compiled GDScript as text and their
+  textures as PNG or WebP too; their sounds and models aren't converted yet, and edited files can't
+  be put back into them yet. Encrypted packs can't be read.
   Unreal games are coming. Only the files on disk are read: the game can be running or
   not and isn't touched, and nothing is written into its folder. Big games can come to many
   gigabytes: tick only what you want. It shows the free space, its progress, and can be stopped.

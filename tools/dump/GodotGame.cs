@@ -41,8 +41,9 @@ internal sealed class GodotGame : GameFiles
         }
         if (pack_.FormatVersion < 2)
         {
-            job.Log.Note("This is a Godot 3 game: its text files, and with \"Fonts, videos and other files\" every file in " +
-                         "its pack, are copied; its compiled scripts, textures, sounds and models can't be converted yet.");
+            job.Log.Note("This is a Godot 3 game: its scripts, textures and text files are dumped, and with \"Fonts, videos " +
+                         "and other files\" every file in its pack; its sounds and models can't be converted yet, and edited " +
+                         "files can't be put back into a Godot 3 game yet.");
         }
         // Where each imported or compiled file came from.
         var original = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
@@ -81,15 +82,20 @@ internal sealed class GodotGame : GameFiles
             var source = original.GetValueOrDefault(entry.Path, entry.Path);
             try
             {
-                if (ext == ".gdc" && job.Wants("scripts") && pack_.FormatVersion >= 2)
+                if (ext == ".gdc" && job.Wants("scripts"))
                 {
-                    var text = GodotScript.Decompile(pack_.ReadFile(entry));
+                    var bytes = pack_.ReadFile(entry);
+                    var text = pack_.FormatVersion < 2 ? GodotScript3.Decompile(bytes, pack_.EngineVersion) : GodotScript.Decompile(bytes);
                     var script = Path.ChangeExtension(source, ".gd");
                     Write(job, "scripts", "Scripts", script, Encoding.UTF8.GetBytes(text), DumpManifest.Put.Script, entry.Path, script);
                 }
                 else if (ext == ".gd" && job.Wants("scripts"))
                 {
                     Write(job, "scripts", "Scripts", entry.Path, pack_.ReadFile(entry), DumpManifest.Put.Raw, entry.Path);
+                }
+                else if (ext == ".stex" && job.Wants("textures"))
+                {
+                    Texture3(job, entry, source);
                 }
                 else if (ext == ".ctex" && job.Wants("textures"))
                 {
@@ -110,7 +116,7 @@ internal sealed class GodotGame : GameFiles
                 var what = ext switch
                 {
                     ".gdc" => "scripts",
-                    ".ctex" => "textures",
+                    ".ctex" or ".stex" => "textures",
                     ".oggvorbisstr" or ".sample" or ".mp3str" => "sounds",
                     ".scn" or ".res" or ".mesh" => "scenes and resources (models in them are missing)",
                     _ => "files",
@@ -147,7 +153,8 @@ internal sealed class GodotGame : GameFiles
         var path = names_.Take(Path.Combine(job.Output, folder), relative, Path.GetExtension(relative));
         File.WriteAllBytes(path, bytes);
         job.Log.Wrote(kind, path);
-        job.Manifest.Add(job.Output, path, kind, put, new[] { entry }, source);
+        // Nothing goes back into a Godot 3 game yet.
+        job.Manifest.Add(job.Output, path, kind, pack_.FormatVersion < 2 ? DumpManifest.Put.None : put, new[] { entry }, source);
     }
 
     // ---- C# (Godot .NET games) ---------------------------------------------------------------------
@@ -281,6 +288,50 @@ internal sealed class GodotGame : GameFiles
             default:
                 throw new NotSupportedException("Basis Universal textures aren't supported");
         }
+    }
+
+    // ---- Textures (.stex, Godot 3's StreamTexture) ---------------------------------------------
+
+    private void Texture3(DumpJob job, GodotPack.Entry entry, string source)
+    {
+        var b = pack_.ReadFile(entry);
+        if (b.Length < 20 || Encoding.ASCII.GetString(b, 0, 4) != "GDST") throw new InvalidDataException("not a Godot 3 texture");
+        var width = BinaryPrimitives.ReadUInt16LittleEndian(b.AsSpan(4));
+        var height = BinaryPrimitives.ReadUInt16LittleEndian(b.AsSpan(8));
+        var df = BinaryPrimitives.ReadUInt32LittleEndian(b.AsSpan(16));
+        var at = 20;
+        var name = Path.ChangeExtension(source, null);
+        // Converted ones can't go back into a Godot 3 game yet.
+        if ((df & (3u << 20)) != 0)
+        {
+            // A PNG (FORMAT_BIT_PNG) or WebP file per mipmap; the first is the whole image.
+            var png = (df & (1u << 20)) != 0;
+            var size = BinaryPrimitives.ReadInt32LittleEndian(b.AsSpan(at + 4));
+            var image = b.AsSpan(at + 8, size).ToArray();
+            // Godot 3 puts "PNG " or "WEBP" before the file.
+            if (image.Length >= 4 && (image.AsSpan(0, 4).SequenceEqual("PNG "u8) || image.AsSpan(0, 4).SequenceEqual("WEBP"u8))) image = image[4..];
+            var path = names_.Take(Path.Combine(job.Output, "Textures"), name, png ? ".png" : ".webp");
+            File.WriteAllBytes(path, image);
+            job.Log.Wrote("textures", path);
+            job.Manifest.Add(job.Output, path, "textures", DumpManifest.Put.None, new[] { entry.Path });
+            return;
+        }
+        // The image's own data, in Godot 3's Image::Format (numbered as Godot 4's up to BC6H).
+        var format = (int)(df & ((1u << 20) - 1));
+        format = format switch
+        {
+            7 => throw new NotSupportedException("Godot 3 image format RGBA5551"),
+            29 => 25,  // ETC
+            34 => 30,  // ETC2_RGB8
+            35 => 31,  // ETC2_RGBA8
+            <= 24 => format,
+            _ => throw new NotSupportedException($"Godot 3 image format {format}"),
+        };
+        var rgba = Decode(b.AsSpan(at).ToArray(), format, width, height);
+        var written = names_.Take(Path.Combine(job.Output, "Textures"), name, ".png");
+        Png.Write(written, rgba, width, height);
+        job.Log.Wrote("textures", written);
+        job.Manifest.Add(job.Output, written, "textures", DumpManifest.Put.None, new[] { entry.Path });
     }
 
     // Godot's Image formats on PC, decoded to RGBA (top row first, as Godot keeps them).

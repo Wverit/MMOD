@@ -39,6 +39,7 @@ set(_dump_sample ${PROJECT_SOURCE_DIR}/tools/dump_sample)
 add_custom_command(
     OUTPUT ${CMAKE_BINARY_DIR}/bin/fake_unity/Fake_Data/sharedassets0.assets ${CMAKE_BINARY_DIR}/bin/fake_godot/Fake.pck
            ${CMAKE_BINARY_DIR}/bin/fake_godot/Fake.v2.pck ${CMAKE_BINARY_DIR}/bin/fake_godot/Fake.v4.pck
+           ${CMAKE_BINARY_DIR}/bin/fake_godot/Fake.v1.pck
     COMMAND ${MMOD_DOTNET} build ${_dump_sample}/MMOD.DumpSample.csproj -c Release -o ${_obj}/dump_sample/out --nologo -v q
             -p:BaseIntermediateOutputPath=${_obj}/dump_sample/obj/
     COMMAND ${_obj}/dump_sample/out/MMOD-DumpSample.exe ${_dump}/classdata.tpk ${CMAKE_BINARY_DIR}/bin/fake_unity

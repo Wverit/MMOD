@@ -14,6 +14,153 @@ internal static class GodotSample
         Write(file, 3);
         Write(Path.Combine(Path.GetDirectoryName(file)!, "Fake.v2.pck"), 2);
         Write(Path.Combine(Path.GetDirectoryName(file)!, "Fake.v4.pck"), 4);
+        Godot3(Path.Combine(Path.GetDirectoryName(file)!, "Fake.v1.pck"));
+    }
+
+    // ---- A Godot 3.5 game (pack format 1) -------------------------------------------------------
+
+    // Its pack: a compiled script (token version 13), a raw RGBA8 and a lossless (PNG) StreamTexture,
+    // and a text file.
+    private static void Godot3(string file)
+    {
+        var files = new List<(string Path, byte[] Bytes)>
+        {
+            ("res://player.gd.remap", Encoding.UTF8.GetBytes("[remap]\n\npath=\"res://player.gdc\"\n")),
+            ("res://player.gdc", Script3()),
+            ("res://icon.png.import", Encoding.UTF8.GetBytes(
+                "[remap]\n\nimporter=\"texture\"\ntype=\"StreamTexture\"\npath=\"res://.import/icon.png-0123.stex\"\n")),
+            ("res://.import/icon.png-0123.stex", StreamTexture(false)),
+            ("res://logo.png.import", Encoding.UTF8.GetBytes(
+                "[remap]\n\nimporter=\"texture\"\ntype=\"StreamTexture\"\npath=\"res://.import/logo.png-1.stex\"\n")),
+            ("res://.import/logo.png-1.stex", StreamTexture(true)),
+            ("res://data/items.json", Encoding.UTF8.GetBytes("{\"sword\": 3}")),
+        };
+        using var pack = new MemoryStream();
+        using var w = new BinaryWriter(pack);
+        w.Write("GDPC"u8.ToArray());
+        w.Write(1);                          // pack format
+        w.Write(3); w.Write(5); w.Write(2);  // Godot 3.5.2
+        w.Write(new byte[16 * 4]);           // reserved
+        // The directory (offsets from the pack's start), then the files.
+        var directory = pack.Position;
+        Directory3(w, files, new long[files.Count]);
+        var offsets = new List<long>();
+        foreach (var (_, bytes) in files)
+        {
+            offsets.Add(pack.Position);
+            w.Write(bytes);
+        }
+        pack.Position = directory;
+        Directory3(w, files, offsets.ToArray());
+        Directory.CreateDirectory(Path.GetDirectoryName(file)!);
+        File.WriteAllBytes(file, pack.ToArray());
+        Console.WriteLine($"Wrote {file}");
+    }
+
+    private static void Directory3(BinaryWriter w, List<(string Path, byte[] Bytes)> files, long[] offsets)
+    {
+        w.Write(files.Count);
+        for (var i = 0; i < files.Count; ++i)
+        {
+            var path = Encoding.UTF8.GetBytes(files[i].Path);
+            w.Write(path.Length);
+            w.Write(path);
+            w.Write(offsets[i]);
+            w.Write((long)files[i].Bytes.Length);
+            w.Write(System.Security.Cryptography.MD5.HashData(files[i].Bytes));
+        }
+    }
+
+    // player.gd as Godot 3.5 compiles it (GDScriptTokenizerBuffer::parse_code_string):
+    //   extends Node2D
+    //
+    //   export(int) var health = 100
+    //   onready var label = $Label
+    //
+    //   func take_damage(amount):
+    //       health -= amount
+    //       if health <= 0:
+    //           print("dead")
+    //       return clamp(health, 0, 100)
+    private static byte[] Script3()
+    {
+        string[] identifiers = { "Node2D", "health", "label", "Label", "take_damage", "amount" };
+        // Godot 3's Token numbers, as (type, index, line): identifiers (1), constants (2), built-in
+        // types (4: int is 2), built-in functions (5: clamp is 53 and print 63 in Godot 3.2 and newer)
+        // and newlines (89, with the next line's indentation).
+        var tokens = new List<(int Type, int Index, int Line)>
+        {
+            (51, 0, 1), (1, 0, 1), (89, 0, 1),
+            (56, 0, 3), (80, 0, 3), (4, 2, 3), (81, 0, 3), (59, 0, 3), (1, 1, 3), (23, 0, 3), (2, 0, 3), (89, 0, 3),
+            (53, 0, 4), (59, 0, 4), (1, 2, 4), (23, 0, 4), (87, 0, 4), (1, 3, 4), (89, 0, 4),
+            (48, 0, 6), (1, 4, 6), (80, 0, 6), (1, 5, 6), (81, 0, 6), (86, 0, 6), (89, 1, 6),
+            (1, 1, 7), (25, 0, 7), (1, 5, 7), (89, 1, 7),
+            (38, 0, 8), (1, 1, 8), (10, 0, 8), (2, 1, 8), (86, 0, 8), (89, 2, 8),
+            (5, 63, 9), (80, 0, 9), (2, 2, 9), (81, 0, 9), (89, 1, 9),
+            (46, 0, 10), (5, 53, 10), (80, 0, 10), (1, 1, 10), (82, 0, 10), (2, 1, 10), (82, 0, 10), (2, 0, 10), (81, 0, 10),
+            (89, 0, 10), (96, 0, 11),
+        };
+        // The first token on each line, with its line.
+        var lines = new List<(int Token, int Line)>();
+        for (var i = 0; i < tokens.Count; ++i)
+        {
+            if (lines.Count == 0 || lines[^1].Line != tokens[i].Line) lines.Add((i, tokens[i].Line));
+        }
+        using var file = new MemoryStream();
+        using var w = new BinaryWriter(file);
+        w.Write("GDSC"u8.ToArray());
+        w.Write(13);
+        w.Write(identifiers.Length);
+        w.Write(3);  // constants
+        w.Write(lines.Count);
+        w.Write(tokens.Count);
+        foreach (var id in identifiers)
+        {
+            var bytes = Encoding.UTF8.GetBytes(id).Append((byte)0).ToArray();
+            w.Write(bytes.Length);
+            foreach (var b in bytes) w.Write((byte)(b ^ 0xB6));
+        }
+        w.Write(2); w.Write(100);  // int 100
+        w.Write(2); w.Write(0);    // int 0
+        w.Write(4); w.Write(4); w.Write("dead"u8.ToArray());  // String "dead"
+        foreach (var (token, line) in lines)
+        {
+            w.Write(token);
+            w.Write(line);
+        }
+        foreach (var (type, index, _) in tokens)
+        {
+            var value = (uint)(type | index << 8);
+            if (value > 0x7F) w.Write(value | 0x80);
+            else w.Write((byte)value);
+        }
+        return file.ToArray();
+    }
+
+    // A Godot 3 StreamTexture: 2x2 raw RGBA8 (red top row, blue bottom), or 2x1 lossless as PNG
+    // ("PNG " and the PNG file, one mipmap): green, then white.
+    private static byte[] StreamTexture(bool png)
+    {
+        using var file = new MemoryStream();
+        using var w = new BinaryWriter(file);
+        w.Write("GDST"u8.ToArray());
+        w.Write((ushort)2); w.Write((ushort)0);
+        w.Write((ushort)(png ? 1 : 2)); w.Write((ushort)0);
+        w.Write(7u);  // texture flags (mipmaps, repeat, filter)
+        if (png)
+        {
+            w.Write(1u << 20);  // FORMAT_BIT_PNG
+            var image = "PNG "u8.ToArray().Concat(Png(2, 1, new byte[] { 0, 255, 0, 255, 255, 255, 255, 255 })).ToArray();
+            w.Write(1u);        // mipmaps
+            w.Write((uint)image.Length);
+            w.Write(image);
+        }
+        else
+        {
+            w.Write(5u);  // Image::FORMAT_RGBA8
+            w.Write(new byte[] { 255, 0, 0, 255, 255, 0, 0, 255, 0, 0, 255, 255, 0, 0, 255, 255 });
+        }
+        return file.ToArray();
     }
 
     private static void Write(string file, int format)
