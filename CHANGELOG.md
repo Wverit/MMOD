@@ -1,6 +1,6 @@
 # Changes
 
-## Next
+## 1.5.0 (2026-12-05)
 
 - **Decompile tab: whole-program analysis, as Ghidra does.** Opening an EXE or DLL from disk now
   goes through the whole program: every function the code leads to (from the entry point, exports,
