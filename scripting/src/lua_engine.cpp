@@ -1307,7 +1307,8 @@ int l_monoCall(lua_State* L) {
     }
     std::string error;
     const auto began = std::chrono::steady_clock::now();
-    const auto result = client.call(method, args, &error);
+    std::string object;
+    const auto result = client.call(method, args, &error, &object);
     e.extendDeadline(std::chrono::steady_clock::now() - began);
     if (!result) {
         lua_pushnil(L);
@@ -1315,7 +1316,9 @@ int l_monoCall(lua_State* L) {
         return 2;
     }
     lua_pushlstring(L, result->data(), result->size());
-    return 1;
+    if (object.empty()) return 1;
+    lua_pushlstring(L, object.data(), object.size());  // an object it returned: "object:<hex>"
+    return 2;
 }
 
 // mono.callOn(object, "Namespace.Class:Method", args...): the same for a method of an object
@@ -1340,7 +1343,8 @@ int l_monoCallOn(lua_State* L) {
     }
     std::string error;
     const auto began = std::chrono::steady_clock::now();
-    const auto result = client.call_on(*e.process(), on, method, args, &error);
+    std::string object;
+    const auto result = client.call_on(*e.process(), on, method, args, &error, &object);
     e.extendDeadline(std::chrono::steady_clock::now() - began);
     if (!result) {
         lua_pushnil(L);
@@ -1348,7 +1352,9 @@ int l_monoCallOn(lua_State* L) {
         return 2;
     }
     lua_pushlstring(L, result->data(), result->size());
-    return 1;
+    if (object.empty()) return 1;
+    lua_pushlstring(L, object.data(), object.size());
+    return 2;
 }
 
 // mono.rename(target, name) -> true, or nil and why.

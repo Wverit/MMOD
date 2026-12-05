@@ -491,9 +491,23 @@ TEST_CASE("Unity (Mono and IL2CPP): static C# methods run on the game's main thr
     CHECK(game.read<std::int32_t>("mono:Game.GameManager.instance.player.gold") == gold + 16);
 
     // A string in, a string out.
-    const auto hello = client.call("Game.GameManager:Greet", {"Gnome"}, &error);
+    std::string returned;
+    const auto hello = client.call("Game.GameManager:Greet", {"Gnome"}, &error, &returned);
     REQUIRE(hello);
     CHECK(*hello == "Hello Gnome");
+    CHECK(returned.empty());  // text, not an object to use next
+    // An object comes back with where it is, to call on or pass next: here the player, whose
+    // health a method on it then changes.
+    REQUIRE(client.call("Game.GameManager:Player", {}, &error, &returned));
+    REQUIRE(returned.starts_with("object:"));
+    {
+        const float before = game.read<float>("mono:Game.GameManager.instance.player.health");
+        REQUIRE(client.call_on(game.process, returned, "Game.PlayerStats:TakeDamage", {"3"}, &error));
+        CHECK(game.read<float>("mono:Game.GameManager.instance.player.health") == before - 3.0f);
+    }
+    std::string none = "x";
+    REQUIRE(client.call("Game.GameManager:ThreadId", {}, &error, &none));
+    CHECK(none.empty());  // a number isn't an object
 
     // An object by address, picking the overload by its parameters (as MMOD shows them).
     std::string why;

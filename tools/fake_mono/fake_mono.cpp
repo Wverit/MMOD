@@ -227,6 +227,7 @@ void* callThreadId(void*, void**, void**);
 void* callAddGold(void*, void** params, void**);
 void* callHeal(void*, void** params, void** exception);
 void* callGreet(void*, void** params, void**);
+void* callPlayer(void*, void**, void**);
 void* callFail(void*, void**, void** exception);
 void* callTakeDamage(void* self, void** params, void**);
 
@@ -369,6 +370,7 @@ struct World {
         manager.methods.push_back({"Heal", "single", "amount", 0x96, 1, &nothing, &manager, nullptr, {&single}, nullptr});
         manager.methods.push_back({"Greet", "string", "name", 0x96, 1, &text, &manager, nullptr, {&text}, &callGreet});
         manager.methods.push_back({"Fail", "", nullptr, 0x96, 0, &nothing, &manager, nullptr, {}, &callFail});
+        manager.methods.push_back({"Player", "", nullptr, 0x96, 0, &player.type, &manager, nullptr, {}, &callPlayer});
         difficulty.fields = {{"value__", &int32, kHeader, 0x606}};
         settings.fields = {{"volume", &single, kHeader, 0x06}};
         obf.fields = {{OBF_INSTANCE, &obf.type, 0x00, 0x16}, {OBF_VALUE, &single, O(ObfObject, value), 0x06},
@@ -498,6 +500,9 @@ void* callHeal(void*, void** params, void** exception) {
 void* callGreet(void*, void** params, void**) {
     auto* name = static_cast<StringObject*>(params[0]);
     return newString(std::wstring(L"Hello ") + (name ? name->chars : L"nobody"));
+}
+void* callPlayer(void*, void**, void**) {
+    return world().the_player;
 }
 void* callFail(void*, void**, void** exception) {
     *exception = newString(L"System.InvalidOperationException: nope\n  at Game.GameManager.Fail ()");

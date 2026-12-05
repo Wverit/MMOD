@@ -729,7 +729,9 @@ QJsonArray Toolbox::definitions() {
                       "it. Arguments, one per parameter: numbers, true/false, enums as numbers, text for strings (null "
                       "for none), 1,2,3 for structs of numbers (a Vector3), and for objects null, object:<hex address> "
                       "(from mono_find_objects), or for Unity objects (assets such as item prefabs, or things in the "
-                      "scene) the name of one; if no object has that name, the error lists the names there are. A "
+                      "scene) the name of one (one switched on in the scene first, if several have it); if no object "
+                      "has that name, the error lists the names there are. A System.Type parameter takes a class's "
+                      "full name (UnityEngine.Light, e.g. for GameObject:AddComponent(System.Type)). A "
                       "method that isn't static needs `on`, the object to call it on (virtual methods run that object's "
                       "own override); for a struct's method (a Vector3's), `on` is a mono: path to a field holding the struct "
                       "(the method runs on it there, so it can change it) or its fields as numbers (1,2,3: a copy). "
@@ -740,7 +742,8 @@ QJsonArray Toolbox::definitions() {
                                                         {"description", "One text per parameter, in order"}}},
                               {"on", stringProp("For methods that aren't static: the object, as object:<hex address>, a "
                                                 "mono: path to a field holding it (e.g. "
-                                                "mono:Game.GameManager.instance.player), or a Unity object's name; for a "
+                                                "mono:Game.GameManager.instance.player), or a Unity object's name (one "
+                                                "switched on in the scene first, if several have it); for a "
                                                 "struct's method, a mono: path to the struct field or its fields as numbers")},
                               {"reason", stringProp("One sentence for the user explaining the call")}},
                              {"method", "reason"})));
@@ -2707,10 +2710,13 @@ ToolResult Toolbox::apply(const Change& change) {
         std::vector<std::string> args;
         for (const QString& a : change.arguments) args.push_back(a.toStdString());
         std::string error;
-        const auto result = change.on.isEmpty()
-                                ? client->call(change.target.toStdString(), args, &error)
-                                : client->call_on(*process_, change.on.toStdString(), change.target.toStdString(), args, &error);
+        std::string object;
+        auto result = change.on.isEmpty()
+                          ? client->call(change.target.toStdString(), args, &error, &object)
+                          : client->call_on(*process_, change.on.toStdString(), change.target.toStdString(), args, &error,
+                                            &object);
         if (!result) return {"The call didn't work: " + QString::fromStdString(error), true};
+        if (!object.empty()) *result += " (" + object + ")";  // to call on or pass next
         return {result->empty()
                     ? QStringLiteral("Approved and done: %1 ran on the game's main thread (undo can't take it back).")
                           .arg(change.target)

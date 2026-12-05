@@ -221,6 +221,7 @@ void* callThreadId(void*, void**, void**);
 void* callAddGold(void*, void** params, void**);
 void* callHeal(void*, void** params, void** exception);
 void* callGreet(void*, void** params, void**);
+void* callPlayer(void*, void**, void**);
 void* callFail(void*, void**, void** exception);
 // A struct with methods (Game.Vec2 {float x, y}): called with its data, not a box. GameManager.spawn
 // is one, a static field.
@@ -456,6 +457,7 @@ struct World {
         callable("Heal", &nothing, {&player.type, &single}, &callHeal, {"player", "amount"});
         callable("Greet", &string.type, {&string.type}, &callGreet, {"name"});
         callable("Fail", &nothing, {}, &callFail, {});
+        callable("Player", &player.type, {}, &callPlayer, {});
         object.methods = {{reinterpret_cast<void*>(&callToString), "ToString", &object, &string.type, {}, 0x1C6, {}, &callToString}};
         // A struct's own override: like IL2CPP's, it's called with the struct's data (unboxed), not the box.
         int32_box.methods = {{reinterpret_cast<void*>(&callInt32ToString), "ToString", &int32_box, &string.type, {}, 0x1C6, {}, &callInt32ToString}};
@@ -730,6 +732,9 @@ void* callHeal(void*, void** params, void** exception) {
 void* callGreet(void*, void** params, void**) {
     auto* name = static_cast<StringObject*>(params[0]);
     return newString(std::wstring(L"Hello ") + (name ? name->chars : L"nobody"));
+}
+void* callPlayer(void*, void**, void**) {
+    return world().the_player;
 }
 void* callFail(void*, void**, void** exception) {
     *exception = newString(L"System.InvalidOperationException: nope\n  at Game.GameManager.Fail ()");

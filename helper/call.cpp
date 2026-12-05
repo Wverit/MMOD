@@ -88,6 +88,24 @@ void* unityObject(Runtime& r, void* klass, const std::string& name, std::string*
     }
     const std::size_t count = r.arrayLength(list);
     std::vector<std::string> names;  // to say what there is if it isn't found
+    // Is it in the scene and switched on (a GameObject, or a component's GameObject)? Assets and
+    // switched-off copies with the same name come after it.
+    auto active = [&](void* object) {
+        void* klass = r.classOf(object);
+        void* go = nullptr;
+        if (r.gameObjectClass && r.isSubclass(klass, r.gameObjectClass)) {
+            go = object;
+        } else if (r.componentClass && r.gameObjectOf && r.isSubclass(klass, r.componentClass)) {
+            void* e = nullptr;
+            go = r.invoke(r.gameObjectOf, object, nullptr, &e);
+            if (e) go = nullptr;
+        }
+        if (!go || !r.activeInHierarchy) return false;
+        void* e = nullptr;
+        void* boxed = r.invoke(r.activeInHierarchy, go, nullptr, &e);
+        return !e && boxed && *static_cast<std::uint8_t*>(r.unbox(boxed)) != 0;
+    };
+    void* first = nullptr;
     for (std::size_t i = 0; i < count; ++i) {
         void* object = r.arrayItem(list, i);
         if (!object) continue;
@@ -95,9 +113,14 @@ void* unityObject(Runtime& r, void* klass, const std::string& name, std::string*
         void* objectName = r.invoke(r.getName, object, nullptr, &exception);
         if (exception || !objectName) continue;
         std::string n = r.stringText(objectName);
-        if (n == name) return object;
+        if (n == name) {
+            if (active(object)) return object;
+            if (!first) first = object;
+            continue;
+        }
         if (std::find(names.begin(), names.end(), n) == names.end()) names.push_back(std::move(n));
     }
+    if (first) return first;  // none switched on: the first there is
     std::sort(names.begin(), names.end());
     // The names with what was typed in them first (the one meant is probably among them).
     auto lower = [](std::string t) {
@@ -247,6 +270,17 @@ std::string run(Runtime& r, void* method, void* klass, const std::string& selfTe
             std::string why;
             if (arg == "null") {
                 object = nullptr;
+            } else if (r.systemType && p.klass == r.systemType) {
+                // A type: its class's full name, "Namespace.Class" (nested: "Outer+Inner").
+                std::string full = arg;
+                std::replace(full.begin(), full.end(), '+', '/');
+                const std::size_t dot = full.rfind('.', full.find('/'));
+                const std::string ns = dot == std::string::npos ? std::string() : full.substr(0, dot);
+                const std::string name = dot == std::string::npos ? full : full.substr(dot + 1);
+                void* klass = r.classByName(ns, name);
+                if (!klass) return bad("no class " + arg + " (give a class's full name, e.g. UnityEngine.Light)");
+                object = r.typeObject(klass);
+                if (!object) return bad("Unity couldn't make a type for " + arg);
             } else if (arg.rfind("object:", 0) == 0) {
                 object = objectAt(r, arg, p.klass, &why);
                 if (!object) return bad(why);
@@ -267,7 +301,15 @@ std::string run(Runtime& r, void* method, void* klass, const std::string& selfTe
     if (!result) return "ok null";
     bool threw = false;
     const std::string text = r.toText(result, &threw);
-    return threw ? "ok (it returned something that can't be shown as text)" : "ok " + text;
+    std::string reply = threw ? "ok (it returned something that can't be shown as text)" : "ok " + text;
+    // An object (not a number or struct): where it is, after a \x1F, so it can be called on next
+    // ("object:<hex>"). The client takes it off the text.
+    if (void* klass = r.classOf(result); klass && !r.isValueType(klass) && r.className(klass) != "String") {
+        char where[40];
+        std::snprintf(where, sizeof where, "\x1Fobject:%llX", static_cast<unsigned long long>(reinterpret_cast<std::uintptr_t>(result)));
+        reply += where;
+    }
+    return reply;
 }
 
 // ---- The Unity scene view ----------------------------------------------------------------------

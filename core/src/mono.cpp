@@ -1135,8 +1135,21 @@ std::optional<Method> Client::method(const ClassInfo& klass, std::string_view na
     return std::nullopt;
 }
 
+namespace {
+// A call's reply: the text, with "\x1Fobject:<hex>" (an object it returned) taken off into *object.
+std::optional<std::string> splitObject(std::optional<std::string> reply, std::string* object) {
+    if (object) object->clear();
+    if (!reply) return reply;
+    const std::size_t mark = reply->find('\x1F');
+    if (mark == std::string::npos) return reply;
+    if (object) *object = reply->substr(mark + 1);
+    reply->resize(mark);
+    return reply;
+}
+}  // namespace
+
 std::optional<std::string> Client::call(std::string_view method, const std::vector<std::string>& arguments,
-                                        std::string* error) {
+                                        std::string* error, std::string* object) {
     auto fail = [&](const std::string& why) -> std::optional<std::string> {
         if (error) *error = why;
         return std::nullopt;
@@ -1148,11 +1161,12 @@ std::optional<std::string> Client::call(std::string_view method, const std::vect
         if (!plain(a)) return fail("Arguments can't contain tabs or line breaks.");
         request += "\t" + a;
     }
-    return ask(request, error);
+    return splitObject(ask(request, error), object);
 }
 
 std::optional<std::string> Client::call_on(const Process& process, std::string_view on, std::string_view method,
-                                           const std::vector<std::string>& arguments, std::string* error) {
+                                           const std::vector<std::string>& arguments, std::string* error,
+                                           std::string* returned) {
     auto fail = [&](const std::string& why) -> std::optional<std::string> {
         if (error) *error = why;
         return std::nullopt;
@@ -1193,7 +1207,7 @@ std::optional<std::string> Client::call_on(const Process& process, std::string_v
         if (!plain(a)) return fail("Arguments can't contain tabs or line breaks.");
         request += "\t" + a;
     }
-    return ask(request, error);
+    return splitObject(ask(request, error), returned);
 }
 
 std::optional<Address> Client::compile(Address method, std::string* error) {

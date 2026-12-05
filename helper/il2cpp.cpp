@@ -596,6 +596,12 @@ public:
         return own ? own : method;
     }
     void* unbox(void* boxed) override { return static_cast<char*>(boxed) + 2 * sizeof(void*); }  // after the header
+    void* classByName(const std::string& ns, const std::string& name) override {
+        for (void* image : images()) {
+            if (void* klass = g_api.class_from_name(image, ns.c_str(), name.c_str())) return klass;
+        }
+        return nullptr;
+    }
 
     // typeCode() without remembering anything.
     static int plainTypeCode(void* type, void** klassOut) {
@@ -698,11 +704,16 @@ std::string prepare(std::vector<std::string> args, Call* c, bool on) {
         std::string why;
         c->runtime.toString = methodNamed("System.Object:ToString", 0, &why);
     }
+    c->runtime.systemType = classNamed("System", "Type");
     c->runtime.unityObject = classNamed("UnityEngine", "Object");
     if (c->runtime.unityObject) {
         std::string why;
         c->runtime.findAll = methodNamed("UnityEngine.Resources:FindObjectsOfTypeAll", 1, &why);
         c->runtime.getName = methodNamed("UnityEngine.Object:get_name", 0, &why);
+        c->runtime.gameObjectClass = classNamed("UnityEngine", "GameObject");
+        c->runtime.componentClass = classNamed("UnityEngine", "Component");
+        c->runtime.activeInHierarchy = methodNamed("UnityEngine.GameObject:get_activeInHierarchy", 0, &why);
+        c->runtime.gameObjectOf = methodNamed("UnityEngine.Component:get_gameObject", 0, &why);
     }
     return "";
 }

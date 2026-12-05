@@ -58,11 +58,20 @@ public:
     virtual void* unbox(void* boxed) = 0;
     // A new object of a class (its constructor not run yet).
     virtual void* newObject(void* klass) = 0;
+    // A class by namespace and name (nested classes as "Outer/Inner"), or null.
+    virtual void* classByName(const std::string& ns, const std::string& name) = 0;
+    // System.Type: a parameter of this type takes a class name ("UnityEngine.Light").
+    void* systemType = nullptr;
 
     // Found beforehand (under the runtime's lock), for Unity objects by name; null outside Unity.
     void* unityObject = nullptr;  // the class UnityEngine.Object
     void* findAll = nullptr;      // UnityEngine.Resources:FindObjectsOfTypeAll(System.Type)
     void* getName = nullptr;      // UnityEngine.Object:get_name
+    // When several objects have the name: the one active in the scene is picked (may be null).
+    void* gameObjectClass = nullptr;   // the class UnityEngine.GameObject
+    void* componentClass = nullptr;    // the class UnityEngine.Component
+    void* activeInHierarchy = nullptr; // GameObject:get_activeInHierarchy()
+    void* gameObjectOf = nullptr;      // Component:get_gameObject()
 };
 
 // Converts the arguments, calls `method` and returns the reply: "ok" (void), "ok <what it

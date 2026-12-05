@@ -479,6 +479,12 @@ public:
     void* unbox(void* boxed) override {
         return g_api.object_unbox ? g_api.object_unbox(boxed) : static_cast<char*>(boxed) + 2 * sizeof(void*);
     }
+    void* classByName(const std::string& ns, const std::string& name) override {
+        for (void* image : images()) {
+            if (void* klass = g_api.class_from_name(image, ns.c_str(), name.c_str())) return klass;
+        }
+        return nullptr;
+    }
 
     // typeCode() without remembering anything.
     static int plainTypeCode(void* type, void** klassOut) {
@@ -577,11 +583,16 @@ std::string prepare(std::vector<std::string> args, Call* c, bool on) {
     if (on && isStatic) return "error " + args[0] + " is static: it isn't called on an object";
     c->klass = g_api.method_get_class(c->method);
 
+    c->runtime.systemType = findClass("System", "Type");
     c->runtime.unityObject = findClass("UnityEngine", "Object");
     if (c->runtime.unityObject) {
         std::string why;
         c->runtime.findAll = findMethod("UnityEngine.Resources:FindObjectsOfTypeAll", 1, &why);
         c->runtime.getName = findMethod("UnityEngine.Object:get_name", 0, &why);
+        c->runtime.gameObjectClass = findClass("UnityEngine", "GameObject");
+        c->runtime.componentClass = findClass("UnityEngine", "Component");
+        c->runtime.activeInHierarchy = findMethod("UnityEngine.GameObject:get_activeInHierarchy", 0, &why);
+        c->runtime.gameObjectOf = findMethod("UnityEngine.Component:get_gameObject", 0, &why);
     }
     return "";  // found: the caller runs it on the main thread (without holding the lock)
 }
