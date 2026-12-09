@@ -301,16 +301,60 @@ ScanBlock make_block(Address base, std::size_t span, std::vector<std::byte>&& me
     return block;
 }
 
+// Windows reads all or nothing: when a page in the range can't be read (memory freed or given
+// back by a heap since the regions were listed, or between scans), it reads page by page instead,
+// so only the values on those pages are lost. *got: how much was read from the start without a
+// gap (the whole range when only pages in the middle failed). Returns the pages that couldn't be
+// read, counted from the page `base` is on (empty: all of it was read).
+std::vector<std::uint8_t> read_by_page(const Process& process, Address base, std::byte* out, std::size_t size,
+                                       std::size_t* got) {
+    *got = process.read(base, out, size);
+    if (*got == size || size == 0) return {};
+    constexpr Address kPage = 4096;
+    const Address end = base + size;
+    std::vector<std::uint8_t> bad(static_cast<std::size_t>((end - 1) / kPage - base / kPage + 1), 0);
+    bool any = false;
+    for (Address at = base; at < end;) {
+        const Address next = std::min<Address>((at / kPage + 1) * kPage, end);
+        const std::size_t n = static_cast<std::size_t>(next - at);
+        if (process.read(at, out + (at - base), n) != n) {
+            bad[static_cast<std::size_t>(at / kPage - base / kPage)] = 1;
+            std::memset(out + (at - base), 0, n);
+        } else {
+            any = true;
+        }
+        at = next;
+    }
+    if (!any) {
+        *got = 0;
+        return {};
+    }
+    *got = size;
+    return bad;
+}
+
+// Whether [at, at + n) is on pages that were read.
+bool pages_read(const std::vector<std::uint8_t>& bad, Address base, Address at, std::size_t n) {
+    if (bad.empty()) return true;
+    constexpr Address kPage = 4096;
+    for (Address p = at / kPage; p <= (at + n - 1) / kPage; ++p) {
+        const std::size_t i = static_cast<std::size_t>(p - base / kPage);
+        if (i >= bad.size() || bad[i]) return false;
+    }
+    return true;
+}
+
 template <class Test>
 std::optional<ScanBlock> scan_chunk(const Process& process, const Chunk& chunk, std::size_t size,
                                     std::size_t step, bool unknown, const Test& test) {
     std::vector<std::byte> memory(chunk.read_length);
-    const std::size_t got = process.read(chunk.base, memory.data(), memory.size());
+    std::size_t got = 0;
+    const auto bad = read_by_page(process, chunk.base, memory.data(), memory.size(), &got);
     const std::size_t limit = candidate_limit(chunk.span, got, size);
     if (limit == 0) return std::nullopt;
     memory.resize(got);
 
-    if (unknown) {
+    if (unknown && bad.empty()) {
         ScanBlock block;
         block.base = chunk.base;
         block.span = chunk.span;
@@ -323,7 +367,8 @@ std::optional<ScanBlock> scan_chunk(const Process& process, const Chunk& chunk, 
 
     std::vector<std::uint32_t> found;
     for (std::size_t o = 0; o < limit; o += step) {
-        if (test(memory.data() + o, nullptr)) found.push_back(static_cast<std::uint32_t>(o));
+        if (!pages_read(bad, chunk.base, chunk.base + o, size)) continue;
+        if (unknown || test(memory.data() + o, nullptr)) found.push_back(static_cast<std::uint32_t>(o));
     }
     if (found.empty()) return std::nullopt;
     return make_block(chunk.base, chunk.span, std::move(memory), std::move(found), size, step);
@@ -337,12 +382,15 @@ template <class Test>
 std::optional<ScanBlock> rescan_block(const Process& process, const ScanBlock& old, std::size_t size,
                                       std::size_t step, const Test& test) {
     std::vector<std::byte> memory(bytes_needed(old, size));
-    const std::size_t got = process.read(old.base, memory.data(), memory.size());
+    std::size_t got = 0;
+    const auto bad = read_by_page(process, old.base, memory.data(), memory.size(), &got);
     if (got < size) return std::nullopt;  // the memory was freed
 
     std::vector<std::uint32_t> found;
     for_each_candidate(old, size, step, [&](std::uint32_t o, const std::byte* previous) {
-        if (o + size <= got && test(memory.data() + o, previous)) found.push_back(o);
+        if (o + size <= got && pages_read(bad, old.base, old.base + o, size) && test(memory.data() + o, previous)) {
+            found.push_back(o);
+        }
         return true;
     });
     if (found.empty()) return std::nullopt;

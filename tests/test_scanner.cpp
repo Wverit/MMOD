@@ -354,3 +354,33 @@ TEST_CASE("group scan finds values that sit near each other") {
     CHECK_THROWS_AS(scanner.group_scan("x:1 4:2", 64), std::invalid_argument);
     CHECK_THROWS_AS(scanner.group_scan("4:1 4:2", 1'000'000), std::invalid_argument);
 }
+
+// Memory given back between scans (a heap shrinking): only the values on the pages that went are
+// lost, not every result read with them in one block.
+TEST_CASE("next scans keep values next to memory that was given back") {
+    auto process = Process::open(GetCurrentProcessId());
+    constexpr std::size_t kPage = 4096;
+    auto* base = static_cast<std::byte*>(VirtualAlloc(nullptr, 3 * kPage, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE));
+    REQUIRE(base != nullptr);
+    auto* first = reinterpret_cast<std::int32_t*>(base + 16);
+    auto* middle = reinterpret_cast<std::int32_t*>(base + kPage + 16);
+    auto* last = reinterpret_cast<std::int32_t*>(base + 2 * kPage + 16);
+    *first = *middle = *last = 864'213'579;
+    ScanOptions options;
+    options.start = address_of(base);
+    options.end = address_of(base) + 3 * kPage;
+    Scanner scanner(process);
+    scanner.first_scan(ValueType::Int32, request(ScanType::Exact, "864213579"), options);
+    REQUIRE(contains(scanner, first));
+    REQUIRE(contains(scanner, middle));
+    REQUIRE(contains(scanner, last));
+
+    REQUIRE(VirtualFree(base + kPage, kPage, MEM_DECOMMIT));
+    *first -= 1;
+    *last -= 1;
+    scanner.next_scan(request(ScanType::Decreased));
+    CHECK(contains(scanner, first));
+    CHECK(contains(scanner, last));
+    CHECK_FALSE(contains(scanner, middle));
+    VirtualFree(base, 0, MEM_RELEASE);
+}
