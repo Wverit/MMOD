@@ -100,10 +100,13 @@ QList<LibraryCheat> builtIns() {
                        "  for _, h in ipairs(hidden) do unreal.call(h[1], 'SetVisibility', h[2]) end\n"
                        "end\n"));
     add(QStringLiteral("Wider view"),
-        QStringLiteral("Unreal: a field of view of 100 degrees (change the number in the script for another). "
-                       "Switching it off gives the game its own back."),
+        QStringLiteral("Unreal: a field of view 20 degrees wider than the game's (change the number in the script for "
+                       "more or less). Switching it off gives the game its own back."),
         QStringLiteral("local pc = 'world.OwningGameInstance.LocalPlayers[0].PlayerController'\n"
-                       "assert(unreal.call(pc, 'FOV', 100))\n"
+                       "local now = (unreal.call(pc .. '.PlayerCameraManager', 'GetFOVAngle') or ''):match('ReturnValue = (.+)')\n"
+                       "local fov = math.min((tonumber(now) or 90) + 20, 150)\n"
+                       "assert(unreal.call(pc, 'FOV', fov))\n"
+                       "print(('Field of view: %g degrees (it was %s)'):format(fov, now or 'unknown'))\n"
                        "function onDisable() unreal.call(pc, 'FOV', 0) end  -- 0: the game's own again\n"));
     add(QStringLiteral("No frame-rate limit"),
         QStringLiteral("Unreal: takes off the game's frame-rate cap and vertical sync, through the game's own settings "
@@ -123,10 +126,10 @@ QList<LibraryCheat> builtIns() {
                        "end\n"));
     add(QStringLiteral("Big screenshot"),
         QStringLiteral("Unreal: F9 takes a screenshot at twice the screen's size (the engine's HighResShot), into the "
-                       "game's Saved\\Screenshots folder."),
+                       "game's Saved\\Screenshots folder (usually %LOCALAPPDATA%\\<game>\\Saved\\Screenshots)."),
         QStringLiteral("createHotkey('F9', function()\n"
                        "  local ok, why = unreal.console('HighResShot 2')\n"
-                       "  print(ok and \"Screenshot taken: it's in the game's Saved\\\\Screenshots folder\" or why)\n"
+                       "  print(ok and \"Screenshot taken: it's in the game's Saved\\\\Screenshots folder (usually under %LOCALAPPDATA%)\" or why)\n"
                        "end)\n"));
 
     // Unity games (Mono or IL2CPP): Unity's own Time and Physics, and the player as MMOD's map
@@ -169,6 +172,40 @@ QList<LibraryCheat> builtIns() {
                        "  if not spot then print('Press F6 first') return end\n"
                        "  assert(unity.setPosition(player().id, spot[1], spot[2], spot[3]))\n"
                        "end)\n"));
+    add(QStringLiteral("Hide HUD (Unity)"),
+        QStringLiteral("Unity: hides what's drawn over the game (its on-screen canvases; screens inside the world stay) "
+                       "for screenshots. Switching it off shows them again. Takes a few seconds."),
+        QStringLiteral("assert(mono.connect())\n"
+                       "local hidden = {}\n"
+                       "for _, c in ipairs(mono.instances('UnityEngine.Canvas', 2000)) do\n"
+                       "  local o = ('object:%X'):format(c)\n"
+                       "  local root = mono.callOn(o, 'UnityEngine.Canvas:get_isRootCanvas')\n"
+                       "  if root and root:lower() == 'true' then\n"
+                       "    local shown = mono.callOn(o, 'UnityEngine.Behaviour:get_isActiveAndEnabled')\n"
+                       "    local mode = mono.callOn(o, 'UnityEngine.Canvas:get_renderMode')  -- 2: in the world\n"
+                       "    if shown and shown:lower() == 'true' and mode and mode ~= '2' and not mode:find('World')\n"
+                       "        and mono.callOn(o, 'UnityEngine.Behaviour:set_enabled', false) then\n"
+                       "      hidden[#hidden + 1] = o\n"
+                       "    end\n"
+                       "  end\n"
+                       "end\n"
+                       "print(('Hid %d on-screen canvas(es)'):format(#hidden))\n"
+                       "function onDisable()\n"
+                       "  for _, o in ipairs(hidden) do mono.callOn(o, 'UnityEngine.Behaviour:set_enabled', true) end\n"
+                       "end\n"));
+    add(QStringLiteral("No frame-rate limit (Unity)"),
+        QStringLiteral("Unity: vertical sync and the game's frame-rate cap off. Switching it off puts vertical sync "
+                       "back, and the cap when the game lets MMOD read it (else it comes back when the game sets it "
+                       "again, e.g. from its settings)."),
+        QStringLiteral("assert(mono.connect())\n"
+                       "local vsync = mono.call('UnityEngine.QualitySettings:get_vSyncCount')\n"
+                       "local cap = mono.call('UnityEngine.Application:get_targetFrameRate')  -- nil if the game left it out\n"
+                       "assert(mono.call('UnityEngine.QualitySettings:set_vSyncCount', 0))\n"
+                       "mono.call('UnityEngine.Application:set_targetFrameRate', -1)\n"
+                       "function onDisable()\n"
+                       "  if vsync then mono.call('UnityEngine.QualitySettings:set_vSyncCount', vsync) end\n"
+                       "  if cap then mono.call('UnityEngine.Application:set_targetFrameRate', cap) end\n"
+                       "end\n"));
     return out;
 }
 

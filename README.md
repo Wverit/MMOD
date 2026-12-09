@@ -154,11 +154,12 @@ the source and how to contribute.
   Unreal game, using only what every Unreal character has: Fly and Fly through walls (Space/Ctrl up
   and down), Slow motion, Double speed, Fast character, Super jump, Moon gravity, Many jumps, Save
   spot and go back (F6/F7), Show FPS, and for screenshots and play: Hide HUD (the HUD and the
-  widgets on screen, e.g. with the free camera), Wider view (a 100° field of view), No frame-rate
+  widgets on screen, e.g. with the free camera), Wider view (20° more than the game's field of view), No frame-rate
   limit (the game's own cap and vertical sync off, not saved to its settings) and Big screenshot
   (F9: twice the screen's size). In any Unity game (Mono or IL2CPP), using Unity's own speed
-  and gravity and the player as the map finds it: Slow motion, Double speed, Moon gravity and Save
-  spot and go back. Each puts back what it changed when switched off. Your own
+  and gravity and the player as the map finds it: Slow motion, Double speed, Moon gravity, Save
+  spot and go back, Hide HUD (its on-screen canvases) and No frame-rate limit (vertical sync and the
+  frame cap off). Each puts back what it changed when switched off. Your own
   are the `.lua` files in your Cheats folder (`%APPDATA%\MMOD\Cheats`, **Open my Cheats folder**),
   named and given a hotkey by `-- name:` and `-- hotkey:` lines. **Add to Scripts** puts one in the
   Scripts tab; agents list them with `cheat_library` and put them in trainers with

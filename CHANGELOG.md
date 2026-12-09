@@ -9,9 +9,10 @@
   changed since (an update) is kept, and a change cut short is undone the next time. Games with
   anti-cheat are left alone. Agents: `mods_list`, `mods_add`, `mods_switch`.
 - **Cheat library: Unreal photo and display cheats.** Hide HUD (the HUD and every widget on
-  screen, shown again when switched off), Wider view (a 100° field of view), No frame-rate limit
+  screen, shown again when switched off), Wider view (20° more than the game's field of view), No frame-rate limit
   (the game's own cap and vertical sync off, put back when switched off, not saved) and Big
-  screenshot (F9, twice the screen's size). They use only what every Unreal game has. Lua:
+  screenshot (F9, twice the screen's size). They use only what every Unreal game has. For Unity
+  games: Hide HUD (Unity) and No frame-rate limit (Unity). Lua:
   `unreal.instances(className)` lists the objects of a class or the classes made from it.
 - **Save file editor: comparing saves.** **Compare with** now shows each place that differs read as
   the type picked, with what the other save has there (pick another type to read them again).
