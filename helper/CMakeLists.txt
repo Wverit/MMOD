@@ -4,7 +4,8 @@ add_library(mmod_helper SHARED main.cpp call.cpp call.hpp il2cpp.cpp il2cpp.hpp 
     speedhack.cpp speedhack.hpp unreal_call.cpp unreal_call.hpp live_capture.cpp live_capture.hpp live_capture_slots.cpp)
 # Mono calls and jobs on the game's main thread: /EHa, so a crash inside the game's code is caught
 # (see mono.cpp, main_thread.cpp).
-set_source_files_properties(call.cpp mono.cpp il2cpp.cpp main_thread.cpp unreal_call.cpp PROPERTIES COMPILE_OPTIONS "/EHa")
+# The live view too: a fault while copying a picture (caught in live_capture.cpp) lets go of its locks.
+set_source_files_properties(call.cpp mono.cpp il2cpp.cpp main_thread.cpp unreal_call.cpp live_capture.cpp PROPERTIES COMPILE_OPTIONS "/EHa")
 set_target_properties(mmod_helper PROPERTIES
     OUTPUT_NAME MMOD-Helper
     MSVC_RUNTIME_LIBRARY "MultiThreaded$<$<CONFIG:Debug>:Debug>"

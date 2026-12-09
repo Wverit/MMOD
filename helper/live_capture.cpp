@@ -124,7 +124,8 @@ void watchGameDevice(IDXGISwapChain* chain) {
     device->Release();
     std::lock_guard hold(g_lock2());
     for (int i = 0; i < g_createHookCount; ++i) {
-        if (g_createHooks[i].slot == slot) {
+        if (g_createHooks[i].slot == slot) {  // (known from an earlier start: watched again)
+            if (*slot != reinterpret_cast<void*>(&createTexture2DHook)) writeSlot(slot, reinterpret_cast<void*>(&createTexture2DHook));
             g_gameDeviceSeen = true;
             return;
         }
@@ -178,12 +179,25 @@ void STDMETHODCALLTYPE createRtvHook(ID3D12Device* self, ID3D12Resource* resourc
     if (t_ours || !g_active || !resource || g_texture12.load(std::memory_order_relaxed)) return;
     const D3D12_RESOURCE_DESC d = resource->GetDesc();
     if (d.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || d.Width != g_width || d.Height != g_height ||
-        d.DepthOrArraySize != 1 || d.SampleDesc.Count != 1) {
+        d.DepthOrArraySize != 1 || d.MipLevels != 1 || d.SampleDesc.Count != 1) {
+        return;
+    }
+    g_lastFormat = d.Format;
+    // Four bytes a pixel, red, green, blue and alpha (in either order), as the map reads them.
+    switch (d.Format) {
+    case DXGI_FORMAT_R8G8B8A8_TYPELESS: case DXGI_FORMAT_R8G8B8A8_UNORM: case DXGI_FORMAT_R8G8B8A8_UNORM_SRGB:
+    case DXGI_FORMAT_B8G8R8A8_TYPELESS: case DXGI_FORMAT_B8G8R8A8_UNORM: case DXGI_FORMAT_B8G8R8A8_UNORM_SRGB:
+        break;
+    default:
         return;
     }
     ++g_creates;
     std::lock_guard hold(g_textureLock);
     if (g_texture12 || !g_device12) return;
+    ID3D12Device* owner = nullptr;
+    if (FAILED(resource->GetDevice(IID_PPV_ARGS(&owner))) || !owner) return;
+    owner->Release();
+    if (owner != g_device12) return;  // (another device's: an overlay's, say)
     // The buffers it's read through, made now (making them at the first picture is a hitch).
     UINT64 total = 0;
     g_device12->GetCopyableFootprints(&d, 0, 1, 0, &g_footprint, nullptr, nullptr, &total);
@@ -207,20 +221,39 @@ void STDMETHODCALLTYPE createRtvHook(ID3D12Device* self, ID3D12Resource* resourc
         }
     }
     t_ours = false;
-    g_lastFormat = d.Format;
     g_state12 = -1;
     resource->AddRef();
     g_texture12 = resource;
 }
 
+// The states the game's command lists move the target to, taken as each list is handed to a queue
+// (the order the graphics card runs them in), not as it's recorded (lists are recorded ahead, on
+// many threads). Only whole barriers on the whole texture (its one picture): the first half of a
+// split barrier isn't a state it's left in.
+struct ListState {
+    ID3D12CommandList* list = nullptr;  // (only compared)
+    int state = -1;
+};
+std::mutex g_listStatesLock;
+ListState g_listStates[16];
+int g_listStateNext = 0;
+
 void STDMETHODCALLTYPE resourceBarrierHook(ID3D12GraphicsCommandList* self, UINT count, const D3D12_RESOURCE_BARRIER* barriers) {
     Inside inside;
     if (ID3D12Resource* target = g_texture12.load(std::memory_order_relaxed); target && !t_ours && barriers) {
         for (UINT i = 0; i < count; ++i) {
-            if (barriers[i].Type == D3D12_RESOURCE_BARRIER_TYPE_TRANSITION && barriers[i].Transition.pResource == target) {
-                g_state12 = static_cast<int>(barriers[i].Transition.StateAfter);
-                ++g_onTarget;
+            const auto& b = barriers[i];
+            if (b.Type != D3D12_RESOURCE_BARRIER_TYPE_TRANSITION || b.Transition.pResource != target ||
+                (b.Flags & D3D12_RESOURCE_BARRIER_FLAG_BEGIN_ONLY) ||
+                (b.Transition.Subresource != 0 && b.Transition.Subresource != D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES)) {
+                continue;
             }
+            ++g_onTarget;
+            std::lock_guard hold(g_listStatesLock);
+            int slot = -1;
+            for (int k = 0; k < 16 && slot < 0; ++k) slot = g_listStates[k].list == self ? k : -1;
+            if (slot < 0) slot = g_listStateNext++ % 16;
+            g_listStates[slot] = {self, static_cast<int>(b.Transition.StateAfter)};
         }
     }
     reinterpret_cast<ResourceBarrierFn>(g_barrierHook.original)(self, count, barriers);
@@ -240,11 +273,15 @@ void STDMETHODCALLTYPE barrier7Hook(ID3D12GraphicsCommandList7* self, UINT32 cou
     reinterpret_cast<BarrierFn>(g_barrier7Hook.original)(self, count, groups);
 }
 
+// (The original is kept after the hook is taken out: see unhook.)
 void hookSlot(CreateHook& hook, void** slot, void* ours) {
-    if (hook.slot || *slot == ours) return;
-    hook.original = *slot;
-    hook.slot = slot;
-    if (!writeSlot(slot, ours)) hook = {};
+    if (*slot == ours) return;
+    if (hook.slot != slot) {
+        if (hook.slot) return;  // (one class per hook)
+        hook.original = *slot;
+        hook.slot = slot;
+    }
+    writeSlot(slot, ours);
 }
 
 // The game's queues: the swap chain doesn't say which one it presents from, so the copies go on the
@@ -259,11 +296,32 @@ int g_queueCount = 0;
 
 void STDMETHODCALLTYPE executeHook(ID3D12CommandQueue* self, UINT count, ID3D12CommandList* const* lists) {
     Inside inside;
-    if (!t_ours) {
+    if (!t_ours && g_active) {
+        if (g_texture12.load(std::memory_order_relaxed) && lists) {
+            std::lock_guard hold(g_listStatesLock);
+            for (UINT n = 0; n < count; ++n) {
+                for (auto& entry : g_listStates) {
+                    if (entry.list && entry.list == lists[n]) {
+                        g_state12 = entry.state;
+                        entry = {};
+                    }
+                }
+            }
+        }
         std::lock_guard hold(g_queuesLock);
         int i = 0;
         while (i < g_queueCount && g_queues[i].queue != self) ++i;
-        if (i == g_queueCount && i < 8 && self->GetDesc().Type == D3D12_COMMAND_LIST_TYPE_DIRECT) g_queues[g_queueCount++].queue = self;
+        if (i == g_queueCount && i < 8 && self->GetDesc().Type == D3D12_COMMAND_LIST_TYPE_DIRECT) {
+            // Only the game's device's queues (an overlay may draw with a device of its own).
+            ID3D12Device* owner = nullptr;
+            if (SUCCEEDED(self->GetDevice(IID_PPV_ARGS(&owner))) && owner) {
+                owner->Release();
+                if (owner == g_device12) {
+                    self->AddRef();  // (held until stop: a queue the game lets go can't come back as another)
+                    g_queues[g_queueCount++].queue = self;
+                }
+            }
+        }
         if (i < g_queueCount) ++g_queues[i].submits;
     }
     reinterpret_cast<ExecuteFn>(g_executeHook.original)(self, count, lists);
@@ -293,6 +351,10 @@ void watchGameDevice12(ID3D12Device* device) {
     {
         std::lock_guard hold(g_queuesLock);
         g_queueCount = 0;
+    }
+    {
+        std::lock_guard hold(g_listStatesLock);
+        for (auto& entry : g_listStates) entry = {};
     }
     // The queues' class, from one of our own (made and let go).
     D3D12_COMMAND_QUEUE_DESC qd{};
@@ -401,7 +463,7 @@ void copyOut12(IDXGISwapChain* chain) {
         }
         const auto* pixels = static_cast<const std::uint8_t*>(data) + g_footprint.Offset;
         const D3D12_RANGE nothing{0, 0};
-        if (g_footprint.Footprint.Width == w && g_footprint.Footprint.Height == h && g_stagingWant[i] > g_writtenWant &&
+        if (g_footprint.Footprint.Width == w && g_footprint.Footprint.Height == h && pitch >= w * 4 && g_stagingWant[i] > g_writtenWant &&
             g_stagingWant[i] == g_want && g_retries < 8) {
             bool drawn = false;
             for (UINT y = 0; y < h && !drawn; y += 7) {
@@ -444,12 +506,25 @@ void copyOut12(IDXGISwapChain* chain) {
 }
 
 void release12() {
+    {
+        std::lock_guard hold(g_queuesLock);
+        for (int i = 0; i < g_queueCount; ++i) g_queues[i].queue->Release();
+        g_queueCount = 0;
+    }
     // The graphics card finished with everything first (Direct3D 12 doesn't keep it alive itself).
-    if (g_fence12 && g_fence12->GetCompletedValue() < g_fenceValue) {
+    bool finished = !g_fence12 || g_fence12->GetCompletedValue() >= g_fenceValue;
+    if (!finished) {
         if (HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr)) {
-            if (SUCCEEDED(g_fence12->SetEventOnCompletion(g_fenceValue, event))) WaitForSingleObject(event, 2000);
+            if (SUCCEEDED(g_fence12->SetEventOnCompletion(g_fenceValue, event))) finished = WaitForSingleObject(event, 2000) == WAIT_OBJECT_0;
             CloseHandle(event);
         }
+    }
+    if (!finished) {
+        // Still in use on the card (the game stalled): kept rather than freed under it, and new
+        // ones made at the next start.
+        for (int i = 0; i < 2; ++i) g_readback12[i] = nullptr, g_list12[i] = nullptr, g_allocator12[i] = nullptr;
+        g_texture12 = nullptr;
+        g_fence12 = nullptr;
     }
     for (int i = 0; i < 2; ++i) {
         if (g_readback12[i]) g_readback12[i]->Release();
@@ -550,7 +625,7 @@ void copyOut(IDXGISwapChain* chain) {
         const UINT w = g_header->width, h = g_header->height;
         // Still black (the target's clear colour: the game hasn't drawn into it yet)? Copied again
         // a frame later, a few times, rather than handed over.
-        if (w == desc.Width && h == desc.Height && g_stagingWant[i] > g_writtenWant && g_stagingWant[i] == g_want &&
+        if (w == desc.Width && h == desc.Height && mapped.RowPitch >= w * 4 && g_stagingWant[i] > g_writtenWant && g_stagingWant[i] == g_want &&
             g_retries < 8) {
             bool drawn = false;
             for (UINT y = 0; y < h && !drawn; y += 7) {
@@ -768,17 +843,14 @@ void unhook() {
         if (g_createHooks[i].slot && g_createHooks[i].original) writeSlot(g_createHooks[i].slot, g_createHooks[i].original);
     }
     for (CreateHook* hook : {&g_rtvHook, &g_barrierHook, &g_barrier7Hook, &g_executeHook}) {
-        if (hook->slot && hook->original) writeSlot(hook->slot, hook->original);
+        if (hook->slot && hook->original && *hook->slot != hook->original) writeSlot(hook->slot, hook->original);
     }
-    // Wait until no game thread is still inside a hook (they're short: a copy at most).
+    // Wait until no game thread is still inside a hook (they're short: a copy at most). The
+    // originals stay where the hooks find them: a game thread may have read a slot just before it
+    // was put back and still be on its way in (ResourceBarrier is called thousands of times a frame).
     for (int i = 0; i < 400 && g_inside > 0; ++i) Sleep(5);
     g_presentSlot = nullptr;
-    for (auto& h : g_createHooks) h = {};
-    g_rtvHook = g_barrierHook = g_barrier7Hook = g_executeHook = {};
-    g_createHookCount = 0;
     g_gameDeviceSeen = false;
-    g_present = nullptr;
-
 }
 
 void stopLocked() {
@@ -846,9 +918,10 @@ std::string answer(const std::string& request) {
         g_copiedWant = 0;
         g_writtenWant = 0;
         g_stagingWant[0] = g_stagingWant[1] = 0;
-        g_present = reinterpret_cast<PresentFn>(*g_presentSlot);
-        g_createHooks[0].original = *g_createHooks[0].slot;
-        g_createHookCount = 1;
+        // (A slot still holding a hook, if putting it back failed, keeps its original.)
+        if (*g_presentSlot != reinterpret_cast<void*>(&presentHook)) g_present = reinterpret_cast<PresentFn>(*g_presentSlot);
+        if (*g_createHooks[0].slot != reinterpret_cast<void*>(&createTexture2DHook)) g_createHooks[0].original = *g_createHooks[0].slot;
+        g_createHookCount = std::max(g_createHookCount.load(), 1);
         g_active = true;
         if (!writeSlot(g_createHooks[0].slot, reinterpret_cast<void*>(&createTexture2DHook)) ||
             !writeSlot(g_presentSlot, reinterpret_cast<void*>(&presentHook))) {

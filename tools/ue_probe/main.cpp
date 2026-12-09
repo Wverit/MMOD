@@ -46,6 +46,19 @@ int wmain(int argc, wchar_t** argv) {
     }
     const mmod::ModuleMap modules(process.modules());
 
+    if (argc >= 3 && std::wstring(argv[2]) == L"unload") {
+        // MMOD's helper taken out of the game (its live view stopped first).
+        std::string why;
+        auto helper = mmod::HelperConnection::load(process, modules, mmod::default_helper_path(), &why);
+        if (!helper) {
+            std::printf("helper: %s\n", why.c_str());
+            return 1;
+        }
+        std::printf("live status: %s\n", helper->request("live status", &why, std::chrono::seconds(5)).value_or(why).c_str());
+        std::printf("live stop: %s\n", helper->request("live stop", &why, std::chrono::seconds(10)).value_or(why).c_str());
+        std::printf("unload: %s\n", helper->unload(process, &why) ? "ok" : why.c_str());
+        return 0;
+    }
     if (argc >= 4 && std::wstring(argv[2]) == L"unitycam") {
         // Unity: the map's camera above an object (argv[3]: its instance ID), its picture copied
         // live, the game's frame rate with and without it; one picture saved; then all taken out.
@@ -55,7 +68,9 @@ int wmain(int argc, wchar_t** argv) {
             std::printf("connect: %s\n", why.c_str());
             return 1;
         }
-        const auto who = client->scene_object(static_cast<std::int32_t>(_wtoi(argv[3])), &why);
+        // ("player": the object MMOD's map takes for the player.)
+        const auto who = std::wstring(argv[3]) == L"player" ? client->scene_player(&why)
+                                                             : client->scene_object(static_cast<std::int32_t>(_wtoi(argv[3])), &why);
         if (!who) {
             std::printf("object: %s\n", why.c_str());
             return 1;

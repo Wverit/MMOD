@@ -339,6 +339,31 @@ TEST_CASE("live view: the map camera's pictures straight off the graphics card")
     CHECK(*stopped == "ok");
     Sleep(100);
     CHECK(target.running());
+    {
+        // On again: the watching starts over, and pictures come as before.
+        const auto again = helper->request("live start 101 57", &error, std::chrono::seconds(10));
+        REQUIRE(again);
+        REQUIRE(again->rfind("ok ", 0) == 0);
+        auto camera2 = mmod::unreal::start_overhead(*reader, process, *helper, *pe, {100, 200, 2800}, 101, 57, &error);
+        REQUIRE(camera2);
+        auto view2 = mmod::LiveView::open(again->substr(3), &error);
+        REQUIRE(view2);
+        mmod::LiveView::Frame frame2;
+        for (int i = 1; i <= 100 && !frame2.number; ++i) {
+            mmod::unreal::overhead_draw(*reader, process, *helper, *pe, *camera2, &error);
+            helper->request("live want " + std::to_string(i), &error, std::chrono::seconds(5));
+            for (int wait = 0; wait < 30; ++wait) {
+                Sleep(20);
+                if (view2->latest(0, &frame2) && frame2.drawing == static_cast<std::uint32_t>(i)) break;
+                frame2.number = 0;
+            }
+        }
+        CHECK(frame2.number > 0);
+        REQUIRE(mmod::unreal::stop_overhead(*reader, process, *helper, *pe, *camera2, &error));
+        CHECK(helper->request("live stop", &error, std::chrono::seconds(10)).value_or("") == "ok");
+        Sleep(100);
+        CHECK(target.running());
+    }
     CHECK(helper->unload(process, &error));  // the helper can leave with the game still drawing
     Sleep(200);
     CHECK(target.running());
