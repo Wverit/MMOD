@@ -69,7 +69,11 @@ public:
     // reloading the file from disk (narrow: the game saved again). Returns the number found.
     int find(const QString& value, mmod::ValueType type, bool narrow, QString* error = nullptr);
     // The offsets where `other` differs from this file (runs of changed bytes, by their start).
+    // The results then also show what the other save has there, read as the type picked.
     int compareWith(const QString& otherPath, QString* error = nullptr);
+    // After compareWith: the places that hold `was` in the other save and `now` in this one (a
+    // value you saw change in the game, e.g. gold 1250 -> 1000). Returns the number found.
+    int findChange(const QString& was, const QString& now, mmod::ValueType type, QString* error = nullptr);
     bool setValue(qint64 offset, mmod::ValueType type, const QString& value, QString* error = nullptr);
     // The save's named values (when it has structure MMOD knows), and changing one by its place in
     // that list, as typed.
@@ -95,12 +99,16 @@ private:
     void showResults();
     void updateTitle();
     QString formatAt(qint64 offset, mmod::ValueType type, int length) const;
+    QString formatIn(const QByteArray& bytes, qint64 offset, mmod::ValueType type, int length) const;
     void refreshFields();
     void filterFields();
 
     QString path_;
     QByteArray data_;
     QVector<qint64> results_;
+    QByteArray other_;        // the save compared with (empty: none)
+    QString otherName_;
+    bool compared_ = false;   // the results are compareWith's (shown as the type picked)
     mmod::ValueType resultType_ = mmod::ValueType::Int32;
     int resultLength_ = 4;
     bool modified_ = false;
@@ -116,6 +124,7 @@ private:
     QLabel* fileLabel_ = nullptr;
     QLineEdit* value_ = nullptr;
     QComboBox* type_ = nullptr;
+    QLineEdit* was_ = nullptr;
     QTableWidget* table_ = nullptr;
     QLabel* status_ = nullptr;
     QPushButton* saveButton_ = nullptr;

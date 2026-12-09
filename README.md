@@ -575,7 +575,10 @@ the source and how to contribute.
 - **Save file editor:** Tools > **Edit a save file** opens a game's save in a hex view. Find a
   value (any number type or text); save again in the game with a different value and press
   **Reload and narrow** to keep only the places that changed to it; or **Compare with** another
-  save to list the bytes that differ. Select a result (or click a byte), type a new value and
+  save to list the places that differ, each read as the type picked with what the other save has
+  there (`99999` here, `300` there). After comparing, **Find change** finds a value you saw change
+  in the game: type what it was (**Was**, in the other save) and what it is now (**Value**), e.g.
+  gold that went from 1250 to 1000. Select a result (or click a byte), type a new value and
   **Change**, then **Save**: the first time, the original is kept next to it as
   `<name>.mmod-backup`. Many games check or pack their saves, so a changed save may not load; the
   backup gets you back. Saves with structure open on the **Values** tab as named values: JSON (many

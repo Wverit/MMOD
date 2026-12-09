@@ -252,7 +252,12 @@ SaveEditor::SaveEditor(QWidget* parent) : QDialog(parent) {
     type_ = new QComboBox;
     type_->setObjectName(QStringLiteral("saveTypeCombo"));
     for (const auto& t : kTypes) type_->addItem(tr(t.label), static_cast<int>(t.type));
+    was_ = new QLineEdit;
+    was_->setObjectName(QStringLiteral("saveWasEdit"));
+    was_->setPlaceholderText(tr("what it was before, in the other save (e.g. 1250)"));
+    was_->setToolTip(tr("For Find change: the value before, in the save you compared with"));
     form->addRow(tr("Value:"), value_);
+    form->addRow(tr("Was:"), was_);
     form->addRow(tr("Type:"), type_);
     column->addLayout(form);
     auto* findButtons = new QHBoxLayout;
@@ -262,13 +267,19 @@ SaveEditor::SaveEditor(QWidget* parent) : QDialog(parent) {
     narrow->setObjectName(QStringLiteral("saveNarrowButton"));
     narrow->setToolTip(tr("After saving again in the game: reload the file and keep the results that now hold "
                           "this value"));
+    auto* findChangeButton = new QPushButton(tr("Find change"));
+    findChangeButton->setObjectName(QStringLiteral("saveFindChangeButton"));
+    findChangeButton->setToolTip(tr("After Compare with: the places that held Was in the other save and hold Value "
+                                    "in this one (e.g. your gold went from 1250 to 1000)"));
     findButtons->addWidget(find);
     findButtons->addWidget(narrow);
+    findButtons->addWidget(findChangeButton);
     column->addLayout(findButtons);
 
-    table_ = new QTableWidget(0, 2);
+    table_ = new QTableWidget(0, 3);
     table_->setObjectName(QStringLiteral("saveResultsTable"));
-    table_->setHorizontalHeaderLabels({tr("Offset"), tr("Value")});
+    table_->setHorizontalHeaderLabels({tr("Offset"), tr("Value"), tr("In the other save")});
+    table_->setColumnHidden(2, true);
     table_->horizontalHeader()->setStretchLastSection(true);
     table_->verticalHeader()->hide();
     table_->setEditTriggers(QAbstractItemView::NoEditTriggers);
@@ -321,6 +332,21 @@ SaveEditor::SaveEditor(QWidget* parent) : QDialog(parent) {
                                           static_cast<int>(changedFields_.size()));
         }
         report(n >= 0, error, done);
+    });
+    connect(findChangeButton, &QPushButton::clicked, this, [this, report] {
+        QString error;
+        const int n = findChange(was_->text(), value_->text(), currentType(), &error);
+        report(n >= 0, error,
+               n >= kMaxResults ? tr("Stopped at %L1 places: try a rarer change.").arg(n)
+                                : tr("Found %n place(s) that went from %1 to %2.", nullptr, n)
+                                      .arg(was_->text().trimmed(), value_->text().trimmed()));
+    });
+    // Compared results are shown as the type picked: changing it reads them again.
+    connect(type_, &QComboBox::currentIndexChanged, this, [this] {
+        if (!compared_) return;
+        resultType_ = currentType();
+        resultLength_ = currentLength(resultType_);
+        showResults();
     });
     connect(find, &QPushButton::clicked, this, [this, report] {
         QString error;
@@ -400,8 +426,14 @@ bool SaveEditor::openFile(const QString& path, QString* error) {
         return false;
     }
     data_ = file.readAll();
+    const QString was = path_;
     path_ = QFileInfo(path).absoluteFilePath();
+    if (was.compare(path_, Qt::CaseInsensitive) != 0) {
+        other_.clear();  // compared with another file
+        otherName_.clear();
+    }
     modified_ = false;
+    compared_ = false;
     results_.clear();
     changedFields_.clear();
     hex_->setData(&data_);
@@ -540,9 +572,48 @@ int SaveEditor::find(const QString& text, mmod::ValueType type, bool narrow, QSt
         }
 
     }
+    compared_ = false;
     resultType_ = type;
     resultLength_ = size;
     showResults();
+    return static_cast<int>(results_.size());
+}
+
+int SaveEditor::findChange(const QString& was, const QString& now, mmod::ValueType type, QString* error) {
+    if (path_.isEmpty()) {
+        if (error) *error = tr("Open a save file first.");
+        return -1;
+    }
+    if (other_.isEmpty()) {
+        if (error) *error = tr("Compare with the other save first (Compare with…): Was is what it held there.");
+        return -1;
+    }
+    mmod::ParsedValue before, after;
+    try {
+        before = mmod::parse_value(type, was.toStdString());
+        after = mmod::parse_value(type, now.toStdString());
+    } catch (const std::invalid_argument& e) {
+        if (error) *error = QString::fromUtf8(e.what());
+        return -1;
+    }
+    const int size = static_cast<int>(after.bytes.size());
+    if (size == 0 || before.bytes.empty()) {
+        if (error) *error = tr("Type both values: Value (now, in this save) and Was (in the other save).");
+        return -1;
+    }
+    results_.clear();
+    const qint64 end = std::min(data_.size(), other_.size());
+    for (qint64 at = 0; at + size <= end; ++at) {
+        if (matches(after, data_.constData() + at) && matches(before, other_.constData() + at)) results_.append(at);
+        if (results_.size() >= kMaxResults) break;
+    }
+    compared_ = false;
+    resultType_ = type;
+    resultLength_ = size;
+    showResults();
+    if (other_.size() != data_.size()) {
+        status_->setText(tr("The saves are different sizes, so a value that moved in the file isn't found this way."));
+    }
     return static_cast<int>(results_.size());
 }
 
@@ -557,6 +628,8 @@ int SaveEditor::compareWith(const QString& otherPath, QString* error) {
         return -1;
     }
     const QByteArray other = file.readAll();
+    other_ = other;
+    otherName_ = QFileInfo(otherPath).fileName();
     // Named values: which differ (or are only in one of them).
     changedFields_.clear();
     if (fields_.format != SaveFormat::None) {
@@ -574,8 +647,10 @@ int SaveEditor::compareWith(const QString& otherPath, QString* error) {
     for (qint64 at = 0; at < common; ++at) {
         if (data_[at] != other[at] && (at == 0 || data_[at - 1] == other[at - 1])) results_.append(at);
     }
-    resultType_ = mmod::ValueType::Bytes;
-    resultLength_ = 4;
+    // Shown as the type picked (a 4-byte number by default), with what the other save has there.
+    compared_ = true;
+    resultType_ = currentType();
+    resultLength_ = currentLength(resultType_);
     showResults();
     if (other.size() != data_.size()) {
         status_->setText(tr("The files are different sizes (%L1 and %L2 bytes): the save may be packed, so offsets after "
@@ -586,10 +661,19 @@ int SaveEditor::compareWith(const QString& otherPath, QString* error) {
     return static_cast<int>(results_.size());
 }
 
+int SaveEditor::currentLength(mmod::ValueType type) const {
+    const std::size_t fixed = mmod::fixed_size(type);
+    return fixed ? static_cast<int>(fixed) : 8;  // text and bytes: a few, to see what's there
+}
+
 QString SaveEditor::formatAt(qint64 offset, mmod::ValueType type, int length) const {
-    if (offset + length > data_.size()) return {};
+    return formatIn(data_, offset, type, length);
+}
+
+QString SaveEditor::formatIn(const QByteArray& data, qint64 offset, mmod::ValueType type, int length) const {
+    if (length <= 0 || offset + length > data.size()) return {};
     std::vector<std::byte> bytes(static_cast<std::size_t>(length));
-    std::memcpy(bytes.data(), data_.constData() + offset, bytes.size());
+    std::memcpy(bytes.data(), data.constData() + offset, bytes.size());
     return QString::fromStdString(mmod::format_value(type, bytes));
 }
 
@@ -601,9 +685,12 @@ void SaveEditor::showResults() {
         const qint64 at = results_[r];
         table_->setItem(r, 0, new QTableWidgetItem(QStringLiteral("%1").arg(at, 8, 16, QLatin1Char('0')).toUpper()));
         table_->setItem(r, 1, new QTableWidgetItem(formatAt(at, resultType_, resultLength_)));
+        if (!other_.isEmpty()) table_->setItem(r, 2, new QTableWidgetItem(formatIn(other_, at, resultType_, resultLength_)));
         for (int i = 0; i < resultLength_; ++i) marks.insert(at + i);
     }
     hex_->setMarks(marks);
+    table_->setColumnHidden(2, other_.isEmpty());
+    if (!other_.isEmpty()) table_->setHorizontalHeaderItem(2, new QTableWidgetItem(tr("In %1").arg(otherName_)));
 }
 
 bool SaveEditor::setValue(qint64 offset, mmod::ValueType type, const QString& text, QString* error) {

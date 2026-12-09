@@ -1439,7 +1439,31 @@ void MainWindowTest::saveEditor() {
 
     QCOMPARE(editor.compareWith(editor.backupPath(), &error), 1);
     QCOMPARE(editor.results().front(), qint64(0x40));
+    // Shown as numbers: this save's value and the other save's.
+    auto* results = editor.findChild<QTableWidget*>(QStringLiteral("saveResultsTable"));
+    QVERIFY(!results->isColumnHidden(2));
+    QCOMPARE(results->item(0, 1)->text(), QStringLiteral("99999"));
+    QCOMPARE(results->item(0, 2)->text(), QStringLiteral("300"));
+    QVERIFY(results->horizontalHeaderItem(2)->text().contains(QFileInfo(editor.backupPath()).fileName()));
+    // Another type picked: read again as that type.
+    auto* type = editor.findChild<QComboBox*>(QStringLiteral("saveTypeCombo"));
+    type->setCurrentIndex(type->findData(static_cast<int>(mmod::ValueType::Int16)));
+    QCOMPARE(results->item(0, 2)->text(), QStringLiteral("300"));
+    type->setCurrentIndex(type->findData(static_cast<int>(mmod::ValueType::Int32)));
+    // Find change: the place that went from 300 (the other save) to 99999 (this one); the other 250
+    // didn't change, so it isn't found.
+    QCOMPARE(editor.findChange(QStringLiteral("300"), QStringLiteral("99999"), mmod::ValueType::Int32, &error), 1);
+    QCOMPARE(editor.results().front(), qint64(0x40));
+    QCOMPARE(editor.findChange(QStringLiteral("250"), QStringLiteral("250"), mmod::ValueType::Int32, &error), 1);
+    QCOMPARE(editor.results().front(), qint64(0x90));
+    QCOMPARE(editor.findChange(QStringLiteral("1"), QStringLiteral("2"), mmod::ValueType::Int32, &error), 0);
     QVERIFY(editor.setValue(0xFF, mmod::ValueType::Int32, QStringLiteral("1"), &error) == false);  // past the end
+    // Before comparing, Find change says what to do first.
+    mmod::app::SaveEditor fresh;
+    fresh.setAttribute(Qt::WA_DeleteOnClose, false);
+    QVERIFY(fresh.openFile(path, &error));
+    QCOMPARE(fresh.findChange(QStringLiteral("300"), QStringLiteral("99999"), mmod::ValueType::Int32, &error), -1);
+    QVERIFY(error.contains(QStringLiteral("Compare with")));
 }
 
 // Address list > Copy to share / Paste entries: entries go through text (a readable list and one

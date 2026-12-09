@@ -8,6 +8,10 @@
   folder inside the game, and two mods that are on can't replace the same file. A file the game
   changed since (an update) is kept, and a change cut short is undone the next time. Games with
   anti-cheat are left alone. Agents: `mods_list`, `mods_add`, `mods_switch`.
+- **Save file editor: comparing saves.** **Compare with** now shows each place that differs read as
+  the type picked, with what the other save has there (pick another type to read them again).
+  **Find change** then finds a value you saw change: what it was in the other save (**Was**) and
+  what it is in this one (**Value**), e.g. gold from 1250 to 1000.
 - **Scanner fix:** a next scan could lose real results when memory near them was freed between
   scans (common in a busy game): a whole block of results was dropped when any page in it couldn't
   be read. Now only the values on the pages that went are dropped. The first scan reads the same
