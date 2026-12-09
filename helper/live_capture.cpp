@@ -14,6 +14,7 @@
 
 #if defined(_WIN64)
 #include <d3d11.h>
+#include <d3d12.h>
 #include <dxgi.h>
 #endif
 
@@ -21,6 +22,15 @@ namespace live_capture {
 namespace {
 
 #if defined(_WIN64)
+
+}  // namespace
+namespace slots {  // live_capture_slots.cpp
+int deviceCreateRenderTargetView();
+int listResourceBarrier();
+int list7Barrier();
+int queueExecuteCommandLists();
+}  // namespace slots
+namespace {
 
 using PresentFn = HRESULT(STDMETHODCALLTYPE*)(IDXGISwapChain* self, UINT sync, UINT flags);
 using CreateTexture2DFn = HRESULT(STDMETHODCALLTYPE*)(ID3D11Device* self, const D3D11_TEXTURE2D_DESC* desc,
@@ -131,6 +141,336 @@ void watchGameDevice(IDXGISwapChain* chain) {
     g_gameDeviceSeen = true;
 }
 
+// Direct3D 12. The render target is found when the game makes a view to draw into it
+// (CreateRenderTargetView); the game's command lists are watched for the state it leaves the
+// target in (their ResourceBarrier), because a copy must move it from exactly that state and back.
+// The copy goes on the game's own queue (the one its swap chain presents from), after its frame,
+// into a buffer the processor can read; a fence says when the graphics card is done with it.
+using CreateRtvFn = void(STDMETHODCALLTYPE*)(ID3D12Device* self, ID3D12Resource* resource,
+                                            const D3D12_RENDER_TARGET_VIEW_DESC* desc, D3D12_CPU_DESCRIPTOR_HANDLE handle);
+using ResourceBarrierFn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList* self, UINT count,
+                                                   const D3D12_RESOURCE_BARRIER* barriers);
+using ExecuteFn = void(STDMETHODCALLTYPE*)(ID3D12CommandQueue* self, UINT count, ID3D12CommandList* const* lists);
+using BarrierFn = void(STDMETHODCALLTYPE*)(ID3D12GraphicsCommandList7* self, UINT32 count, const D3D12_BARRIER_GROUP* groups);
+
+CreateHook g_rtvHook, g_barrierHook, g_barrier7Hook, g_executeHook;
+std::atomic<ID3D12Resource*> g_texture12{nullptr};  // the render target (a reference held; set under g_textureLock)
+std::atomic<int> g_state12{-1};                    // the state the game last moved it to (-1: not seen yet)
+std::atomic<std::uint64_t> g_onTarget{0};          // the game's barriers on it
+std::atomic<std::uint64_t> g_enhanced{0}, g_enhancedOnTarget{0};  // the newer kind (Barrier): its state can't be followed
+std::atomic<bool> g_isD3D12{false};
+bool g_watchOnly = false;  // "live start ... watch": everything but the copying
+ID3D12Device* g_device12 = nullptr;
+ID3D12CommandQueue* g_queue12 = nullptr;  // the game's (see executeHook)
+ID3D12Fence* g_fence12 = nullptr;
+UINT64 g_fenceValue = 0;
+ID3D12CommandAllocator* g_allocator12[2] = {};
+ID3D12GraphicsCommandList* g_list12[2] = {};
+ID3D12Resource* g_readback12[2] = {};
+UINT64 g_readbackFence[2] = {};
+D3D12_PLACED_SUBRESOURCE_FOOTPRINT g_footprint{};
+UINT64 g_readbackBytes = 0;  // (the last row isn't padded to the row pitch)
+
+void STDMETHODCALLTYPE createRtvHook(ID3D12Device* self, ID3D12Resource* resource, const D3D12_RENDER_TARGET_VIEW_DESC* desc,
+                                     D3D12_CPU_DESCRIPTOR_HANDLE handle) {
+    Inside inside;
+    reinterpret_cast<CreateRtvFn>(g_rtvHook.original)(self, resource, desc, handle);
+    if (t_ours || !g_active || !resource || g_texture12.load(std::memory_order_relaxed)) return;
+    const D3D12_RESOURCE_DESC d = resource->GetDesc();
+    if (d.Dimension != D3D12_RESOURCE_DIMENSION_TEXTURE2D || d.Width != g_width || d.Height != g_height ||
+        d.DepthOrArraySize != 1 || d.SampleDesc.Count != 1) {
+        return;
+    }
+    ++g_creates;
+    std::lock_guard hold(g_textureLock);
+    if (g_texture12 || !g_device12) return;
+    // The buffers it's read through, made now (making them at the first picture is a hitch).
+    UINT64 total = 0;
+    g_device12->GetCopyableFootprints(&d, 0, 1, 0, &g_footprint, nullptr, nullptr, &total);
+    g_readbackBytes = total;
+    D3D12_HEAP_PROPERTIES heap{};
+    heap.Type = D3D12_HEAP_TYPE_READBACK;
+    D3D12_RESOURCE_DESC buffer{};
+    buffer.Dimension = D3D12_RESOURCE_DIMENSION_BUFFER;
+    buffer.Width = total;
+    buffer.Height = 1;
+    buffer.DepthOrArraySize = 1;
+    buffer.MipLevels = 1;
+    buffer.SampleDesc.Count = 1;
+    buffer.Layout = D3D12_TEXTURE_LAYOUT_ROW_MAJOR;
+    t_ours = true;
+    for (auto& readback : g_readback12) {
+        if (!readback &&
+            FAILED(g_device12->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &buffer, D3D12_RESOURCE_STATE_COPY_DEST, nullptr,
+                                                       IID_PPV_ARGS(&readback)))) {
+            ++g_failed;
+        }
+    }
+    t_ours = false;
+    g_lastFormat = d.Format;
+    g_state12 = -1;
+    resource->AddRef();
+    g_texture12 = resource;
+}
+
+void STDMETHODCALLTYPE resourceBarrierHook(ID3D12GraphicsCommandList* self, UINT count, const D3D12_RESOURCE_BARRIER* barriers) {
+    Inside inside;
+    if (ID3D12Resource* target = g_texture12.load(std::memory_order_relaxed); target && !t_ours && barriers) {
+        for (UINT i = 0; i < count; ++i) {
+            if (barriers[i].Type == D3D12_RESOURCE_BARRIER_TYPE_TRANSITION && barriers[i].Transition.pResource == target) {
+                g_state12 = static_cast<int>(barriers[i].Transition.StateAfter);
+                ++g_onTarget;
+            }
+        }
+    }
+    reinterpret_cast<ResourceBarrierFn>(g_barrierHook.original)(self, count, barriers);
+}
+
+void STDMETHODCALLTYPE barrier7Hook(ID3D12GraphicsCommandList7* self, UINT32 count, const D3D12_BARRIER_GROUP* groups) {
+    Inside inside;
+    ++g_enhanced;
+    if (ID3D12Resource* target = g_texture12.load(std::memory_order_relaxed); target && groups) {
+        for (UINT32 g = 0; g < count; ++g) {
+            if (groups[g].Type != D3D12_BARRIER_TYPE_TEXTURE || !groups[g].pTextureBarriers) continue;
+            for (UINT32 i = 0; i < groups[g].NumBarriers; ++i) {
+                if (groups[g].pTextureBarriers[i].pResource == target) ++g_enhancedOnTarget;
+            }
+        }
+    }
+    reinterpret_cast<BarrierFn>(g_barrier7Hook.original)(self, count, groups);
+}
+
+void hookSlot(CreateHook& hook, void** slot, void* ours) {
+    if (hook.slot || *slot == ours) return;
+    hook.original = *slot;
+    hook.slot = slot;
+    if (!writeSlot(slot, ours)) hook = {};
+}
+
+// The game's queues: the swap chain doesn't say which one it presents from, so the copies go on the
+// game's busiest drawing (direct) queue, the one its frames are drawn on.
+struct QueueSeen {
+    ID3D12CommandQueue* queue = nullptr;  // (not held: only compared, and held once chosen)
+    std::uint64_t submits = 0;
+};
+std::mutex g_queuesLock;
+QueueSeen g_queues[8];
+int g_queueCount = 0;
+
+void STDMETHODCALLTYPE executeHook(ID3D12CommandQueue* self, UINT count, ID3D12CommandList* const* lists) {
+    Inside inside;
+    if (!t_ours) {
+        std::lock_guard hold(g_queuesLock);
+        int i = 0;
+        while (i < g_queueCount && g_queues[i].queue != self) ++i;
+        if (i == g_queueCount && i < 8 && self->GetDesc().Type == D3D12_COMMAND_LIST_TYPE_DIRECT) g_queues[g_queueCount++].queue = self;
+        if (i < g_queueCount) ++g_queues[i].submits;
+    }
+    reinterpret_cast<ExecuteFn>(g_executeHook.original)(self, count, lists);
+}
+
+// The game's device, from its swap chain: what it draws with watched, and the objects the copies
+// are made with. Under g_textureLock.
+void watchGameDevice12(ID3D12Device* device) {
+    g_gameDeviceSeen = true;
+    device->AddRef();
+    t_ours = true;
+    bool ok = SUCCEEDED(device->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&g_fence12)));
+    for (int i = 0; ok && i < 2; ++i) {
+        ok = SUCCEEDED(device->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&g_allocator12[i]))) &&
+             SUCCEEDED(device->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, g_allocator12[i], nullptr,
+                                                 IID_PPV_ARGS(&g_list12[i])));
+        if (ok) g_list12[i]->Close();
+    }
+    t_ours = false;
+    if (!ok) {
+        ++g_failed;
+        device->Release();
+        return;
+    }
+    g_device12 = device;
+    g_fenceValue = 0;
+    {
+        std::lock_guard hold(g_queuesLock);
+        g_queueCount = 0;
+    }
+    // The queues' class, from one of our own (made and let go).
+    D3D12_COMMAND_QUEUE_DESC qd{};
+    qd.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+    ID3D12CommandQueue* probe = nullptr;
+    if (SUCCEEDED(device->CreateCommandQueue(&qd, IID_PPV_ARGS(&probe))) && probe) {
+        hookSlot(g_executeHook, *reinterpret_cast<void***>(probe) + slots::queueExecuteCommandLists(),
+                 reinterpret_cast<void*>(&executeHook));
+        probe->Release();
+    }
+    // The device's and the command lists' classes (the game's lists are the same class as ours).
+    hookSlot(g_rtvHook, *reinterpret_cast<void***>(device) + slots::deviceCreateRenderTargetView(),
+             reinterpret_cast<void*>(&createRtvHook));
+    hookSlot(g_barrierHook, *reinterpret_cast<void***>(g_list12[0]) + slots::listResourceBarrier(),
+             reinterpret_cast<void*>(&resourceBarrierHook));
+    ID3D12GraphicsCommandList7* list7 = nullptr;
+    if (SUCCEEDED(g_list12[0]->QueryInterface(IID_PPV_ARGS(&list7))) && list7) {
+        hookSlot(g_barrier7Hook, *reinterpret_cast<void***>(list7) + slots::list7Barrier(), reinterpret_cast<void*>(&barrier7Hook));
+        list7->Release();
+    }
+}
+
+// One copy, on the game's queue: the target from the state the game left it in to a copy source,
+// into the buffer, and back.
+bool copy12(int i) {
+    auto* target = g_texture12.load();
+    const int state = g_state12;
+    if (!target || state < 0 || !g_readback12[i] || g_enhancedOnTarget) return false;
+    if (FAILED(g_allocator12[i]->Reset()) || FAILED(g_list12[i]->Reset(g_allocator12[i], nullptr))) {
+        ++g_failed;
+        return false;
+    }
+    const auto before = static_cast<D3D12_RESOURCE_STATES>(state);
+    const bool move = !(before & D3D12_RESOURCE_STATE_COPY_SOURCE);  // (a read state that already allows copying)
+    D3D12_RESOURCE_BARRIER barrier{};
+    barrier.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+    barrier.Transition.pResource = target;
+    barrier.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+    t_ours = true;
+    if (move) {
+        barrier.Transition.StateBefore = before;
+        barrier.Transition.StateAfter = D3D12_RESOURCE_STATE_COPY_SOURCE;
+        g_list12[i]->ResourceBarrier(1, &barrier);
+    }
+    D3D12_TEXTURE_COPY_LOCATION to{}, from{};
+    to.pResource = g_readback12[i];
+    to.Type = D3D12_TEXTURE_COPY_TYPE_PLACED_FOOTPRINT;
+    to.PlacedFootprint = g_footprint;
+    from.pResource = target;
+    from.Type = D3D12_TEXTURE_COPY_TYPE_SUBRESOURCE_INDEX;
+    from.SubresourceIndex = 0;
+    g_list12[i]->CopyTextureRegion(&to, 0, 0, 0, &from, nullptr);
+    if (move) {
+        barrier.Transition.StateBefore = D3D12_RESOURCE_STATE_COPY_SOURCE;
+        barrier.Transition.StateAfter = before;
+        g_list12[i]->ResourceBarrier(1, &barrier);
+    }
+    t_ours = false;
+    if (FAILED(g_list12[i]->Close())) {
+        ++g_failed;
+        return false;
+    }
+    ID3D12CommandList* lists[] = {g_list12[i]};
+    g_queue12->ExecuteCommandLists(1, lists);
+    g_queue12->Signal(g_fence12, ++g_fenceValue);
+    g_readbackFence[i] = g_fenceValue;
+    return true;
+}
+
+void copyOut12(IDXGISwapChain* chain) {
+    ID3D12Device* device = nullptr;
+    if (FAILED(chain->GetDevice(IID_PPV_ARGS(&device))) || !device) return;
+    g_isD3D12 = true;
+    std::lock_guard hold(g_textureLock);
+    if (!g_device12 && !g_gameDeviceSeen) watchGameDevice12(device);
+    const bool same = device == g_device12;
+    device->Release();
+    if (!same || !g_texture12 || !g_header || !g_fence12) return;
+    if (!g_queue12) {
+        std::lock_guard hold2(g_queuesLock);
+        const QueueSeen* busiest = nullptr;
+        for (int i = 0; i < g_queueCount; ++i) {
+            if (!busiest || g_queues[i].submits > busiest->submits) busiest = &g_queues[i];
+        }
+        if (!busiest) return;  // (no drawing seen yet)
+        g_queue12 = busiest->queue;
+        g_queue12->AddRef();
+    }
+    const UINT64 done = g_fence12->GetCompletedValue();
+    const UINT w = g_header->width, h = g_header->height;
+    const UINT pitch = g_footprint.Footprint.RowPitch;
+    // Earlier copies the graphics card has finished: into shared memory.
+    for (int i = 0; i < 2; ++i) {
+        if (!g_pending[i]) continue;
+        if (done < g_readbackFence[i]) {
+            ++g_busy;
+            continue;
+        }
+        g_pending[i] = false;
+        void* data = nullptr;
+        const D3D12_RANGE everything{0, static_cast<SIZE_T>(g_readbackBytes)};
+        if (const HRESULT hr = g_readback12[i]->Map(0, &everything, &data); FAILED(hr) || !data) {
+            ++g_failed;
+            g_lastError = hr;
+            continue;
+        }
+        const auto* pixels = static_cast<const std::uint8_t*>(data) + g_footprint.Offset;
+        const D3D12_RANGE nothing{0, 0};
+        if (g_footprint.Footprint.Width == w && g_footprint.Footprint.Height == h && g_stagingWant[i] > g_writtenWant &&
+            g_stagingWant[i] == g_want && g_retries < 8) {
+            bool drawn = false;
+            for (UINT y = 0; y < h && !drawn; y += 7) {
+                const auto* row = pixels + static_cast<std::size_t>(y) * pitch;
+                for (UINT x = 0; x < w && !drawn; x += 13) drawn = row[x * 4] || row[x * 4 + 1] || row[x * 4 + 2];
+            }
+            if (!drawn) {  // not drawn yet: copied again a frame later, a few times
+                ++g_retries;
+                g_copiedWant = g_stagingWant[i] - 1;
+                g_readback12[i]->Unmap(0, &nothing);
+                continue;
+            }
+        }
+        if (g_footprint.Footprint.Width == w && g_footprint.Footprint.Height == h && pitch >= w * 4 &&
+            g_stagingWant[i] > g_writtenWant) {
+            g_writtenWant = g_stagingWant[i];
+            InterlockedIncrement(reinterpret_cast<volatile LONG*>(&g_header->sequence));  // odd: writing
+            for (UINT y = 0; y < h; ++y) {
+                std::memcpy(g_pixels + static_cast<std::size_t>(y) * w * 4, pixels + static_cast<std::size_t>(y) * pitch, w * 4);
+            }
+            g_header->format = g_footprint.Footprint.Format;
+            g_header->drawing = g_stagingWant[i];
+            g_header->frames = ++g_frames;
+            InterlockedIncrement(reinterpret_cast<volatile LONG*>(&g_header->sequence));  // even: whole
+        }
+        g_readback12[i]->Unmap(0, &nothing);
+    }
+    // A new copy when MMOD has asked for one and the game has drawn it.
+    const std::uint32_t want = g_want;
+    if (!g_watchOnly && want > g_copiedWant && g_presents >= g_wantAfter && !g_pending[g_next]) {
+        const int i = g_next;
+        if (copy12(i)) {
+            ++g_copies;
+            g_pending[i] = true;
+            g_stagingWant[i] = want;
+            g_copiedWant = want;
+            g_next = 1 - i;
+        }
+    }
+}
+
+void release12() {
+    // The graphics card finished with everything first (Direct3D 12 doesn't keep it alive itself).
+    if (g_fence12 && g_fence12->GetCompletedValue() < g_fenceValue) {
+        if (HANDLE event = CreateEventW(nullptr, FALSE, FALSE, nullptr)) {
+            if (SUCCEEDED(g_fence12->SetEventOnCompletion(g_fenceValue, event))) WaitForSingleObject(event, 2000);
+            CloseHandle(event);
+        }
+    }
+    for (int i = 0; i < 2; ++i) {
+        if (g_readback12[i]) g_readback12[i]->Release();
+        if (g_list12[i]) g_list12[i]->Release();
+        if (g_allocator12[i]) g_allocator12[i]->Release();
+        g_readback12[i] = nullptr;
+        g_list12[i] = nullptr;
+        g_allocator12[i] = nullptr;
+        g_readbackFence[i] = 0;
+    }
+    if (auto* target = g_texture12.exchange(nullptr)) target->Release();
+    if (g_fence12) g_fence12->Release();
+    if (g_queue12) g_queue12->Release();
+    if (g_device12) g_device12->Release();
+    g_fence12 = nullptr;
+    g_queue12 = nullptr;
+    g_device12 = nullptr;
+    g_fenceValue = 0;
+    g_state12 = -1;
+}
+
 // The game's frame times (from one frame's end to the next), for "live times": the last 1024.
 std::mutex g_timesLock;
 float g_times[1024] = {};
@@ -170,15 +510,19 @@ void copyOut(IDXGISwapChain* chain) {
     if (!isMainChain(chain)) return;
     ++g_presents;
     noteFrame();
-    if (!g_gameDeviceSeen) watchGameDevice(chain);
-    std::lock_guard hold(g_textureLock);
-    if (!g_texture || !g_header) return;
     ID3D11Device* device = nullptr;
     if (FAILED(chain->GetDevice(__uuidof(ID3D11Device), reinterpret_cast<void**>(&device))) || !device) {
         g_isD3D11 = false;
+        copyOut12(chain);  // (a Direct3D 12 swap chain)
         return;
     }
     g_isD3D11 = true;
+    if (!g_gameDeviceSeen) watchGameDevice(chain);
+    std::lock_guard hold(g_textureLock);
+    if (!g_texture || !g_header) {
+        device->Release();
+        return;
+    }
     ID3D11DeviceContext* context = nullptr;
     device->GetImmediateContext(&context);
     if (!context) {
@@ -357,9 +701,11 @@ bool findSlots(std::string* error) {
         g_createHooks[0].slot = g_knownCreateSlot;
         return true;
     }
+    // (A Direct3D 12 game may not have it loaded: its swap chains are the same class, from dxgi.dll.)
     HMODULE d3d11 = GetModuleHandleW(L"d3d11.dll");
+    if (!d3d11 && (GetModuleHandleW(L"d3d12.dll") || GetModuleHandleW(L"dxgi.dll"))) d3d11 = LoadLibraryW(L"d3d11.dll");
     if (!d3d11) {
-        *error = "the game doesn't draw with Direct3D 11";
+        *error = "the game doesn't draw with Direct3D 11 or 12";
         return false;
     }
     auto create = reinterpret_cast<PFN_D3D11_CREATE_DEVICE_AND_SWAP_CHAIN>(GetProcAddress(d3d11, "D3D11CreateDeviceAndSwapChain"));
@@ -421,10 +767,14 @@ void unhook() {
     for (int i = g_createHookCount - 1; i >= 0; --i) {
         if (g_createHooks[i].slot && g_createHooks[i].original) writeSlot(g_createHooks[i].slot, g_createHooks[i].original);
     }
+    for (CreateHook* hook : {&g_rtvHook, &g_barrierHook, &g_barrier7Hook, &g_executeHook}) {
+        if (hook->slot && hook->original) writeSlot(hook->slot, hook->original);
+    }
     // Wait until no game thread is still inside a hook (they're short: a copy at most).
     for (int i = 0; i < 400 && g_inside > 0; ++i) Sleep(5);
     g_presentSlot = nullptr;
     for (auto& h : g_createHooks) h = {};
+    g_rtvHook = g_barrierHook = g_barrier7Hook = g_executeHook = {};
     g_createHookCount = 0;
     g_gameDeviceSeen = false;
     g_present = nullptr;
@@ -436,6 +786,7 @@ void stopLocked() {
     unhook();
     std::lock_guard hold(g_textureLock);
     releaseCopies();
+    release12();
     if (g_texture) g_texture->Release();
     g_texture = nullptr;
     if (g_header) UnmapViewOfFile(g_header);
@@ -457,7 +808,8 @@ std::string answer(const std::string& request) {
     std::lock_guard lock(g_lock);
     if (request.rfind("start ", 0) == 0) {
         unsigned w = 0, h = 0;
-        if (std::sscanf(request.c_str() + 6, "%u %u", &w, &h) != 2 || w < 16 || h < 16 || w > 4096 || h > 4096) {
+        char mode[16] = "";
+        if (sscanf_s(request.c_str() + 6, "%u %u %15s", &w, &h, mode, static_cast<unsigned>(sizeof mode)) < 2 || w < 16 || h < 16 || w > 4096 || h > 4096) {
             return "error usage: live start <width> <height>";
         }
         stopLocked();
@@ -485,6 +837,9 @@ std::string answer(const std::string& request) {
         g_mainChain = nullptr;
         g_mainArea = 0;
         g_faulted = false;
+        g_watchOnly = std::strcmp(mode, "watch") == 0;
+        g_isD3D12 = false;
+        g_onTarget = g_enhanced = g_enhancedOnTarget = 0;
         g_next = 0;
         g_want = 0;
         g_wantAfter = 0;
@@ -535,25 +890,27 @@ std::string answer(const std::string& request) {
         return text;
     }
     if (request == "status") {
-        char text[320];
+        char text[448];
         bool found = false;
         {
             std::lock_guard hold(g_textureLock);
-            found = g_texture != nullptr;
+            found = g_texture != nullptr || g_texture12 != nullptr;
         }
-        std::snprintf(text, sizeof text, "ok %d %llu %d presents=%llu copies=%llu busy=%llu failed=%llu last=0x%08lX active=%d faulted=%d creates=%llu lastRT=%ux%u bind=%X fmt=%u hooks=%d",
+        std::snprintf(text, sizeof text, "ok %d %llu %d presents=%llu copies=%llu busy=%llu failed=%llu last=0x%08lX active=%d faulted=%d creates=%llu lastRT=%ux%u bind=%X fmt=%u  hooks=%d d3d12=%d state=%d barriers=%llu enhanced=%llu/%llu",
                       found ? 1 : 0, static_cast<unsigned long long>(g_frames.load()), g_isD3D11 ? 1 : 0,
                       static_cast<unsigned long long>(g_presents.load()), static_cast<unsigned long long>(g_copies.load()),
                       static_cast<unsigned long long>(g_busy.load()), static_cast<unsigned long long>(g_failed.load()),
                       static_cast<unsigned long>(g_lastError.load()), g_active ? 1 : 0, g_faulted ? 1 : 0,
-                      static_cast<unsigned long long>(g_creates.load()), g_lastW.load(), g_lastH.load(), g_lastBind.load(), g_lastFormat.load(), g_createHookCount.load());
+                      static_cast<unsigned long long>(g_creates.load()), g_lastW.load(), g_lastH.load(), g_lastBind.load(), g_lastFormat.load(), g_createHookCount.load(),
+                      g_isD3D12 ? 1 : 0, g_state12.load(), static_cast<unsigned long long>(g_onTarget.load()),
+                      static_cast<unsigned long long>(g_enhancedOnTarget.load()), static_cast<unsigned long long>(g_enhanced.load()));
         return text;
     }
     if (request == "stop") {
         stopLocked();
         return "ok";
     }
-    return "error usage: live start|status|stop";
+    return "error usage: live start|want|times|status|stop";
 #endif
 }
 

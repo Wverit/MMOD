@@ -6,6 +6,7 @@
 #include <filesystem>
 #include <map>
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
 #include <mmod/core/helper.hpp>
@@ -282,7 +283,10 @@ TEST_CASE("overhead camera: the map's game view") {
 }
 
 TEST_CASE("live view: the map camera's pictures straight off the graphics card") {
-    TestTarget target(L"--d3d11");  // the fake game draws with Direct3D 11 (WARP)
+    // The fake game draws with Direct3D 11, or 12 (both WARP).
+    const wchar_t* graphics = GENERATE(L"--d3d11", L"--d3d12");
+    INFO((graphics[6] == '2' ? "Direct3D 12" : "Direct3D 11"));
+    TestTarget target(graphics);
     auto process = mmod::Process::open(target.pid());
     const mmod::ModuleMap modules(process.modules());
     std::string error;
@@ -323,6 +327,11 @@ TEST_CASE("live view: the map camera's pictures straight off the graphics card")
     CHECK(frame.rgba[middle] == 32);
     CHECK(frame.rgba[middle + 1] == 160);
     CHECK(frame.rgba[middle + 2] == 96);
+    if (graphics[6] == '2') {
+        // Direct3D 12: copied from the state the game left the target in (shader-readable: 0x80).
+        REQUIRE(status);
+        CHECK(status->find(" d3d12=1 state=128 ") != std::string::npos);
+    }
     // Off: the camera out, the hooks out; the game carries on drawing.
     REQUIRE(mmod::unreal::stop_overhead(*reader, process, *helper, *pe, *camera, &error));
     const auto stopped = helper->request("live stop", &error, std::chrono::seconds(10));

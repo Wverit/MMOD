@@ -237,6 +237,7 @@ int main(int argc, char** argv) {
     if (argc > 1 && std::strcmp(argv[1], "--ue57") == 0) use_unreal57_items();
     if (argc > 1 && std::strcmp(argv[1], "--godot") == 0) build_fake_godot();
     if (argc > 1 && std::strcmp(argv[1], "--d3d11") == 0) start_fake_d3d11();
+    if (argc > 1 && std::strcmp(argv[1], "--d3d12") == 0) start_fake_d3d12();
 #endif
     start_hunger_thread();
     // --threads: three more threads run the same drain code (for the debugger's tests: steps on one

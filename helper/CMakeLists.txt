@@ -1,7 +1,7 @@
 # MMOD-Helper.dll: MMOD's helper inside a game (see main.cpp). Self-contained: the C runtime is
 # linked in statically, so it doesn't depend on which runtime DLLs the game ships.
 add_library(mmod_helper SHARED main.cpp call.cpp call.hpp il2cpp.cpp il2cpp.hpp main_thread.cpp main_thread.hpp mono.cpp mono.hpp
-    speedhack.cpp speedhack.hpp unreal_call.cpp unreal_call.hpp live_capture.cpp live_capture.hpp)
+    speedhack.cpp speedhack.hpp unreal_call.cpp unreal_call.hpp live_capture.cpp live_capture.hpp live_capture_slots.cpp)
 # Mono calls and jobs on the game's main thread: /EHa, so a crash inside the game's code is caught
 # (see mono.cpp, main_thread.cpp).
 set_source_files_properties(call.cpp mono.cpp il2cpp.cpp main_thread.cpp unreal_call.cpp PROPERTIES COMPILE_OPTIONS "/EHa")

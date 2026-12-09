@@ -5,13 +5,15 @@
 #include "fake_unreal.hpp"
 
 #include <d3d11.h>
-#include <dxgi.h>
+#include <d3d12.h>
+#include <dxgi1_4.h>
 
 #include <atomic>
 
 #include <windows.h>
 
 #include <cstdint>
+#include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
@@ -190,6 +192,11 @@ int g_targets = 0;
 // real textures, CaptureScene fills the target with a test colour on the drawing thread, and that
 // thread presents a frame every 16 ms (where MMOD's helper copies the map's picture off).
 ID3D11Device* g_device = nullptr;
+// --d3d12: the same with Direct3D 12 (WARP): the target is a committed texture with a render target
+// view (as engines make them), left readable by shaders after each drawing.
+ID3D12Device* g_device12 = nullptr;
+ID3D12DescriptorHeap* g_rtvHeap = nullptr;
+std::atomic<ID3D12Resource*> g_drawTarget12{nullptr};
 std::atomic<ID3D11Texture2D*> g_drawTarget{nullptr};
 std::atomic<bool> g_drawWanted{false};
 std::uint8_t* g_scene_component_class = nullptr;
@@ -297,6 +304,26 @@ void fake_process_event(void* self_object, void* function, void* params) {
             ID3D11Texture2D* texture = nullptr;
             if (SUCCEEDED(g_device->CreateTexture2D(&desc, nullptr, &texture))) {
                 if (auto* old = g_drawTarget.exchange(texture)) old->Release();
+            }
+        }
+        if (g_device12) {
+            D3D12_HEAP_PROPERTIES heap{};
+            heap.Type = D3D12_HEAP_TYPE_DEFAULT;
+            D3D12_RESOURCE_DESC desc{};
+            desc.Dimension = D3D12_RESOURCE_DIMENSION_TEXTURE2D;
+            desc.Width = static_cast<UINT64>(get<std::int32_t>(p, 0x08));
+            desc.Height = static_cast<UINT>(get<std::int32_t>(p, 0x0C));
+            desc.DepthOrArraySize = 1;
+            desc.MipLevels = 1;
+            desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+            desc.SampleDesc.Count = 1;
+            desc.Flags = D3D12_RESOURCE_FLAG_ALLOW_RENDER_TARGET;
+            ID3D12Resource* texture = nullptr;
+            if (SUCCEEDED(g_device12->CreateCommittedResource(&heap, D3D12_HEAP_FLAG_NONE, &desc,
+                                                              D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE, nullptr,
+                                                              IID_PPV_ARGS(&texture)))) {
+                g_device12->CreateRenderTargetView(texture, nullptr, g_rtvHeap->GetCPUDescriptorHandleForHeapStart());
+                if (auto* old = g_drawTarget12.exchange(texture)) old->Release();  // (the fake never draws twice at once)
             }
         }
     } else if (function == g_export_target) {
@@ -986,6 +1013,119 @@ void start_fake_d3d11() {
                 }
             }
             chain->Present(0, 0);
+            MSG msg;
+            while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
+            Sleep(16);
+        }
+    }, nullptr, 0, nullptr);
+}
+
+// The fake game's Direct3D 12 drawing (see g_device12): a queue, a flip-model swap chain, and a
+// command list that clears the target in the test colour when the camera draws (moving it to a
+// render target and back to shader-readable, as an engine does). With the debug layer when the
+// computer has it (Windows' Graphics Tools): a mistake in MMOD's copy then stops the fake game.
+void start_fake_d3d12() {
+    CreateThread(nullptr, 0, [](void*) -> DWORD {
+        WNDCLASSW wc{};
+        wc.lpfnWndProc = DefWindowProcW;
+        wc.hInstance = GetModuleHandleW(nullptr);
+        wc.lpszClassName = L"MMODTestTargetD3D12";
+        RegisterClassW(&wc);
+        HWND window = CreateWindowExW(WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE, wc.lpszClassName, L"", WS_POPUP, -32000, -32000, 16,
+                                      16, nullptr, nullptr, wc.hInstance, nullptr);
+        ID3D12Debug* debug = nullptr;
+        const bool debugging = SUCCEEDED(D3D12GetDebugInterface(IID_PPV_ARGS(&debug)));
+        if (debugging) {
+            debug->EnableDebugLayer();
+            debug->Release();
+        }
+        IDXGIFactory4* factory = nullptr;
+        IDXGIAdapter* warp = nullptr;
+        if (FAILED(CreateDXGIFactory1(IID_PPV_ARGS(&factory))) || FAILED(factory->EnumWarpAdapter(IID_PPV_ARGS(&warp))) ||
+            FAILED(D3D12CreateDevice(warp, D3D_FEATURE_LEVEL_11_0, IID_PPV_ARGS(&g_device12)))) {
+            return 1;
+        }
+        if (debugging && !std::getenv("MMOD_FAKE_NO_BREAK")) {
+            ID3D12InfoQueue* info = nullptr;
+            if (SUCCEEDED(g_device12->QueryInterface(IID_PPV_ARGS(&info)))) {
+                info->SetBreakOnSeverity(D3D12_MESSAGE_SEVERITY_CORRUPTION, TRUE);
+                info->SetBreakOnSeverity(D3D12_MESSAGE_SEVERITY_ERROR, TRUE);
+                info->Release();
+            }
+        }
+        D3D12_COMMAND_QUEUE_DESC qd{};
+        qd.Type = D3D12_COMMAND_LIST_TYPE_DIRECT;
+        ID3D12CommandQueue* queue = nullptr;
+        ID3D12CommandAllocator* allocator = nullptr;
+        ID3D12GraphicsCommandList* list = nullptr;
+        ID3D12Fence* fence = nullptr;
+        D3D12_DESCRIPTOR_HEAP_DESC hd{};
+        hd.Type = D3D12_DESCRIPTOR_HEAP_TYPE_RTV;
+        hd.NumDescriptors = 1;
+        if (FAILED(g_device12->CreateCommandQueue(&qd, IID_PPV_ARGS(&queue))) ||
+            FAILED(g_device12->CreateCommandAllocator(D3D12_COMMAND_LIST_TYPE_DIRECT, IID_PPV_ARGS(&allocator))) ||
+            FAILED(g_device12->CreateCommandList(0, D3D12_COMMAND_LIST_TYPE_DIRECT, allocator, nullptr, IID_PPV_ARGS(&list))) ||
+            FAILED(g_device12->CreateFence(0, D3D12_FENCE_FLAG_NONE, IID_PPV_ARGS(&fence))) ||
+            FAILED(g_device12->CreateDescriptorHeap(&hd, IID_PPV_ARGS(&g_rtvHeap)))) {
+            return 1;
+        }
+        list->Close();
+        DXGI_SWAP_CHAIN_DESC1 sd{};
+        sd.Width = 16;
+        sd.Height = 16;
+        sd.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+        sd.SampleDesc.Count = 1;
+        sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
+        sd.BufferCount = 2;
+        sd.SwapEffect = DXGI_SWAP_EFFECT_FLIP_DISCARD;
+        IDXGISwapChain1* chain = nullptr;
+        if (FAILED(factory->CreateSwapChainForHwnd(queue, window, &sd, nullptr, nullptr, &chain))) return 1;
+        UINT64 value = 0;
+        for (;;) {
+            ID3D12Resource* target = g_drawTarget12.load();
+            if (g_drawWanted.exchange(false) && target) {
+                allocator->Reset();
+                list->Reset(allocator, nullptr);
+                D3D12_RESOURCE_BARRIER b{};
+                b.Type = D3D12_RESOURCE_BARRIER_TYPE_TRANSITION;
+                b.Transition.pResource = target;
+                b.Transition.Subresource = D3D12_RESOURCE_BARRIER_ALL_SUBRESOURCES;
+                b.Transition.StateBefore = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+                b.Transition.StateAfter = D3D12_RESOURCE_STATE_RENDER_TARGET;
+                list->ResourceBarrier(1, &b);
+                const float colour[4] = {32 / 255.0f, 160 / 255.0f, 96 / 255.0f, 1.0f};  // the "picture"
+                list->ClearRenderTargetView(g_rtvHeap->GetCPUDescriptorHandleForHeapStart(), colour, 0, nullptr);
+                b.Transition.StateBefore = D3D12_RESOURCE_STATE_RENDER_TARGET;
+                b.Transition.StateAfter = D3D12_RESOURCE_STATE_PIXEL_SHADER_RESOURCE;
+                list->ResourceBarrier(1, &b);
+                list->Close();
+                ID3D12CommandList* lists[] = {list};
+                queue->ExecuteCommandLists(1, lists);
+            }
+            chain->Present(0, 0);
+            // One frame in flight at most (the allocator is used again next frame).
+            queue->Signal(fence, ++value);
+            while (fence->GetCompletedValue() < value) Sleep(1);
+            if (g_device12->GetDeviceRemovedReason() != S_OK) std::exit(3);  // the graphics device was lost
+            if (const char* log = std::getenv("MMOD_FAKE_D3D12_LOG")) {  // (the debug layer's messages, for a person)
+                ID3D12InfoQueue* info = nullptr;
+                if (debugging && SUCCEEDED(g_device12->QueryInterface(IID_PPV_ARGS(&info)))) {
+                    for (UINT64 m = 0; m < info->GetNumStoredMessages(); ++m) {
+                        SIZE_T size = 0;
+                        info->GetMessage(m, nullptr, &size);
+                        std::string bytes(size, '\0');
+                        auto* message = reinterpret_cast<D3D12_MESSAGE*>(bytes.data());
+                        if (SUCCEEDED(info->GetMessage(m, message, &size))) {
+                            if (FILE* f = std::fopen(log, "a")) {
+                                std::fprintf(f, "%d %s\n", static_cast<int>(message->Severity), message->pDescription);
+                                std::fclose(f);
+                            }
+                        }
+                    }
+                    info->ClearStoredMessages();
+                    info->Release();
+                }
+            }
             MSG msg;
             while (PeekMessageW(&msg, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&msg);
             Sleep(16);

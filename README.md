@@ -399,7 +399,7 @@ the source and how to contribute.
   to go there exactly), and a red line shows where you've been since the map opened.
   **Game view** shows the game itself from above: MMOD puts a camera in the world over you, looking
   straight down, and the game draws its picture off screen (a scene capture) and saves it for MMOD;
-  your own view in the game doesn't change. In games drawing with Direct3D 11 the pictures are
+  your own view in the game doesn't change. In games drawing with Direct3D 11 or 12 the pictures are
   live (about 30 a second, each marked with the camera drawing it shows): MMOD's helper copies them off the graphics card as the game finishes
   each frame, without the game waiting (it knows the camera's picture by its unusual size). In
   other games each picture is saved by the game instead: up to three a second while things move,

@@ -1215,11 +1215,11 @@ QString Toolbox::diagnose() const {
                                   QStringLiteral(" (Shift+double-click goes there at your height).");
                 }
                 if (reader_->find_class("SceneCapture2D") && reader_->find_class("KismetRenderingLibrary")) {
-                    if (has(L"d3d11.dll") && !has(L"d3d12.dll")) {
-                        works << QStringLiteral("The map's Game view, live (Direct3D 11).");
+                    if (has(L"d3d11.dll") || has(L"d3d12.dll")) {
+                        works << QStringLiteral("The map's Game view, live (Direct3D 11 or 12).");
                     } else {
                         works << QStringLiteral("The map's Game view (saved pictures, a few a second: live pictures need "
-                                                "Direct3D 11).");
+                                                "Direct3D 11 or 12).");
                     }
                 } else {
                     doesnt << QStringLiteral("The map's Game view: the game has no SceneCapture2D or render targets.");

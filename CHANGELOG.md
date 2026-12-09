@@ -18,6 +18,10 @@
   the type picked, with what the other save has there (pick another type to read them again).
   **Find change** then finds a value you saw change: what it was in the other save (**Was**) and
   what it is in this one (**Value**), e.g. gold from 1250 to 1000.
+- **Live game view in Direct3D 12 games** (Unreal tab > Map… > Game view): the pictures now come
+  live in games that draw with Direct3D 12 too (most Unreal 5 games), about 30 a second, instead of
+  a few saved ones. MMOD's helper copies each one off the graphics card on the game's own queue
+  after its frame, moving the picture only from the state the game itself left it in.
 - **Scanner fix:** a next scan could lose real results when memory near them was freed between
   scans (common in a busy game): a whole block of results was dropped when any page in it couldn't
   be read. Now only the values on the pages that went are dropped. The first scan reads the same

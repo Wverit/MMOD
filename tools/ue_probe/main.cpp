@@ -455,7 +455,10 @@ int wmain(int argc, wchar_t** argv) {
                     return 1;
                 }
             }
-            const auto started = helper->request("live start " + std::to_string(w) + " " + std::to_string(h), &why, std::chrono::seconds(10));
+            // MMOD_PROBE_WATCH: the helper only watches (no copies), to see what the game does first.
+            const auto started = helper->request("live start " + std::to_string(w) + " " + std::to_string(h) +
+                                                     (std::getenv("MMOD_PROBE_WATCH") ? " watch" : ""),
+                                                 &why, std::chrono::seconds(10));
             std::printf("live start: %s\n", started ? started->c_str() : why.c_str());
             if (!started || started->rfind("ok ", 0) != 0) return 1;
             auto cam = mmod::unreal::start_overhead(*reader, process, *helper, *pe, {at->x, at->y, at->z + 3000}, w, h, &why);
@@ -465,6 +468,7 @@ int wmain(int argc, wchar_t** argv) {
                 return 1;
             }
             mmod::unreal::set_overhead_exposure(*reader, process, *cam, 3);
+            if (std::getenv("MMOD_PROBE_RAW")) mmod::unreal::set_overhead_raw(*reader, process, *cam, true);  // (no lighting)
             const std::string name = started->substr(3);
             // As MMOD's map does it: draw, then wait for the picture to come out of the graphics card.
             std::string openError;
@@ -509,6 +513,8 @@ int wmain(int argc, wchar_t** argv) {
                 }
                 std::printf("%d pictures in %.0f ms (%dx%d), %d all black\n", got, ms(start), frame.width, frame.height, black);
                 std::printf("game: %.0f frames a second with them\n", (presents() - presentsBefore) / (ms(start) / 1000));
+                const auto st = helper->request("live status", &why, std::chrono::seconds(5));
+                std::printf("status: %s\n", st ? st->c_str() : why.c_str());
                 char path[MAX_PATH];
                 GetTempPathA(MAX_PATH, path);
                 std::strcat(path, "mmod-probe-live.bmp");
