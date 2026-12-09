@@ -1475,6 +1475,33 @@ int l_unrealFind(lua_State* L) {
     return 1;
 }
 
+// unreal.instances(className [, max]): the objects of a class or a class made from it.
+int l_unrealInstances(lua_State* L) {
+    unreal::Reader& reader = needReader(L);
+    const char* name = luaL_checkstring(L, 1);
+    const auto max = static_cast<std::size_t>(std::clamp<lua_Integer>(luaL_optinteger(L, 2, 200), 1, 5000));
+    const auto began = std::chrono::steady_clock::now();
+    const auto found = reader.instances_of(name, max);
+    engine(L).extendDeadline(std::chrono::steady_clock::now() - began);
+    enforceTimeLimit(L);
+    lua_createtable(L, static_cast<int>(found.size()), 0);
+    lua_Integer i = 1;
+    for (const auto& o : found) {
+        lua_createtable(L, 0, 4);
+        lua_pushlstring(L, o.name.data(), o.name.size());
+        lua_setfield(L, -2, "name");
+        lua_pushlstring(L, o.class_name.data(), o.class_name.size());
+        lua_setfield(L, -2, "class");
+        const std::string path = "object:" + std::to_string(o.index);
+        lua_pushlstring(L, path.data(), path.size());
+        lua_setfield(L, -2, "path");
+        lua_pushinteger(L, static_cast<lua_Integer>(o.address));
+        lua_setfield(L, -2, "address");
+        lua_rawseti(L, -2, i++);
+    }
+    return 1;
+}
+
 int l_unrealFields(lua_State* L) {
     LuaEngine& e = engine(L);
     unreal::Reader& reader = needReader(L);
@@ -2478,6 +2505,7 @@ LuaEngine::LuaEngine(LuaHost& host) : host_(host) {
     const luaL_Reg unrealFunctions[] = {
         {"isUnreal", safe<l_unrealIsUnreal>}, {"read", safe<l_unrealRead>},       {"write", safe<l_unrealWrite>},
         {"object", safe<l_unrealObject>},     {"address", safe<l_unrealAddress>}, {"find", safe<l_unrealFind>},
+        {"instances", safe<l_unrealInstances>},
         {"fields", safe<l_unrealFields>},     {"gameSpeed", safe<l_unrealGameSpeed>},
         {"setGameSpeed", safe<l_unrealSetGameSpeed>}, {"characterSpeed", safe<l_unrealCharacterSpeed>},
         {"setCharacterSpeed", safe<l_unrealSetCharacterSpeed>}, {"console", safe<l_unrealConsole>},

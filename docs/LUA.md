@@ -100,6 +100,7 @@ Methods: `int8 int16 int32 int64 float double (offset)`, `setInt8 … setDouble 
 | `unreal.object(path)` | an object whose fields you use by name |
 | `unreal.address(path)` | the field's (or object's) address, or `nil, reason` |
 | `unreal.find(text [, max])` | `{ {name=, class=, path="object:N", address=}, ... }` |
+| `unreal.instances(className [, max])` | the objects of a class or of classes made from it (`'UserWidget'`: every widget), the same way as `find`; 200 at most unless `max` says (up to 5000) |
 | `unreal.fields(pathOrObject)` | `{ {name=, type=, offset=}, ... }` |
 | `unreal.gameSpeed()`, `unreal.setGameSpeed(x)` | the world's time dilation, 0.01 to 20 |
 | `unreal.console(command)` | runs a console command in the game (`'stat fps'`); `true`, or `nil, reason` (online commands are refused) |

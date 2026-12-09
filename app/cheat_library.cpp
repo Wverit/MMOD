@@ -76,6 +76,58 @@ QList<LibraryCheat> builtIns() {
     add(QStringLiteral("Show FPS"), QStringLiteral("Unreal: the game's own frame-rate counter (stat fps)."),
         QStringLiteral("unreal.console('stat fps')\n"
                        "function onDisable() unreal.console('stat fps') end\n"));
+    add(QStringLiteral("Hide HUD"),
+        QStringLiteral("Unreal: hides what's drawn over the game (the HUD and the on-screen widgets) for screenshots, "
+                       "e.g. with the free camera. Switching it off shows them again."),
+        QStringLiteral("local pc = 'world.OwningGameInstance.LocalPlayers[0].PlayerController'\n"
+                       "local hudWasShown = false\n"
+                       "local ok, shown = pcall(unreal.read, pc .. '.MyHUD.bShowHUD')\n"
+                       "if ok and shown then hudWasShown = unreal.write(pc .. '.MyHUD.bShowHUD', false) end\n"
+                       "local hidden = {}\n"
+                       "for _, w in ipairs(unreal.instances('UserWidget', 3000)) do\n"
+                       "  local inView = unreal.call(w.address, 'IsInViewport')\n"
+                       "  if inView and inView:find('true') then\n"
+                       "    local before = (unreal.call(w.address, 'GetVisibility') or ''):match('ReturnValue = (.+)')\n"
+                       "    if before and not before:find('Hidden') and not before:find('Collapsed')\n"
+                       "        and unreal.call(w.address, 'SetVisibility', 'Hidden') then\n"
+                       "      hidden[#hidden + 1] = {w.address, before}\n"
+                       "    end\n"
+                       "  end\n"
+                       "end\n"
+                       "print(('Hid %d widget(s) on screen%s'):format(#hidden, hudWasShown and ' and the HUD' or ''))\n"
+                       "function onDisable()\n"
+                       "  if hudWasShown then pcall(unreal.write, pc .. '.MyHUD.bShowHUD', true) end\n"
+                       "  for _, h in ipairs(hidden) do unreal.call(h[1], 'SetVisibility', h[2]) end\n"
+                       "end\n"));
+    add(QStringLiteral("Wider view"),
+        QStringLiteral("Unreal: a field of view of 100 degrees (change the number in the script for another). "
+                       "Switching it off gives the game its own back."),
+        QStringLiteral("local pc = 'world.OwningGameInstance.LocalPlayers[0].PlayerController'\n"
+                       "assert(unreal.call(pc, 'FOV', 100))\n"
+                       "function onDisable() unreal.call(pc, 'FOV', 0) end  -- 0: the game's own again\n"));
+    add(QStringLiteral("No frame-rate limit"),
+        QStringLiteral("Unreal: takes off the game's frame-rate cap and vertical sync, through the game's own settings "
+                       "(not saved to them). Switching it off puts both back."),
+        QStringLiteral("local settings = unreal.instances('GameUserSettings', 1)[1]\n"
+                       "assert(settings, \"The game's settings object wasn't found\")\n"
+                       "local function value(r) return r and r:match('ReturnValue = (.+)') end\n"
+                       "local limit = value(unreal.call(settings.address, 'GetFrameRateLimit'))\n"
+                       "local vsync = value(unreal.call(settings.address, 'IsVSyncEnabled'))\n"
+                       "assert(unreal.call(settings.address, 'SetFrameRateLimit', 0))\n"
+                       "unreal.call(settings.address, 'SetVSyncEnabled', false)\n"
+                       "assert(unreal.call(settings.address, 'ApplyNonResolutionSettings'))\n"
+                       "function onDisable()\n"
+                       "  if limit then unreal.call(settings.address, 'SetFrameRateLimit', tonumber(limit) or 0) end\n"
+                       "  if vsync then unreal.call(settings.address, 'SetVSyncEnabled', vsync == 'true') end\n"
+                       "  unreal.call(settings.address, 'ApplyNonResolutionSettings')\n"
+                       "end\n"));
+    add(QStringLiteral("Big screenshot"),
+        QStringLiteral("Unreal: F9 takes a screenshot at twice the screen's size (the engine's HighResShot), into the "
+                       "game's Saved\\Screenshots folder."),
+        QStringLiteral("createHotkey('F9', function()\n"
+                       "  local ok, why = unreal.console('HighResShot 2')\n"
+                       "  print(ok and \"Screenshot taken: it's in the game's Saved\\\\Screenshots folder\" or why)\n"
+                       "end)\n"));
 
     // Unity games (Mono or IL2CPP): Unity's own Time and Physics, and the player as MMOD's map
     // finds it. They connect to the game's C# code first (loading MMOD's helper).

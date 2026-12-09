@@ -85,6 +85,16 @@ TEST_CASE("the Unreal reader finds names, objects, classes and GWorld") {
     const auto found = reader->find_objects("testchar", 10);
     REQUIRE(found.size() == 2);  // the class and the instance
     CHECK(std::any_of(found.begin(), found.end(), [](const auto& o) { return o.name == "BP_TestCharacter_C_0"; }));
+
+    // Objects of a class or one made from it: the character is a Pawn, and both are Actors.
+    const auto pawns = reader->instances_of("Pawn", 100);
+    CHECK(std::any_of(pawns.begin(), pawns.end(), [](const auto& o) { return o.name == "BP_TestCharacter_C_0"; }));
+    const auto actors = reader->instances_of("Actor", 100);
+    CHECK(std::any_of(actors.begin(), actors.end(), [](const auto& o) { return o.class_name == "PlayerController"; }));
+    CHECK(std::any_of(actors.begin(), actors.end(), [](const auto& o) { return o.name == "BP_TestCharacter_C_0"; }));
+    CHECK(std::none_of(actors.begin(), actors.end(), [](const auto& o) { return o.name.rfind("Default__", 0) == 0; }));
+    CHECK(reader->instances_of("NoSuchClass", 100).empty());
+    CHECK(reader->instances_of("Actor", 1).size() == 1);
 }
 
 TEST_CASE("the Unreal reader also reads Unreal Engine 4 (4.25-4.27) games") {

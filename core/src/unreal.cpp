@@ -10,6 +10,7 @@
 #include <cwctype>
 #include <set>
 #include <sstream>
+#include <unordered_map>
 
 #include "mmod/core/scanner.hpp"
 #include "mmod/core/value.hpp"
@@ -635,6 +636,30 @@ std::vector<ObjectInfo> Reader::find_objects(std::string_view text, std::size_t 
         std::string n = object_name(obj);
         if (!include_defaults && n.rfind("Default__", 0) == 0) continue;
         if (!wanted.empty() && lower(n).find(wanted) == std::string::npos) continue;
+        out.push_back({obj, i, std::move(n), class_name(obj)});
+    }
+    return out;
+}
+
+std::vector<ObjectInfo> Reader::instances_of(std::string_view wanted, std::size_t max) const {
+    std::vector<ObjectInfo> out;
+    std::unordered_map<Address, bool> classes;  // whether a class is (or comes from) `wanted`
+    const std::int32_t count = object_count();
+    for (std::int32_t i = 0; i < count && out.size() < max; ++i) {
+        const Address obj = object_at(i);
+        if (!obj) continue;
+        const Address cls = class_of(obj);
+        if (!cls) continue;
+        auto it = classes.find(cls);
+        if (it == classes.end()) {
+            bool yes = false;
+            int depth = 0;
+            for (Address c = cls; c && depth < 64 && !yes; c = super_of(c), ++depth) yes = object_name(c) == wanted;
+            it = classes.emplace(cls, yes).first;
+        }
+        if (!it->second) continue;
+        std::string n = object_name(obj);
+        if (n.rfind("Default__", 0) == 0) continue;
         out.push_back({obj, i, std::move(n), class_name(obj)});
     }
     return out;

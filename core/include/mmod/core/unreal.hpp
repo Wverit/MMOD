@@ -132,6 +132,9 @@ public:
     std::vector<ObjectInfo> find_objects(std::string_view text, std::size_t max,
                                          bool include_defaults = false) const;
     Address find_class(std::string_view name) const;  // a UClass by exact name
+    // The objects of a class or of a class made from it (e.g. "UserWidget": every widget), by the
+    // class's exact name; Default__ objects skipped. Off the UI thread, like find_objects.
+    std::vector<ObjectInfo> instances_of(std::string_view class_name, std::size_t max) const;
 
     // ---- Classes and structs ----
     Address super_of(Address strukt) const;
