@@ -1,5 +1,18 @@
 # Changes
 
+## Next
+
+- **Mods (Tools menu):** keep a game's mods, each in its own folder, and switch each one on and off
+  with a tick. Switching on backs up the game's own files the mod replaces; switching off puts them
+  back exactly and takes out what the mod added. Mods come from a folder or a .zip, can go into a
+  folder inside the game, and two mods that are on can't replace the same file. A file the game
+  changed since (an update) is kept, and a change cut short is undone the next time. Games with
+  anti-cheat are left alone. Agents: `mods_list`, `mods_add`, `mods_switch`.
+- **Scanner fix:** a next scan could lose real results when memory near them was freed between
+  scans (common in a busy game): a whole block of results was dropped when any page in it couldn't
+  be read. Now only the values on the pages that went are dropped. The first scan reads the same
+  way, so values next to memory being freed are no longer missed.
+
 ## 1.5.0 (2026-12-05)
 
 - **Decompile tab: whole-program analysis, as Ghidra does.** Opening an EXE or DLL from disk now

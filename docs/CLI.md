@@ -793,6 +793,43 @@ Puts edited files back into a game: the files in a folder made by dump_game that
 | `game` | string | no | The game's folder, only if it moved since the dump |
 | `reason` | string | yes | One sentence for the user |
 
+### mods_list
+
+The mods MMOD keeps for a game (Tools > Mods): each one's name, whether it's on, where in the game's folder its files go and how many there are. With mod, also that mod's files. Mods are added with mods_add and switched with mods_switch.
+
+`mmod-cli mods_list <game> [mod=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `game` | string | yes | The game's folder (where its .exe is) |
+| `mod` | string | no | A mod's name, to list its files |
+
+### mods_add
+
+Adds a mod to a game's list in Tools > Mods from a folder or a .zip file: its files are copied (a zip unpacked) into MMOD's own mod folder, not into the game; mods_switch puts it in the game. install_to is where in the game's folder its files go (e.g. Mods, BepInEx/plugins, Content/Paks/~mods); empty for the game's top folder. A zip or folder with one folder in it named like it is unwrapped.
+
+`mmod-cli mods_add <game> <source> [install_to=…] [name=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `game` | string | yes | The game's folder |
+| `install_to` | string | no | Where in the game's folder its files go (default: the top folder) |
+| `name` | string | no | Its name in the list (default: the folder's or zip's name) |
+| `source` | string | yes | The mod's folder or .zip file |
+
+### mods_switch
+
+Switches a mod from mods_list on (its files copied into the game, the game's own files it replaces backed up first) or off (those put back, the files it added taken out; files changed since, e.g. by a game update, are left and said). Refused when another mod that's on has files in the same places, and for games with anti-cheat. The game should be closed. The user approves it first, with the files it changes.
+
+`mmod-cli mods_switch <game> <mod> <on> <reason>`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `game` | string | yes | The game's folder |
+| `mod` | string | yes | The mod's name |
+| `on` | boolean | yes | true: on; false: off |
+| `reason` | string | yes | One sentence for the user |
+
 ### restore_game_files
 
 Undoes put_back_game_files: puts the game's own files back from MMOD's backups. Files that changed since MMOD wrote them (the game was updated) are left alone and said. The game must be closed. The user approves it first.

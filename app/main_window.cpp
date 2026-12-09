@@ -88,6 +88,7 @@
 #include "decompile_panel.hpp"
 #include "getting_started.hpp"
 #include "dump_dialog.hpp"
+#include "mods_dialog.hpp"
 #include "put_back_dialog.hpp"
 #include "export_trainer.hpp"
 #include "game_dump.hpp"
@@ -634,6 +635,15 @@ void MainWindow::buildMenus() {
     putBackAction->setObjectName(QStringLiteral("putBackAction"));
     putBackAction->setToolTip(tr("Put files you changed in a dump folder back into the game (keeps a backup; Godot 4 and Unity games)"));
     connect(putBackAction, &QAction::triggered, this, [this] { (new PutBackDialog(this))->show(); });
+    auto* modsAction = tools->addAction(tr("&Mods…"));
+    modsAction->setObjectName(QStringLiteral("modsAction"));
+    modsAction->setToolTip(tr("Switch a game's mods on and off, with the game's own files put back exactly"));
+    connect(modsAction, &QAction::triggered, this, [this] {
+        const QString exe = process_ ? QString::fromStdWString(process_->path()) : QString();
+        auto* dialog = new ModsDialog(exe.isEmpty() ? QString() : gameFolderOf(exe), this);
+        connect(dialog, &ModsDialog::logMessage, this, &MainWindow::log);
+        dialog->show();
+    });
     auto* backupsAction = tools->addAction(tr("Save &backups…"));
     backupsAction->setObjectName(QStringLiteral("saveBackupsAction"));
     backupsAction->setToolTip(tr("Copy a game's save folder automatically whenever the game saves"));

@@ -54,7 +54,7 @@ struct Change {
     // PutBack: put a dump's (target) changed files (arguments) back into its game (currentText, or on
     // if given). Restore: put back the game's (target) own files that MMOD changed.
     enum class Kind { Write, Freeze, Patch, Script, Lua, Helper, Clock, Mono, Call, Scene, Console, ConsoleUnlock, UnrealCall,
-                      Teleport, Fly, Trainer, PutBack, Restore };
+                      Teleport, Fly, Trainer, PutBack, Restore, Mods };
     double speed = 1.0;     // Clock: the new speed
     Kind kind = Kind::Write;
     mmod::PointerPath path;

@@ -31,6 +31,7 @@
 
 #include "../address_list.hpp"
 #include "../cheat_library.hpp"
+#include "../mod_manager.hpp"
 #include "../game_clock.hpp"
 #include "../lua_runtime.hpp"
 #include "../analysis.hpp"
@@ -170,6 +171,12 @@ QString Change::summary() const {
                 .arg(target, currentText, arguments.join(QStringLiteral(", ")));
         case Kind::Restore:
             return QObject::tr("Put back the game's own files that MMOD changed in %1").arg(target);
+        case Kind::Mods:
+            return enable ? QObject::tr("Switch the mod \"%1\" on in %2 (the game's own files it replaces are backed up; "
+                                        "switching it off puts them back): %3")
+                                .arg(scriptName, target, valueText)
+                          : QObject::tr("Switch the mod \"%1\" off in %2 (the game's own files go back): %3")
+                                .arg(scriptName, target, valueText);
         case Kind::Call:
             if (on.isEmpty()) {
                 return QObject::tr("Run the game's C# method %1(%2) on its main thread (undo can't take this back)")
@@ -687,6 +694,35 @@ QJsonArray Toolbox::definitions() {
                               {"game", stringProp("The game's folder, only if it moved since the dump")},
                               {"reason", stringProp("One sentence for the user")}},
                              {"dump_folder", "reason"})));
+    tools.append(tool("mods_list",
+                      "The mods MMOD keeps for a game (Tools > Mods): each one's name, whether it's on, where in the "
+                      "game's folder its files go and how many there are. With mod, also that mod's files. Mods are "
+                      "added with mods_add and switched with mods_switch.",
+                      schema({{"game", stringProp("The game's folder (where its .exe is)")},
+                              {"mod", stringProp("A mod's name, to list its files")}},
+                             {"game"})));
+    tools.append(tool("mods_add",
+                      "Adds a mod to a game's list in Tools > Mods from a folder or a .zip file: its files are copied "
+                      "(a zip unpacked) into MMOD's own mod folder, not into the game; mods_switch puts it in the game. "
+                      "install_to is where in the game's folder its files go (e.g. Mods, BepInEx/plugins, "
+                      "Content/Paks/~mods); empty for the game's top folder. A zip or folder with one folder in it "
+                      "named like it is unwrapped.",
+                      schema({{"game", stringProp("The game's folder")},
+                              {"source", stringProp("The mod's folder or .zip file")},
+                              {"name", stringProp("Its name in the list (default: the folder's or zip's name)")},
+                              {"install_to", stringProp("Where in the game's folder its files go (default: the top folder)")}},
+                             {"game", "source"})));
+    tools.append(tool("mods_switch",
+                      "Switches a mod from mods_list on (its files copied into the game, the game's own files it "
+                      "replaces backed up first) or off (those put back, the files it added taken out; files changed "
+                      "since, e.g. by a game update, are left and said). Refused when another mod that's on has files "
+                      "in the same places, and for games with anti-cheat. The game should be closed. The user "
+                      "approves it first, with the files it changes.",
+                      schema({{"game", stringProp("The game's folder")},
+                              {"mod", stringProp("The mod's name")},
+                              {"on", QJsonObject{{"type", "boolean"}, {"description", "true: on; false: off"}}},
+                              {"reason", stringProp("One sentence for the user")}},
+                             {"game", "mod", "on", "reason"})));
     tools.append(tool("restore_game_files",
                       "Undoes put_back_game_files: puts the game's own files back from MMOD's backups. Files that "
                       "changed since MMOD wrote them (the game was updated) are left alone and said. The game must be "
@@ -800,7 +836,7 @@ bool Toolbox::needsApproval(const QString& name) {
            name == QLatin1String("unreal_unlock_console") || name == QLatin1String("unreal_call") ||
            name == QLatin1String("unreal_teleport") || name == QLatin1String("unreal_fly") ||
            name == QLatin1String("export_trainer") || name == QLatin1String("put_back_game_files") ||
-           name == QLatin1String("restore_game_files");
+           name == QLatin1String("restore_game_files") || name == QLatin1String("mods_switch");
 }
 
 bool Toolbox::runsInBackground(const QString& name) {
@@ -857,6 +893,47 @@ ToolResult Toolbox::run(const ToolCall& call) {
     if (n == "unreal_changes") return unrealChanges(call.input);
     if (n == "check_lua") return checkLua(call.input);
     if (n == "dump_game") return dumpGameTool(call.input);
+    if (n == "mods_list" || n == "mods_add") {
+        ModLibrary library(call.input.value("game").toString().trimmed());
+        QString error;
+        if (!library.open(&error)) return {error, true};
+        QString recovered = library.recovered().join('\n');
+        if (!recovered.isEmpty()) recovered += '\n';
+        if (n == "mods_add") {
+            QString added;
+            if (!library.addMod(call.input.value("source").toString().trimmed(), call.input.value("name").toString(),
+                                call.input.value("install_to").toString(), &error, &added)) {
+                return {recovered + error, true};
+            }
+            const auto m = library.mod(added);
+            return {recovered + QStringLiteral("Added \"%1\" (%2 file(s), going into %3). It's off: mods_switch puts it in the game.")
+                                    .arg(added)
+                                    .arg(m ? m->files : 0)
+                                    .arg(m && !m->installTo.isEmpty() ? m->installTo : QStringLiteral("the game's top folder"))};
+        }
+        const QString wanted = call.input.value("mod").toString().trimmed();
+        if (!wanted.isEmpty()) {
+            const auto m = library.mod(wanted);
+            if (!m) return {recovered + "There's no mod called " + wanted + ".", true};
+            const QStringList files = library.filesOf(m->name);
+            return {recovered + QStringLiteral("%1 (%2, going into %3), %4 file(s):\n%5")
+                                    .arg(m->name, m->enabled ? QStringLiteral("on") : QStringLiteral("off"),
+                                         m->installTo.isEmpty() ? QStringLiteral("the game's top folder") : m->installTo)
+                                    .arg(files.size())
+                                    .arg(files.mid(0, 500).join('\n'))};
+        }
+        QStringList lines;
+        for (const ModInfo& m : library.mods()) {
+            lines << QStringLiteral("%1: %2, %3 file(s), into %4")
+                         .arg(m.name, m.enabled ? QStringLiteral("on") : QStringLiteral("off"))
+                         .arg(m.files)
+                         .arg(m.installTo.isEmpty() ? QStringLiteral("the game's top folder") : m.installTo);
+        }
+        if (lines.isEmpty()) return {recovered + "No mods yet for " + library.game() + " (mods_add adds one)."};
+        return {recovered + QStringLiteral("Mods for %1 (MMOD keeps them in %2):\n%3")
+                                .arg(QDir::toNativeSeparators(library.game()), QDir::toNativeSeparators(library.folder()),
+                                     lines.join('\n'))};
+    }
     if (isFileTool(n)) {
         if (runsInBackground(n)) scanProgress_.cancel = false;
         return runFileTool(n, call.input, &scanProgress_.cancel);
@@ -2052,6 +2129,26 @@ std::variant<ToolResult, Change> Toolbox::prepare(const ToolCall& call) {
         change.arguments = check.changed;
         return change;
     }
+    if (call.name == "mods_switch") {
+        ModLibrary library(call.input.value("game").toString().trimmed());
+        QString error;
+        if (!library.open(&error)) return ToolResult{error, true};
+        const auto m = library.mod(call.input.value("mod").toString().trimmed());
+        if (!m) return ToolResult{"There's no mod called " + call.input.value("mod").toString() + " (mods_list lists them).", true};
+        Change change;
+        change.kind = Change::Kind::Mods;
+        change.target = QDir::toNativeSeparators(library.game());
+        change.scriptName = m->name;
+        change.enable = call.input.value("on").toBool(true);
+        change.reason = call.input.value("reason").toString().trimmed();
+        if (m->enabled == change.enable) {
+            return ToolResult{QStringLiteral("\"%1\" is already %2.").arg(m->name, change.enable ? QStringLiteral("on") : QStringLiteral("off"))};
+        }
+        const ModChange check = library.setEnabled(m->name, change.enable, true);
+        if (!check.ok) return ToolResult{check.text(), true};
+        change.valueText = check.text();
+        return change;
+    }
     if (call.name == "restore_game_files") {
         Change change;
         change.kind = Change::Kind::Restore;
@@ -2552,6 +2649,16 @@ ToolResult Toolbox::apply(const Change& change) {
         return {QStringLiteral("Approved and done: put %1 file(s) back into the game in %2 (restore_game_files undoes it).\n%3")
                     .arg(done.count)
                     .arg(done.game, done.text())};
+    }
+    if (change.kind == Change::Kind::Mods) {
+        ModLibrary library(change.target);
+        QString error;
+        if (!library.open(&error)) return {error, true};
+        const ModChange done = library.setEnabled(change.scriptName, change.enable);
+        if (!done.ok) return {done.text(), true};
+        return {QStringLiteral("Approved and done: \"%1\" is %2.\n%3")
+                    .arg(change.scriptName, change.enable ? QStringLiteral("on") : QStringLiteral("off (the game's own files are back)"),
+                         done.text())};
     }
     if (change.kind == Change::Kind::Restore) {
         const PutBackSummary done = restoreGameFiles(change.target);

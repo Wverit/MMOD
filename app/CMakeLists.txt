@@ -30,6 +30,10 @@ qt_add_library(mmod_app STATIC
     dump_dialog.hpp
     game_dump.cpp
     game_dump.hpp
+    mod_manager.cpp
+    mod_manager.hpp
+    mods_dialog.cpp
+    mods_dialog.hpp
     put_back_dialog.cpp
     put_back_dialog.hpp
     format.hpp

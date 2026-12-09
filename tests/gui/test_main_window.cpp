@@ -31,6 +31,8 @@
 #include <cstdint>
 
 #include <QFile>
+#include <QJsonDocument>
+#include <QJsonArray>
 #include <QFileInfo>
 #include <QSpinBox>
 #include <QSettings>
@@ -45,6 +47,7 @@
 
 #include "address_list.hpp"
 #include "dump_dialog.hpp"
+#include "mods_dialog.hpp"
 #include "game_dump.hpp"
 #include "put_back_dialog.hpp"
 #include "export_trainer.hpp"
@@ -94,6 +97,7 @@ private slots:
     void saveBackups();
     void dumpGameFiles();
     void putBackFiles();
+    void modsDialog();
     void unrealTools();
     void updateCheck();
     void saveEditor();
@@ -1844,6 +1848,81 @@ void MainWindowTest::dumpGameFiles() {
 
 // Tools > Put edited files back into a game: a copy of the fake Godot game, dumped, one file edited;
 // the dialog lists it, puts it back, and undo puts the game's own pack back.
+// Tools > Mods: a mod added from a folder and switched on and off with its tick; a change cut short
+// (MMOD closed while copying) is undone the next time the game's mods are opened.
+void MainWindowTest::modsDialog() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    qputenv("MMOD_MODS_DIR", dir.filePath("Library").toUtf8());
+    auto read = [](const QString& path) {
+        QFile f(path);
+        return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+    };
+    auto write = [](const QString& path, const QByteArray& bytes) {
+        QDir().mkpath(QFileInfo(path).absolutePath());
+        QFile f(path);
+        return f.open(QIODevice::WriteOnly | QIODevice::Truncate) && f.write(bytes) == bytes.size();
+    };
+    const QString game = dir.filePath("Game");
+    QVERIFY(write(game + "/game.exe", "MZ"));
+    QVERIFY(write(game + "/Content/data.txt", "original"));
+    QVERIFY(write(dir.filePath("Brighter/data.txt"), "modded"));
+    QVERIFY(write(dir.filePath("Brighter/extra/added.txt"), "added"));
+
+    auto* dialog = new mmod::app::ModsDialog(game);
+    dialog->show();
+    auto* list = dialog->findChild<QTreeWidget*>(QStringLiteral("modsList"));
+    auto* status = dialog->findChild<QLabel*>(QStringLiteral("modsStatus"));
+    QVERIFY(list && status);
+    QCOMPARE(list->topLevelItemCount(), 0);
+    QString error;
+    QVERIFY2(dialog->addFrom(dir.filePath("Brighter"), {}, QStringLiteral("Content"), &error), qPrintable(error));
+    QCOMPARE(list->topLevelItemCount(), 1);
+    auto* item = list->topLevelItem(0);
+    QCOMPARE(item->text(1), QStringLiteral("Brighter"));
+    QCOMPARE(item->text(3), QStringLiteral("2"));
+    QCOMPARE(item->checkState(0), Qt::Unchecked);
+
+    item->setCheckState(0, Qt::Checked);
+    QVERIFY2(status->text().contains(QStringLiteral("is on")), qPrintable(status->text()));
+    QCOMPARE(read(game + "/Content/data.txt"), QByteArray("modded"));
+    QCOMPARE(read(game + "/Content/extra/added.txt"), QByteArray("added"));
+    list->topLevelItem(0)->setCheckState(0, Qt::Unchecked);
+    QVERIFY2(status->text().contains(QStringLiteral("is off")), qPrintable(status->text()));
+    QCOMPARE(read(game + "/Content/data.txt"), QByteArray("original"));
+    QVERIFY(!QFileInfo::exists(game + "/Content/extra"));
+
+    // On again, then made to look cut short: the state says it was still being switched on.
+    list->topLevelItem(0)->setCheckState(0, Qt::Checked);
+    QCOMPARE(read(game + "/Content/data.txt"), QByteArray("modded"));
+    const QString statePath = QDir(dialog->library()->folder()).filePath(QStringLiteral("state.json"));
+    QJsonObject state = QJsonDocument::fromJson(read(statePath)).object();
+    QJsonArray mods = state.value("mods").toArray();
+    QJsonObject mod = mods[0].toObject();
+    mod.insert("enabled", false);
+    mods[0] = mod;
+    state.insert("mods", mods);
+    QJsonArray files = state.value("files").toArray();
+    for (int i = 0; i < files.size(); ++i) {
+        QJsonObject f = files[i].toObject();
+        f.insert("pending", true);
+        files[i] = f;
+    }
+    state.insert("files", files);
+    QVERIFY(write(statePath, QJsonDocument(state).toJson()));
+    dialog->close();
+
+    auto* again = new mmod::app::ModsDialog(game);
+    again->show();
+    auto* status2 = again->findChild<QLabel*>(QStringLiteral("modsStatus"));
+    QVERIFY2(status2->text().contains(QStringLiteral("cut short")), qPrintable(status2->text()));
+    QCOMPARE(read(game + "/Content/data.txt"), QByteArray("original"));
+    QVERIFY(!QFileInfo::exists(game + "/Content/extra"));
+    QCOMPARE(again->findChild<QTreeWidget*>(QStringLiteral("modsList"))->topLevelItem(0)->checkState(0), Qt::Unchecked);
+    again->close();
+    qunsetenv("MMOD_MODS_DIR");
+}
+
 void MainWindowTest::putBackFiles() {
     QTemporaryDir dir;
     QTemporaryDir backups;

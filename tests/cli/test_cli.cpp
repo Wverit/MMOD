@@ -67,6 +67,7 @@ private slots:
     void dumpGame();
     void programFiles();
     void putBackGameFiles();
+    void modFolders();
     void mcpServer();
     void exportTrainer();  // last: it leaves a session of its own
     void cleanupTestCase();
@@ -85,6 +86,7 @@ void CliTest::initTestCase() {
     qputenv("MMOD_HEADLESS", "1");  // these tests cover the hidden service; test_agent_window covers the window
     QVERIFY(backups_.isValid());
     qputenv("MMOD_GAME_BACKUP_DIR", QDir::toNativeSeparators(backups_.path()).toUtf8());
+    qputenv("MMOD_MODS_DIR", QDir::toNativeSeparators(backups_.filePath("Mods")).toUtf8());
     target_.start(QStringLiteral(MMOD_TEST_TARGET_PATH), {});
     QVERIFY(target_.waitForStarted(5000));
     pid_ = static_cast<std::uint32_t>(target_.processId());
@@ -791,6 +793,92 @@ void CliTest::programFiles() {
 // one, a texture from a PNG), converted sounds don't, the rest of the pack stays as it was, and undo
 // puts the game's own pack back exactly. Refused: two dumped files for one game file, a dump made
 // from another version of the pack, a pack inside the .exe, and a game with anti-cheat.
+// Tools > Mods through agents: mods added from a zip (unwrapped) and a folder, switched on (the
+// game's own file backed up and replaced, a new file added, folders made) and off (all put back
+// exactly, made folders taken out), two mods with the same file refused, a file changed since
+// (a game update) kept, places outside the game refused, and games with anti-cheat left alone.
+void CliTest::modFolders() {
+    QTemporaryDir dir;
+    QVERIFY(dir.isValid());
+    auto read = [](const QString& path) {
+        QFile f(path);
+        return f.open(QIODevice::ReadOnly) ? f.readAll() : QByteArray();
+    };
+    auto write = [](const QString& path, const QByteArray& bytes) {
+        QDir().mkpath(QFileInfo(path).absolutePath());
+        QFile f(path);
+        return f.open(QIODevice::WriteOnly | QIODevice::Truncate) && f.write(bytes) == bytes.size();
+    };
+    const QString game = dir.filePath("Game");
+    QVERIFY(write(game + "/game.exe", "MZ"));
+    QVERIFY(write(game + "/Data/config.ini", "original"));
+    // A zip with the mod inside a folder named like it, as mods usually come.
+    QVERIFY(write(dir.filePath("src/BetterConfig/Data/config.ini"), "modded"));
+    QVERIFY(write(dir.filePath("src/BetterConfig/Data/new.txt"), "new"));
+    const QString zip = dir.filePath("BetterConfig.zip");
+    QProcess tar;
+    tar.setWorkingDirectory(dir.filePath("src"));
+    tar.start(QDir(qEnvironmentVariable("SystemRoot")).filePath("System32/tar.exe"),
+              {"-a", "-c", "-f", QDir::toNativeSeparators(zip), "BetterConfig"});
+    QVERIFY(tar.waitForFinished(30000) && tar.exitCode() == 0);
+    QVERIFY(write(dir.filePath("Other/Data/config.ini"), "other"));
+    QVERIFY(write(dir.filePath("Plugin/plugin.dll"), "plugin"));
+
+    Run r = cli({"mods_list", game});
+    QVERIFY2(r.exit == 0 && r.out.contains("No mods yet"), qPrintable(r.out + r.err));
+    r = cli({"mods_add", game, zip});
+    QVERIFY2(r.exit == 0 && r.out.contains("Added \"BetterConfig\" (2 file(s)"), qPrintable(r.out + r.err));
+    r = cli({"mods_add", game, dir.filePath("Other")});
+    QVERIFY2(r.exit == 0, qPrintable(r.out + r.err));
+    r = cli({"mods_add", game, dir.filePath("Plugin"), "install_to=../Elsewhere"});
+    QVERIFY2(r.exit != 0 && (r.out + r.err).contains("isn't a place inside the game's folder"), qPrintable(r.out + r.err));
+    r = cli({"mods_add", game, dir.filePath("Plugin"), "install_to=BepInEx/plugins"});
+    QVERIFY2(r.exit == 0 && r.out.contains("BepInEx/plugins"), qPrintable(r.out + r.err));
+    r = cli({"mods_add", game, dir.filePath("Other")});
+    QVERIFY2(r.exit != 0 && (r.out + r.err).contains("already a mod called"), qPrintable(r.out + r.err));
+    r = cli({"mods_list", game, "mod=BetterConfig"});
+    QVERIFY2(r.exit == 0 && r.out.contains("Data/config.ini") && r.out.contains("Data/new.txt"), qPrintable(r.out + r.err));
+
+    // On: the game's own file is replaced (and kept), the new one added.
+    r = cli({"mods_switch", game, "BetterConfig", "true", "Testing"});
+    QVERIFY2(r.exit == 0 && r.out.contains("is on"), qPrintable(r.out + r.err));
+    QCOMPARE(read(game + "/Data/config.ini"), QByteArray("modded"));
+    QCOMPARE(read(game + "/Data/new.txt"), QByteArray("new"));
+    r = cli({"mods_switch", game, "Other", "true", "Testing"});
+    QVERIFY2(r.exit != 0 && (r.out + r.err).contains("Data/config.ini (from \"BetterConfig\")"), qPrintable(r.out + r.err));
+    QCOMPARE(read(game + "/Data/config.ini"), QByteArray("modded"));
+    r = cli({"mods_switch", game, "Plugin", "true", "Testing"});
+    QVERIFY2(r.exit == 0, qPrintable(r.out + r.err));
+    QCOMPARE(read(game + "/BepInEx/plugins/plugin.dll"), QByteArray("plugin"));
+    r = cli({"mods_list", game});
+    QVERIFY2(r.out.contains("BetterConfig: on") && r.out.contains("Other: off") && r.out.contains("Plugin: on"),
+             qPrintable(r.out + r.err));
+
+    // Off: exactly as before, folders the mod needed taken out again.
+    r = cli({"mods_switch", game, "BetterConfig", "false", "Testing"});
+    QVERIFY2(r.exit == 0 && r.out.contains("is off"), qPrintable(r.out + r.err));
+    QCOMPARE(read(game + "/Data/config.ini"), QByteArray("original"));
+    QVERIFY(!QFileInfo::exists(game + "/Data/new.txt"));
+    r = cli({"mods_switch", game, "Plugin", "false", "Testing"});
+    QVERIFY2(r.exit == 0, qPrintable(r.out + r.err));
+    QVERIFY(!QFileInfo::exists(game + "/BepInEx"));
+    QVERIFY(QFileInfo::exists(game + "/Data"));
+
+    // A file the game changed after the mod went in (an update) is kept.
+    r = cli({"mods_switch", game, "Other", "true", "Testing"});
+    QVERIFY2(r.exit == 0, qPrintable(r.out + r.err));
+    QVERIFY(write(game + "/Data/config.ini", "updated by the game"));
+    r = cli({"mods_switch", game, "Other", "false", "Testing"});
+    QVERIFY2(r.exit == 0 && r.out.contains("left as they are"), qPrintable(r.out + r.err));
+    QCOMPARE(read(game + "/Data/config.ini"), QByteArray("updated by the game"));
+
+    // Games with anti-cheat: their files aren't changed.
+    QVERIFY(QDir().mkpath(game + "/EasyAntiCheat"));
+    r = cli({"mods_switch", game, "BetterConfig", "true", "Testing"});
+    QVERIFY2(r.exit != 0 && (r.out + r.err).contains("anti-cheat"), qPrintable(r.out + r.err));
+    QCOMPARE(read(game + "/Data/config.ini"), QByteArray("updated by the game"));
+}
+
 void CliTest::putBackGameFiles() {
     QTemporaryDir dir;
     QVERIFY(dir.isValid());

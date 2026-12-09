@@ -557,6 +557,17 @@ the source and how to contribute.
   are kept, and a dump of another version isn't put back (dump it again). Not for games with
   anti-cheat, encrypted packs or packs inside the `.exe`. Agents: `put_back_game_files` and
   `restore_game_files` (both approved first).
+- **Mods:** Tools > **Mods…** keeps a game's mods, each in its own folder, and switches each one on
+  and off with a tick. Add a mod from its folder or its .zip (a zip with the mod inside a folder
+  named like it is unwrapped), and set **Goes into…** if its files belong in a folder inside the
+  game (`Mods`, `BepInEx\plugins`, `Content\Paks\~mods`). Switching a mod on copies its files into
+  the game after backing up the game's own files it replaces; switching it off puts those back
+  exactly and takes out the files and folders it added. Two mods that are on can't replace the same
+  file (MMOD names the other one), a file the game changed after the mod went in (an update) is left
+  as it is and said, and a change cut short (MMOD closed while copying) is undone the next time.
+  MMOD keeps the mods and the backups in its own folder (`%LOCALAPPDATA%\MMOD\Mods`), never in the
+  game's, and only copies mods' files; it never runs them. Close the game first. Games with
+  anti-cheat are left alone. Agents: `mods_list`, `mods_add` and `mods_switch` (approved first).
 - **Save backups:** Tools > **Save backups** watches the save folders you pick while MMOD is open,
   and a few seconds after a game saves into one, copies it to `%LOCALAPPDATA%\MMOD\SaveBackups`
   (the newest 20 copies are kept). **Put this copy back** restores one, after copying what's there
