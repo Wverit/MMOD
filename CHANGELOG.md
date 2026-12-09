@@ -12,13 +12,13 @@
   another is shown calling it, instead of with the other function's code inside it.
 - **Decompile tab: getting around.** **Calls** lists what the function shown calls (in the game or
   a file); double-clicking a function's name in the code goes to it; back and forward buttons go
-  through the functions shown. For a file, **Find in code…** searches the decompiled C of every
-  function listed and **Export all…** writes them all as C into a folder, both in the background
+  through the functions shown. For a file, **Find in codeâ€¦** searches the decompiled C of every
+  function listed and **Export allâ€¦** writes them all as C into a folder, both in the background
   with a Stop button.
-- **Your own types, as in Ghidra:** **Types…** in the Decompile tab takes structs, unions, enums
+- **Your own types, as in Ghidra:** **Typesâ€¦** in the Decompile tab takes structs, unions, enums
   and typedefs written in C (read by Ghidra's own C parser; `unsigned int`, `uint8_t`, `DWORD` and
   the like work). A field with a comment giving its offset (`int health; // 0x9E8`) is put there,
-  so a struct can list just the fields you know. **Signature…** gives the function shown its
+  so a struct can list just the fields you know. **Signatureâ€¦** gives the function shown its
   return type and parameters in C; then `*(int *)(param_1 + 0x9e8)` reads `player->health`. Both
   are saved with the project and apply in the game and in files from disk. Agents:
   `define_types`, `list_types`, `set_function_signature`.
