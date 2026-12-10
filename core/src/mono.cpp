@@ -738,6 +738,33 @@ bool Client::map_camera_enable(const MapCamera& camera, bool on, std::string* er
     return ask("scene camenable\t" + std::to_string(camera.camera) + "\t" + (on ? "1" : "0"), error).has_value();
 }
 
+std::optional<Client::FreeCamera> Client::free_camera_start(bool pause, std::string* error) {
+    const auto reply = ask(std::string("scene freecam\ton") + (pause ? "\tpause" : ""), error);
+    if (!reply) return std::nullopt;
+    FreeCamera camera;
+    char scale[32] = {};
+    if (std::sscanf(reply->c_str(), "%d %lf,%lf,%lf %lf,%lf,%lf,%lf %31s", &camera.object, &camera.at[0], &camera.at[1],
+                    &camera.at[2], &camera.rotation[0], &camera.rotation[1], &camera.rotation[2], &camera.rotation[3], scale) != 9 ||
+        !camera.object) {
+        if (error) *error = "The helper's answer wasn't understood: " + *reply;
+        return std::nullopt;
+    }
+    camera.time_scale = scale;
+    return camera;
+}
+
+bool Client::free_camera_move(const FreeCamera& camera, const std::array<double, 3>& at, const std::array<double, 4>& rotation,
+                              std::string* error) {
+    char text[256];
+    std::snprintf(text, sizeof text, "scene freecam\tmove\t%d\t%.9g,%.9g,%.9g\t%.9g,%.9g,%.9g,%.9g", camera.object, at[0], at[1], at[2],
+                  rotation[0], rotation[1], rotation[2], rotation[3]);
+    return ask(text, error).has_value();
+}
+
+bool Client::free_camera_stop(const FreeCamera& camera, std::string* error) {
+    return ask("scene freecam\toff\t" + std::to_string(camera.object) + "\t" + camera.time_scale, error).has_value();
+}
+
 bool Client::map_camera_stop(const MapCamera& camera, std::string* error) {
     return ask("scene uncamera\t" + std::to_string(camera.object) + "\t" + std::to_string(camera.picture), error).has_value();
 }

@@ -295,6 +295,20 @@ public:
     // or the camera drawing every frame (on) or not (off).
     bool map_camera_draw(const MapCamera& camera, bool raw = false, std::string* error = nullptr);
     bool map_camera_enable(const MapCamera& camera, bool on, std::string* error = nullptr);
+    // The free camera: a camera object of MMOD's where the main camera is, set up as it and drawn
+    // over it, which MMOD moves and turns (the game's own camera and player stay where they are);
+    // `pause`: the game's time stopped meanwhile (Time.timeScale 0), put back by free_camera_stop.
+    // Rotations are Unity's quaternions (x, y, z, w).
+    struct FreeCamera {
+        std::int32_t object = 0;
+        std::array<double, 3> at{};
+        std::array<double, 4> rotation{0, 0, 0, 1};
+        std::string time_scale = "-";  // what it was before the pause ("-": not paused)
+    };
+    std::optional<FreeCamera> free_camera_start(bool pause, std::string* error = nullptr);
+    bool free_camera_move(const FreeCamera& camera, const std::array<double, 3>& at, const std::array<double, 4>& rotation,
+                          std::string* error = nullptr);
+    bool free_camera_stop(const FreeCamera& camera, std::string* error = nullptr);
     // An object's components (Transform, the game's own scripts): where each is and its class.
     std::optional<std::vector<std::pair<Address, std::string>>> scene_components(std::int32_t id, std::string* error = nullptr);
     // Changes "active" ("0"/"1"), "position" or "scale" ("x,y,z") of an object, on the game's main

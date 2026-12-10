@@ -770,6 +770,14 @@ void findSceneMethods(call::SceneMethods* m, MonoCalls* runtime) {
     m->ambientLight = need("UnityEngine.RenderSettings:get_ambientLight", 0, true);
     m->setAmbientLight = need("UnityEngine.RenderSettings:set_ambientLight", 1, true);
     m->setEnabled = need("UnityEngine.Behaviour:set_enabled", 1, true);
+    m->rotation = need("UnityEngine.Transform:get_rotation", 0, true);
+    m->depth = need("UnityEngine.Camera:get_depth", 0, true);
+    m->setDepth = need("UnityEngine.Camera:set_depth", 1, true);
+    m->allCameras = need("UnityEngine.Camera:get_allCameras", 0, true);
+    m->targetTexture = need("UnityEngine.Camera:get_targetTexture", 0, true);
+    m->cullingMask = need("UnityEngine.Camera:get_cullingMask", 0, true);
+    m->timeScale = need("UnityEngine.Time:get_timeScale", 0, true);
+    m->setTimeScale = need("UnityEngine.Time:set_timeScale", 1, true);
     runtime->getName = need("UnityEngine.Object:get_name", 0);
 }
 

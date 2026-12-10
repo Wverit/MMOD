@@ -153,6 +153,7 @@ struct TransformObject {
     std::vector<TransformObject*>* children;
     float position[3];
     float scale[3];
+    float rotation[4] = {0, 0, 0, 1};  // (x, y, z, w)
 };
 // The map's camera (UnityEngine.Camera : Behaviour : Component) and its picture (RenderTexture):
 // a real Direct3D 11 texture (see the drawing thread below).
@@ -165,6 +166,7 @@ struct CameraObject {
     std::uint8_t enabled;
     std::int32_t renders;
     RenderTextureObject* target;
+    float depth = 0;
 };
 struct RenderTextureObject {
     void* klass;
@@ -185,6 +187,11 @@ struct Vector3Box {
     void* klass;
     void* monitor;
     float v[3];
+};
+struct QuaternionBox {
+    void* klass;
+    void* monitor;
+    float v[4];
 };
 #define OBF_NS "\xE0\xB4\xA0\xE0\xB4\xA1"
 #define OBF_CLASS "\xE0\xB4\xA2\xE0\xB4\xA3"
@@ -269,6 +276,12 @@ void* camSetTarget(void* self, void** params, void**);
 void* camRender(void* self, void**, void**);
 void* camSetEnabled(void* self, void** params, void**);
 void* nothingCall(void*, void**, void**);
+// The free camera: the main camera (its own object, not in the scene's list), rotations and depth.
+void* cameraMain(void*, void**, void**);
+void* tRotation(void* self, void**, void**);
+void* tSetRotation(void* self, void** params, void**);
+void* camDepth(void* self, void**, void**);
+void* camSetDepth(void* self, void** params, void**);
 void* objectDestroy(void*, void** params, void**);
 void* tRoot(void* self, void**, void**);
 void* physicsRaycast(void*, void** params, void**);
@@ -399,7 +412,12 @@ struct World {
             m(camera, "set_farClipPlane", &nothing, {&single}, 0x886, &nothingCall);
             m(camera, "Render", &nothing, {}, 0x86, &camRender);
             m(behaviour, "set_enabled", &nothing, {&boolean}, 0x886, &camSetEnabled);
-            m(transform, "set_rotation", &nothing, {&vector3.type}, 0x886, &nothingCall);
+            m(transform, "set_rotation", &nothing, {&vector3.type}, 0x886, &tSetRotation);
+            m(transform, "get_rotation", &vector3.type, {}, 0x886, &tRotation);
+            m(camera, "get_main", &camera.type, {}, 0x896, &cameraMain);
+            m(camera, "CopyFrom", &nothing, {&camera.type}, 0x86, &nothingCall);
+            m(camera, "get_depth", &single, {}, 0x886, &camDepth);
+            m(camera, "set_depth", &nothing, {&single}, 0x886, &camSetDepth);
             m(transform, "get_root", &transform.type, {}, 0x886, &tRoot);
             m(uobject, "Destroy", &nothing, {&uobject.type}, 0x96, &objectDestroy);
             m(time, "get_timeScale", &single, {}, 0x896, &timeScale);
@@ -662,6 +680,28 @@ void* camSetEnabled(void* self, void** params, void**) {
     return nullptr;
 }
 void* nothingCall(void*, void**, void**) { return nullptr; }
+void* cameraMain(void*, void**, void**) {
+    auto& w = world();
+    static CameraObject* main = [&] {
+        auto* go = new GameObjectObject{&w.gameObject, nullptr, -4001, L"Main Camera", 1, nullptr};
+        go->transform = new TransformObject{&w.transform, nullptr, go, nullptr, new std::vector<TransformObject*>, {0, 2, -5}, {1, 1, 1}};
+        return new CameraObject{&w.camera, nullptr, go, -4002, 1, 0, nullptr, -1.0f};
+    }();
+    return main;
+}
+void* tRotation(void* self, void**, void**) {
+    const float* q = static_cast<TransformObject*>(self)->rotation;
+    return new QuaternionBox{&world().vector3, nullptr, {q[0], q[1], q[2], q[3]}};
+}
+void* tSetRotation(void* self, void** params, void**) {
+    std::memcpy(static_cast<TransformObject*>(self)->rotation, params[0], 16);
+    return nullptr;
+}
+void* camDepth(void* self, void**, void**) { return new FloatBox{&world().single_box, nullptr, static_cast<CameraObject*>(self)->depth}; }
+void* camSetDepth(void* self, void** params, void**) {
+    static_cast<CameraObject*>(self)->depth = *static_cast<float*>(params[0]);
+    return nullptr;
+}
 void* objectDestroy(void*, void** params, void**) {
     auto& w = world();
     void* object = params[0];

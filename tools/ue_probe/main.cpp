@@ -15,6 +15,8 @@
 #include <mmod/core/disasm.hpp>
 #include <mmod/core/helper.hpp>
 #include <mmod/core/live_view.hpp>
+#include <mmod/core/free_look.hpp>
+#include <thread>
 #include <mmod/core/mono.hpp>
 #include <mmod/core/pointer.hpp>
 #include <mmod/core/process.hpp>
@@ -57,6 +59,68 @@ int wmain(int argc, wchar_t** argv) {
         std::printf("live status: %s\n", helper->request("live status", &why, std::chrono::seconds(5)).value_or(why).c_str());
         std::printf("live stop: %s\n", helper->request("live stop", &why, std::chrono::seconds(10)).value_or(why).c_str());
         std::printf("unload: %s\n", helper->unload(process, &why) ? "ok" : why.c_str());
+        return 0;
+    }
+    if (argc >= 4 && std::wstring(argv[2]) == L"unityraw") {
+        // Unity: one scene request as it is (argv[3], with | for tabs), e.g. "root|1234".
+        std::string request = "mono scene ";
+        for (const wchar_t* c = argv[3]; *c; ++c) request += *c == L'|' ? '\t' : static_cast<char>(*c);
+        std::string why;
+        auto client = mmod::mono::Client::attach(process, modules, mmod::default_helper_path(), &why);
+        if (!client) {
+            std::printf("connect: %s\n", why.c_str());
+            return 1;
+        }
+        std::printf("%s\n", client->helper().request(request, &why, std::chrono::seconds(10)).value_or(why).c_str());
+        return 0;
+    }
+    if (argc >= 3 && std::wstring(argv[2]) == L"unitycams") {
+        // Unity: the cameras switched on, and the one the free camera would copy.
+        std::string why;
+        auto client = mmod::mono::Client::attach(process, modules, mmod::default_helper_path(), &why);
+        if (!client) {
+            std::printf("connect: %s\n", why.c_str());
+            return 1;
+        }
+        std::printf("%s\n", client->helper().request("mono scene cameras", &why, std::chrono::seconds(10)).value_or(why).c_str());
+        return 0;
+    }
+    if (argc >= 3 && std::wstring(argv[2]) == L"unityfree") {
+        // Unity: the free camera put in (argv[3] = "pause": the game's time stopped), flown up 3 m
+        // and turned 45 degrees over a second, held there MMOD_PROBE_HOLD seconds (default 3),
+        // then taken out.
+        const bool pause = argc >= 4 && std::wstring(argv[3]) == L"pause";
+        std::string why;
+        auto client = mmod::mono::Client::attach(process, modules, mmod::default_helper_path(), &why);
+        if (!client) {
+            std::printf("connect: %s\n", why.c_str());
+            return 1;
+        }
+        const auto cam = client->free_camera_start(pause, &why);
+        if (!cam) {
+            std::printf("start: %s\n", why.c_str());
+            return 1;
+        }
+        std::printf("on: object %d at %.2f,%.2f,%.2f rotation %.3f,%.3f,%.3f,%.3f time scale was %s\n", cam->object, cam->at[0],
+                    cam->at[1], cam->at[2], cam->rotation[0], cam->rotation[1], cam->rotation[2], cam->rotation[3],
+                    cam->time_scale.c_str());
+        auto look = mmod::free_look::from_unity(cam->rotation);
+        auto at = cam->at;
+        int failed = 0;
+        const auto t0 = std::chrono::steady_clock::now();
+        const int steps = _wgetenv(L"MMOD_PROBE_STILL") ? 0 : 60;  // MMOD_PROBE_STILL: left where it starts
+        for (int i = 0; i < steps; ++i) {
+            look = mmod::free_look::turned(look, 7.5, 0);  // 0.75 degrees a step
+            at = mmod::free_look::flown(at, look, 0, 0, 1, 3.0, 1.0 / 60);
+            if (!client->free_camera_move(*cam, at, mmod::free_look::to_unity(look), &why)) ++failed;
+            std::this_thread::sleep_for(std::chrono::milliseconds(16));
+        }
+        const double took = std::chrono::duration<double>(std::chrono::steady_clock::now() - t0).count();
+        std::printf("moved: %d steps in %.2f s, %d failed%s%s; now at %.2f,%.2f,%.2f yaw %.1f\n", steps, took, failed, failed ? ": " : "",
+                    failed ? why.c_str() : "", at[0], at[1], at[2], look.yaw);
+        const wchar_t* hold = _wgetenv(L"MMOD_PROBE_HOLD");
+        std::this_thread::sleep_for(std::chrono::seconds(hold ? _wtoi(hold) : 3));
+        std::printf("off: %s\n", client->free_camera_stop(*cam, &why) ? "ok" : why.c_str());
         return 0;
     }
     if (argc >= 4 && std::wstring(argv[2]) == L"unitysteps") {

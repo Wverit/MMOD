@@ -3,10 +3,12 @@
 // made-up game: Game.GameManager (static instance, difficulty) -> player (Game.PlayerStats:
 // health 100, gold 250, speed 1.5, name "Gnome", inventory -> coins 42).
 
+#include <catch2/catch_approx.hpp>
 #include <catch2/catch_test_macros.hpp>
 #include <catch2/generators/catch_generators.hpp>
 #include <catch2/matchers/catch_matchers_string.hpp>
 
+#include <mmod/core/free_look.hpp>
 #include <mmod/core/mono.hpp>
 
 #include <algorithm>
@@ -678,4 +680,55 @@ TEST_CASE("Unity (Mono and IL2CPP): game functions of structs") {
     // A field that's neither an object nor a struct.
     CHECK_FALSE(game.client->call_on(game.process, "mono:Game.GameManager.instance.level", "Game.Vec2:Sum", {}, &error));
     CHECK_THAT(error, ContainsSubstring("isn't an object or a struct"));
+}
+TEST_CASE("the free camera's looking and flying (Unity's rotations)") {
+    using namespace mmod::free_look;
+    // Quaternion.Euler(20, 30, 0), and back.
+    const auto q = to_unity({30, 20});
+    CHECK(q[0] == Catch::Approx(0.1677).margin(1e-3));
+    CHECK(q[1] == Catch::Approx(0.2549).margin(1e-3));
+    CHECK(q[2] == Catch::Approx(-0.0449).margin(1e-3));
+    CHECK(q[3] == Catch::Approx(0.9513).margin(1e-3));
+    const Look back = from_unity(q);
+    CHECK(back.yaw == Catch::Approx(30));
+    CHECK(back.pitch == Catch::Approx(20));
+    // Turned right a quarter, flown forward a second at 5 m/s: along +X; never past straight down.
+    const Look right = turned({0, 0}, 900, 0);
+    CHECK(right.yaw == Catch::Approx(90));
+    const auto at = flown({0, 2, -5}, right, 1, 0, 0, 5, 1);
+    CHECK(at[0] == Catch::Approx(5));
+    CHECK(at[1] == Catch::Approx(2));
+    CHECK(at[2] == Catch::Approx(-5).margin(1e-9));
+    CHECK(turned({0, 80}, 0, 500).pitch == Catch::Approx(89));
+    const auto up = flown({0, 0, 0}, {0, 0}, 0, 0, 1, 5, 2);  // Space: straight up
+    CHECK(up[1] == Catch::Approx(10));
+}
+
+TEST_CASE("Unity (IL2CPP): the free camera, with the game's time stopped") {
+    MonoGame game(L"--il2cpp");
+    std::string error;
+    auto camera = game.client->free_camera_start(true, &error);
+    INFO(error);
+    REQUIRE(camera);
+    // Where the main camera is, looking where it looks.
+    CHECK(camera->at == std::array<double, 3>{0, 2, -5});
+    CHECK(camera->rotation == std::array<double, 4>{0, 0, 0, 1});
+    CHECK(camera->time_scale == "1");
+    auto node = game.client->scene_object(camera->object, &error);
+    REQUIRE(node);
+    CHECK(node->name == "MMOD free camera");
+    CHECK(node->position == "0,2,-5");
+    CHECK(game.client->call("UnityEngine.Time:get_timeScale", {}, &error).value_or("") == "0");
+    // Turned right and flown forward.
+    using namespace mmod::free_look;
+    const Look look = turned(from_unity(camera->rotation), 900, 0);
+    REQUIRE(game.client->free_camera_move(*camera, flown(camera->at, look, 1, 0, 0, 5, 1), to_unity(look), &error));
+    node = game.client->scene_object(camera->object, &error);
+    REQUIRE(node);
+    CHECK(node->position == "5,2,-5");
+    // Off: the camera gone, the game's time going again.
+    REQUIRE(game.client->free_camera_stop(*camera, &error));
+    CHECK_FALSE(game.client->scene_object(camera->object, &error));
+    CHECK(game.client->call("UnityEngine.Time:get_timeScale", {}, &error).value_or("") == "1");
+    CHECK_FALSE(game.client->free_camera_move(*camera, camera->at, camera->rotation, &error));
 }

@@ -2,6 +2,7 @@
 #include "map_dialog.hpp"
 #include "teleport_dialog.hpp"
 
+#include <QCheckBox>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QInputDialog>
@@ -15,6 +16,7 @@
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
+#include <mmod/core/free_look.hpp>
 #include <mmod/core/helper.hpp>
 #include <mmod/core/live_view.hpp>
 #include <mmod/core/mono.hpp>
@@ -27,8 +29,12 @@
 #include <array>
 #include <atomic>
 #include <cmath>
+#include <chrono>
 #include <mutex>
 #include <optional>
+#include <thread>
+
+#include <windows.h>
 
 namespace mmod::app {
 namespace {
@@ -55,7 +61,17 @@ UnitySceneView::UnitySceneView(QWidget* parent) : QWidget(parent) {
     mapButton_->setToolTip(tr("The scene from above with you on it: double-click to go somewhere; Game view shows the "
                               "game's own picture from above. MMOD finds the player itself (or right-click an object "
                               "> Map, with this as the player)."));
+    freeCamBox_ = new QCheckBox(tr("Free camera"));
+    freeCamBox_->setObjectName(QStringLiteral("unityFreeCamera"));
+    freeCamBox_->setToolTip(tr("Photo mode: the game is shown through a camera you fly around with WASD, Space and Ctrl "
+                               "(Shift: faster; the mouse looks around) while the game is in front. The game's own "
+                               "camera and player stay where they are. Untick to get your own view back."));
+    pauseBox_ = new QCheckBox(tr("Pause the game"));
+    pauseBox_->setObjectName(QStringLiteral("unityFreeCameraPause"));
+    pauseBox_->setToolTip(tr("Stop the game's time while the free camera is on (put back when it goes off)"));
     top->addWidget(status_, 1);
+    top->addWidget(freeCamBox_);
+    top->addWidget(pauseBox_);
     top->addWidget(mapButton_);
     top->addWidget(refresh_);
     layout->addLayout(top);
@@ -105,6 +121,14 @@ UnitySceneView::UnitySceneView(QWidget* parent) : QWidget(parent) {
         menu.exec(tree_->viewport()->mapToGlobal(pos));
     });
     connect(refresh_, &QPushButton::clicked, this, &UnitySceneView::refresh);
+    connect(freeCamBox_, &QCheckBox::clicked, this, [this](bool on) {
+        QString error;
+        if (!setFreeCamera(on, pauseBox_->isChecked(), &error)) {
+            QMessageBox::warning(this, tr("Free camera"), error);
+        }
+        freeCamBox_->setChecked(freeCameraOn());
+        pauseBox_->setEnabled(!freeCameraOn() && client_);
+    });
     connect(mapButton_, &QPushButton::clicked, this, [this] {
         QString why;
         const auto player = findPlayer(&why);
@@ -128,10 +152,14 @@ UnitySceneView::UnitySceneView(QWidget* parent) : QWidget(parent) {
 }
 
 void UnitySceneView::setClient(std::shared_ptr<mmod::mono::Client> client) {
+    setFreeCamera(false, false);  // with the old connection, while it's there
     client_ = std::move(client);
     tree_->clear();
     refresh_->setEnabled(client_ != nullptr);
     mapButton_->setEnabled(client_ != nullptr);
+    freeCamBox_->setEnabled(client_ != nullptr);
+    freeCamBox_->setChecked(false);
+    pauseBox_->setEnabled(client_ != nullptr);
     status_->setText(client_ ? tr("Press Refresh to read the game's scenes.")
                              : tr("Connect to the game's C# code to see its scenes."));
 }
@@ -219,6 +247,8 @@ int UnitySceneView::showComponents(qint32 id) {
 }
 
 void UnitySceneView::setProcess(mmod::Process* process) {
+    setFreeCamera(false, false);  // its thread uses the old game
+    freeCamBox_->setChecked(false);
     if (map_) {
         map_->waitForLoad();
         map_->close();  // it's about the old game
@@ -638,6 +668,131 @@ void UnitySceneView::edit(QTreeWidgetItem* item, int column) {
     if (!setValue(item->data(NameColumn, kIdRole).toInt(), position ? "position" : "scale", parts.join(QLatin1Char(',')), &error)) {
         QMessageBox::warning(this, tr("Scene"), error);
     }
+}
+
+// The free camera, and the thread flying it: keys read while the game is in front, the mouse read
+// as raw input (counts, so it works when the game hides and holds the cursor), the camera moved
+// about sixty times a second through a helper connection of the thread's own.
+struct UnitySceneView::FreeCam {
+    mmod::mono::Client::FreeCamera camera;
+    std::atomic<bool> run{true};
+    std::thread thread;
+};
+
+namespace {
+
+struct MouseCounts {
+    long dx = 0;
+    long dy = 0;
+};
+
+LRESULT CALLBACK freeCamMouseProc(HWND window, UINT message, WPARAM wparam, LPARAM lparam) {
+    if (message == WM_INPUT) {
+        RAWINPUT input{};
+        UINT size = sizeof input;
+        if (GetRawInputData(reinterpret_cast<HRAWINPUT>(lparam), RID_INPUT, &input, &size, sizeof(RAWINPUTHEADER)) != UINT(-1) &&
+            input.header.dwType == RIM_TYPEMOUSE && !(input.data.mouse.usFlags & MOUSE_MOVE_ABSOLUTE)) {
+            if (auto* counts = reinterpret_cast<MouseCounts*>(GetWindowLongPtrW(window, GWLP_USERDATA))) {
+                counts->dx += input.data.mouse.lLastX;
+                counts->dy += input.data.mouse.lLastY;
+            }
+        }
+    }
+    return DefWindowProcW(window, message, wparam, lparam);
+}
+
+void flyFreeCamera(mmod::Process* process, mmod::mono::Client::FreeCamera camera, const std::atomic<bool>* run) {
+    std::string e;
+    auto helper = mmod::HelperConnection::load(*process, mmod::ModuleMap(process->modules()), mmod::default_helper_path(), &e);
+    if (!helper) return;
+    mmod::mono::Client client(std::move(helper));
+
+    // A hidden window of the thread's own that gets the mouse's movement even when the game is in front.
+    static const wchar_t* kClass = L"MMODUnityFreeCameraMouse";
+    WNDCLASSW wc{};
+    wc.lpfnWndProc = freeCamMouseProc;
+    wc.hInstance = GetModuleHandleW(nullptr);
+    wc.lpszClassName = kClass;
+    RegisterClassW(&wc);  // fails harmlessly when it's already there
+    MouseCounts counts;
+    HWND window = CreateWindowExW(0, kClass, L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, wc.hInstance, nullptr);
+    bool mouse = false;
+    if (window) {
+        SetWindowLongPtrW(window, GWLP_USERDATA, reinterpret_cast<LONG_PTR>(&counts));
+        RAWINPUTDEVICE device{0x01, 0x02, RIDEV_INPUTSINK, window};  // generic desktop, mouse
+        mouse = RegisterRawInputDevices(&device, 1, sizeof device) != FALSE;
+    }
+
+    auto held = [](int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; };
+    mmod::free_look::Look look = mmod::free_look::from_unity(camera.rotation);
+    auto at = camera.at;
+    auto last = std::chrono::steady_clock::now();
+    while (*run) {
+        std::this_thread::sleep_for(std::chrono::milliseconds(16));
+        MSG message;
+        while (PeekMessageW(&message, nullptr, 0, 0, PM_REMOVE)) DispatchMessageW(&message);
+        const auto now = std::chrono::steady_clock::now();
+        const double dt = std::min(std::chrono::duration<double>(now - last).count(), 0.1);
+        last = now;
+        DWORD front = 0;
+        GetWindowThreadProcessId(GetForegroundWindow(), &front);
+        const long dx = counts.dx, dy = counts.dy;
+        counts = {};
+        if (front != process->pid()) continue;  // the game isn't in front: nothing moves
+        const double ahead = (held('W') ? 1 : 0) - (held('S') ? 1 : 0);
+        const double side = (held('D') ? 1 : 0) - (held('A') ? 1 : 0);
+        const double up = (held(VK_SPACE) ? 1 : 0) - (held(VK_CONTROL) ? 1 : 0);
+        if (!ahead && !side && !up && !dx && !dy) continue;
+        look = mmod::free_look::turned(look, dx, dy);
+        at = mmod::free_look::flown(at, look, ahead, side, up, held(VK_SHIFT) ? 20.0 : 5.0, dt);  // metres a second
+        client.free_camera_move(camera, at, mmod::free_look::to_unity(look), &e);
+    }
+    if (mouse) {
+        RAWINPUTDEVICE device{0x01, 0x02, RIDEV_REMOVE, nullptr};
+        RegisterRawInputDevices(&device, 1, sizeof device);
+    }
+    if (window) DestroyWindow(window);
+}
+
+}  // namespace
+
+UnitySceneView::~UnitySceneView() {
+    setFreeCamera(false, false);
+}
+
+bool UnitySceneView::setFreeCamera(bool on, bool pause, QString* error) {
+    if (!on) {
+        if (!freeCam_) return true;
+        freeCam_->run = false;
+        if (freeCam_->thread.joinable()) freeCam_->thread.join();
+        std::string e;
+        if (client_ && client_->free_camera_stop(freeCam_->camera, &e)) {
+            emit logMessage(tr("Free camera off: the game's own view is back."));
+        } else if (client_) {
+            emit logMessage(tr("Free camera: couldn't take it out (%1).").arg(QString::fromStdString(e)));
+        }
+        freeCam_.reset();
+        return true;
+    }
+    if (freeCam_) return true;
+    if (!client_ || !process_) {
+        if (error) *error = tr("Connect to the game's C# code first.");
+        return false;
+    }
+    std::string e;
+    auto camera = client_->free_camera_start(pause, &e);
+    if (!camera) {
+        if (error) *error = QString::fromStdString(e);
+        return false;
+    }
+    freeCam_ = std::make_unique<FreeCam>();
+    freeCam_->camera = *camera;
+    freeCam_->thread = std::thread(flyFreeCamera, process_, *camera, &freeCam_->run);
+    emit logMessage(pause ? tr("Free camera on, the game paused: WASD, Space and Ctrl move it while the game is in front "
+                               "(Shift: faster; the mouse looks around).")
+                          : tr("Free camera on: WASD, Space and Ctrl move it while the game is in front (Shift: faster; "
+                               "the mouse looks around)."));
+    return true;
 }
 
 }  // namespace mmod::app

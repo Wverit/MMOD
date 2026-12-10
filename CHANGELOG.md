@@ -31,6 +31,10 @@
   it's kept), and the .pak files stored as they are or zlib-compressed copied out (config files,
   for one). Files compressed with Oodle (Epic's own, closed) are listed only, as are Unreal 5's
   IoStore containers; a container whose list of files is encrypted is named.
+- **Free camera for Unity games** (Unity tab > Scene): photo mode, as the Unreal tab has. A camera
+  of MMOD's is put where the game's camera is and the game is shown through it; fly it with WASD,
+  Space and Ctrl (Shift: faster) and turn it with the mouse while the game is in front. **Pause the
+  game** stops the game's time meanwhile. Unticking it brings the game's own view (and time) back.
 - **Scanner fix:** a next scan could lose real results when memory near them was freed between
   scans (common in a busy game): a whole block of results was dropped when any page in it couldn't
   be read. Now only the values on the pages that went are dropped. The first scan reads the same

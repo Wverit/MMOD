@@ -11,6 +11,7 @@ namespace mmod::mono {
 class Client;
 }
 
+class QCheckBox;
 class QLabel;
 class QListWidget;
 class QPushButton;
@@ -35,6 +36,7 @@ class UnitySceneView final : public QWidget {
 
 public:
     explicit UnitySceneView(QWidget* parent = nullptr);
+    ~UnitySceneView() override;
 
     void setClient(std::shared_ptr<mmod::mono::Client> client);  // null: not connected
     void refresh();  // reads the scenes' top-level objects again
@@ -53,6 +55,11 @@ public:
     // the main camera is part of, or the top-level object right under the main camera. Empty with
     // *why if MMOD can't tell.
     std::optional<std::pair<qint32, QString>> findPlayer(QString* why);
+    // The free camera: a camera of MMOD's where the game's camera is, flown with WASD, Space and
+    // Ctrl (Shift: faster) and turned with the mouse while the game is in front; `pause` stops the
+    // game's time meanwhile. Off puts the game's own view (and time) back. False with *error.
+    bool setFreeCamera(bool on, bool pause, QString* error = nullptr);
+    bool freeCameraOn() const { return freeCam_ != nullptr; }
     // Lists an object's components under the tree (also when it's selected); how many.
     int showComponents(qint32 id);
 
@@ -72,6 +79,10 @@ private:
     QLabel* status_ = nullptr;
     QPushButton* refresh_ = nullptr;
     QPushButton* mapButton_ = nullptr;
+    QCheckBox* freeCamBox_ = nullptr;
+    QCheckBox* pauseBox_ = nullptr;
+    struct FreeCam;  // the camera and the thread flying it
+    std::unique_ptr<FreeCam> freeCam_;
     QTreeWidget* tree_ = nullptr;
     QListWidget* components_ = nullptr;
     bool filling_ = false;

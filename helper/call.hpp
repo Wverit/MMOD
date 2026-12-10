@@ -152,6 +152,15 @@ struct SceneMethods {
     void* setAmbientLight = nullptr;   // RenderSettings:set_ambientLight
     void* raycast = nullptr;           // Physics:Raycast(Vector3, Vector3, out RaycastHit, float, int, QueryTriggerInteraction)
     void* setEnabled = nullptr;        // Behaviour:set_enabled(bool)
+    // The free camera (all optional).
+    void* rotation = nullptr;          // Transform:get_rotation
+    void* depth = nullptr;             // Camera:get_depth
+    void* setDepth = nullptr;          // Camera:set_depth
+    void* timeScale = nullptr;         // Time:get_timeScale
+    void* setTimeScale = nullptr;      // Time:set_timeScale
+    void* allCameras = nullptr;        // Camera:get_allCameras (the ones switched on)
+    void* targetTexture = nullptr;     // Camera:get_targetTexture
+    void* cullingMask = nullptr;       // Camera:get_cullingMask
     std::string missing;          // a needed one the game doesn't have ("" if all are there)
 };
 
@@ -170,6 +179,11 @@ struct SceneMethods {
 //   camdraw <camera id> [raw] -> "ok": one picture now (raw: the plain map, no fog or shadows, lit evenly);  camenable <camera id> <0|1> -> "ok"
 //   root <id>              -> "ok\n" + the object at the top of the one asked about
 //   ray <x,y,z> <dx,dy,dz> <max> -> "ok <x,y,z>" where it first meets something solid, or "ok none"
+//   cameras                -> "ok\n" + per camera switched on "K\t<object id>\t<name>\t<depth>\t<on screen 0/1>\t<main 0/1>\t<culling mask>\t<picked 0/1>"
+//   freecam on [pause]     -> "ok <object id> <x,y,z> <x,y,z,w rotation> <time scale before, or ->": a camera of
+//                             MMOD's where the screen's camera is (the one `cameras` picks), set up as it and
+//                             drawn over it (pause: time stopped)
+//   freecam move <object id> <x,y,z> <x,y,z,w> -> "ok";  freecam off <object id> <time scale or -> -> "ok"
 // An object is "N\t<id>\t<name>\t<active 0/1>\t<children>\t<x,y,z position>\t<x,y,z scale or ->".
 // Long lists stop at kMaxSceneNodes ("+\t<how many more>" says so).
 constexpr int kMaxSceneNodes = 3000;

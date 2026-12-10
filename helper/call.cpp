@@ -362,6 +362,57 @@ std::string oneLine(std::string text) {
     return text;
 }
 
+// The cameras switched on, and which one draws what the player sees: of those drawing to the
+// screen (no picture of their own) that draw the world (their culling mask has the Default
+// layer, so not one drawing only the HUD), the one drawn last (the highest depth); the main
+// camera if Unity can't list them or none is such. MMOD's own free camera is left out.
+struct ScreenCameras {
+    struct One {
+        void* camera = nullptr;
+        float depth = 0;
+        bool screen = false;
+        bool main = false;
+        std::int32_t mask = -1;
+    };
+    std::vector<One> all;
+    void* picked = nullptr;
+};
+
+ScreenCameras screenCameras(Runtime& r, const SceneMethods& m) {
+    ScreenCameras out;
+    void* main = nullptr;
+    if (m.mainCamera) invokeOk(r, m.mainCamera, nullptr, nullptr, &main);
+    void* list = nullptr;
+    if (m.allCameras && invokeOk(r, m.allCameras, nullptr, nullptr, &list) && list) {
+        const std::size_t n = r.arrayLength(list);
+        for (std::size_t i = 0; i < n && i < 64; ++i) {
+            ScreenCameras::One one;
+            one.camera = r.arrayItem(list, i);
+            if (!one.camera) continue;
+            void* go = nullptr;
+            void* nameObject = nullptr;
+            if (m.ownerObject && invokeOk(r, m.ownerObject, one.camera, nullptr, &go) && go && r.getName &&
+                invokeOk(r, r.getName, go, nullptr, &nameObject) && nameObject && r.stringText(nameObject) == "MMOD free camera") {
+                continue;
+            }
+            void* boxed = nullptr;
+            if (m.depth && invokeOk(r, m.depth, one.camera, nullptr, &boxed) && boxed) one.depth = *static_cast<float*>(r.unbox(boxed));
+            void* texture = nullptr;
+            one.screen = !m.targetTexture || (invokeOk(r, m.targetTexture, one.camera, nullptr, &texture) && !texture);
+            intResult(r, m.cullingMask, one.camera, &one.mask);
+            one.main = one.camera == main;
+            out.all.push_back(one);
+        }
+    }
+    const ScreenCameras::One* best = nullptr;
+    for (const auto& one : out.all) {
+        if (!one.screen || !(one.mask & 1)) continue;
+        if (!best || one.depth > best->depth || (one.depth == best->depth && one.main)) best = &one;
+    }
+    out.picked = best ? best->camera : main;
+    return out;
+}
+
 // "N\t<id>\t<name>\t<active>\t<children>\t<position>\t<scale>" for a GameObject.
 std::string node(Runtime& r, const SceneMethods& m, void* go) {
     std::int32_t id = 0;
@@ -706,6 +757,134 @@ std::string scene(Runtime& r, const SceneMethods& m, const std::vector<std::stri
         std::uint8_t on = request[2] == "1" ? 1 : 0;
         void* ep[1] = {&on};
         return invokeOk(r, m.setEnabled, cam, ep, &ignored) ? "ok" : "error Unity refused (it threw)";
+    }
+    if (what == "cameras") {
+        const auto cameras = screenCameras(r, m);
+        std::string out = "ok\n";
+        for (const auto& one : cameras.all) {
+            void* go = nullptr;
+            void* nameObject = nullptr;
+            std::string name;
+            std::int32_t id = 0;
+            if (m.ownerObject && invokeOk(r, m.ownerObject, one.camera, nullptr, &go) && go) {
+                intResult(r, m.instanceId, go, &id);
+                if (r.getName && invokeOk(r, r.getName, go, nullptr, &nameObject) && nameObject) name = r.stringText(nameObject);
+            }
+            char text[160];
+            std::snprintf(text, sizeof text, "\t%.9g\t%d\t%d\t%d\t%d\n", one.depth, one.screen ? 1 : 0, one.main ? 1 : 0, one.mask,
+                          one.camera == cameras.picked ? 1 : 0);
+            out += "K\t" + std::to_string(id) + "\t" + oneLine(name) + text;
+        }
+        return out;
+    }
+    if (what == "freecam" && request.size() >= 2) {
+        // The free camera: a camera object of MMOD's, drawn over the game's own (a higher depth),
+        // moved and turned by MMOD; the game's own camera and player stay where they are.
+        void* ignored = nullptr;
+        auto readFloats = [](const std::string& text, float* out, int n) {
+            const char* p = text.c_str();
+            for (int i = 0; i < n; ++i) {
+                char* end = nullptr;
+                out[i] = std::strtof(p, &end);
+                if (end == p || !std::isfinite(out[i])) return false;
+                p = end;
+                if (i + 1 < n && *p++ != ',') return false;
+            }
+            return *p == 0;
+        };
+        auto place = [&](void* go, float* at, float* rotation) {
+            void* t = nullptr;
+            if (!invokeOk(r, m.transform, go, nullptr, &t) || !t) return false;
+            void* pp[1] = {at};
+            void* rp[1] = {rotation};
+            return invokeOk(r, m.setPosition, t, pp, &ignored) && invokeOk(r, m.setRotation, t, rp, &ignored);
+        };
+        if (request[1] == "on") {
+            if (!m.newGameObject || !m.addComponent || !m.camera || !m.copyFrom || !m.mainCamera || !m.setRotation ||
+                !m.rotation || !m.ownerObject) {
+                return "error this game's Unity can't make a camera (parts of it were left out of the build)";
+            }
+            void* main = screenCameras(r, m).picked;
+            if (!main) return "error there's no camera drawing the game now";
+            void* mainGo = nullptr;
+            void* mainT = nullptr;
+            if (!invokeOk(r, m.ownerObject, main, nullptr, &mainGo) || !mainGo || !invokeOk(r, m.transform, mainGo, nullptr, &mainT) ||
+                !mainT) {
+                return "error the main camera has no object";
+            }
+            alignas(16) float at[4] = {};
+            alignas(16) float rotation[4] = {0, 0, 0, 1};
+            void* boxed = nullptr;
+            if (!invokeOk(r, m.position, mainT, nullptr, &boxed) || !boxed) return "error the main camera's position couldn't be read";
+            std::memcpy(at, r.unbox(boxed), 12);
+            if (!invokeOk(r, m.rotation, mainT, nullptr, &boxed) || !boxed) return "error the main camera's rotation couldn't be read";
+            std::memcpy(rotation, r.unbox(boxed), 16);
+            void* go = r.newObject(m.gameObject);
+            if (!go) return "error Unity couldn't make an object";
+            void* np[1] = {r.newString("MMOD free camera")};
+            if (!invokeOk(r, m.newGameObject, go, np, &ignored)) return "error Unity couldn't make an object (it threw)";
+            void* cam = nullptr;
+            void* cp[1] = {r.typeObject(m.camera)};
+            bool fine = invokeOk(r, m.addComponent, go, cp, &cam) && cam;
+            if (fine) {
+                void* fp[1] = {main};
+                fine = invokeOk(r, m.copyFrom, cam, fp, &ignored);  // (its settings, view and picture: the screen's)
+            }
+            if (fine && m.depth && m.setDepth && invokeOk(r, m.depth, main, nullptr, &boxed) && boxed) {
+                float depth = *static_cast<float*>(r.unbox(boxed)) + 1;  // drawn after (over) the game's
+                void* dp[1] = {&depth};
+                invokeOk(r, m.setDepth, cam, dp, &ignored);
+            }
+            fine = fine && place(go, at, rotation);
+            if (!fine) {
+                if (m.destroy) {
+                    void* dp[1] = {go};
+                    invokeOk(r, m.destroy, nullptr, dp, &ignored);
+                }
+                return "error Unity refused to set the camera up";
+            }
+            std::string was = "-";
+            if (request.size() >= 3 && request[2] == "pause" && m.timeScale && m.setTimeScale &&
+                invokeOk(r, m.timeScale, nullptr, nullptr, &boxed) && boxed) {
+                char text[32];
+                std::snprintf(text, sizeof text, "%.9g", *static_cast<float*>(r.unbox(boxed)));
+                float stopped = 0;
+                void* sp[1] = {&stopped};
+                if (invokeOk(r, m.setTimeScale, nullptr, sp, &ignored)) was = text;
+            }
+            std::int32_t goId = 0;
+            intResult(r, m.instanceId, go, &goId);
+            char text[256];
+            std::snprintf(text, sizeof text, "ok %d %.9g,%.9g,%.9g %.9g,%.9g,%.9g,%.9g %s", goId, at[0], at[1], at[2], rotation[0],
+                          rotation[1], rotation[2], rotation[3], was.c_str());
+            return text;
+        }
+        if ((request[1] == "move" && request.size() == 5) || (request[1] == "off" && request.size() == 4)) {
+            std::int32_t id = static_cast<std::int32_t>(std::strtol(request[2].c_str(), nullptr, 10));
+            void* params[1] = {&id};
+            void* go = nullptr;
+            if (!invokeOk(r, m.fromId, nullptr, params, &go) || !go || !r.isSubclass(r.classOf(go), m.gameObject)) {
+                if (request[1] == "move") return "error the free camera is gone (the scene may have changed)";
+                go = nullptr;
+            }
+            if (request[1] == "move") {
+                alignas(16) float at[4] = {};
+                alignas(16) float rotation[4] = {};
+                if (!readFloats(request[3], at, 3) || !readFloats(request[4], rotation, 4)) return "error bad free camera request";
+                return place(go, at, rotation) ? "ok" : "error Unity refused to move the camera";
+            }
+            if (go && m.destroy) {
+                void* dp[1] = {go};
+                invokeOk(r, m.destroy, nullptr, dp, &ignored);
+            }
+            float scale = 0;
+            if (request[3] != "-" && m.setTimeScale && readFloats(request[3], &scale, 1)) {
+                void* sp[1] = {&scale};
+                invokeOk(r, m.setTimeScale, nullptr, sp, &ignored);
+            }
+            return "ok";
+        }
+        return "error usage: freecam on [pause] | move <id> <x,y,z> <x,y,z,w> | off <id> <time scale or ->";
     }
     if (what == "uncamera" && request.size() == 3) {
         if (!m.destroy) return "error this game's Unity can't take objects out";

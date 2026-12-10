@@ -134,6 +134,11 @@ the source and how to contribute.
   through it; fly it with **WASD**, **Space** and **Ctrl** (**Shift**: faster) while the game is in
   front, and look around with the mouse as usual. Your character holds still meanwhile (its
   movement is set to none). Untick it (or detach) and your own view and movement come back.
+- **Free camera (Unity tab, Scene page):** the same for Unity games. MMOD puts a camera of its own
+  where the game's camera is, set up the same way, and the game is shown through it; fly it with
+  **WASD**, **Space** and **Ctrl** (**Shift**: faster) and turn it with the mouse while the game is
+  in front. The game's own camera and player stay where they are. Tick **Pause the game** first to
+  stop the game's time meanwhile. Untick it (or disconnect) and the game's view and time come back.
 - **Find a value… (Scanner tab):** a step-by-step guide for one value. Name it (Health, Ammo, Money)
   and type the number the game shows; it scans, asks you to change it in the game and type the new
   number, and repeats until a few places are left, then adds them to the address list. For a bar
