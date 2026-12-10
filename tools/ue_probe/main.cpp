@@ -59,6 +59,153 @@ int wmain(int argc, wchar_t** argv) {
         std::printf("unload: %s\n", helper->unload(process, &why) ? "ok" : why.c_str());
         return 0;
     }
+    if (argc >= 4 && std::wstring(argv[2]) == L"unitysteps") {
+        // Unity: the map's Game view one step at a time (argv[3]: "player" or an instance ID),
+        // stopping at the first step after which the game slows right down or stops drawing:
+        // 1 the camera made (drawing on request only), 2 ten drawings, 3 three plain drawings,
+        // 4 ten drawings with their pictures copied (argv[4] = 4 to go that far).
+        const int last = argc >= 5 ? _wtoi(argv[4]) : 4;
+        std::string why;
+        auto client = mmod::mono::Client::attach(process, modules, mmod::default_helper_path(), &why);
+        if (!client) {
+            std::printf("connect: %s\n", why.c_str());
+            return 1;
+        }
+        const auto who = std::wstring(argv[3]) == L"player" ? client->scene_player(&why)
+                                                             : client->scene_object(static_cast<std::int32_t>(_wtoi(argv[3])), &why);
+        if (!who) {
+            std::printf("object: %s\n", why.c_str());
+            return 1;
+        }
+        std::printf("player: %d %s at %s\n", who->id, who->name.c_str(), who->position.c_str());
+        double x = 0, y = 0, z = 0;
+        std::sscanf(who->position.c_str(), "%lf,%lf,%lf", &x, &y, &z);
+        auto& helper = client->helper();
+        const int w = 801, h = 451;
+        auto status = [&] { return helper.request("live status", &why, std::chrono::seconds(5)).value_or(why); };
+        auto presents = [&]() -> double {
+            const auto st = status();
+            const auto p = st.find("presents=");
+            return p == std::string::npos ? -1 : std::atof(st.c_str() + p + 9);
+        };
+        // The game's frames a second over 3 seconds; false (and the camera taken out) if it's stalling.
+        std::optional<mmod::mono::Client::MapCamera> cam;
+        double normal = 0;
+        auto healthy = [&](const char* after) {
+            const double p0 = presents();
+            Sleep(3000);
+            const double fps = (presents() - p0) / 3;
+            const bool answers = client->scene_main_camera(&why).has_value();
+            std::printf("after %-34s %5.0f frames a second, main thread %s | %s\n", after, fps, answers ? "answers" : why.c_str(),
+                        status().c_str());
+            if (normal == 0) normal = fps;
+            if (fps >= normal / 3 && answers) return true;
+            std::printf("STOPPED: the game slowed right down or stopped drawing\n");
+            if (cam) client->map_camera_stop(*cam, &why);
+            helper.request("live stop", &why, std::chrono::seconds(10));
+            return false;
+        };
+        auto started = helper.request("live start " + std::to_string(w) + " " + std::to_string(h) + " watch", &why,
+                                      std::chrono::seconds(10));
+        std::printf("live start (watching only): %s\n", started.value_or(why).c_str());
+        if (!started || started->rfind("ok ", 0) != 0 || !healthy("nothing")) return 1;
+        char at[96];
+        std::snprintf(at, sizeof at, "%.6g,%.6g,%.6g", x, y + 30, z);
+        const double fov = 2 * std::atan(static_cast<double>(h) / w) * 180 / 3.14159265358979;
+        cam = client->map_camera_start(w, h, at, fov, 5000, &why);
+        if (!cam) {
+            std::printf("camera: %s\n", why.c_str());
+            helper.request("live stop", &why, std::chrono::seconds(10));
+            return 1;
+        }
+        const bool onRequest = client->map_camera_draw(*cam, false, &why) && client->map_camera_enable(*cam, false, &why);
+        std::printf("camera %d made, drawing on request: %s\n", cam->camera, onRequest ? "yes" : why.c_str());
+        if (!onRequest) {
+            client->map_camera_stop(*cam, &why);
+            helper.request("live stop", &why, std::chrono::seconds(10));
+            return 1;
+        }
+        if (!healthy("1: the camera made")) return 1;
+        if (last >= 2) {
+            for (int i = 0; i < 10; ++i) {
+                if (!client->map_camera_draw(*cam, false, &why)) std::printf("draw: %s\n", why.c_str());
+                Sleep(300);
+            }
+            if (!healthy("2: ten drawings")) return 1;
+        }
+        if (last >= 3) {
+            for (int i = 0; i < 3; ++i) {
+                if (!client->map_camera_draw(*cam, true, &why)) std::printf("draw: %s\n", why.c_str());
+                Sleep(300);
+            }
+            if (!healthy("3: three plain drawings")) return 1;
+        }
+        if (last >= 4) {
+            helper.request("live stop", &why, std::chrono::seconds(10));
+            client->map_camera_stop(*cam, &why);
+            cam.reset();
+            started = helper.request("live start " + std::to_string(w) + " " + std::to_string(h), &why, std::chrono::seconds(10));
+            std::printf("live start (copying): %s\n", started.value_or(why).c_str());
+            if (!started || started->rfind("ok ", 0) != 0) return 1;
+            cam = client->map_camera_start(w, h, at, fov, 5000, &why);
+            if (!cam || !client->map_camera_draw(*cam, false, &why) || !client->map_camera_enable(*cam, false, &why)) {
+                std::printf("camera: %s\n", why.c_str());
+                if (cam) client->map_camera_stop(*cam, &why);
+                helper.request("live stop", &why, std::chrono::seconds(10));
+                return 1;
+            }
+            auto view = mmod::LiveView::open(started->substr(3), &why);
+            mmod::LiveView::Frame frame;
+            std::uint64_t seen = 0;
+            int got = 0;
+            const int pictures = argc >= 6 ? _wtoi(argv[5]) : 10;  // (argv[5]: how many)
+            for (int i = 1; i <= pictures && view; ++i) {
+                client->map_camera_draw(*cam, false, &why);
+                helper.request("live want " + std::to_string(i), &why, std::chrono::seconds(5));
+                for (int waits = 0; waits < 100 && !(view->latest(seen, &frame) && frame.drawing >= static_cast<std::uint32_t>(i)); ++waits) Sleep(3);
+                if (frame.number > seen) {
+                    seen = frame.number;
+                    ++got;
+                }
+                Sleep(300);
+            }
+            std::printf("pictures: %d of %d (%dx%d) | %s\n", got, pictures, frame.width, frame.height, status().c_str());
+            if (got) {
+                char path[MAX_PATH];
+                GetTempPathA(MAX_PATH, path);
+                std::strcat(path, "mmod-probe-unity-steps.bmp");
+                const int row = (w * 3 + 3) & ~3;
+                std::vector<std::uint8_t> bmp(54 + static_cast<std::size_t>(row) * h, 0);
+                const std::uint32_t fileSize = static_cast<std::uint32_t>(bmp.size()), offset = 54, header = 40;
+                bmp[0] = 'B';
+                bmp[1] = 'M';
+                std::memcpy(&bmp[2], &fileSize, 4);
+                std::memcpy(&bmp[10], &offset, 4);
+                std::memcpy(&bmp[14], &header, 4);
+                std::memcpy(&bmp[18], &w, 4);
+                std::memcpy(&bmp[22], &h, 4);
+                bmp[26] = 1;
+                bmp[28] = 24;
+                for (int yy = 0; yy < h && frame.rgba.size() >= static_cast<std::size_t>(w) * h * 4; ++yy) {
+                    for (int xx = 0; xx < w; ++xx) {
+                        const std::uint8_t* px = frame.rgba.data() + (static_cast<std::size_t>(yy) * w + xx) * 4;
+                        std::uint8_t* d = &bmp[54 + static_cast<std::size_t>(h - 1 - yy) * row + xx * 3];
+                        d[0] = px[2];
+                        d[1] = px[1];
+                        d[2] = px[0];
+                    }
+                }
+                if (FILE* f = std::fopen(path, "wb")) {
+                    std::fwrite(bmp.data(), 1, bmp.size(), f);
+                    std::fclose(f);
+                }
+            }
+            if (!healthy("4: ten drawings copied")) return 1;
+        }
+        std::printf("camera out: %s\n", client->map_camera_stop(*cam, &why) ? "ok" : why.c_str());
+        std::printf("live stop: %s\n", helper.request("live stop", &why, std::chrono::seconds(10)).value_or(why).c_str());
+        return 0;
+    }
     if (argc >= 4 && std::wstring(argv[2]) == L"unitycam") {
         // Unity: the map's camera above an object (argv[3]: its instance ID), its picture copied
         // live, the game's frame rate with and without it; one picture saved; then all taken out.

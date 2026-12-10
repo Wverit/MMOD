@@ -77,6 +77,34 @@ std::atomic<long> g_lastError{0};
 std::atomic<bool> g_faulted{false};
 std::atomic<std::uint64_t> g_creates{0};
 std::atomic<UINT> g_lastW{0}, g_lastH{0}, g_lastBind{0}, g_lastFormat{0};
+// What was found and where (for "live status"): the target's format, binding, other flags and mip
+// levels, the device's creation flags, and the threads that made the target and present frames.
+std::atomic<UINT> g_foundFormat{0}, g_foundBind{0}, g_foundMisc{0}, g_foundMips{0}, g_deviceFlags{0};
+std::atomic<DWORD> g_foundThread{0}, g_presentThread{0};
+// Whether the target and its staging copies are the presenting device's (-1: not checked yet). A
+// copy between two devices' textures can take the graphics device down: never made.
+std::atomic<int> g_sameDevice{-1};
+std::atomic<long> g_removedReason{0};
+// For "live status": the two devices (as pointers, and whether they're one object underneath) and
+// the adapters they're on.
+std::atomic<std::uint64_t> g_textureDevice{0}, g_chainDevice{0};
+std::atomic<int> g_sameObject{-1};
+std::atomic<long> g_textureAdapter{0}, g_chainAdapter{0};
+
+long adapterOf(ID3D11Device* device) {
+    long id = 0;
+    IDXGIDevice* dxgi = nullptr;
+    if (SUCCEEDED(device->QueryInterface(__uuidof(IDXGIDevice), reinterpret_cast<void**>(&dxgi))) && dxgi) {
+        IDXGIAdapter* adapter = nullptr;
+        if (SUCCEEDED(dxgi->GetAdapter(&adapter)) && adapter) {
+            DXGI_ADAPTER_DESC d{};
+            if (SUCCEEDED(adapter->GetDesc(&d))) id = static_cast<long>(d.AdapterLuid.LowPart);
+            adapter->Release();
+        }
+        dxgi->Release();
+    }
+    return id;
+}  // GetDeviceRemovedReason, once a read finds the device gone
 
 HANDLE g_mapping = nullptr;
 Header* g_header = nullptr;
@@ -592,11 +620,54 @@ void copyOut(IDXGISwapChain* chain) {
         return;
     }
     g_isD3D11 = true;
+    g_presentThread = GetCurrentThreadId();
     if (!g_gameDeviceSeen) watchGameDevice(chain);
     std::lock_guard hold(g_textureLock);
     if (!g_texture || !g_header) {
         device->Release();
         return;
+    }
+    if (g_sameDevice < 0) {
+        bool same = true;
+        for (ID3D11Texture2D* texture : {g_texture, g_staging[0], g_staging[1]}) {
+            if (!texture) continue;
+            ID3D11Device* owner = nullptr;
+            texture->GetDevice(&owner);
+            same = same && owner == device;
+            if (owner && texture == g_texture) {
+                g_textureDevice = reinterpret_cast<std::uint64_t>(owner);
+                g_chainDevice = reinterpret_cast<std::uint64_t>(device);
+                IUnknown* a = nullptr;
+                IUnknown* b = nullptr;
+                owner->QueryInterface(__uuidof(IUnknown), reinterpret_cast<void**>(&a));
+                device->QueryInterface(__uuidof(IUnknown), reinterpret_cast<void**>(&b));
+                g_sameObject = a && a == b ? 1 : 0;
+                if (a) a->Release();
+                if (b) b->Release();
+                g_textureAdapter = adapterOf(owner);
+                g_chainAdapter = adapterOf(device);
+            }
+            if (owner) owner->Release();
+        }
+        g_sameDevice = same ? 1 : 0;
+    }
+    // Two devices (a game may draw its pictures with one and present with another): the copy is
+    // made and read with the picture's own device, never across the two (that takes the graphics
+    // device down), and only on the thread that made the picture (the game's rendering thread,
+    // the one that uses that device).
+    {
+        ID3D11Device* owner = nullptr;
+        g_texture->GetDevice(&owner);
+        if (owner && owner != device) {
+            device->Release();
+            if (g_foundThread != GetCurrentThreadId()) {
+                owner->Release();
+                return;
+            }
+            device = owner;  // (released at the end, as the presenting one would have been)
+        } else if (owner) {
+            owner->Release();
+        }
     }
     ID3D11DeviceContext* context = nullptr;
     device->GetImmediateContext(&context);
@@ -620,6 +691,7 @@ void copyOut(IDXGISwapChain* chain) {
         if (FAILED(hr)) {
             ++g_failed;
             g_lastError = hr;
+            if (hr == DXGI_ERROR_DEVICE_REMOVED) g_removedReason = device->GetDeviceRemovedReason();
             continue;
         }
         const UINT w = g_header->width, h = g_header->height;
@@ -654,7 +726,7 @@ void copyOut(IDXGISwapChain* chain) {
     }
     // A new copy when MMOD has asked for one and the game has drawn it.
     const std::uint32_t want = g_want;
-    if (want > g_copiedWant && g_presents >= g_wantAfter) {
+    if (!g_watchOnly && want > g_copiedWant && g_presents >= g_wantAfter) {
         const int i = g_next;
         if (!g_pending[i]) {
             if (!g_staging[i]) {
@@ -745,6 +817,12 @@ HRESULT STDMETHODCALLTYPE createTexture2DHook(ID3D11Device* self, const D3D11_TE
         if (!g_texture) {
             g_texture = *out;
             g_texture->AddRef();
+            g_foundFormat = desc->Format;
+            g_foundBind = desc->BindFlags;
+            g_foundMisc = desc->MiscFlags;
+            g_foundMips = desc->MipLevels;
+            g_deviceFlags = self->GetCreationFlags();
+            g_foundThread = GetCurrentThreadId();
             // The copies it's read through, made now (making them at the first picture is a hitch).
             D3D11_TEXTURE2D_DESC s = *desc;
             s.Usage = D3D11_USAGE_STAGING;
@@ -910,6 +988,8 @@ std::string answer(const std::string& request) {
         g_mainArea = 0;
         g_faulted = false;
         g_watchOnly = std::strcmp(mode, "watch") == 0;
+        g_sameDevice = -1;
+        g_removedReason = 0;
         g_isD3D12 = false;
         g_onTarget = g_enhanced = g_enhancedOnTarget = 0;
         g_next = 0;
@@ -963,20 +1043,25 @@ std::string answer(const std::string& request) {
         return text;
     }
     if (request == "status") {
-        char text[448];
+        char text[800];
         bool found = false;
         {
             std::lock_guard hold(g_textureLock);
             found = g_texture != nullptr || g_texture12 != nullptr;
         }
-        std::snprintf(text, sizeof text, "ok %d %llu %d presents=%llu copies=%llu busy=%llu failed=%llu last=0x%08lX active=%d faulted=%d creates=%llu lastRT=%ux%u bind=%X fmt=%u  hooks=%d d3d12=%d state=%d barriers=%llu enhanced=%llu/%llu",
+        std::snprintf(text, sizeof text, "ok %d %llu %d presents=%llu copies=%llu busy=%llu failed=%llu last=0x%08lX active=%d faulted=%d creates=%llu lastRT=%ux%u bind=%X fmt=%u  hooks=%d d3d12=%d state=%d barriers=%llu enhanced=%llu/%llu target=%u/%X/%X/%u device=%X threads=%lu/%lu same=%d removed=0x%08lX devices=%llX/%llX object=%d adapters=%lX/%lX",
                       found ? 1 : 0, static_cast<unsigned long long>(g_frames.load()), g_isD3D11 ? 1 : 0,
                       static_cast<unsigned long long>(g_presents.load()), static_cast<unsigned long long>(g_copies.load()),
                       static_cast<unsigned long long>(g_busy.load()), static_cast<unsigned long long>(g_failed.load()),
                       static_cast<unsigned long>(g_lastError.load()), g_active ? 1 : 0, g_faulted ? 1 : 0,
                       static_cast<unsigned long long>(g_creates.load()), g_lastW.load(), g_lastH.load(), g_lastBind.load(), g_lastFormat.load(), g_createHookCount.load(),
                       g_isD3D12 ? 1 : 0, g_state12.load(), static_cast<unsigned long long>(g_onTarget.load()),
-                      static_cast<unsigned long long>(g_enhancedOnTarget.load()), static_cast<unsigned long long>(g_enhanced.load()));
+                      static_cast<unsigned long long>(g_enhancedOnTarget.load()), static_cast<unsigned long long>(g_enhanced.load()),
+                      g_foundFormat.load(), g_foundBind.load(), g_foundMisc.load(), g_foundMips.load(), g_deviceFlags.load(),
+                      static_cast<unsigned long>(g_foundThread.load()), static_cast<unsigned long>(g_presentThread.load()),
+                      g_sameDevice.load(), static_cast<unsigned long>(g_removedReason.load()),
+                      static_cast<unsigned long long>(g_textureDevice.load()), static_cast<unsigned long long>(g_chainDevice.load()),
+                      g_sameObject.load(), static_cast<unsigned long>(g_textureAdapter.load()), static_cast<unsigned long>(g_chainAdapter.load()));
         return text;
     }
     if (request == "stop") {

@@ -26,6 +26,6 @@ void use_old_unreal4_layout();
 // ... or with Unreal 5.7's object list entries (the UObject* 8 bytes in).
 void use_unreal57_items();
 // --d3d11: the fake game draws with Direct3D 11 (for the map's live view).
-void start_fake_d3d11();
+void start_fake_d3d11(bool two_devices = false);  // (--d3d11two: drawn with one device, presented with another)
 // --d3d12: the same with Direct3D 12.
 void start_fake_d3d12();

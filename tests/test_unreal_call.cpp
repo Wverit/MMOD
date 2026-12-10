@@ -283,9 +283,10 @@ TEST_CASE("overhead camera: the map's game view") {
 }
 
 TEST_CASE("live view: the map camera's pictures straight off the graphics card") {
-    // The fake game draws with Direct3D 11, or 12 (both WARP).
-    const wchar_t* graphics = GENERATE(L"--d3d11", L"--d3d12");
-    INFO((graphics[6] == '2' ? "Direct3D 12" : "Direct3D 11"));
+    // The fake game draws with Direct3D 11, or 12 (both WARP), or with two Direct3D 11 devices
+    // (the pictures drawn with one, frames presented with the other).
+    const wchar_t* graphics = GENERATE(L"--d3d11", L"--d3d12", L"--d3d11two");
+    INFO((graphics[6] == '2' ? "Direct3D 12" : graphics[7] ? "two Direct3D 11 devices" : "Direct3D 11"));
     TestTarget target(graphics);
     auto process = mmod::Process::open(target.pid());
     const mmod::ModuleMap modules(process.modules());

@@ -192,6 +192,24 @@ int g_targets = 0;
 // real textures, CaptureScene fills the target with a test colour on the drawing thread, and that
 // thread presents a frame every 16 ms (where MMOD's helper copies the map's picture off).
 ID3D11Device* g_device = nullptr;
+// --d3d11two: pictures drawn with one device and frames presented with another (as some games
+// do), the targets made on the drawing thread.
+bool g_twoDevices = false;
+std::atomic<std::uint64_t> g_targetWanted{0};  // (width << 32 | height)
+
+ID3D11Texture2D* make_target11(UINT width, UINT height) {
+    D3D11_TEXTURE2D_DESC desc{};
+    desc.Width = width;
+    desc.Height = height;
+    desc.MipLevels = 1;
+    desc.ArraySize = 1;
+    desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    desc.SampleDesc.Count = 1;
+    desc.Usage = D3D11_USAGE_DEFAULT;
+    desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
+    ID3D11Texture2D* texture = nullptr;
+    return SUCCEEDED(g_device->CreateTexture2D(&desc, nullptr, &texture)) ? texture : nullptr;
+}
 // --d3d12: the same with Direct3D 12 (WARP): the target is a committed texture with a render target
 // view (as engines make them), left readable by shaders after each drawing.
 ID3D12Device* g_device12 = nullptr;
@@ -290,19 +308,14 @@ void fake_process_event(void* self_object, void* function, void* params) {
         put<std::int32_t>(t, 0x100, get<std::int32_t>(p, 0x08));
         put<std::int32_t>(t, 0x104, get<std::int32_t>(p, 0x0C));
         put<void*>(p, 0x28, t);
-        if (g_device) {
+        if (g_twoDevices) {
+            // Made on the drawing thread (see start_fake_d3d11).
+            g_targetWanted = static_cast<std::uint64_t>(get<std::int32_t>(p, 0x08)) << 32 |
+                             static_cast<std::uint32_t>(get<std::int32_t>(p, 0x0C));
+        } else if (g_device) {
             // A real texture, as an engine makes one for a render target.
-            D3D11_TEXTURE2D_DESC desc{};
-            desc.Width = static_cast<UINT>(get<std::int32_t>(p, 0x08));
-            desc.Height = static_cast<UINT>(get<std::int32_t>(p, 0x0C));
-            desc.MipLevels = 1;
-            desc.ArraySize = 1;
-            desc.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
-            desc.SampleDesc.Count = 1;
-            desc.Usage = D3D11_USAGE_DEFAULT;
-            desc.BindFlags = D3D11_BIND_RENDER_TARGET | D3D11_BIND_SHADER_RESOURCE;
-            ID3D11Texture2D* texture = nullptr;
-            if (SUCCEEDED(g_device->CreateTexture2D(&desc, nullptr, &texture))) {
+            if (ID3D11Texture2D* texture = make_target11(static_cast<UINT>(get<std::int32_t>(p, 0x08)),
+                                                         static_cast<UINT>(get<std::int32_t>(p, 0x0C)))) {
                 if (auto* old = g_drawTarget.exchange(texture)) old->Release();
             }
         }
@@ -976,7 +989,8 @@ const FakeUnreal& build_fake_unreal() {
 }
 
 // The fake game's Direct3D 11 drawing (see g_device): its own thread, as an engine's rendering thread.
-void start_fake_d3d11() {
+void start_fake_d3d11(bool two_devices) {
+    g_twoDevices = two_devices;
     CreateThread(nullptr, 0, [](void*) -> DWORD {
         WNDCLASSW wc{};
         wc.lpfnWndProc = DefWindowProcW;
@@ -997,11 +1011,29 @@ void start_fake_d3d11() {
         sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
         IDXGISwapChain* chain = nullptr;
         ID3D11DeviceContext* context = nullptr;
+        ID3D11Device* presenting = nullptr;
+        ID3D11DeviceContext* presentingContext = nullptr;
         if (FAILED(D3D11CreateDeviceAndSwapChain(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &sd,
-                                                 &chain, &g_device, nullptr, &context))) {
+                                                 &chain, &presenting, nullptr, &presentingContext))) {
             return 1;
         }
+        if (g_twoDevices) {
+            ID3D11Device* drawing = nullptr;
+            if (FAILED(D3D11CreateDevice(nullptr, D3D_DRIVER_TYPE_WARP, nullptr, 0, nullptr, 0, D3D11_SDK_VERSION, &drawing,
+                                         nullptr, &context))) {
+                return 1;
+            }
+            g_device = drawing;
+        } else {
+            g_device = presenting;
+            context = presentingContext;
+        }
         for (;;) {
+            if (const std::uint64_t size = g_targetWanted.exchange(0)) {
+                if (ID3D11Texture2D* texture = make_target11(static_cast<UINT>(size >> 32), static_cast<UINT>(size & 0xFFFFFFFF))) {
+                    if (auto* old = g_drawTarget.exchange(texture)) old->Release();
+                }
+            }
             if (g_drawWanted.exchange(false)) {
                 if (ID3D11Texture2D* target = g_drawTarget.load()) {
                     ID3D11RenderTargetView* view = nullptr;

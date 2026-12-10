@@ -22,6 +22,10 @@
   live in games that draw with Direct3D 12 too (most Unreal 5 games), about 30 a second, instead of
   a few saved ones. MMOD's helper copies each one off the graphics card on the game's own queue
   after its frame, moving the picture only from the state the game itself left it in.
+- **Fix: the Unity map's Game view could freeze a game.** Some games draw the map camera's
+  picture with one graphics device and show their frames with another; copying the picture across
+  the two lost the game's graphics, and the game hung. The copy is now made with the picture's own
+  device (and never across two).
 - **Scanner fix:** a next scan could lose real results when memory near them was freed between
   scans (common in a busy game): a whole block of results was dropped when any page in it couldn't
   be read. Now only the values on the pages that went are dropped. The first scan reads the same
