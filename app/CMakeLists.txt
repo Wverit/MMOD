@@ -131,6 +131,7 @@ qt_add_resources(mmod "branding"
     FILES resources/mmod-icon.png resources/mmod-logo.png
 )
 set_target_properties(mmod PROPERTIES OUTPUT_NAME MMOD)
+mmod_version_info(mmod "MMOD: game modding tool for single-player games")
 target_link_libraries(mmod PRIVATE mmod_app)
 # MMOD-Helper.dll is loaded into games from next to MMOD.exe.
 add_dependencies(mmod mmod_helper)

@@ -8,5 +8,6 @@ if(CMAKE_SIZEOF_VOID_P EQUAL 8)
     target_link_libraries(mmod_test_target PRIVATE d3d11 d3d12 dxgi)  # --d3d11, --d3d12: the map's live view
 endif()
 set_target_properties(mmod_test_target PROPERTIES OUTPUT_NAME MMOD-TestTarget)
+mmod_version_info(mmod_test_target "MMOD practice program (a pretend game to learn on)")
 target_link_libraries(mmod_test_target PRIVATE winmm)  # timeGetTime, for the clocks
 add_dependencies(mmod_test_target mmod_fake_mono mmod_fake_il2cpp)  # loaded with --mono / --il2cpp

@@ -67,6 +67,7 @@ ${_lua_licence}
     add_executable(mmod_trainer WIN32 main.cpp "${CMAKE_CURRENT_BINARY_DIR}/trainer.rc")
     target_link_libraries(mmod_trainer PRIVATE mmod_trainer_runtime comctl32)
     set_target_properties(mmod_trainer PROPERTIES OUTPUT_NAME MMOD-Trainer)
+    mmod_version_info(mmod_trainer "Game trainer made with MMOD (single-player games)")
     return()
 endif()
 

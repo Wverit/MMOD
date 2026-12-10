@@ -1,0 +1,22 @@
+# Version details for MMOD's programs and DLLs (what Explorer shows under Properties > Details):
+# the product, a description, the version and where the code is. Call after OUTPUT_NAME is set.
+set(MMOD_VERSION_RC_IN "${CMAKE_CURRENT_LIST_DIR}/version.rc.in")
+
+function(mmod_version_info target description)
+    get_target_property(_type ${target} TYPE)
+    get_target_property(_name ${target} OUTPUT_NAME)
+    if(NOT _name)
+        set(_name ${target})
+    endif()
+    if(_type STREQUAL "SHARED_LIBRARY")
+        set(MMOD_RC_FILETYPE "VFT_DLL")
+        set(MMOD_RC_FILENAME "${_name}.dll")
+    else()
+        set(MMOD_RC_FILETYPE "VFT_APP")
+        set(MMOD_RC_FILENAME "${_name}.exe")
+    endif()
+    set(MMOD_RC_DESCRIPTION "${description}")
+    set(MMOD_RC_INTERNAL "${_name}")
+    configure_file("${MMOD_VERSION_RC_IN}" "${CMAKE_CURRENT_BINARY_DIR}/${target}_version.rc" @ONLY)
+    target_sources(${target} PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/${target}_version.rc")
+endfunction()
