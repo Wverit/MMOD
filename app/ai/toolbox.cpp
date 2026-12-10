@@ -652,13 +652,15 @@ QJsonArray Toolbox::definitions() {
                               {"max_lines", intProp("Default 400")}},
                              {"class"})));
     tools.append(tool("dump_game",
-                      "Copies what's in a game's files out into a new folder, readable (Unity and Godot 3 and 4 games): the C# "
+                      "Copies what's in a game's files out into a new folder, readable (Unity, Godot 3 and 4, and Unreal games): the C# "
                       "code as C# projects (Unity Mono games; every class of the game's own assemblies, decompiled by "
                       "ILSpy; IL2CPP games: outlines of their classes, when attached to the game and after mono_connect) or a Godot game's GDScript (compiled scripts turned back into text; a Godot C# game's "
                       "code as C# projects), textures as "
                       "PNG, meshes as OBJ, sounds as OGG/WAV/MP3, text assets, fonts and videos (`other`: for Godot, every file in its pack as it is), named by the game's own "
                       "asset paths where it keeps them; exact copies are written once, and what couldn't be dumped is "
-                      "said. Only the files on disk are read (the game isn't touched; attaching isn't needed when `game` "
+                      "said. Unreal games: a list of the files in each .pak and .utoc container (Unreal file lists), and "
+                      "the .pak files that aren't Oodle-compressed or encrypted, as they are (under Files); containers "
+                      "whose list of files is encrypted are named. Only the files on disk are read (the game isn't touched; attaching isn't needed when `game` "
                       "is given). Big games can take minutes and many GB: pick `kinds`. The output folder must be new or "
                       "empty.",
                       schema({{"output", stringProp("The folder to write into (new or empty)")},

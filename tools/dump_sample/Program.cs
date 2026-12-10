@@ -183,3 +183,5 @@ using (var writer = new AssetsFileWriter(Path.Combine(data, "sharedassets0.asset
 }
 Console.WriteLine($"Wrote {Path.Combine(data, "sharedassets0.assets")}");
 if (args.Length > 2) GodotSample.Write(args[2]);
+// and, given a fourth, a fake Unreal game's containers in that folder (UnrealSample.cs).
+if (args.Length > 3) UnrealSample.Write(args[3]);

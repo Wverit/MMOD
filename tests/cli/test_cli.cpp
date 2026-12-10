@@ -671,6 +671,32 @@ void CliTest::dumpGame() {
     QVERIFY(json3.open(QIODevice::ReadOnly));
     QCOMPARE(json3.readAll(), QByteArray("{\"sword\": 3}"));
 
+    // Unreal (tools/dump_sample): a .pak's files listed and copied out (one stored, one zlib), an
+    // IoStore container's listed.
+    const QString unreal = dir.filePath("Unreal");
+    for (const QString& file : {"pakchunk0-Windows.pak", "pakchunk0-Windows.utoc"}) {
+        QVERIFY(QDir().mkpath(unreal + "/Fake/Content/Paks"));
+        QVERIFY(QFile::copy(bin + "/fake_unreal/Fake/Content/Paks/" + file, unreal + "/Fake/Content/Paks/" + file));
+    }
+    QVERIFY(QDir().mkpath(unreal + "/Fake/Binaries/Win64"));
+    const QString unrealOut = dir.filePath("UnrealOut");
+    r = cli({"dump_game", unrealOut, "game=" + unreal + "/Fake/Binaries/Win64"});  // (the .exe's folder picked)
+    QVERIFY2(r.exit == 0 && r.out.contains("Unreal Engine") && r.out.contains("listed only"), qPrintable(r.out + r.err));
+    QFile ini(unrealOut + "/Files/Fake/Config/Game.ini");
+    QVERIFY(ini.open(QIODevice::ReadOnly));
+    QCOMPARE(ini.readAll(), QByteArray("[/Script/Fake]\nSpeed=600\n"));
+    QFile big(unrealOut + "/Files/Fake/Config/Big.txt");
+    QVERIFY(big.open(QIODevice::ReadOnly));
+    QCOMPARE(big.readAll(), QByteArray("all work and no play ").repeated(200));
+    QFile pakList(unrealOut + "/Unreal file lists/pakchunk0-Windows.pak.txt");
+    QVERIFY(pakList.open(QIODevice::ReadOnly));
+    QVERIFY(QString::fromUtf8(pakList.readAll()).contains("4200\tzlib\t../../../Fake/Config/Big.txt"));
+    QFile tocList(unrealOut + "/Unreal file lists/pakchunk0-Windows.utoc.txt");
+    QVERIFY(tocList.open(QIODevice::ReadOnly));
+    const QString toc = QString::fromUtf8(tocList.readAll());
+    QVERIFY2(toc.contains("100\tIoStore\t../../../Fake/A.uasset") && toc.contains("200\tIoStore\t../../../Fake/Maps/B.umap"),
+             qPrintable(toc));
+
     // Not again into the same folder, not into the game's, nor from a folder that isn't a game.
     r = cli({"dump_game", out, "game=" + game});
     QVERIFY2(r.exit != 0 && (r.out + r.err).contains("already has files"), qPrintable(r.out + r.err));

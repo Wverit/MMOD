@@ -56,7 +56,8 @@ DumpDialog::DumpDialog(const QString& gameFolder, std::uint32_t pid, QWidget* pa
 
     auto* intro = new QLabel(tr("Copies what's in a game's files out into a folder, in forms you can open: its C# code as "
                                 "C# projects, textures as PNG, 3D models as OBJ, sounds as OGG/WAV/MP3, and its text, "
-                                "fonts and videos (Unity and Godot 4 games). Only the files on disk are read: the game "
+                                "fonts and videos (Unity and Godot games; for Unreal games, the files in their .pak and "
+                                ".utoc containers listed and the readable ones copied out). Only the files on disk are read: the game "
                                 "itself isn't touched (it can be running or not), and nothing is written into its "
                                 "folder (Tools > Put edited files back into a game does that, for files you change "
                                 "here). Big games can come to many gigabytes. For your own modding and study only: "

@@ -218,6 +218,7 @@ internal static class Games
             }
             if (pack != null) return new GodotGame(pack);
         }
-        return null;
+        // Unreal Engine: <Game>/Content/Paks with .pak or .utoc containers in it.
+        return UnrealGame.Find(folder);
     }
 }

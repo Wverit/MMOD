@@ -26,6 +26,11 @@
   picture with one graphics device and show their frames with another; copying the picture across
   the two lost the game's graphics, and the game hung. The copy is now made with the picture's own
   device (and never across two).
+- **Dump game files: Unreal games.** Tools > Dump game files (and `dump_game`) now reads Unreal
+  4 and 5 games' containers: a list of every file in each .pak and .utoc (with its size and how
+  it's kept), and the .pak files stored as they are or zlib-compressed copied out (config files,
+  for one). Files compressed with Oodle (Epic's own, closed) are listed only, as are Unreal 5's
+  IoStore containers; a container whose list of files is encrypted is named.
 - **Scanner fix:** a next scan could lose real results when memory near them was freed between
   scans (common in a busy game): a whole block of results was dropped when any page in it couldn't
   be read. Now only the values on the pages that went are dropped. The first scan reads the same

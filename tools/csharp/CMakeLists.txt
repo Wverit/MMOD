@@ -40,12 +40,13 @@ add_custom_command(
     OUTPUT ${CMAKE_BINARY_DIR}/bin/fake_unity/Fake_Data/sharedassets0.assets ${CMAKE_BINARY_DIR}/bin/fake_godot/Fake.pck
            ${CMAKE_BINARY_DIR}/bin/fake_godot/Fake.v2.pck ${CMAKE_BINARY_DIR}/bin/fake_godot/Fake.v4.pck
            ${CMAKE_BINARY_DIR}/bin/fake_godot/Fake.v1.pck
+           ${CMAKE_BINARY_DIR}/bin/fake_unreal/Fake/Content/Paks/pakchunk0-Windows.pak
     COMMAND ${MMOD_DOTNET} build ${_dump_sample}/MMOD.DumpSample.csproj -c Release -o ${_obj}/dump_sample/out --nologo -v q
             -p:BaseIntermediateOutputPath=${_obj}/dump_sample/obj/
     COMMAND ${_obj}/dump_sample/out/MMOD-DumpSample.exe ${_dump}/classdata.tpk ${CMAKE_BINARY_DIR}/bin/fake_unity
-            ${CMAKE_BINARY_DIR}/bin/fake_godot/Fake.pck
-    DEPENDS ${_dump_sample}/Program.cs ${_dump_sample}/GodotSample.cs ${_dump_sample}/MMOD.DumpSample.csproj ${_dump}/classdata.tpk
-    COMMENT "Making the fake Unity and Godot games' files (.NET)"
+            ${CMAKE_BINARY_DIR}/bin/fake_godot/Fake.pck ${CMAKE_BINARY_DIR}/bin/fake_unreal
+    DEPENDS ${_dump_sample}/Program.cs ${_dump_sample}/GodotSample.cs ${_dump_sample}/UnrealSample.cs ${_dump_sample}/MMOD.DumpSample.csproj ${_dump}/classdata.tpk
+    COMMENT "Making the fake Unity, Godot and Unreal games' files (.NET)"
     VERBATIM
 )
 add_custom_target(mmod_dump_sample ALL DEPENDS ${CMAKE_BINARY_DIR}/bin/fake_unity/Fake_Data/sharedassets0.assets)
