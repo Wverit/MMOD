@@ -877,6 +877,17 @@ int wmain(int argc, wchar_t** argv) {
             Sleep(300);
             std::printf("stopped\n");
         }
+        if (argc >= 5 && std::wstring(argv[3]) == L"where") {
+            // Where the actors of class argv[4] are, and how far from the player.
+            std::string cls(argv[4], argv[4] + std::wcslen(argv[4]));
+            for (const auto& o : reader->instances_of(cls, 20)) {
+                const auto p = mmod::unreal::actor_location(*reader, process, *helper, *pe, o.address, &why);
+                if (!p) continue;
+                std::printf("  %s at %.0f, %.0f, %.0f (%.0f cm from the player)\n", o.name.c_str(), p->x, p->y, p->z,
+                            std::hypot(p->x - at->x, p->y - at->y));
+            }
+            return 0;
+        }
         if (argc >= 5 && std::wstring(argv[3]) == L"registry") {
             // Every Blueprint class from the asset registry matching argv[4]; with argv[5] (a path),
             // that class loaded and one placed, held, removed.
@@ -908,6 +919,13 @@ int wmain(int argc, wchar_t** argv) {
                 }
                 std::printf("placed %s\n", reader->object_name(*actor).c_str());
                 std::fflush(stdout);
+                if (const char* shot = std::getenv("MMOD_PROBE_SHOT")) {
+                    Sleep(1500);
+                    const std::string command = std::string("HighResShot ") + shot;
+                    std::printf("%s: %s\n", command.c_str(),
+                                mmod::unreal::run_console_command(*reader, process, *helper, *pe, command, &why) ? "ran" : why.c_str());
+                    std::fflush(stdout);
+                }
                 const char* hold = std::getenv("MMOD_PROBE_HOLD");
                 Sleep(hold ? std::atoi(hold) : 1000);
                 std::printf("removed: %s\n", mmod::unreal::remove_actor(*reader, process, *helper, *pe, *actor, &why) ? "yes" : why.c_str());
@@ -996,6 +1014,15 @@ int wmain(int argc, wchar_t** argv) {
                 }
             }
             std::fflush(stdout);
+            if (const char* shot = std::getenv("MMOD_PROBE_SHOT")) {
+                // The game's own screenshot (saved in its Saved\Screenshots folder), so its window
+                // needn't be brought to the front.
+                Sleep(1500);
+                const std::string command = std::string("HighResShot ") + shot;
+                std::printf("%s: %s\n", command.c_str(),
+                            mmod::unreal::run_console_command(*reader, process, *helper, *pe, command, &why) ? "ran" : why.c_str());
+                std::fflush(stdout);
+            }
             const char* hold = std::getenv("MMOD_PROBE_HOLD");
             Sleep(hold ? std::atoi(hold) : 4000);
             if (!suns.empty() && !mmod::unreal::restore_suns(*reader, process, *helper, *pe, suns, &why)) std::printf("sun back: %s\n", why.c_str());

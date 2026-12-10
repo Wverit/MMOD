@@ -153,9 +153,10 @@ the source and how to contribute.
   or a hidden number, untick **I can see it as a number** and answer whether it went up or down
   instead. In Unreal games it first lists the player's fields with that name, which you can add
   straight away.
-- **Spawn… (Unreal tab):** puts a new object in front of the player: find a class the game has
-  loaded (an item, a light, a vehicle, a creature; native or Blueprint), set how far in front, and
-  **Place**. Tick **Also classes the game hasn't loaded yet** to list every Blueprint class in the
+- **Spawn… (Unreal tab):** puts a new object where the player is looking: find a class the game
+  has loaded (an item, a light, a vehicle, a creature; native or Blueprint), set how far away it may
+  go, and **Place**. It goes on the floor at the spot you look at (just in front of anything in the
+  way); look at the floor a few metres ahead to see it land. Tick **Also classes the game hasn't loaded yet** to list every Blueprint class in the
   game's own list of assets; placing one of those loads it first, as the game would. **Remove**
   and **Remove all** take what you placed out again. Some classes need the game's own setup and
   do nothing, or fall through the floor. Agents: `unreal_spawn_classes`,

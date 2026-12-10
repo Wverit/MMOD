@@ -1640,28 +1640,44 @@ std::optional<std::pair<Position, double>> in_front_of_player(const Reader& read
     }
     const auto here = actor_location(reader, process, helper, pe, pawn, error);
     if (!here) return std::nullopt;
-    double yaw = 0;
+    double yaw = 0, pitch = 0;
     const auto controllerField = reader.find_property(reader.class_of(pawn), "Controller");
     const Address controller = controllerField ? process.read<Address>(pawn + static_cast<Address>(controllerField->offset)).value_or(0) : 0;
     if (controller) {
         FreeCamera probe;
         probe.controller = controller;
-        if (const auto look = view_rotation(reader, process, probe)) yaw = look->y;
+        if (const auto look = view_rotation(reader, process, probe)) {
+            pitch = look->x;
+            yaw = look->y;
+        }
     }
-    const double r = yaw * 3.14159265358979323846 / 180.0;
-    Position at{here->x + std::cos(r) * distance, here->y + std::sin(r) * distance, here->z};
-    // Not inside a wall: if something solid is in the way, just in front of it. Then down onto the
-    // floor there, so it stands where the player can see it. (Without the engine's line trace, at
-    // the player's height.)
+    constexpr double kDegrees = 3.14159265358979323846 / 180.0;
+    const double r = yaw * kDegrees;
+    const double flatX = std::cos(r), flatY = std::sin(r);
+    Position at{here->x + flatX * distance, here->y + flatY * distance, here->z};
+    // Where the player looks, as a crosshair would: along the view (pitch included) from eye height,
+    // up to `distance` away, stopping just short of anything solid; then down onto the floor there.
+    // Straight ahead along the floor instead would put close things below the bottom of the screen.
+    // (Without the engine's line trace: straight ahead at the player's height.)
     std::string ignored;
     if (const auto trace = find_ground_trace(reader, process, pe, &ignored)) {
-        if (const auto hit = trace_line(reader, process, helper, pe, *trace, *here, at, &ignored)) {
-            const double dx = hit->x - here->x, dy = hit->y - here->y;
-            const double reach = std::hypot(dx, dy);
-            const double keep = std::max(0.0, reach - 60.0);
-            if (reach > 0) at = {here->x + dx / reach * keep, here->y + dy / reach * keep, here->z};
+        double eyeHeight = 60;
+        if (const auto eyeField = reader.find_property(reader.class_of(pawn), "BaseEyeHeight");
+            eyeField && eyeField->type == "FloatProperty") {
+            if (const auto h = process.read<float>(pawn + static_cast<Address>(eyeField->offset)); h && *h > 0 && *h < 1000) eyeHeight = *h;
         }
-        if (const auto floor = ground_height(reader, process, helper, pe, *trace, at.x, at.y, here->z + 50, here->z - 2000, &ignored)) {
+        const Position eye{here->x, here->y, here->z + eyeHeight};
+        const double p = pitch * kDegrees;
+        const Position end{eye.x + std::cos(p) * flatX * distance, eye.y + std::cos(p) * flatY * distance, eye.z + std::sin(p) * distance};
+        Position aim = end;
+        if (const auto hit = trace_line(reader, process, helper, pe, *trace, eye, end, &ignored)) aim = *hit;
+        // Back 60 cm towards the player (so it isn't in the wall), but at least 1 m out in front.
+        double reach = (aim.x - eye.x) * flatX + (aim.y - eye.y) * flatY;
+        reach = std::max(100.0, reach - 60.0);
+        at = {here->x + flatX * reach, here->y + flatY * reach, here->z};
+        // Down from no higher than the player's middle (looking at a ceiling mustn't put it on the roof).
+        const double top = std::min(here->z, aim.z) + 50;
+        if (const auto floor = ground_height(reader, process, helper, pe, *trace, at.x, at.y, top, here->z - 2000, &ignored)) {
             at.z = *floor;
         }
     }

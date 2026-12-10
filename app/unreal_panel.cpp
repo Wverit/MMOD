@@ -1149,7 +1149,15 @@ std::optional<mmod::Address> UnrealPanel::spawnInFront(const QString& className,
     }
     const QString shown = className.section(QLatin1Char('.'), -1);
     spawned_.emplace_back(*actor, shown);
-    emit logMessage(tr("Spawn: placed a %1 %2 m in front of the player.").arg(shown).arg(metres));
+    const auto& at = front->first;
+    double away = metres;
+    if (const auto me = mmod::unreal::fast_location(*reader_, *process_, reader_->player_pawn())) {
+        away = std::hypot(at.x - me->x, at.y - me->y) / 100.0;
+    }
+    lastSpawnText_ = tr("Placed a %1 %2 m in front of the player, where they're looking (on the floor there).")
+                         .arg(shown).arg(away, 0, 'f', 1);
+    if (away < 2.5) lastSpawnText_ += QLatin1Char(' ') + tr("That's close: look down if it isn't in view.");
+    emit logMessage(tr("Spawn: %1").arg(lastSpawnText_));
     return actor;
 }
 
@@ -1209,7 +1217,7 @@ QDialog* UnrealPanel::openSpawn(QString* error) {
     dialog->resize(560, 520);
     auto* layout = new QVBoxLayout(dialog);
     auto* intro = new QLabel(tr("Find a class the game has loaded (only those can be placed: things already in the level "
-                                "or that the game has used), then Place puts a new one in front of the player. Some "
+                                "or that the game has used), then Place puts a new one where the player is looking. Some "
                                 "classes need the game's own setup and do nothing, or fall through the floor."));
     intro->setWordWrap(true);
     layout->addWidget(intro);
@@ -1236,7 +1244,8 @@ QDialog* UnrealPanel::openSpawn(QString* error) {
     distance->setObjectName(QStringLiteral("spawnDistance"));
     distance->setRange(0.5, 100);
     distance->setValue(3);
-    distance->setSuffix(tr(" m in front"));
+    distance->setSuffix(tr(" m away at most"));
+    distance->setToolTip(tr("How far along where the player looks it may go; nearer if something is in the way."));
     auto* place = new QPushButton(tr("Place"));
     place->setObjectName(QStringLiteral("spawnPlace"));
     placeRow->addWidget(distance);
@@ -1308,7 +1317,7 @@ QDialog* UnrealPanel::openSpawn(QString* error) {
         QString why;
         const QString what = item->data(Qt::UserRole).toString();
         if (spawnInFront(what, distance->value(), &why)) {
-            status->setText(tr("Placed a %1.").arg(what.section(QLatin1Char('.'), -1)));
+            status->setText(lastSpawnText_);
             showPlaced();
         } else {
             status->setText(why);

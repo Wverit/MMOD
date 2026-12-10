@@ -602,7 +602,7 @@ QJsonArray Toolbox::definitions() {
                       "(/Game/Items/BP_Torch.BP_Torch_C) is loaded first if the game hasn't loaded it. Some classes "
                       "need the game's own setup and do nothing. The user approves it first; undo takes it out again.",
                       schema({{"class", stringProp("A loaded class's name (BP_HealthPickup_C) or a class's path")},
-                              {"distance", QJsonObject{{"type", "number"}, {"description", "Metres in front of the player (default 3)"}}},
+                              {"distance", QJsonObject{{"type", "number"}, {"description", "Furthest metres along where the player looks (default 3); nearer if something is in the way"}}},
                               {"reason", stringProp("One sentence for the user")}},
                              {"class", "reason"})));
     tools.append(tool("unreal_fly",

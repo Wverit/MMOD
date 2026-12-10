@@ -22,8 +22,9 @@
 - **Spawn… (Unreal tab):** puts a new object in front of the player (the engine's own spawning),
   and takes it out again: any loaded class, or any Blueprint class in the game's list of assets
   (the engine's asset registry), loaded first. Agents: `unreal_spawn_classes` (`all=true` for the
-  ones not loaded), `unreal_spawn` (a name or a class path). It's placed on the floor, in front of
-  any wall in the way.
+  ones not loaded), `unreal_spawn` (a name or a class path). It's placed on the floor where the
+  player is looking (up to the distance set), just in front of anything in the way, and the
+  status says how far away it went.
 - **Fix: Blueprint classes weren't found by name** (spawning, calling and other places that look
   a class up): only the engine's own classes were.
 - **Version details in MMOD's programs.** MMOD.exe, mmod-cli, the helpers, the trainer (and so

@@ -693,7 +693,7 @@ Unreal Engine games: puts a new actor of a class (from unreal_spawn_classes) in 
 | Argument | Type | Required | Description |
 |---|---|---|---|
 | `class` | string | yes | A loaded class's name (BP_HealthPickup_C) or a class's path |
-| `distance` | number | no | Metres in front of the player (default 3) |
+| `distance` | number | no | Furthest metres along where the player looks (default 3); nearer if something is in the way |
 | `reason` | string | yes | One sentence for the user |
 
 ### unreal_fly
