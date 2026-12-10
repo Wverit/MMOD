@@ -669,7 +669,10 @@ Address Reader::find_class(std::string_view wanted) const {
     const std::int32_t count = object_count();
     for (std::int32_t i = 0; i < count; ++i) {
         const Address obj = object_at(i);
-        if (obj && object_name(obj) == wanted && class_name(obj) == "Class") return obj;
+        if (!obj || object_name(obj) != wanted) continue;
+        // Native classes are of class Class; Blueprint ones of BlueprintGeneratedClass (and the like).
+        const std::string c = class_name(obj);
+        if (c == "Class" || c.ends_with("GeneratedClass")) return obj;
     }
     return 0;
 }

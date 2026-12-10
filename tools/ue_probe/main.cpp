@@ -934,6 +934,28 @@ int wmain(int argc, wchar_t** argv) {
                     return 1;
                 }
                 const auto at = mmod::unreal::fast_location(*reader, process, *actor);
+                if (const auto me = mmod::unreal::fast_location(*reader, process, reader->player_pawn())) {
+                    std::printf("player at %.0f, %.0f, %.0f\n", me->x, me->y, me->z);
+                }
+                if (const auto rootField = reader->find_property(reader->class_of(*actor), "RootComponent")) {
+                    const auto root = process.read<Address>(*actor + rootField->offset).value_or(0);
+                    std::printf("root component %s (%s)\n", root ? reader->object_name(root).c_str() : "none",
+                                root ? reader->class_name(root).c_str() : "-");
+                }
+                for (const auto& p : reader->properties(reader->class_of(*actor))) {
+                    if (!p.is_object()) continue;
+                    const auto o = process.read<Address>(*actor + p.offset).value_or(0);
+                    if (!o || !reader->is_object(o) || !reader->class_name(o).ends_with("Component")) continue;
+                    std::string mesh;
+                    if (const auto m = reader->find_property(reader->class_of(o), "StaticMesh")) {
+                        const auto sm = process.read<Address>(o + m->offset).value_or(0);
+                        mesh = sm ? reader->object_name(sm) : "(none)";
+                    }
+                    std::string visible;
+                    if (const auto v = reader->find_property(reader->class_of(o), "bVisible")) visible = " " + reader->format_value(o, *v);
+                    if (const auto h = reader->find_property(reader->class_of(o), "bHiddenInGame")) visible += " hidden=" + reader->format_value(o, *h);
+                    std::printf("  %s: %s %s%s\n", p.name.c_str(), reader->class_name(o).c_str(), mesh.c_str(), visible.c_str());
+                }
                 std::printf("placed %s (%s) at %.0f, %.0f, %.0f (asked %.0f, %.0f, %.0f)\n", reader->object_name(*actor).c_str(),
                             reader->class_name(*actor).c_str(), at ? at->x : 0, at ? at->y : 0, at ? at->z : 0, front->first.x,
                             front->first.y, front->first.z);

@@ -1649,7 +1649,23 @@ std::optional<std::pair<Position, double>> in_front_of_player(const Reader& read
         if (const auto look = view_rotation(reader, process, probe)) yaw = look->y;
     }
     const double r = yaw * 3.14159265358979323846 / 180.0;
-    return std::make_pair(Position{here->x + std::cos(r) * distance, here->y + std::sin(r) * distance, here->z}, yaw);
+    Position at{here->x + std::cos(r) * distance, here->y + std::sin(r) * distance, here->z};
+    // Not inside a wall: if something solid is in the way, just in front of it. Then down onto the
+    // floor there, so it stands where the player can see it. (Without the engine's line trace, at
+    // the player's height.)
+    std::string ignored;
+    if (const auto trace = find_ground_trace(reader, process, pe, &ignored)) {
+        if (const auto hit = trace_line(reader, process, helper, pe, *trace, *here, at, &ignored)) {
+            const double dx = hit->x - here->x, dy = hit->y - here->y;
+            const double reach = std::hypot(dx, dy);
+            const double keep = std::max(0.0, reach - 60.0);
+            if (reach > 0) at = {here->x + dx / reach * keep, here->y + dy / reach * keep, here->z};
+        }
+        if (const auto floor = ground_height(reader, process, helper, pe, *trace, at.x, at.y, here->z + 50, here->z - 2000, &ignored)) {
+            at.z = *floor;
+        }
+    }
+    return std::make_pair(at, yaw);
 }
 
 namespace {
