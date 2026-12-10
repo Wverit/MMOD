@@ -331,7 +331,10 @@ int wmain(int argc, wchar_t** argv) {
             Sleep(3000);
             std::printf("game: %.0f frames a second with the camera\n", (presents() - p0) / 3);
         }
-        const bool onRequest = argc >= 5 && std::wstring(argv[4]) == L"render";
+        // argv[4]: "render" (drawn with Camera.Render for each picture) or "pulse" (switched on
+        // for each picture and off again once it came, drawn with the game's own frame).
+        const bool pulse = argc >= 5 && std::wstring(argv[4]) == L"pulse";
+        const bool onRequest = (argc >= 5 && std::wstring(argv[4]) == L"render") || pulse;
         if (onRequest) {
             std::printf("camera off: %s\n", client->map_camera_enable(*cam, false, &why) ? "ok" : why.c_str());
             const double p0 = presents();
@@ -357,9 +360,14 @@ int wmain(int argc, wchar_t** argv) {
             const auto t = std::chrono::steady_clock::now();
             for (int i = 0; i < 6; ++i) {
                 ++drawing;
-                if (onRequest && !client->map_camera_draw(*cam, shot == 2, &why)) std::printf("draw: %s\n", why.c_str());
+                if (pulse) {
+                    client->map_camera_enable(*cam, true, &why);
+                } else if (onRequest && !client->map_camera_draw(*cam, shot == 2, &why)) {
+                    std::printf("draw: %s\n", why.c_str());
+                }
                 helper.request("live want " + std::to_string(drawing), &why, std::chrono::seconds(5));
                 for (int waits = 0; waits < 100 && !(view->latest(seen, &frame) && frame.drawing >= static_cast<std::uint32_t>(drawing)); ++waits) Sleep(3);
+                if (pulse) client->map_camera_enable(*cam, false, &why);
                 if (frame.number > seen) seen = frame.number;
             }
             bool lit = false;

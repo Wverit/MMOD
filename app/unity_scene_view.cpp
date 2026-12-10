@@ -284,7 +284,7 @@ struct UnityGameView {
     std::uint64_t liveSeen = 0;
     std::uint32_t drawings = 0;
     double gain = 1;  // pictures brightened by this (night scenes come out nearly black)
-    bool onRequest = true;  // drawn with Camera.Render for each picture (else: every frame)
+    bool onRequest = true;  // drawn for each picture only (else: every frame)
     bool raw = false;       // Effects off: the plain map (no fog or shadows, lit evenly)
 };
 
@@ -295,7 +295,13 @@ std::optional<mmod::LiveView::Frame> grabPicture(UnityGameView& view, std::uniqu
     if (!view.camera || !view.client) return std::nullopt;
     if (!view.live) view.live = mmod::LiveView::open(view.liveName, &e);
     if (!view.live) return std::nullopt;
-    if (view.onRequest && !view.client->map_camera_draw(*view.camera, view.raw, &e)) return std::nullopt;
+    // On request: switched on for the game's next frame and off again once the picture came (drawn
+    // with the game's own frame, as some games add things such as trees only there), or for the
+    // plain map drawn with Camera.Render (its lighting is changed for that one drawing).
+    const bool pulse = view.onRequest && !view.raw;
+    if (pulse && !view.client->map_camera_enable(*view.camera, true, &e)) return std::nullopt;
+    if (view.onRequest && view.raw && !view.client->map_camera_draw(*view.camera, true, &e)) return std::nullopt;
+    const auto camera = *view.camera;
     const std::uint32_t drawing = ++view.drawings;
     std::string ignored;
     view.client->helper().request("live want " + std::to_string(drawing), &ignored, std::chrono::seconds(5));
@@ -309,6 +315,7 @@ std::optional<mmod::LiveView::Frame> grabPicture(UnityGameView& view, std::uniqu
         QThread::msleep(3);
     }
     call.lock();
+    if (pulse && view.camera && view.camera->object == camera.object) view.client->map_camera_enable(camera, false, &e);
     if (!view.camera || view.live.get() != live || !frame.number) return std::nullopt;
     view.liveSeen = frame.number;
     bool drawn = false;
@@ -504,7 +511,7 @@ MapDialog* UnitySceneView::openMap(qint32 id, const QString& name) {
         view->live.reset();
         view->liveSeen = 0;
         // Drawn only when a picture is wanted (no cost to the game otherwise); a game whose build
-        // left out Camera.Render keeps it drawing every frame.
+        // left out Camera.Render or switching cameras keeps it drawing every frame.
         view->onRequest = view->client->map_camera_draw(*camera, false, &e) && view->client->map_camera_enable(*camera, false, &e);
         if (!view->onRequest) view->client->map_camera_enable(*camera, true, &e);
         // A first picture, or none at all: a game can load Direct3D 11 and draw with something else.
