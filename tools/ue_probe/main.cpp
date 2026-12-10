@@ -130,6 +130,10 @@ int wmain(int argc, wchar_t** argv) {
         std::string why;
         auto client = mmod::mono::Client::attach(process, modules, mmod::default_helper_path(), &why);
         if (!client) return std::printf("connect: %s\n", why.c_str()), 1;
+        if (const char* plain = std::getenv("MMOD_PROBE_SHOT0")) {  // the game's own view first
+            client->call("UnityEngine.ScreenCapture:CaptureScreenshot(System.String,System.Int32)", {plain, "1"}, &why);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+        }
         auto cam = client->free_camera_start(false, &why);
         if (!cam) return std::printf("start: %s\n", why.c_str()), 1;
         const auto t = std::chrono::steady_clock::now();

@@ -881,22 +881,33 @@ bool Client::free_camera_depth_of_field(Process& process, FreeCamera& camera, do
         while (!(camera.volume_mask & (1 << layer))) ++layer;
         call_on(process, kFreeCameraName, "UnityEngine.GameObject:set_layer", {std::to_string(layer)}, &why);
         std::string volume, profile, dof;
+        // A step that fails takes out what was made before it (so the next try starts clean).
+        auto undo = [&](const std::string& why) {
+            std::string ignored;
+            for (const std::string* made : {&volume, &profile}) {
+                if (!made->empty()) call("UnityEngine.Object:Destroy(UnityEngine.Object)", {*made}, &ignored);
+            }
+            camera.dof_volume.clear();
+            camera.dof_profile.clear();
+            return fail(why);
+        };
         if (!call_on(process, kFreeCameraName, "UnityEngine.GameObject:AddComponent(System.Type)",
                      {"UnityEngine.Rendering.Volume"}, &why, &volume) || volume.empty()) {
             return fail("Can't add a volume to the free camera: " + why);
         }
         if (!call("UnityEngine.ScriptableObject:CreateInstance(System.Type)", {"UnityEngine.Rendering.VolumeProfile"}, &why, &profile) ||
             profile.empty()) {
-            return fail("Can't make a volume profile: " + why);
+            profile.clear();
+            return undo("Can't make a volume profile: " + why);
         }
         camera.dof_volume = volume;
         camera.dof_profile = profile;
         if (!call_on(process, volume, "UnityEngine.Rendering.Volume:set_profile", {profile}, &why)) {
-            return fail("Can't give the volume its profile: " + why);
+            return undo("Can't give the volume its profile: " + why);
         }
         if (!call_on(process, profile, "UnityEngine.Rendering.VolumeProfile:Add(System.Type,System.Boolean)",
                      {"UnityEngine.Rendering.Universal.DepthOfField", "true"}, &why, &dof) || dof.empty()) {
-            return fail("Can't add depth of field to the profile: " + why);
+            return undo("Can't add depth of field to the profile: " + why);
         }
         camera.dof = dof;
         // Everywhere, and ahead of the game's own volumes (which may switch depth of field off).

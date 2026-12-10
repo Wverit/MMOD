@@ -1670,10 +1670,15 @@ std::optional<std::pair<Position, double>> in_front_of_player(const Reader& read
         const double p = pitch * kDegrees;
         const Position end{eye.x + std::cos(p) * flatX * distance, eye.y + std::cos(p) * flatY * distance, eye.z + std::sin(p) * distance};
         Position aim = end;
-        if (const auto hit = trace_line(reader, process, helper, pe, *trace, eye, end, &ignored)) aim = *hit;
-        // Back 60 cm towards the player (so it isn't in the wall), but at least 1 m out in front.
-        double reach = (aim.x - eye.x) * flatX + (aim.y - eye.y) * flatY;
-        reach = std::max(100.0, reach - 60.0);
+        double back = 0;
+        if (const auto hit = trace_line(reader, process, helper, pe, *trace, eye, end, &ignored)) {
+            aim = *hit;
+            // A wall or a thing (not the floor looked at): 60 cm back towards the player, so it
+            // isn't inside it.
+            if (hit->z > here->z - 50) back = 60;
+        }
+        // At least 1 m out in front.
+        const double reach = std::max(100.0, (aim.x - eye.x) * flatX + (aim.y - eye.y) * flatY - back);
         at = {here->x + flatX * reach, here->y + flatY * reach, here->z};
         // Down from no higher than the player's middle (looking at a ceiling mustn't put it on the roof).
         const double top = std::min(here->z, aim.z) + 50;
