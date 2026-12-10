@@ -1,6 +1,6 @@
 # Changes
 
-## Next
+## 1.6.0 (2026-12-09)
 
 - **Mods (Tools menu):** keep a game's mods, each in its own folder, and switch each one on and off
   with a tick. Switching on backs up the game's own files the mod replaces; switching off puts them
