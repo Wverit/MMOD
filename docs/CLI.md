@@ -141,6 +141,16 @@ Unreal Engine games: what changed? `snapshot` reads every number and bool of the
 | `action` | string | yes | snapshot or compare |
 | `filter` | string | no | compare: only paths containing this text |
 
+### unreal_save_usmap
+
+Unreal Engine games: saves a mappings file (.usmap) of the game: every class, struct and enum with each property's name and type, as FModel and other asset tools need to open the files of games that save their assets without property names (most Unreal 5 games). Reads the game only; writes the file (an existing file is replaced).
+
+`mmod-cli unreal_save_usmap <path>`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `path` | string | yes | Where to save it, e.g. C:/Users/me/Desktop/Game.usmap |
+
 ### cheat_library
 
 The cheat library: ready-made Lua cheats (MMOD's own for Unreal games, such as Fly, Slow motion, Super jump, and for Unity games, such as Slow motion (Unity) and Moon gravity (Unity), and the user's own .lua files in their Cheats folder), each with its name, what it does and its script. Put them in a trainer with export_trainer library=[names], or run one with run_lua. Reads only.

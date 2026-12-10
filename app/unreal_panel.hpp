@@ -61,6 +61,8 @@ public:
     bool showPath(const QString& path);
     // Runs a search as if typed into the search box.
     void searchFor(const QString& text);
+    // Saves the game's mappings file (.usmap) to `path` and says what it holds ("" with *error).
+    QString saveUsmap(const QString& path, QString* error = nullptr);
     // Writes a new value to a number or bool field shown in the tree (bools: true/false/1/0).
     bool setValue(QTreeWidgetItem* item, const QString& text, QString* error = nullptr);
     bool isEditable(QTreeWidgetItem* item) const;
@@ -173,6 +175,7 @@ private:
     QPushButton* teleport_ = nullptr;
     QPushButton* map_ = nullptr;
     QPushButton* changes_ = nullptr;
+    QPushButton* usmap_ = nullptr;
     QPointer<MapDialog> mapDialog_;
     QCheckBox* fly_ = nullptr;
     QCheckBox* walls_ = nullptr;

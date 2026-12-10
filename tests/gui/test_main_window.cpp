@@ -48,6 +48,7 @@
 #include "address_list.hpp"
 #include "dump_dialog.hpp"
 #include "mods_dialog.hpp"
+#include <mmod/core/unreal_usmap.hpp>
 #include "game_dump.hpp"
 #include "put_back_dialog.hpp"
 #include "export_trainer.hpp"
@@ -515,6 +516,23 @@ void MainWindowTest::attachScanAndDetectExit() {
     QVERIFY(unrealPanel->isEditable(speeds->child(2)));  // a map value can be changed too
     QTRY_COMPARE_WITH_TIMEOUT(childNamed(pawn, QStringLiteral("Title"))->text(1), QString::fromUtf8("\"Wanderer \xC3\x9C\""), 2000);
     QCOMPARE(childNamed(pawn, QStringLiteral("PlayerName"))->text(1), QStringLiteral("\"Tester\""));
+    // Save .usmap: the game's mappings file.
+    QVERIFY(window.findChild<QPushButton*>(QStringLiteral("unrealSaveUsmap"))->isEnabled());
+    {
+        QTemporaryDir usmapDir;
+        const QString usmapPath = usmapDir.filePath(QStringLiteral("Test.usmap"));
+        QString usmapError;
+        const QString saved = unrealPanel->saveUsmap(usmapPath, &usmapError);
+        QVERIFY2(saved.contains(QStringLiteral("classes and structs")), qPrintable(usmapError));
+        QFile usmapFile(usmapPath);
+        QVERIFY(usmapFile.open(QIODevice::ReadOnly));
+        const QByteArray bytes = usmapFile.readAll();
+        mmod::unreal::UsmapContents contents;
+        std::string readError;
+        QVERIFY2(mmod::unreal::read_usmap(std::vector<std::uint8_t>(bytes.begin(), bytes.end()), &contents, &readError),
+                 readError.c_str());
+        QVERIFY(std::any_of(contents.structs.begin(), contents.structs.end(), [](const auto& c) { return c.name == "BP_TestCharacter_C"; }));
+    }
     tabs->setCurrentWidget(window.findChild<QWidget*>(QStringLiteral("unrealPanel")));
     screenshot(&window, QStringLiteral("6-unreal-browser"));
 

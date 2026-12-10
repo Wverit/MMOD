@@ -749,6 +749,7 @@ Property Reader::read_property(Address field) const {
             p.enum_type = read<Address>(extra);  // FByteProperty::Enum (null for plain bytes)
         } else if (p.type == "EnumProperty") {
             p.enum_type = read<Address>(extra + 8);  // FEnumProperty: { FNumericProperty* Underlying; UEnum* Enum; }
+            p.underlying = read<Address>(extra);
         } else if (p.type == "BoolProperty") {
             // FBoolProperty: { uint8 FieldSize; uint8 ByteOffset; uint8 ByteMask; uint8 FieldMask; }
             p.bool_byte_offset = read<std::uint8_t>(extra + 1);
@@ -939,6 +940,20 @@ std::optional<std::string> Reader::text_value(Address at) const {
         if (auto s = string_value(data + offset); s && !s->empty()) return s;
     }
     return std::string();
+}
+
+std::vector<std::pair<std::string, std::int64_t>> Reader::enum_entries(Address uenum) const {
+    std::vector<std::pair<std::string, std::int64_t>> out;
+    if (!uenum || !is_object(uenum)) return out;
+    const Address names = read<Address>(uenum + 0x40);  // TArray<TPair<FName, int64>> Names (see enum_name)
+    const std::int32_t count = read<std::int32_t>(uenum + 0x48);
+    if (!names || count <= 0 || count > 65535) return out;
+    out.reserve(static_cast<std::size_t>(count));
+    for (std::int32_t i = 0; i < count; ++i) {
+        const Address pair = names + static_cast<Address>(i) * 16;
+        out.emplace_back(name(read<std::uint32_t>(pair), read<std::uint32_t>(pair + 4)), read<std::int64_t>(pair + 8));
+    }
+    return out;
 }
 
 std::string Reader::enum_name(Address uenum, std::int64_t value) const {

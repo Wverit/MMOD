@@ -24,6 +24,7 @@
 #include <mmod/core/disasm.hpp>
 #include <mmod/core/helper.hpp>
 #include <mmod/core/unreal_path.hpp>
+#include <mmod/core/unreal_usmap.hpp>
 #include <mmod/core/trainer.hpp>
 
 #include <chrono>
@@ -32,6 +33,7 @@
 #include "../address_list.hpp"
 #include "../cheat_library.hpp"
 #include "../mod_manager.hpp"
+#include "../usmap_file.hpp"
 #include "../save_fields.hpp"
 #include "../game_clock.hpp"
 #include "../lua_runtime.hpp"
@@ -202,6 +204,12 @@ QJsonArray Toolbox::definitions() {
                       schema({{"action", stringProp("snapshot or compare")},
                               {"filter", stringProp("compare: only paths containing this text")}},
                              {"action"})));
+    tools.append(tool("unreal_save_usmap",
+                      "Unreal Engine games: saves a mappings file (.usmap) of the game: every class, struct and enum "
+                      "with each property's name and type, as FModel and other asset tools need to open the files of "
+                      "games that save their assets without property names (most Unreal 5 games). Reads the game "
+                      "only; writes the file (an existing file is replaced).",
+                      schema({{"path", stringProp("Where to save it, e.g. C:/Users/me/Desktop/Game.usmap")}}, {"path"})));
     tools.append(tool("cheat_library",
                       "The cheat library: ready-made Lua cheats (MMOD's own for Unreal games, such as Fly, Slow motion, "
                       "Super jump, and for Unity games, such as Slow motion (Unity) and Moon gravity (Unity), and the user's own .lua files in their Cheats folder), each with its name, what it "
@@ -855,6 +863,7 @@ bool Toolbox::runsInBackground(const QString& name) {
            name == QLatin1String("unreal_find_objects") || name == QLatin1String("watch_access") ||
            name == QLatin1String("watch_changes") || name == QLatin1String("pointer_scan") ||
            name == QLatin1String("pointer_rescan") || name == QLatin1String("dump_game") ||
+           name == QLatin1String("unreal_save_usmap") ||
            name == QLatin1String("mono_outline_classes") || (isFileTool(name) && name != QLatin1String("file_name_function"));
 }
 
@@ -902,6 +911,7 @@ ToolResult Toolbox::run(const ToolCall& call) {
         return ToolResult{QStringLiteral("The cheat library (%1):\n%2").arg(lines.size()).arg(lines.join('\n'))};
     }
     if (n == "unreal_changes") return unrealChanges(call.input);
+    if (n == "unreal_save_usmap") return unrealSaveUsmap(call.input);
     if (n == "check_lua") return checkLua(call.input);
     if (n == "dump_game") return dumpGameTool(call.input);
     if (n == "save_values") return saveValuesTool(call.input);
@@ -1110,6 +1120,17 @@ QString Toolbox::readText(const Target& target) const {
         return mmod::bool_in_byte(static_cast<std::uint8_t>(bytes[0]), target.bitMask) ? QStringLiteral("true") : QStringLiteral("false");
     }
     return QString::fromStdString(mmod::format_value(target.type, bytes));
+}
+
+ToolResult Toolbox::unrealSaveUsmap(const QJsonObject& input) const {
+    if (!process_ || !reader_) return {"This isn't an Unreal Engine game MMOD can read.", true};
+    QString path = input.value("path").toString().trimmed();
+    if (path.isEmpty()) return {"Give the path to save the .usmap file to.", true};
+    if (!path.endsWith(QLatin1String(".usmap"), Qt::CaseInsensitive)) path += QStringLiteral(".usmap");
+    QString error;
+    mmod::unreal::UsmapSummary summary;
+    if (!save_usmap(*reader_, path, &summary, &error)) return {error, true};
+    return {usmap_saved_text(path, summary)};
 }
 
 ToolResult Toolbox::unrealChanges(const QJsonObject& input) {

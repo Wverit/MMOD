@@ -59,6 +59,7 @@ struct Property {
     std::int32_t map_value_offset = 0;  // from the start of an entry
     std::int32_t map_stride = 0;        // bytes per entry (sets too)
     Address enum_type = 0;     // ByteProperty / EnumProperty: the UEnum, if it has one
+    Address underlying = 0;    // EnumProperty: the number property it's kept in
     std::uint8_t bool_byte_offset = 0;  // BoolProperty: which byte and bit(s)
     std::uint8_t bool_mask = 0;
 
@@ -157,6 +158,8 @@ public:
     // The name of an enum value, e.g. "Sprinting": a Blueprint enum's display name, or the C++
     // name without its "EnumName::" prefix. Empty if the value isn't in the enum.
     std::string enum_name(Address uenum, std::int64_t value) const;
+    // A UEnum's names and values as the engine keeps them ("EColor::Red", 0), in order.
+    std::vector<std::pair<std::string, std::int64_t>> enum_entries(Address uenum) const;
     // The Blueprint (script) functions running on a thread, innermost first, found from its stack
     // pointer: the engine's script interpreter keeps an FFrame on the stack for each Blueprint
     // function it runs ({vtable, flags, UFunction* Node, UObject* Object, ...}). Each entry is

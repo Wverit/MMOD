@@ -85,6 +85,8 @@ qt_add_library(mmod_app STATIC
     save_editor.hpp
     save_fields.cpp
     save_fields.hpp
+    usmap_file.cpp
+    usmap_file.hpp
     player_prefs.cpp
     player_prefs.hpp
     unity_scene_view.cpp

@@ -145,6 +145,10 @@ the source and how to contribute.
   or a hidden number, untick **I can see it as a number** and answer whether it went up or down
   instead. In Unreal games it first lists the player's fields with that name, which you can add
   straight away.
+- **Save .usmap (Unreal tab):** saves the game's mappings file: every class, struct and enum
+  with its fields' names and types, read from the running game in a second or two. Asset tools such
+  as FModel need one to open the files of games that save their assets without field names (most
+  Unreal 5 games). Agents: `unreal_save_usmap`.
 - **What changed? (Unreal tab):** **Take snapshot** reads every number and bool of the player and of
   what its fields hold, two steps on (inventory, components, controller, stats); do something in
   the game (fire a shot, pick something up) and **Compare** lists the ones that changed by name,

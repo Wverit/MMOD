@@ -5,6 +5,7 @@
 #include <mmod/core/pointer.hpp>
 #include <mmod/core/unreal.hpp>
 #include <mmod/core/unreal_path.hpp>
+#include <mmod/core/unreal_usmap.hpp>
 
 #include <windows.h>
 
@@ -95,6 +96,56 @@ TEST_CASE("the Unreal reader finds names, objects, classes and GWorld") {
     CHECK(std::none_of(actors.begin(), actors.end(), [](const auto& o) { return o.name.rfind("Default__", 0) == 0; }));
     CHECK(reader->instances_of("NoSuchClass", 100).empty());
     CHECK(reader->instances_of("Actor", 1).size() == 1);
+}
+
+TEST_CASE("a mappings file (.usmap) lists the game's classes, structs and enums") {
+    TestTarget target;
+    auto process = mmod::Process::open(target.pid());
+    mmod::ModuleMap modules;
+    auto reader = attach(process, &modules);
+
+    mmod::unreal::UsmapSummary summary;
+    const auto bytes = mmod::unreal::make_usmap(*reader, &summary);
+    REQUIRE_FALSE(bytes.empty());
+    CHECK(bytes[0] == 0xC4);
+    CHECK(bytes[1] == 0x30);
+    mmod::unreal::UsmapContents usmap;
+    std::string error;
+    REQUIRE(mmod::unreal::read_usmap(bytes, &usmap, &error));
+    CHECK(usmap.structs.size() == summary.structs);
+    CHECK(usmap.enums.size() == summary.enums);
+    // ETestSpeed's values skip (1, 2, 5), so each entry carries its value (version 4).
+    CHECK(usmap.version == 4);
+    const auto speed = std::find_if(usmap.enums.begin(), usmap.enums.end(), [](const auto& e) { return e.name == "ETestSpeed"; });
+    REQUIRE(speed != usmap.enums.end());
+    CHECK(speed->entries == std::vector<std::pair<std::int64_t, std::string>>{{1, "Walking"}, {2, "Running"}, {5, "Crawling"}});
+
+    auto find = [&](const char* name) {
+        const auto it = std::find_if(usmap.structs.begin(), usmap.structs.end(), [&](const auto& s) { return s.name == name; });
+        REQUIRE(it != usmap.structs.end());
+        return *it;
+    };
+    auto typeOf = [](const mmod::unreal::UsmapContents::Struct& s, const char* name) {
+        for (const auto& p : s.properties) {
+            if (p.name == name) return p.type;
+        }
+        return std::string("(missing)");
+    };
+    const auto character = find("BP_TestCharacter_C");
+    CHECK(character.super == "Pawn");
+    CHECK(typeOf(character, "Health") == "FloatProperty");
+    CHECK(typeOf(character, "Stats") == "StructProperty<TestStats>");
+    CHECK(typeOf(character, "Speeds") == "MapProperty<EnumProperty<ETestSpeed:ByteProperty>,DoubleProperty>");
+    CHECK(typeOf(character, "Debug Items") == "ArrayProperty<IntProperty>");
+    CHECK(typeOf(character, "Target") == "ObjectProperty");
+    // Each property's index counts the ones before it, in the struct's own order.
+    for (std::size_t i = 0; i < character.properties.size(); ++i) CHECK(character.properties[i].index == i);
+    CHECK(character.property_count == character.properties.size());
+    const auto stats = find("TestStats");
+    CHECK(stats.super.empty());
+    CHECK(typeOf(stats, "XP") == "FloatProperty");
+    // Functions aren't structs here.
+    CHECK(std::none_of(usmap.structs.begin(), usmap.structs.end(), [](const auto& s) { return s.name == "UpdateThirst"; }));
 }
 
 TEST_CASE("the Unreal reader also reads Unreal Engine 4 (4.25-4.27) games") {

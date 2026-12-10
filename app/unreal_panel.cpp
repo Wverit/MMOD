@@ -2,11 +2,18 @@
 #include "unreal_call_dialog.hpp"
 #include "map_dialog.hpp"
 #include "teleport_dialog.hpp"
+#include "usmap_file.hpp"
 
 #include <mmod/core/unreal_call.hpp>
 #include <mmod/core/unreal_path.hpp>
 
 #include <QDir>
+#include <QEventLoop>
+#include <QFileDialog>
+#include <QFileInfo>
+#include <QFutureWatcher>
+#include <QProgressDialog>
+#include <QStandardPaths>
 #include <QFile>
 #include <QCheckBox>
 #include <QJsonObject>
@@ -166,6 +173,44 @@ UnrealPanel::UnrealPanel(QWidget* parent) : QWidget(parent) {
     connect(changes_, &QPushButton::clicked, this, [this] {
         QString error;
         if (!openChanges(&error)) QMessageBox::warning(this, tr("What changed?"), error);
+    });
+    usmap_ = new QPushButton(tr("Save .usmap…"));
+    usmap_->setObjectName(QStringLiteral("unrealSaveUsmap"));
+    usmap_->setToolTip(tr("Save the game's mappings file: every class, struct and enum with its fields' names and "
+                          "types, which FModel and other asset tools need to open most Unreal 5 games' files"));
+    consoleRow->addWidget(usmap_);
+    connect(usmap_, &QPushButton::clicked, this, [this] {
+        if (!reader_) return;
+        const QString game = QFileInfo(QString::fromStdWString(reader_->main_module().name)).completeBaseName();
+        const QString start = QDir(QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation))
+                                  .filePath(game.section(QLatin1Char('-'), 0, 0) + QStringLiteral(".usmap"));
+        const QString path = QFileDialog::getSaveFileName(this, tr("Save the game's mappings"), start,
+                                                          tr("Unreal mappings (*.usmap)"));
+        if (path.isEmpty()) return;
+        // Reading every class takes a few seconds in a big game: off the window's thread.
+        QProgressDialog wait(tr("Reading the game's classes, structs and enums…"), QString(), 0, 0, this);
+        wait.setWindowTitle(tr("Save .usmap"));
+        wait.setWindowModality(Qt::WindowModal);
+        wait.setMinimumDuration(300);
+        const auto reader = reader_;
+        QFutureWatcher<std::pair<bool, QString>> watcher;
+        QEventLoop loop;
+        connect(&watcher, &QFutureWatcher<std::pair<bool, QString>>::finished, &loop, &QEventLoop::quit);
+        watcher.setFuture(QtConcurrent::run([reader, path]() -> std::pair<bool, QString> {
+            QString error;
+            mmod::unreal::UsmapSummary summary;
+            if (!save_usmap(*reader, path, &summary, &error)) return {false, error};
+            return {true, usmap_saved_text(path, summary)};
+        }));
+        loop.exec();
+        wait.close();
+        const auto [ok, text] = watcher.result();
+        statusLabel_->setText(text);
+        if (ok) {
+            QMessageBox::information(this, tr("Save .usmap"), text);
+        } else {
+            QMessageBox::warning(this, tr("Save .usmap"), text);
+        }
     });
     fly_ = new QCheckBox(tr("Fly"));
     fly_->setObjectName(QStringLiteral("unrealFly"));
@@ -917,6 +962,16 @@ bool UnrealPanel::addField(const QString& path, QString* error) {
     return true;
 }
 
+QString UnrealPanel::saveUsmap(const QString& path, QString* error) {
+    if (!reader_) {
+        if (error) *error = tr("This isn't an Unreal Engine game MMOD can read.");
+        return {};
+    }
+    mmod::unreal::UsmapSummary summary;
+    if (!save_usmap(*reader_, path, &summary, error)) return {};
+    return usmap_saved_text(path, summary);
+}
+
 QDialog* UnrealPanel::openChanges(QString* error) {
     if (!reader_ || !process_) {
         if (error) *error = tr("Attach to an Unreal Engine game first.");
@@ -1388,6 +1443,7 @@ void UnrealPanel::updateControls() {
     teleport_->setEnabled(ready);
     map_->setEnabled(ready);
     changes_->setEnabled(ready);
+    usmap_->setEnabled(ready);
     fly_->setEnabled(ready);
     walls_->setEnabled(ready);
     freeCam_->setEnabled(ready);

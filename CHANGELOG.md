@@ -12,6 +12,9 @@
   as `Pad Back+Pad A`, in exported trainers, Export Trainer and Lua's `createHotkey`. In a trainer,
   **Change hotkey…** takes them by pressing them. Read through XInput (Xbox-style controllers, and
   most others through Steam or their drivers), any of four controllers.
+- **Save .usmap (Unreal tab):** saves a running Unreal game's mappings file: every class, struct
+  and enum with its fields' names and types (enum values included where they skip), which FModel
+  and other asset tools need to open most Unreal 5 games' files. Agents: `unreal_save_usmap`.
 - **Tests:** the "downloaded from the internet" check is tested on a text file, not on a DLL
   marked as downloaded (antivirus cloud lookups flagged that copy).
 
