@@ -109,13 +109,28 @@ UnitySceneView::UnitySceneView(QWidget* parent) : QWidget(parent) {
     sunTimer->setSingleShot(true);
     sunTimer->setInterval(80);
     connect(fovSlider_, &QSlider::valueChanged, fovTimer, qOverload<>(&QTimer::start));
-    for (auto* s : {sunHeight_, sunDirection_}) connect(s, &QSlider::valueChanged, sunTimer, qOverload<>(&QTimer::start));
+    for (auto* s : {sunHeight_, sunDirection_}) {
+        connect(s, &QSlider::valueChanged, sunTimer, [this, s, sunTimer] {
+            sunTouched_ = s;
+            sunTimer->start();
+        });
+    }
     connect(fovTimer, &QTimer::timeout, this, [this] {
         QString error;
         if (freeCameraOn() && !setFov(fovSlider_->value(), &error)) status_->setText(error);
     });
     connect(sunTimer, &QTimer::timeout, this, [this] {
         QString error;
+        if (!sunWas_ && client_) {
+            // The first move: the other slider starts where the sun is.
+            std::string e;
+            const auto now = client_->sun_rotation(&e);
+            if (!now) return status_->setText(QString::fromStdString(e));
+            const auto look = mmod::free_look::from_unity(*now);
+            const QSignalBlocker a(sunHeight_), b(sunDirection_);
+            if (sunTouched_ != sunHeight_) sunHeight_->setValue(qRound(look.pitch));
+            if (sunTouched_ != sunDirection_) sunDirection_->setValue((qRound(look.yaw) % 360 + 360) % 360);
+        }
         if (!setSun(sunHeight_->value(), sunDirection_->value(), &error)) status_->setText(error);
     });
     connect(sunBack_, &QPushButton::clicked, this, [this] {

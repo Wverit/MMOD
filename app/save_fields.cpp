@@ -872,10 +872,14 @@ private:
             const int mark = static_cast<int>(out_.fields.size());
             const bool wasTruncated = out_.truncated;
             const qsizetype sizesMark = sizes_.size();
-            const bool byteNames = byteNames_, keyGuid = keyGuid_, knownOnly = knownStructsOnly_;
+            const bool byteNames = byteNames_, keyGuid = keyGuid_, knownOnly = knownStructsOnly_, choiceUsed = choiceUsed_;
             bool read = false;
             const int tries = newTags_ ? 1 : 4;
             for (int mode = 0; mode < tries && !read; ++mode) {
+                // Another reading only helps if this one had to guess (a byte in a list, a map's
+                // struct key); otherwise it would fail the same way (and nested tries multiply).
+                if (mode > 0 && !choiceUsed_) break;
+                choiceUsed_ = false;
                 byteNames_ = mode % 2 == 0;
                 keyGuid_ = mode >= 2;
                 knownStructsOnly_ = knownOnly || native;
@@ -894,6 +898,7 @@ private:
             byteNames_ = byteNames;
             keyGuid_ = keyGuid;
             knownStructsOnly_ = knownOnly;
+            choiceUsed_ = choiceUsed;
             if (!read) {
                 out_.fields.resize(mark);
                 out_.truncated = wasTruncated;
@@ -1014,7 +1019,10 @@ private:
         if (t == QLatin1String("ByteProperty")) {
             bool named;
             if (newTags_) named = !type.param(0).isEmpty() && type.param(0) != QLatin1String("None");
-            else if (inList) named = byteNames_;
+            else if (inList) {
+                named = byteNames_;
+                choiceUsed_ = true;
+            }
             else named = size != 1;
             if (!named) return whole(path, 1, true, end);
             return text(path, end, true);
@@ -1035,6 +1043,7 @@ private:
             const qint64 countAt = p_;
             const qint32 count = i32(end);
             if (count < 0 || count > end - p_) throw Bad{};
+            if (inner.name == QLatin1String("ByteProperty") && !newTags_) choiceUsed_ = true;
             if (inner.name == QLatin1String("ByteProperty") && !set &&
                 (newTags_ ? inner.param(0).isEmpty() || inner.param(0) == QLatin1String("None") : !byteNames_)) {
                 skip(count, end);  // raw bytes (often a whole file or picture)
@@ -1087,7 +1096,10 @@ private:
     void element(const Type& type, const QString& path, qint64 end, int depth, bool key) {
         if (type.name == QLatin1String("StructProperty")) {
             QString name = type.param(0);
-            if (name.isEmpty() && !newTags_) name = key && keyGuid_ ? QStringLiteral("Guid") : QString();
+            if (name.isEmpty() && !newTags_) {
+                name = key && keyGuid_ ? QStringLiteral("Guid") : QString();
+                if (key) choiceUsed_ = true;
+            }
             return structValue(name, path, end, depth);
         }
         value(type, path, end, -1, true, depth + 1);
@@ -1154,6 +1166,7 @@ private:
     bool byteNames_ = true;
     bool keyGuid_ = false;
     bool knownStructsOnly_ = false;  // inside a value the engine keeps in its own format
+    bool choiceUsed_ = false;        // this tag's reading had to guess (so another may work)
     QVector<qint64> sizes_;  // where the sizes of the tags being read are
 };
 

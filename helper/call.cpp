@@ -910,6 +910,7 @@ std::string scene(Runtime& r, const SceneMethods& m, const std::vector<std::stri
         // The scene's sun (RenderSettings.sun, a directional light): its rotation, read or set.
         void* ignored = nullptr;
         void* light = nullptr;
+        if (!m.ownerObject || !m.setRotation) return "error this game's Unity can't turn its sun (parts of it were left out of the build)";
         if (!m.getSun || !invokeOk(r, m.getSun, nullptr, nullptr, &light) || !light) return "error this scene has no sun (RenderSettings.sun)";
         void* go = nullptr;
         void* t = nullptr;

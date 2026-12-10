@@ -94,6 +94,7 @@ private:
     QSlider* sunDirection_ = nullptr;
     QPushButton* sunBack_ = nullptr;
     std::optional<std::array<double, 4>> sunWas_;  // the sun as the game had it (while MMOD moved it)
+    QSlider* sunTouched_ = nullptr;                // the sun slider moved last (the other follows the sun at first)
     void updatePhoto();
     struct FreeCam;  // the camera and the thread flying it
     std::unique_ptr<FreeCam> freeCam_;

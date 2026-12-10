@@ -474,6 +474,26 @@ void CliTest::sessionAcrossCommands() {
     r = cli({"unreal_unlock_console", "reason=Again"});
     QVERIFY2(r.exit == 0 && r.out.contains("has its console"), qPrintable(r.out + r.err));
 
+    // Spawning: the classes that can be placed, one placed in front of the player, undo takes it out.
+    r = cli({"unreal_spawn_classes", "filter=camera"});
+    QVERIFY2(r.exit == 0 && r.out.contains("CameraActor"), qPrintable(r.out + r.err));
+    r = cli({"unreal_spawn", "NoSuchClass", "Test the refusal"});
+    QVERIFY2(r.exit != 0 && (r.out + r.err).contains("no loaded class"), qPrintable(r.out + r.err));
+    r = cli({"unreal_spawn", "CameraActor", "Test spawning", "distance=2"});
+    QVERIFY2(r.exit == 0 && r.out.contains("a CameraActor is in the world"), qPrintable(r.out + r.err));
+    r = cli({"undo"});
+    QVERIFY2(r.exit == 0, qPrintable(r.out + r.err));
+
+    // The game's mappings file.
+    {
+        QTemporaryDir usmapDir;
+        const QString usmapPath = usmapDir.filePath(QStringLiteral("Test.usmap"));
+        r = cli({"unreal_save_usmap", usmapPath});
+        QVERIFY2(r.exit == 0 && r.out.contains("classes and structs"), qPrintable(r.out + r.err));
+        QFile usmapFile(usmapPath);
+        QVERIFY(usmapFile.open(QIODevice::ReadOnly) && usmapFile.read(2) == QByteArray("\xC4\x30", 2));
+    }
+
     // Find the frozen ammo through the project file, then check the freeze holds.
     QTemporaryDir dir;
     {

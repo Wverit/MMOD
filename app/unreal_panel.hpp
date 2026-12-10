@@ -189,6 +189,10 @@ private:
     QPushButton* changes_ = nullptr;
     QPushButton* usmap_ = nullptr;
     QPushButton* spawn_ = nullptr;
+    QPointer<QDialog> spawnDialog_;  // closed when the game changes
+    QFutureWatcher<std::pair<bool, QString>>* usmapWatcher_ = nullptr;  // Save .usmap's reading
+    QSlider* sunTouched_ = nullptr;  // the sun slider moved last (the other follows the sun at first)
+    bool loadSuns(QString* error);
     std::vector<std::pair<mmod::Address, QString>> spawned_;  // actors placed with Spawn…, and their class
     // The photo row: the free camera's lens and the sun.
     QWidget* photoRow_ = nullptr;

@@ -187,6 +187,7 @@ UnrealPanel::UnrealPanel(QWidget* parent) : QWidget(parent) {
         QString error;
         if (!openSpawn(&error)) QMessageBox::warning(this, tr("Spawn"), error);
     });
+    usmapWatcher_ = new QFutureWatcher<std::pair<bool, QString>>(this);
     usmap_ = new QPushButton(tr("Save .usmap…"));
     usmap_->setObjectName(QStringLiteral("unrealSaveUsmap"));
     usmap_->setToolTip(tr("Save the game's mappings file: every class, struct and enum with its fields' names and "
@@ -199,25 +200,26 @@ UnrealPanel::UnrealPanel(QWidget* parent) : QWidget(parent) {
                                   .filePath(game.section(QLatin1Char('-'), 0, 0) + QStringLiteral(".usmap"));
         const QString path = QFileDialog::getSaveFileName(this, tr("Save the game's mappings"), start,
                                                           tr("Unreal mappings (*.usmap)"));
-        if (path.isEmpty()) return;
+        if (path.isEmpty() || !reader_ || usmapWatcher_->isRunning()) return;
         // Reading every class takes a few seconds in a big game: off the window's thread.
+        // (setProcess waits for it before the game's reader goes.)
         QProgressDialog wait(tr("Reading the game's classes, structs and enums…"), QString(), 0, 0, this);
         wait.setWindowTitle(tr("Save .usmap"));
         wait.setWindowModality(Qt::WindowModal);
         wait.setMinimumDuration(300);
         const auto reader = reader_;
-        QFutureWatcher<std::pair<bool, QString>> watcher;
         QEventLoop loop;
-        connect(&watcher, &QFutureWatcher<std::pair<bool, QString>>::finished, &loop, &QEventLoop::quit);
-        watcher.setFuture(QtConcurrent::run([reader, path]() -> std::pair<bool, QString> {
+        const auto done = connect(usmapWatcher_, &QFutureWatcher<std::pair<bool, QString>>::finished, &loop, &QEventLoop::quit);
+        usmapWatcher_->setFuture(QtConcurrent::run([reader, path]() -> std::pair<bool, QString> {
             QString error;
             mmod::unreal::UsmapSummary summary;
             if (!save_usmap(*reader, path, &summary, &error)) return {false, error};
             return {true, usmap_saved_text(path, summary)};
         }));
         loop.exec();
+        disconnect(done);
         wait.close();
-        const auto [ok, text] = watcher.result();
+        const auto [ok, text] = usmapWatcher_->result();
         statusLabel_->setText(text);
         if (ok) {
             QMessageBox::information(this, tr("Save .usmap"), text);
@@ -316,7 +318,12 @@ UnrealPanel::UnrealPanel(QWidget* parent) : QWidget(parent) {
     sunTimer->setSingleShot(true);
     sunTimer->setInterval(80);
     for (auto* s : {fovSlider_, focusSlider_, blurSlider_}) connect(s, &QSlider::valueChanged, lensTimer, qOverload<>(&QTimer::start));
-    for (auto* s : {sunHeight_, sunDirection_}) connect(s, &QSlider::valueChanged, sunTimer, qOverload<>(&QTimer::start));
+    for (auto* s : {sunHeight_, sunDirection_}) {
+        connect(s, &QSlider::valueChanged, sunTimer, [this, s, sunTimer] {
+            sunTouched_ = s;
+            sunTimer->start();
+        });
+    }
     connect(lensTimer, &QTimer::timeout, this, [this] {
         const int focusStep = focusSlider_->value();
         const double focus = focusStep == 0 ? 0.0 : 30.0 * std::pow(10.0, focusStep * 3.8 / 100.0);  // 30 cm to 1.9 km
@@ -326,6 +333,14 @@ UnrealPanel::UnrealPanel(QWidget* parent) : QWidget(parent) {
     });
     connect(sunTimer, &QTimer::timeout, this, [this] {
         QString error;
+        if (suns_.empty()) {
+            // The first move: the other slider starts where the sun is.
+            if (!loadSuns(&error)) return statusLabel_->setText(error);
+            const auto& r = suns_.front().rotation;
+            const QSignalBlocker a(sunHeight_), b(sunDirection_);
+            if (sunTouched_ != sunHeight_) sunHeight_->setValue(qRound(-r.x));
+            if (sunTouched_ != sunDirection_) sunDirection_->setValue((qRound(r.y) % 360 + 360) % 360);
+        }
         if (!setSun(sunHeight_->value(), sunDirection_->value(), &error)) statusLabel_->setText(error);
     });
     connect(sunBack_, &QPushButton::clicked, this, [this] {
@@ -470,12 +485,15 @@ UnrealPanel::~UnrealPanel() {
     }
     attachWatcher_->waitForFinished();
     searchWatcher_->waitForFinished();
+    usmapWatcher_->waitForFinished();
 }
 
 void UnrealPanel::setProcess(mmod::Process* process, const mmod::ModuleMap& modules) {
     // Background work holds the old process; let it finish before letting go.
     attachWatcher_->waitForFinished();
     searchWatcher_->waitForFinished();
+    usmapWatcher_->waitForFinished();
+    if (spawnDialog_) spawnDialog_->close();  // it's about the old game
     if (mapDialog_) {
         mapDialog_->waitForLoad();
         mapDialog_->close();  // it's about the old game
@@ -1071,19 +1089,28 @@ bool UnrealPanel::setSun(double height, double direction, QString* error) {
         return false;
     }
     std::string e;
-    if (suns_.empty()) {
-        suns_ = mmod::unreal::find_suns(*reader_, *process_, *helper_, *processEvent_, &e);
-        if (suns_.empty()) {
-            if (error) *error = QString::fromStdString(e);
-            return false;
-        }
-        emit logMessage(tr("Sun: moving %n light(s); Sun back puts them where the game had them.", nullptr, static_cast<int>(suns_.size())));
-    }
+    if (suns_.empty() && !loadSuns(error)) return false;
     if (!mmod::unreal::set_suns(*reader_, *process_, *helper_, *processEvent_, suns_, height, direction, &e)) {
         if (error) *error = QString::fromStdString(e);
         return false;
     }
     updateControls();
+    return true;
+}
+
+bool UnrealPanel::loadSuns(QString* error) {
+    QString problem;
+    if (!prepareCalls(&problem)) {
+        if (error) *error = problem;
+        return false;
+    }
+    std::string e;
+    suns_ = mmod::unreal::find_suns(*reader_, *process_, *helper_, *processEvent_, &e);
+    if (suns_.empty()) {
+        if (error) *error = QString::fromStdString(e);
+        return false;
+    }
+    emit logMessage(tr("Sun: moving %n light(s); Sun back puts them where the game had them.", nullptr, static_cast<int>(suns_.size())));
     return true;
 }
 
@@ -1143,7 +1170,13 @@ QDialog* UnrealPanel::openSpawn(QString* error) {
         if (error) *error = tr("Attach to an Unreal Engine game with a level loaded first.");
         return nullptr;
     }
+    if (spawnDialog_) {
+        spawnDialog_->raise();
+        spawnDialog_->activateWindow();
+        return spawnDialog_;
+    }
     auto* dialog = new QDialog(this);
+    spawnDialog_ = dialog;
     dialog->setObjectName(QStringLiteral("spawnDialog"));
     dialog->setAttribute(Qt::WA_DeleteOnClose);
     dialog->setWindowTitle(tr("Spawn"));
@@ -1208,6 +1241,7 @@ QDialog* UnrealPanel::openSpawn(QString* error) {
     showPlaced();
     auto runFind = [this, search, classes, status] {
         classes->clear();
+        if (!reader_) return status->setText(tr("Attach to an Unreal Engine game first."));
         const auto found = mmod::unreal::spawnable_classes(*reader_, search->text().trimmed().toStdString(), 500);
         for (const auto& name : found) classes->addItem(QString::fromStdString(name));
         status->setText(found.empty() ? tr("No loaded actor class has that in its name.")
