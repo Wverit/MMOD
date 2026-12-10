@@ -7,6 +7,7 @@
 #include <commctrl.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <memory>
 #include <cstdlib>
 #include <filesystem>
@@ -19,6 +20,7 @@
 #include <mmod/core/helper.hpp>
 #include <mmod/core/trainer.hpp>
 #include <mmod/core/value.hpp>
+#include <mmod/scripting/gamepad.hpp>
 
 #include "runtime.hpp"
 
@@ -175,6 +177,10 @@ struct KeyChooser {
     HWND keys = nullptr;
     HWND note = nullptr;
     bool done = false;
+    // Controller buttons: the ones held together so far (made the hotkey once all are let go),
+    // and whether every button was up since the chooser opened.
+    std::uint32_t padHeld = 0;
+    bool padReady = false;
 };
 
 // The small window where the player types a cheat's values (the ones its maker let them change).
@@ -382,6 +388,34 @@ struct Window {
         if (useHotkey(k, name)) k.done = true;
     }
 
+    // The controller, read while the chooser is open: buttons held together make the hotkey when
+    // they're let go (so Back+A can be pressed one after the other).
+    void padPoll(KeyChooser& k) {
+        const std::uint32_t held = mmod::scripting::pad_buttons();
+        if (!k.padReady) {
+            k.padReady = held == 0;
+            return;
+        }
+        if (held) {
+            k.padHeld |= held;
+        } else if (!k.padHeld) {
+            return;
+        }
+        std::vector<int> keys;
+        for (int bit = 0; bit < 32; ++bit) {
+            if ((k.padHeld >> bit) & 1u) keys.push_back(mmod::scripting::kPadKeyBase + bit);
+        }
+        const std::string name = mmod::scripting::hotkey_name(keys);
+        if (held) {
+            SetWindowTextW(k.keys, (wide(name) + L"…").c_str());
+            return;
+        }
+        k.padHeld = 0;
+        if (name.empty()) return;
+        SetWindowTextW(k.keys, wide(name).c_str());
+        if (useHotkey(k, name)) k.done = true;
+    }
+
     bool useHotkey(KeyChooser& k, const std::string& name) {
         std::string why;
         if (!runtime->setHotkey(k.index, name, &why)) {
@@ -530,7 +564,8 @@ void Window::chooseHotkey(std::size_t index) {
         SendMessageW(l, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
         return l;
     };
-    label(L"Press the new hotkey for " + wide(cheat.name) + L" (Esc cancels).", px(10), px(36));
+    label(L"Press the new hotkey for " + wide(cheat.name) + L": a key, or buttons on a controller held together "
+          L"(Esc cancels).", px(10), px(36));
     k.keys = label(cheat.hotkey.empty() ? std::wstring(L"(no hotkey yet)") : wide(cheat.hotkey), px(48), px(28));
     SendMessageW(k.keys, WM_SETFONT, reinterpret_cast<WPARAM>(titleFont), TRUE);
     k.note = label(L"", px(80), px(36));
@@ -547,6 +582,8 @@ void Window::chooseHotkey(std::size_t index) {
     EnableWindow(hwnd, FALSE);
     ShowWindow(k.hwnd, SW_SHOW);
     SetFocus(k.hwnd);
+    constexpr UINT_PTR kPadTimer = 1;
+    SetTimer(k.hwnd, kPadTimer, 30, nullptr);
     // Keys go to the chooser itself, whichever of its controls has the focus, so Space, Enter and
     // Tab are caught as hotkeys instead of pressing a button.
     MSG msg{};
@@ -557,6 +594,10 @@ void Window::chooseHotkey(std::size_t index) {
             break;
         }
         const bool mine = msg.hwnd == k.hwnd || IsChild(k.hwnd, msg.hwnd);
+        if (msg.hwnd == k.hwnd && msg.message == WM_TIMER && msg.wParam == kPadTimer) {
+            padPoll(k);
+            continue;
+        }
         if (mine && (msg.message == WM_KEYDOWN || msg.message == WM_SYSKEYDOWN)) {
             if (!(msg.lParam & (1 << 30))) keyDown(k, static_cast<int>(msg.wParam));  // not the key repeating
             continue;
@@ -568,6 +609,7 @@ void Window::chooseHotkey(std::size_t index) {
         TranslateMessage(&msg);
         DispatchMessageW(&msg);
     }
+    KillTimer(k.hwnd, kPadTimer);
     EnableWindow(hwnd, TRUE);  // before the chooser goes, so Windows gives the focus back here
     DestroyWindow(k.hwnd);
     SetForegroundWindow(hwnd);

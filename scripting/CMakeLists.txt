@@ -24,6 +24,7 @@ target_include_directories(mmod_lua PUBLIC "${lua_SOURCE_DIR}/src")
 set_property(TARGET mmod_lua PROPERTY COMPILE_OPTIONS /TP /W0 /utf-8)
 
 add_library(mmod_scripting STATIC
+    src/gamepad.cpp
     src/lua_engine.cpp
 )
 add_library(mmod::scripting ALIAS mmod_scripting)

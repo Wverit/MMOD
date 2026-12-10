@@ -272,6 +272,8 @@ createHotkey("Ctrl+F5", function() print("pressed") end)   -- also F1-F24, A-Z, 
 -- Numpad0-9, Shift, Alt, Insert, Delete, Home, End, PageUp, PageDown, arrows, Space, Enter,
 -- and the punctuation keys by their US-layout name: Minus, Equals, LeftBracket, RightBracket,
 -- Backslash, Semicolon, Quote, Comma, Period, Slash, Backtick.
+createHotkey("Pad Back+Pad A", function() print("controller") end)  -- controller buttons:
+-- Pad A, B, X, Y, LB, RB, LT, RT, Back, Start, LS, RS, Up, Down, Left, Right (XInput)
 
 function onDisable()  -- runs when the script is unticked (or stopped by undo)
   print("stopping")

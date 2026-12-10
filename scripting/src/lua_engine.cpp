@@ -1,4 +1,5 @@
 #include "mmod/scripting/lua_engine.hpp"
+#include "mmod/scripting/gamepad.hpp"
 
 #include <cstdio>
 #include <windows.h>
@@ -2292,6 +2293,15 @@ const std::pair<const char*, int> kKeyNames[] = {
     {"period", VK_OEM_PERIOD}, {"slash", VK_OEM_2}, {"backtick", VK_OEM_3},
 };
 
+// Controller buttons: "Pad A" and so on (bits of pad_buttons()). The first name for a button is
+// the one hotkey_name() writes.
+const std::pair<const char*, int> kPadNames[] = {
+    {"Pad A", 12},    {"Pad B", 13},     {"Pad X", 14},     {"Pad Y", 15},      {"Pad LB", 8},
+    {"Pad RB", 9},    {"Pad LT", 16},    {"Pad RT", 17},    {"Pad Back", 5},    {"Pad View", 5},
+    {"Pad Start", 4}, {"Pad Menu", 4},   {"Pad LS", 6},     {"Pad RS", 7},      {"Pad Up", 0},
+    {"Pad Down", 1},  {"Pad Left", 2},   {"Pad Right", 3},
+};
+
 // "pageup" -> "PageUp": the written form of a key's first name.
 std::string displayName(const char* name) {
     static const std::pair<const char*, const char*> kCased[] = {
@@ -2326,6 +2336,13 @@ std::string hotkey_name(const std::vector<int>& keys) {
             name = "F" + std::to_string(k - VK_F1 + 1);
         } else if (k >= VK_NUMPAD0 && k <= VK_NUMPAD9) {
             name = "Numpad" + std::to_string(k - VK_NUMPAD0);
+        } else if (is_pad_key(k)) {
+            for (const auto& [n, bit] : kPadNames) {
+                if (kPadKeyBase + bit == k) {
+                    name = n;
+                    break;
+                }
+            }
         } else {
             for (const auto& [n, code] : kKeyNames) {
                 if (code == k) {
@@ -2362,13 +2379,25 @@ std::vector<int> parse_hotkey(std::string_view text, std::string* error) {
             const int n = std::atoi(part.c_str() + 1);
             if (n >= 1 && n <= 24) vk = VK_F1 + n - 1;
         }
+        if (!vk && part.starts_with("pad")) {
+            std::string compact;  // "pad a" or "pada"
+            for (const char c : part) {
+                if (c != ' ') compact += c;
+            }
+            for (const auto& [name, bit] : kPadNames) {
+                std::string n = lower(name);
+                n.erase(std::remove(n.begin(), n.end(), ' '), n.end());
+                if (compact == n) vk = kPadKeyBase + bit;
+            }
+        }
         if (!vk && part.starts_with("numpad") && part.size() == 7 && std::isdigit(static_cast<unsigned char>(part[6]))) {
             vk = VK_NUMPAD0 + (part[6] - '0');
         }
         if (!vk) {
             if (error) {
                 *error = "Unknown key '" + part + "' in '" + all +
-                         "'. Use names like F5, Ctrl+Shift+H, Numpad1, Insert, PageUp, Space, Minus, Comma.";
+                         "'. Use names like F5, Ctrl+Shift+H, Numpad1, Insert, PageUp, Space, Minus, Comma, or controller "
+                         "buttons like Pad Back+Pad A (A, B, X, Y, LB, RB, LT, RT, Back, Start, LS, RS, Up, Down, Left, Right).";
             }
             return {};
         }
@@ -2865,7 +2894,7 @@ bool LuaEngine::update() {
     for (auto& [id, h] : hotkeys_) {
         bool down = !h.keys.empty();
         for (const int key : h.keys) {
-            down = down && (keyDown_ ? keyDown_(key) : (GetAsyncKeyState(key) & 0x8000) != 0);
+            down = down && (keyDown_ ? keyDown_(key) : key_held(key));
         }
         if (down && !h.wasDown && (h.anywhere || focused)) pressed.push_back(id);
         h.wasDown = down;
@@ -2956,7 +2985,7 @@ int LuaEngine::addHotkey(int function, std::vector<int> keys, std::string text, 
 bool LuaEngine::keysHeldInGame(const std::vector<int>& keys) const {
     if (keys.empty() || !(gameFocused_ ? gameFocused_() : gameHasFocus())) return false;
     for (const int key : keys) {
-        if (!(keyDown_ ? keyDown_(key) : (GetAsyncKeyState(key) & 0x8000) != 0)) return false;
+        if (!(keyDown_ ? keyDown_(key) : key_held(key))) return false;
     }
     return true;
 }

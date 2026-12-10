@@ -281,7 +281,9 @@ ExportTrainerDialog::ExportTrainerDialog(const AddressListModel& entries, const 
                                "first one's hotkey. Choices are settings people pick from in the trainer, and "
                                "\"Can change\" lets them type their own value. Hotkeys work while the trainer is "
                                "open and the game (or any other window but the trainer's own) is in front, and "
-                               "people can change them in the trainer if a key is taken in their game.\n"
+                               "people can change them in the trainer if a key is taken in their game. A hotkey "
+                               "can be controller buttons too: Pad Back+Pad A (A, B, X, Y, LB, RB, LT, RT, Back, "
+                               "Start, LS, RS and the d-pad's Up, Down, Left, Right).\n"
                                "Test each cheat in the game: some games only redraw a value on screen (a health "
                                "bar, say) when they change it themselves, so a cheat can work before it shows."));
     hint->setWordWrap(true);

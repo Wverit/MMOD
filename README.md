@@ -196,7 +196,10 @@ the source and how to contribute.
   (the game) is in front, and beep on each press (high: on, low: off); when two share keys, the
   longer one wins (Ctrl+F1 doesn't also press F1). If a key is taken in someone's game, they can
   pick another in the trainer (**Change hotkey…**, or F2); it's kept in
-  `%APPDATA%\MMOD\Trainers`, and **Default** goes back to the trainer's own.
+  `%APPDATA%\MMOD\Trainers`, and **Default** goes back to the trainer's own. A hotkey can be
+  controller buttons held together (`Pad Back+Pad A`; Xbox-style controllers through XInput): in
+  the trainer, open **Change hotkey…** and press them; in Export Trainer or a Lua `createHotkey`,
+  type their names (A, B, X, Y, LB, RB, LT, RT, Back, Start, LS, RS, Up, Down, Left, Right).
   From the command line (or an agent), `mmod-cli export_trainer "My trainer.exe" "why"
   lua_files=cheats\godmode.lua` writes one too: each `.lua` file becomes a cheat (a `-- name:` line
   names it, a `-- hotkey: F5` line gives its hotkey), and `cheats=[{...}]` adds Lua, Auto Assembler

@@ -9,6 +9,7 @@
 #include <mmod/core/mono.hpp>
 #include <mmod/core/unreal.hpp>
 #include <mmod/scripting/lua_engine.hpp>
+#include <mmod/scripting/gamepad.hpp>
 
 #include <algorithm>
 #include <chrono>
@@ -238,6 +239,23 @@ TEST_CASE("Lua timers run, stop, and belong to their script; onDisable runs on s
     CHECK(lua.activeOwners().empty());
 }
 
+TEST_CASE("Lua hotkeys take controller buttons") {
+    TestHost host;
+    LuaEngine lua(host);
+    std::set<int> down;
+    lua.setInputForTests([&](int key) { return down.contains(key); }, [] { return true; });
+    REQUIRE(lua.run("createHotkey('Pad Back+Pad A', function() print('pad') end)", "Pad").ok);
+    using mmod::scripting::kPadKeyBase;
+    down = {kPadKeyBase + 12};  // A alone
+    lua.update();
+    down.clear();
+    lua.update();
+    down = {kPadKeyBase + 5, kPadKeyBase + 12};
+    lua.update();
+    CHECK(host.printed.size() == 1);
+    CHECK(host.printed.back().second == "pad");
+}
+
 TEST_CASE("Lua hotkeys fire while the game has focus (or anywhere, if asked)") {
     TestHost host;
     LuaEngine lua(host);
@@ -299,6 +317,15 @@ TEST_CASE("Lua hotkeys parse key names") {
     CHECK(parse_hotkey("F5") == std::vector<int>{VK_F5});
     CHECK(parse_hotkey("Ctrl+Shift+H") == std::vector<int>{VK_CONTROL, VK_SHIFT, 'H'});
     CHECK(parse_hotkey("numpad1") == std::vector<int>{VK_NUMPAD1});
+    // Controller buttons: codes above every key, written back as they're named.
+    using mmod::scripting::kPadKeyBase;
+    const auto pad = parse_hotkey("Pad Back+pad a");
+    CHECK(pad == std::vector<int>{kPadKeyBase + 5, kPadKeyBase + 12});
+    CHECK(mmod::scripting::hotkey_name(pad) == "Pad Back+Pad A");
+    CHECK(parse_hotkey("PadView+PadLT") == std::vector<int>{kPadKeyBase + 5, kPadKeyBase + 16});
+    CHECK(mmod::scripting::hotkey_name(parse_hotkey("Shift+Pad RB")) == "Shift+Pad RB");
+    CHECK(mmod::scripting::is_pad_key(kPadKeyBase + 17));
+    CHECK_FALSE(mmod::scripting::is_pad_key(VK_F5));
     std::string error;
     CHECK(parse_hotkey("Ctrl+Banana", &error).empty());
     CHECK_THAT(error, ContainsSubstring("Banana"));

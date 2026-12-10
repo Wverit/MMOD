@@ -11,6 +11,7 @@
 #include <span>
 
 #include <mmod/core/helper.hpp>
+#include <mmod/scripting/gamepad.hpp>
 #include <mmod/core/pointer.hpp>
 #include <mmod/core/value.hpp>
 
@@ -51,7 +52,7 @@ Runtime::Runtime(Spec spec) : spec_(std::move(spec)) {
         keys_.push_back(c.hotkey.empty() ? std::vector<int>{} : scripting::parse_hotkey(c.hotkey));
         defaults_.push_back(c.hotkey);
     }
-    keyDown_ = [](int key) { return (GetAsyncKeyState(key) & 0x8000) != 0; };
+    keyDown_ = [](int key) { return scripting::key_held(key); };
     lua_ = std::make_unique<scripting::LuaEngine>(*this);
     setStatus(State::Waiting, "Waiting for " + utf8(spec_.process) + " to start…");
 }

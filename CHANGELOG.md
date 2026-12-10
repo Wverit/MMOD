@@ -8,6 +8,10 @@
   (`Inventory[2].Count`, `Stats{Kills}`). Change one and only its bytes change; longer or shorter
   text updates the sizes Unreal keeps in front of it. Values a game keeps in a format of its own
   are shown but not changed. Agents: `save_values` lists a save's named values (read-only).
+- **Controller buttons as hotkeys.** A hotkey can be buttons on a controller held together, such
+  as `Pad Back+Pad A`, in exported trainers, Export Trainer and Lua's `createHotkey`. In a trainer,
+  **Change hotkey…** takes them by pressing them. Read through XInput (Xbox-style controllers, and
+  most others through Steam or their drivers), any of four controllers.
 - **Tests:** the "downloaded from the internet" check is tested on a text file, not on a DLL
   marked as downloaded (antivirus cloud lookups flagged that copy).
 
