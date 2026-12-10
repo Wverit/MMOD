@@ -123,6 +123,52 @@ int wmain(int argc, wchar_t** argv) {
         std::printf("off: %s\n", client->free_camera_stop(*cam, &why) ? "ok" : why.c_str());
         return 0;
     }
+    if (argc >= 4 && std::wstring(argv[2]) == L"unityphoto") {
+        // Unity photo tools: the free camera with field of view argv[3], the sun at height argv[4]
+        // and direction argv[5] (degrees; leave them out to keep the sun), a screenshot by the game
+        // itself to MMOD_PROBE_SHOT (a .png path), then all put back.
+        std::string why;
+        auto client = mmod::mono::Client::attach(process, modules, mmod::default_helper_path(), &why);
+        if (!client) {
+            std::printf("connect: %s\n", why.c_str());
+            return 1;
+        }
+        const auto cam = client->free_camera_start(false, &why);
+        if (!cam) {
+            std::printf("start: %s\n", why.c_str());
+            return 1;
+        }
+        std::printf("camera %d fov was %.1f\n", cam->camera, cam->fov);
+        if (!client->free_camera_fov(*cam, _wtof(argv[3]), &why)) std::printf("fov: %s\n", why.c_str());
+        std::optional<std::array<double, 4>> sunWas;
+        if (argc >= 6) {
+            sunWas = client->sun_rotation(&why);
+            if (!sunWas) std::printf("sun: %s\n", why.c_str());
+            else {
+                const auto was = mmod::free_look::from_unity(*sunWas);
+                std::printf("sun was height %.1f direction %.1f\n", was.pitch, was.yaw);
+                if (!client->set_sun_rotation(mmod::free_look::to_unity({_wtof(argv[5]), _wtof(argv[4])}), &why)) {
+                    std::printf("sun set: %s\n", why.c_str());
+                }
+            }
+        }
+        for (int i = 0; sunWas && i < 4; ++i) {
+            if (const auto now = client->sun_rotation(&why)) {
+                const auto l = mmod::free_look::from_unity(*now);
+                std::printf("sun after %d ms: height %.1f direction %.1f (%.3f,%.3f,%.3f,%.3f)\n", i * 250, l.pitch, l.yaw, (*now)[0],
+                            (*now)[1], (*now)[2], (*now)[3]);
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(250));
+        }
+        if (const char* shot = std::getenv("MMOD_PROBE_SHOT")) {
+            const auto r = client->call("UnityEngine.ScreenCapture:CaptureScreenshot(System.String,System.Int32)", {shot, "1"}, &why);
+            std::printf("screenshot: %s\n", r ? "asked" : why.c_str());
+            std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+        }
+        if (sunWas) std::printf("sun back: %s\n", client->set_sun_rotation(*sunWas, &why) ? "ok" : why.c_str());
+        std::printf("off: %s\n", client->free_camera_stop(*cam, &why) ? "ok" : why.c_str());
+        return 0;
+    }
     if (argc >= 4 && std::wstring(argv[2]) == L"unitysteps") {
         // Unity: the map's Game view one step at a time (argv[3]: "player" or an instance ID),
         // stopping at the first step after which the game slows right down or stops drawing:
@@ -1007,6 +1053,11 @@ int wmain(int argc, wchar_t** argv) {
             const char* height = std::getenv("MMOD_PROBE_SUN");
             if (!suns.empty() && height && !mmod::unreal::set_suns(*reader, process, *helper, *pe, suns, std::atof(height), 90, &why)) {
                 std::printf("sun: %s\n", why.c_str());
+            }
+            if (height && !suns.empty()) {
+                Sleep(500);
+                std::printf("suns held after 0.5 s: %d of %zu\n",
+                            mmod::unreal::suns_held(*reader, process, *helper, *pe, suns, std::atof(height), 90), suns.size());
             }
             if (height) {
                 for (const auto& sun : mmod::unreal::find_suns(*reader, process, *helper, *pe, &why)) {

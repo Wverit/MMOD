@@ -138,8 +138,8 @@ the source and how to contribute.
   of field: how far away it focuses; all the way left is off) and **Blur** (how much what's out of
   focus blurs). **Sun height** and **Sun direction** turn the level's sun (a directional light that
   can move), with or without the free camera, and **Sun back** puts it where the game had it. Games
-  with their own day and night cycle turn their sun back each frame, and games set to low effects
-  may draw no depth of field.
+  with their own day and night cycle turn their sun back each frame (MMOD says so when it sees the
+  sun move back), and games set to low effects may draw no depth of field.
 - **Free camera (Unity tab, Scene page):** the same for Unity games. MMOD puts a camera of its own
   where the game's camera is, set up the same way, and the game is shown through it; fly it with
   **WASD**, **Space** and **Ctrl** (**Shift**: faster) and turn it with the mouse while the game is

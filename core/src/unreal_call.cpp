@@ -1839,6 +1839,21 @@ bool set_suns(const Reader& reader, const Process& process, HelperConnection& he
     return ok;
 }
 
+int suns_held(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
+              const std::vector<SunLight>& suns, double height, double direction) {
+    int held = 0;
+    for (const auto& sun : suns) {
+        if (!reader.is_object(sun.actor)) continue;
+        std::string why;
+        const auto now = actorRotation(reader, process, helper, pe, sun.actor, &why);
+        if (!now) continue;
+        const double pitch = -std::clamp(height, -90.0, 90.0);
+        const double yawOff = std::abs(std::remainder(now->y - direction, 360.0));
+        if (std::abs(now->x - pitch) < 3 && (yawOff < 3 || std::abs(pitch) > 87)) ++held;
+    }
+    return held;
+}
+
 bool restore_suns(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
                   const std::vector<SunLight>& suns, std::string* error) {
     bool ok = true;

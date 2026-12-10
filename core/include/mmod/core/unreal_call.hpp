@@ -273,6 +273,10 @@ bool set_suns(const Reader& reader, const Process& process, HelperConnection& he
               const std::vector<SunLight>& suns, double height, double direction, std::string* error);
 bool restore_suns(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
                   const std::vector<SunLight>& suns, std::string* error);
+// How many of the suns still point where set_suns put them (within a few degrees): a moment
+// later, the ones a game turns itself (a day cycle) have moved again.
+int suns_held(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
+              const std::vector<SunLight>& suns, double height, double direction);
 
 // ---- Fly and through walls ----
 

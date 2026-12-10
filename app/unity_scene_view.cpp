@@ -119,7 +119,21 @@ UnitySceneView::UnitySceneView(QWidget* parent) : QWidget(parent) {
         QString error;
         if (freeCameraOn() && !setFov(fovSlider_->value(), &error)) status_->setText(error);
     });
-    connect(sunTimer, &QTimer::timeout, this, [this] {
+    // Half a second after the sun was last moved: whether the game turned it again (a day cycle).
+    auto* sunCheck = new QTimer(this);
+    sunCheck->setSingleShot(true);
+    sunCheck->setInterval(500);
+    connect(sunCheck, &QTimer::timeout, this, [this] {
+        if (!sunWas_ || !client_) return;
+        std::string e;
+        const auto now = client_->sun_rotation(&e);
+        if (!now) return;
+        const auto look = mmod::free_look::from_unity(*now);
+        const double yawOff = std::abs(std::remainder(look.yaw - sunDirection_->value(), 360.0));
+        if (std::abs(look.pitch - sunHeight_->value()) < 3 && (yawOff < 3 || std::abs(look.pitch) > 87)) return;
+        status_->setText(tr("The game turns its sun itself (a day cycle), so it moved back; MMOD can't hold it."));
+    });
+    connect(sunTimer, &QTimer::timeout, this, [this, sunCheck] {
         QString error;
         if (!sunWas_ && client_) {
             // The first move: the other slider starts where the sun is.
@@ -132,6 +146,7 @@ UnitySceneView::UnitySceneView(QWidget* parent) : QWidget(parent) {
             if (sunTouched_ != sunDirection_) sunDirection_->setValue((qRound(look.yaw) % 360 + 360) % 360);
         }
         if (!setSun(sunHeight_->value(), sunDirection_->value(), &error)) status_->setText(error);
+        else sunCheck->start();
     });
     connect(sunBack_, &QPushButton::clicked, this, [this] {
         QString error;

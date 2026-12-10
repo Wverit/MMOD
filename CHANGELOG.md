@@ -18,7 +18,8 @@
 - **Photo tools for the free cameras.** Unreal tab: **View** (field of view), **Focus** and
   **Blur** (depth of field) for the free camera, and **Sun height** and **Sun direction** for the
   level's sun (a directional light that can move), with **Sun back**. Unity tab (Scene page):
-  **View** for the free camera, and the same sun controls for the scene's sun.
+  **View** for the free camera, and the same sun controls for the scene's sun. When a game's own
+  day cycle turns the sun back, the status line says so.
 - **Spawn… (Unreal tab):** puts a new object in front of the player (the engine's own spawning),
   and takes it out again: any loaded class, or any Blueprint class in the game's list of assets
   (the engine's asset registry), loaded first. Agents: `unreal_spawn_classes` (`all=true` for the

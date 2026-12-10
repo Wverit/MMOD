@@ -332,7 +332,20 @@ UnrealPanel::UnrealPanel(QWidget* parent) : QWidget(parent) {
         QString error;
         if (freeCameraOn() && !setLens(fovSlider_->value(), focus, fstop, &error)) statusLabel_->setText(error);
     });
-    connect(sunTimer, &QTimer::timeout, this, [this] {
+    // Half a second after the sun was last moved: whether the game turned it again (a day cycle).
+    auto sunCheck = new QTimer(this);
+    sunCheck->setSingleShot(true);
+    sunCheck->setInterval(500);
+    connect(sunCheck, &QTimer::timeout, this, [this] {
+        if (suns_.empty() || !reader_ || !helper_ || !processEvent_ || !process_) return;
+        const int all = static_cast<int>(suns_.size());
+        const int held = mmod::unreal::suns_held(*reader_, *process_, *helper_, *processEvent_, suns_, sunHeight_->value(),
+                                                 sunDirection_->value());
+        if (held == all) return;
+        statusLabel_->setText(held == 0 ? tr("The game turns its sun itself (a day cycle), so it moved back; MMOD can't hold it.")
+                                        : tr("%1 of %2 suns stayed; the game turns the others itself (a day cycle).").arg(held).arg(all));
+    });
+    connect(sunTimer, &QTimer::timeout, this, [this, sunCheck] {
         QString error;
         if (suns_.empty()) {
             // The first move: the other slider starts where the sun is.
@@ -343,6 +356,7 @@ UnrealPanel::UnrealPanel(QWidget* parent) : QWidget(parent) {
             if (sunTouched_ != sunDirection_) sunDirection_->setValue((qRound(r.y) % 360 + 360) % 360);
         }
         if (!setSun(sunHeight_->value(), sunDirection_->value(), &error)) statusLabel_->setText(error);
+        else sunCheck->start();
     });
     connect(sunBack_, &QPushButton::clicked, this, [this] {
         QString error;
