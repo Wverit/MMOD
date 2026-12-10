@@ -399,6 +399,18 @@ TEST_CASE("free camera: the game seen through a camera while the player holds st
     REQUIRE(mmod::unreal::move_free_camera(*reader, process, *helper, *pe, *camera, {500, 600, 700}, *look, &error));
     CHECK(mmod::unreal::fast_location(*reader, process, camera->camera)->x == 500.0);
     CHECK(process.read<float>(camera->camera + 0x4F0 + 4).value_or(0) == 45.0f);  // turned as the player looks
+    // The lens: field of view, then depth of field on (focus and aperture) and off again.
+    CHECK(mmod::unreal::free_camera_fov(*reader, process, *camera) == 90.0);
+    REQUIRE(mmod::unreal::set_free_camera_lens(*reader, process, *camera, 60, 350, 2.8, &error));
+    const mmod::Address lens = process.read<mmod::Address>(camera->camera + 0x2B0).value_or(0);
+    REQUIRE(lens);
+    CHECK(process.read<float>(lens + 0x200).value_or(0) == 60.0f);
+    CHECK(process.read<std::uint8_t>(lens + 0x300).value_or(0) == 3);  // both overrides on
+    CHECK(process.read<float>(lens + 0x310).value_or(0) == 350.0f);
+    CHECK(process.read<float>(lens + 0x314).value_or(0) == 2.8f);
+    REQUIRE(mmod::unreal::set_free_camera_lens(*reader, process, *camera, 300, 0, 2.8, &error));
+    CHECK(process.read<float>(lens + 0x200).value_or(0) == 170.0f);  // as wide as it goes
+    CHECK(process.read<std::uint8_t>(lens + 0x300).value_or(9) == 0);
     REQUIRE(mmod::unreal::stop_free_camera(*reader, process, *helper, *pe, *camera, &error));
     CHECK(process.read<mmod::Address>(camera->controller + viewField->offset).value_or(0) == pawn);
     CHECK(process.read<std::uint8_t>(movement + 0x201).value_or(0) == 1);  // walking again

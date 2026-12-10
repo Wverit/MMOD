@@ -12,6 +12,7 @@
 #include <QDir>
 #include <QDoubleSpinBox>
 #include <QLabel>
+#include <QSlider>
 #include <QMessageBox>
 #include <QApplication>
 #include <QTimer>
@@ -2362,6 +2363,25 @@ void MainWindowTest::unrealTools() {
     window.findChild<QTabWidget*>(QStringLiteral("mainTabs"))->setCurrentWidget(panel);
     panel->showPlayer();
     screenshot(&window, QStringLiteral("unreal-tab"));
+
+    {
+        // Photo tools: the lens only with the free camera on; the made-up game has no sun.
+        auto* fov = panel->findChild<QSlider*>(QStringLiteral("unrealPhotoFov"));
+        QVERIFY(fov && !fov->isEnabled());
+        QVERIFY(panel->findChild<QSlider*>(QStringLiteral("unrealSunHeight"))->isEnabled());
+        QString photoError;
+        QVERIFY(!panel->setLens(60, 0, 2.8, &photoError));
+        QVERIFY2(panel->setFreeCamera(true, &photoError), qPrintable(photoError));
+        QVERIFY(fov->isEnabled());
+        QCOMPARE(fov->value(), 90);  // the camera's own
+        QVERIFY2(panel->setLens(60, 350, 2.8, &photoError), qPrintable(photoError));
+        QCOMPARE(panel->findChild<QLabel*>(QStringLiteral("unrealPhotoLens"))->text(), QStringLiteral("60°, focus 3.5 m, f/2.8"));
+        QVERIFY(panel->setFreeCamera(false, &photoError));
+        QVERIFY(!fov->isEnabled());
+        QVERIFY(!panel->setSun(30, 90, &photoError));
+        QVERIFY2(photoError.contains(QStringLiteral("no sun")), qPrintable(photoError));
+        QVERIFY(!panel->findChild<QPushButton*>(QStringLiteral("unrealSunBack"))->isEnabled());
+    }
 
     QString error;
     const mmod::Address pawn = panel->reader()->player_pawn();

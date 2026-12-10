@@ -854,10 +854,30 @@ std::string scene(Runtime& r, const SceneMethods& m, const std::vector<std::stri
             }
             std::int32_t goId = 0;
             intResult(r, m.instanceId, go, &goId);
-            char text[256];
-            std::snprintf(text, sizeof text, "ok %d %.9g,%.9g,%.9g %.9g,%.9g,%.9g,%.9g %s", goId, at[0], at[1], at[2], rotation[0],
-                          rotation[1], rotation[2], rotation[3], was.c_str());
+            // The camera itself too (its field of view is changed by `freecam fov`), and the view
+            // it started with (-1: not known).
+            std::int32_t camId = 0;
+            intResult(r, m.instanceId, cam, &camId);
+            float fov = -1;
+            if (m.fieldOfView && invokeOk(r, m.fieldOfView, cam, nullptr, &boxed) && boxed) fov = *static_cast<float*>(r.unbox(boxed));
+            char text[320];
+            std::snprintf(text, sizeof text, "ok %d %.9g,%.9g,%.9g %.9g,%.9g,%.9g,%.9g %s %d %.9g", goId, at[0], at[1], at[2], rotation[0],
+                          rotation[1], rotation[2], rotation[3], was.c_str(), camId, fov);
             return text;
+        }
+        if (request[1] == "fov" && request.size() == 4) {
+            // The free camera's field of view (degrees).
+            std::int32_t id = static_cast<std::int32_t>(std::strtol(request[2].c_str(), nullptr, 10));
+            void* params[1] = {&id};
+            void* cam = nullptr;
+            float fov = 0;
+            if (!m.setFieldOfView) return "error this game's Unity can't change a camera's view";
+            if (!invokeOk(r, m.fromId, nullptr, params, &cam) || !cam || !r.isSubclass(r.classOf(cam), m.camera)) {
+                return "error the free camera is gone (the scene may have changed)";
+            }
+            if (!readFloats(request[3], &fov, 1) || fov < 1 || fov > 179) return "error bad field of view";
+            void* fp[1] = {&fov};
+            return invokeOk(r, m.setFieldOfView, cam, fp, &ignored) ? "ok" : "error Unity refused to change the camera's view";
         }
         if ((request[1] == "move" && request.size() == 5) || (request[1] == "off" && request.size() == 4)) {
             std::int32_t id = static_cast<std::int32_t>(std::strtol(request[2].c_str(), nullptr, 10));
@@ -884,7 +904,41 @@ std::string scene(Runtime& r, const SceneMethods& m, const std::vector<std::stri
             }
             return "ok";
         }
-        return "error usage: freecam on [pause] | move <id> <x,y,z> <x,y,z,w> | off <id> <time scale or ->";
+        return "error usage: freecam on [pause] | move <id> <x,y,z> <x,y,z,w> | fov <camera id> <degrees> | off <id> <time scale or ->";
+    }
+    if (what == "sun" && request.size() >= 2) {
+        // The scene's sun (RenderSettings.sun, a directional light): its rotation, read or set.
+        void* ignored = nullptr;
+        void* light = nullptr;
+        if (!m.getSun || !invokeOk(r, m.getSun, nullptr, nullptr, &light) || !light) return "error this scene has no sun (RenderSettings.sun)";
+        void* go = nullptr;
+        void* t = nullptr;
+        if (!invokeOk(r, m.ownerObject, light, nullptr, &go) || !go || !invokeOk(r, m.transform, go, nullptr, &t) || !t) {
+            return "error the sun has no object";
+        }
+        if (request[1] == "get") {
+            void* boxed = nullptr;
+            if (!m.rotation || !invokeOk(r, m.rotation, t, nullptr, &boxed) || !boxed) return "error the sun's rotation couldn't be read";
+            float q[4];
+            std::memcpy(q, r.unbox(boxed), 16);
+            char text[128];
+            std::snprintf(text, sizeof text, "ok %.9g,%.9g,%.9g,%.9g", q[0], q[1], q[2], q[3]);
+            return text;
+        }
+        if (request[1] == "set" && request.size() == 3) {
+            alignas(16) float q[4] = {};
+            const char* p = request[2].c_str();
+            for (int i = 0; i < 4; ++i) {
+                char* end = nullptr;
+                q[i] = std::strtof(p, &end);
+                if (end == p || !std::isfinite(q[i])) return "error bad sun rotation";
+                p = end;
+                if (i < 3 && *p++ != ',') return "error bad sun rotation";
+            }
+            void* rp[1] = {q};
+            return invokeOk(r, m.setRotation, t, rp, &ignored) ? "ok" : "error Unity refused to turn the sun";
+        }
+        return "error usage: sun get | sun set <x,y,z,w>";
     }
     if (what == "uncamera" && request.size() == 3) {
         if (!m.destroy) return "error this game's Unity can't take objects out";

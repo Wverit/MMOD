@@ -182,6 +182,7 @@ std::uint8_t* g_export_target = nullptr;  // KismetRenderingLibrary.ExportRender
 std::uint8_t* g_release_target = nullptr; // KismetRenderingLibrary.ReleaseRenderTarget2D (+0x108 = 1)
 std::uint8_t* g_camera_class = nullptr;   // SceneCapture2D
 std::uint8_t* g_camera_component_class = nullptr;
+std::uint8_t* g_lens_component_class = nullptr;  // CameraComponent (the free camera's lens)
 std::uint8_t* g_target_class = nullptr;
 std::uint8_t* g_plain_camera_class = nullptr;  // CameraActor (the free camera)
 std::uint8_t* g_hide_component = nullptr;  // SceneCaptureComponent.HideComponent (counted at +0x208)
@@ -281,6 +282,10 @@ void fake_process_event(void* self_object, void* function, void* params) {
             put<void*>(a, 0, fake_vtable());
             std::uint8_t* root = object("SceneComponent", g_scene_component_class, a, 0x200);
             put<void*>(a, 0x1A0, root);
+            std::uint8_t* lens = object("CameraComponent", g_lens_component_class, a, 0x400);
+            put<float>(lens, 0x200, 90.0f);  // FieldOfView
+            put<float>(lens, 0x2F0, 1.0f);   // PostProcessBlendWeight
+            put<void*>(a, 0x2B0, lens);
             std::memcpy(root + 0x128, p + 0x10 + 0x10, 12);
             put<void*>(p, 0x50, a);
         }
@@ -913,6 +918,22 @@ const FakeUnreal& build_fake_unreal() {
         add_property(rotator_struct, "Roll", "FloatProperty", 0x8, 4);
         // The free camera: a plain CameraActor, and where the player looks (ControlRotation).
         g_plain_camera_class = make_class("CameraActor", actor, 0x500);
+        // Its CameraComponent: FieldOfView and PostProcessSettings (depth of field flags and values).
+        std::uint8_t* post_process = object("PostProcessSettings", script_struct, g_package, 0x100);
+        put<std::int32_t>(post_process, kSize, 0x20);
+        std::uint8_t* focal_flag = add_property(post_process, "bOverride_DepthOfFieldFocalDistance", "BoolProperty", 0x00, 1);
+        put<std::uint8_t>(focal_flag, kExtra + 1, 0);
+        put<std::uint8_t>(focal_flag, kExtra + 2, 1);
+        std::uint8_t* fstop_flag = add_property(post_process, "bOverride_DepthOfFieldFstop", "BoolProperty", 0x00, 1);
+        put<std::uint8_t>(fstop_flag, kExtra + 1, 0);
+        put<std::uint8_t>(fstop_flag, kExtra + 2, 2);
+        add_property(post_process, "DepthOfFieldFocalDistance", "FloatProperty", 0x10, 4);
+        add_property(post_process, "DepthOfFieldFstop", "FloatProperty", 0x14, 4);
+        g_lens_component_class = make_class("CameraComponent", scene_component, 0x400);
+        add_property(g_lens_component_class, "FieldOfView", "FloatProperty", 0x200, 4);
+        add_property(g_lens_component_class, "PostProcessBlendWeight", "FloatProperty", 0x2F0, 4);
+        add_property(g_lens_component_class, "PostProcessSettings", "StructProperty", 0x300, 0x20, post_process);
+        add_property(g_plain_camera_class, "CameraComponent", "ObjectProperty", 0x2B0, 8, g_lens_component_class);
         add_property(controller_class, "ControlRotation", "StructProperty", 0x520, 12, rotator_struct);
         put<float>(controller, 0x520, -10.0f);
         put<float>(controller, 0x524, 45.0f);

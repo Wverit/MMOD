@@ -13,6 +13,9 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QSignalBlocker>
+#include <QSlider>
+#include <QTimer>
 #include <QTreeWidget>
 #include <QVBoxLayout>
 
@@ -75,6 +78,50 @@ UnitySceneView::UnitySceneView(QWidget* parent) : QWidget(parent) {
     top->addWidget(mapButton_);
     top->addWidget(refresh_);
     layout->addLayout(top);
+    // Photo tools: the free camera's view (while it's on) and the scene's sun.
+    auto* photo = new QHBoxLayout;
+    auto slider = [photo](const QString& label, const char* name, int low, int high, int value, const QString& tip) {
+        auto* text = new QLabel(label);
+        auto* s = new QSlider(Qt::Horizontal);
+        s->setObjectName(QLatin1String(name));
+        s->setRange(low, high);
+        s->setValue(value);
+        s->setToolTip(tip);
+        text->setToolTip(tip);
+        photo->addWidget(text);
+        photo->addWidget(s, 1);
+        return s;
+    };
+    fovSlider_ = slider(tr("View"), "unityPhotoFov", 20, 140, 60, tr("The free camera's field of view: narrow (zoomed in) to wide"));
+    sunHeight_ = slider(tr("Sun height"), "unitySunHeight", -10, 90, 45,
+                        tr("Turns the scene's sun (its main directional light): how high above the horizon. Games with "
+                           "their own day and night cycle turn it back"));
+    sunDirection_ = slider(tr("Sun direction"), "unitySunDirection", 0, 359, 0, tr("Where the sun is, around the horizon"));
+    sunBack_ = new QPushButton(tr("Sun back"));
+    sunBack_->setObjectName(QStringLiteral("unitySunBack"));
+    sunBack_->setToolTip(tr("Puts the sun back where the game had it"));
+    photo->addWidget(sunBack_);
+    layout->addLayout(photo);
+    auto* fovTimer = new QTimer(this);
+    fovTimer->setSingleShot(true);
+    fovTimer->setInterval(40);
+    auto* sunTimer = new QTimer(this);
+    sunTimer->setSingleShot(true);
+    sunTimer->setInterval(80);
+    connect(fovSlider_, &QSlider::valueChanged, fovTimer, qOverload<>(&QTimer::start));
+    for (auto* s : {sunHeight_, sunDirection_}) connect(s, &QSlider::valueChanged, sunTimer, qOverload<>(&QTimer::start));
+    connect(fovTimer, &QTimer::timeout, this, [this] {
+        QString error;
+        if (freeCameraOn() && !setFov(fovSlider_->value(), &error)) status_->setText(error);
+    });
+    connect(sunTimer, &QTimer::timeout, this, [this] {
+        QString error;
+        if (!setSun(sunHeight_->value(), sunDirection_->value(), &error)) status_->setText(error);
+    });
+    connect(sunBack_, &QPushButton::clicked, this, [this] {
+        QString error;
+        if (!restoreSun(&error)) status_->setText(error);
+    });
 
     tree_ = new QTreeWidget;
     tree_->setObjectName(QStringLiteral("unitySceneTree"));
@@ -128,6 +175,7 @@ UnitySceneView::UnitySceneView(QWidget* parent) : QWidget(parent) {
         }
         freeCamBox_->setChecked(freeCameraOn());
         pauseBox_->setEnabled(!freeCameraOn() && client_);
+        updatePhoto();
     });
     connect(mapButton_, &QPushButton::clicked, this, [this] {
         QString why;
@@ -153,6 +201,7 @@ UnitySceneView::UnitySceneView(QWidget* parent) : QWidget(parent) {
 
 void UnitySceneView::setClient(std::shared_ptr<mmod::mono::Client> client) {
     setFreeCamera(false, false);  // with the old connection, while it's there
+    restoreSun();
     client_ = std::move(client);
     tree_->clear();
     refresh_->setEnabled(client_ != nullptr);
@@ -162,6 +211,7 @@ void UnitySceneView::setClient(std::shared_ptr<mmod::mono::Client> client) {
     pauseBox_->setEnabled(client_ != nullptr);
     status_->setText(client_ ? tr("Press Refresh to read the game's scenes.")
                              : tr("Connect to the game's C# code to see its scenes."));
+    updatePhoto();
 }
 
 void UnitySceneView::fill(QTreeWidgetItem* item, const void* p) {
@@ -248,6 +298,7 @@ int UnitySceneView::showComponents(qint32 id) {
 
 void UnitySceneView::setProcess(mmod::Process* process) {
     setFreeCamera(false, false);  // its thread uses the old game
+    restoreSun();
     freeCamBox_->setChecked(false);
     if (map_) {
         map_->waitForLoad();
@@ -765,6 +816,7 @@ void flyFreeCamera(mmod::Process* process, mmod::mono::Client::FreeCamera camera
 
 UnitySceneView::~UnitySceneView() {
     setFreeCamera(false, false);
+    restoreSun();
 }
 
 bool UnitySceneView::setFreeCamera(bool on, bool pause, QString* error) {
@@ -779,6 +831,7 @@ bool UnitySceneView::setFreeCamera(bool on, bool pause, QString* error) {
             emit logMessage(tr("Free camera: couldn't take it out (%1).").arg(QString::fromStdString(e)));
         }
         freeCam_.reset();
+        updatePhoto();
         return true;
     }
     if (freeCam_) return true;
@@ -794,12 +847,71 @@ bool UnitySceneView::setFreeCamera(bool on, bool pause, QString* error) {
     }
     freeCam_ = std::make_unique<FreeCam>();
     freeCam_->camera = *camera;
+    if (camera->fov > 0) {
+        const QSignalBlocker block(fovSlider_);
+        fovSlider_->setValue(qRound(camera->fov));
+    }
     freeCam_->thread = std::thread(flyFreeCamera, process_, *camera, &freeCam_->run);
+    updatePhoto();
     emit logMessage(pause ? tr("Free camera on, the game paused: WASD, Space and Ctrl move it while the game is in front "
                                "(Shift: faster; the mouse looks around).")
                           : tr("Free camera on: WASD, Space and Ctrl move it while the game is in front (Shift: faster; "
                                "the mouse looks around)."));
     return true;
+}
+
+void UnitySceneView::updatePhoto() {
+    fovSlider_->setEnabled(freeCameraOn());
+    sunHeight_->setEnabled(client_ != nullptr);
+    sunDirection_->setEnabled(client_ != nullptr);
+    sunBack_->setEnabled(client_ != nullptr && sunWas_.has_value());
+}
+
+bool UnitySceneView::setFov(double degrees, QString* error) {
+    if (!freeCam_ || !client_) {
+        if (error) *error = tr("Tick Free camera first.");
+        return false;
+    }
+    std::string e;
+    if (!client_->free_camera_fov(freeCam_->camera, degrees, &e)) {
+        if (error) *error = QString::fromStdString(e);
+        return false;
+    }
+    return true;
+}
+
+bool UnitySceneView::setSun(double height, double direction, QString* error) {
+    if (!client_) {
+        if (error) *error = tr("Connect to the game's C# code first.");
+        return false;
+    }
+    std::string e;
+    if (!sunWas_) {
+        sunWas_ = client_->sun_rotation(&e);
+        if (!sunWas_) {
+            if (error) *error = QString::fromStdString(e);
+            return false;
+        }
+        emit logMessage(tr("Sun: turning the scene's sun; Sun back puts it where the game had it."));
+    }
+    // A light shines along its forward direction: pitched down by the sun's height.
+    if (!client_->set_sun_rotation(mmod::free_look::to_unity({direction, height}), &e)) {
+        if (error) *error = QString::fromStdString(e);
+        return false;
+    }
+    updatePhoto();
+    return true;
+}
+
+bool UnitySceneView::restoreSun(QString* error) {
+    if (!sunWas_) return true;
+    std::string e;
+    const bool ok = client_ && client_->set_sun_rotation(*sunWas_, &e);
+    sunWas_.reset();
+    updatePhoto();
+    if (ok) emit logMessage(tr("Sun: back where the game had it."));
+    else if (error && client_) *error = QString::fromStdString(e);
+    return ok || !client_;
 }
 
 }  // namespace mmod::app

@@ -216,6 +216,32 @@ bool move_free_camera(const Reader& reader, const Process& process, HelperConnec
 bool stop_free_camera(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
                       const FreeCamera& camera, std::string* error);
 
+// ---- Photo tools for the free camera ----
+
+// The free camera's lens: its field of view (degrees), and depth of field focused `focus` units
+// (centimetres) away with aperture `fstop` (smaller: more blur); focus 0 switches depth of field
+// off. Written into its CameraComponent (FieldOfView and PostProcessSettings), which the engine
+// reads each frame. Games set to low effects may draw no depth of field.
+bool set_free_camera_lens(const Reader& reader, Process& process, const FreeCamera& camera, double fov, double focus,
+                          double fstop, std::string* error);
+std::optional<double> free_camera_fov(const Reader& reader, const Process& process, const FreeCamera& camera);
+
+// The sun: the world's directional lights that can move, each with the rotation it had (pitch,
+// yaw, roll), so it can be put back. Games that move their own sun (a day and night cycle) set it
+// again each frame; then the sun can't be held.
+struct SunLight {
+    Address actor = 0;
+    Position rotation;
+};
+std::vector<SunLight> find_suns(const Reader& reader, const Process& process, HelperConnection& helper,
+                                const ProcessEventInfo& pe, std::string* error);
+// Points the suns `height` degrees above the horizon (90: straight down), from `direction`
+// degrees around (0 to 360).
+bool set_suns(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
+              const std::vector<SunLight>& suns, double height, double direction, std::string* error);
+bool restore_suns(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
+                  const std::vector<SunLight>& suns, std::string* error);
+
 // ---- Fly and through walls ----
 
 struct MoveState {

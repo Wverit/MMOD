@@ -1372,6 +1372,170 @@ bool move_free_camera(const Reader& reader, const Process& process, HelperConnec
     return true;
 }
 
+namespace {
+
+// The free camera's CameraComponent (CameraActor.CameraComponent).
+Address cameraComponent(const Reader& reader, const Process& process, const FreeCamera& cam) {
+    if (!cam.camera || !reader.is_object(cam.camera)) return 0;
+    const auto field = reader.find_property(reader.class_of(cam.camera), "CameraComponent");
+    if (!field) return 0;
+    const Address component = process.read<Address>(cam.camera + static_cast<Address>(field->offset)).value_or(0);
+    return reader.is_object(component) ? component : 0;
+}
+
+// Sets (or clears) a PostProcessSettings bOverride_ flag and, when set, writes its float value.
+bool writeOverride(const Reader& reader, Process& process, Address settings, Address settingsType, const char* name,
+                   bool on, double value) {
+    const auto flag = reader.find_property(settingsType, std::string("bOverride_") + name);
+    const auto field = reader.find_property(settingsType, name);
+    if (!flag || !field) return false;
+    const Address flagAt = settings + static_cast<Address>(flag->offset) + flag->bool_byte_offset;
+    const std::uint8_t mask = flag->bool_mask ? flag->bool_mask : 0xFF;
+    const std::uint8_t old = process.read<std::uint8_t>(flagAt).value_or(0);
+    const std::uint8_t byte = static_cast<std::uint8_t>(on ? (old | mask) : (old & ~mask));
+    if (!process.write(flagAt, byte)) return false;
+    if (!on) return true;
+    const Address at = settings + static_cast<Address>(field->offset);
+    if (field->type == "DoubleProperty") return process.write(at, value);
+    return process.write(at, static_cast<float>(value));
+}
+
+}  // namespace
+
+std::optional<double> free_camera_fov(const Reader& reader, const Process& process, const FreeCamera& cam) {
+    const Address component = cameraComponent(reader, process, cam);
+    const auto fov = component ? reader.find_property(reader.class_of(component), "FieldOfView") : std::nullopt;
+    if (!fov) return std::nullopt;
+    const Address at = component + static_cast<Address>(fov->offset);
+    if (fov->type == "DoubleProperty") return process.read<double>(at);
+    if (const auto v = process.read<float>(at)) return *v;
+    return std::nullopt;
+}
+
+bool set_free_camera_lens(const Reader& reader, Process& process, const FreeCamera& cam, double fov, double focus,
+                          double fstop, std::string* error) {
+    const Address component = cameraComponent(reader, process, cam);
+    if (!component) {
+        *error = "The free camera isn't there any more.";
+        return false;
+    }
+    const Address type = reader.class_of(component);
+    const auto fovField = reader.find_property(type, "FieldOfView");
+    if (!fovField) {
+        *error = "This game's camera has no field of view MMOD can change.";
+        return false;
+    }
+    const Address fovAt = component + static_cast<Address>(fovField->offset);
+    const double clamped = std::clamp(fov, 5.0, 170.0);
+    const bool fovOk = fovField->type == "DoubleProperty" ? process.write(fovAt, clamped)
+                                                          : process.write(fovAt, static_cast<float>(clamped));
+    if (!fovOk) {
+        *error = "MMOD couldn't change the camera's field of view.";
+        return false;
+    }
+    const auto settings = reader.find_property(type, "PostProcessSettings");
+    if (!settings || !settings->struct_type) {
+        if (focus > 0) {
+            *error = "This game's camera has no depth of field settings.";
+            return false;
+        }
+        return true;
+    }
+    const Address base = component + static_cast<Address>(settings->offset);
+    const bool on = focus > 0;
+    const bool dof = writeOverride(reader, process, base, settings->struct_type, "DepthOfFieldFocalDistance", on, focus) &&
+                     writeOverride(reader, process, base, settings->struct_type, "DepthOfFieldFstop", on, std::clamp(fstop, 0.7, 32.0));
+    if (on) {
+        // The camera's own settings count fully (its PostProcessBlendWeight, normally 1 already).
+        if (const auto weight = reader.find_property(type, "PostProcessBlendWeight")) {
+            process.write(component + static_cast<Address>(weight->offset), 1.0f);
+        }
+    }
+    if (!dof && on) {
+        *error = "This game's camera has no depth of field settings MMOD knows.";
+        return false;
+    }
+    return true;
+}
+
+namespace {
+
+std::optional<Position> actorRotation(const Reader& reader, const Process& process, HelperConnection& helper,
+                                      const ProcessEventInfo& pe, Address actor, std::string* error) {
+    const auto get = function_named(reader, process, pe, actor, "K2_GetActorRotation");
+    if (!get || get->params.empty() || !get->params.back().returned) {
+        *error = "This actor has no K2_GetActorRotation.";
+        return std::nullopt;
+    }
+    const auto after = call_function_raw(reader, process, helper, pe, actor, *get, {}, error);
+    if (!after) return std::nullopt;
+    const auto& ret = get->params.back();
+    return readVector(reader, ret.property, after->data() + ret.offset);  // Pitch, Yaw, Roll
+}
+
+bool setActorRotation(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
+                      Address actor, const Position& rotation, std::string* error) {
+    const auto set = function_named(reader, process, pe, actor, "K2_SetActorRotation");
+    if (!set) {
+        *error = "This light can't be turned (no K2_SetActorRotation).";
+        return false;
+    }
+    std::vector<std::string> args;
+    for (const auto& p : set->params) {
+        if (!p.input) continue;
+        if (p.type == "StructProperty") args.push_back(rotation.text());
+        else if (p.name == "bTeleportPhysics") args.push_back("true");
+        else args.push_back("0");
+    }
+    return call_function(reader, process, helper, pe, actor, *set, args, error).has_value();
+}
+
+}  // namespace
+
+std::vector<SunLight> find_suns(const Reader& reader, const Process& process, HelperConnection& helper,
+                                const ProcessEventInfo& pe, std::string* error) {
+    std::vector<SunLight> suns;
+    for (const auto& light : reader.instances_of("DirectionalLight", 16)) {
+        // Only lights that can move (the light component's Mobility: 2 = Movable); static ones
+        // are baked into the level's lighting.
+        const auto componentField = reader.find_property(reader.class_of(light.address), "LightComponent");
+        Address component = 0;
+        if (componentField) component = process.read<Address>(light.address + static_cast<Address>(componentField->offset)).value_or(0);
+        if (component && reader.is_object(component)) {
+            if (const auto mobility = reader.find_property(reader.class_of(component), "Mobility")) {
+                if (process.read<std::uint8_t>(component + static_cast<Address>(mobility->offset)).value_or(0) != 2) continue;
+            }
+        }
+        std::string why;
+        const auto rotation = actorRotation(reader, process, helper, pe, light.address, &why);
+        if (!rotation) continue;
+        suns.push_back({light.address, *rotation});
+    }
+    if (suns.empty()) *error = "This level has no sun MMOD can move (no directional light that can move).";
+    return suns;
+}
+
+bool set_suns(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
+              const std::vector<SunLight>& suns, double height, double direction, std::string* error) {
+    bool ok = !suns.empty();
+    for (const auto& sun : suns) {
+        if (!reader.is_object(sun.actor)) continue;
+        // A light shines along its forward direction: pitched down by the sun's height.
+        const Position rotation{-std::clamp(height, -90.0, 90.0), std::fmod(direction, 360.0), sun.rotation.z};
+        ok = setActorRotation(reader, process, helper, pe, sun.actor, rotation, error) && ok;
+    }
+    return ok;
+}
+
+bool restore_suns(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
+                  const std::vector<SunLight>& suns, std::string* error) {
+    bool ok = true;
+    for (const auto& sun : suns) {
+        if (reader.is_object(sun.actor)) ok = setActorRotation(reader, process, helper, pe, sun.actor, sun.rotation, error) && ok;
+    }
+    return ok;
+}
+
 bool stop_free_camera(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
                       const FreeCamera& cam, std::string* error) {
     bool ok = true;

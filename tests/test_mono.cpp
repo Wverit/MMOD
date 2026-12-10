@@ -726,6 +726,21 @@ TEST_CASE("Unity (IL2CPP): the free camera, with the game's time stopped") {
     node = game.client->scene_object(camera->object, &error);
     REQUIRE(node);
     CHECK(node->position == "5,2,-5");
+    // Its view: the main camera's (copied), then narrower.
+    CHECK(camera->camera != 0);
+    CHECK(camera->fov == 60.0);
+    REQUIRE(game.client->free_camera_fov(*camera, 35, &error));
+    CHECK(game.client->call("UnityEngine.Object:FindObjectFromInstanceID", {std::to_string(camera->camera)}, &error).has_value());
+    CHECK_FALSE(game.client->free_camera_fov(*camera, 500, &error));
+    // The sun: read, turned, read back.
+    const auto sun = game.client->sun_rotation(&error);
+    REQUIRE(sun);
+    CHECK(*sun == std::array<double, 4>{0, 0, 0, 1});
+    const auto low = to_unity(Look{90, 10});
+    REQUIRE(game.client->set_sun_rotation(low, &error));
+    const auto turnedSun = game.client->sun_rotation(&error);
+    REQUIRE(turnedSun);
+    for (int i = 0; i < 4; ++i) CHECK(std::abs((*turnedSun)[i] - low[i]) < 1e-6);
     // Off: the camera gone, the game's time going again.
     REQUIRE(game.client->free_camera_stop(*camera, &error));
     CHECK_FALSE(game.client->scene_object(camera->object, &error));

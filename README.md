@@ -134,11 +134,19 @@ the source and how to contribute.
   through it; fly it with **WASD**, **Space** and **Ctrl** (**Shift**: faster) while the game is in
   front, and look around with the mouse as usual. Your character holds still meanwhile (its
   movement is set to none). Untick it (or detach) and your own view and movement come back.
+  The photo row under it changes the free camera's lens: **View** (narrow to wide), **Focus** (depth
+  of field: how far away it focuses; all the way left is off) and **Blur** (how much what's out of
+  focus blurs). **Sun height** and **Sun direction** turn the level's sun (a directional light that
+  can move), with or without the free camera, and **Sun back** puts it where the game had it. Games
+  with their own day and night cycle turn their sun back each frame, and games set to low effects
+  may draw no depth of field.
 - **Free camera (Unity tab, Scene page):** the same for Unity games. MMOD puts a camera of its own
   where the game's camera is, set up the same way, and the game is shown through it; fly it with
   **WASD**, **Space** and **Ctrl** (**Shift**: faster) and turn it with the mouse while the game is
   in front. The game's own camera and player stay where they are. Tick **Pause the game** first to
   stop the game's time meanwhile. Untick it (or disconnect) and the game's view and time come back.
+  Under it, **View** changes the free camera's field of view, and **Sun height**, **Sun direction**
+  and **Sun back** turn the scene's sun (its main directional light) and put it back.
 - **Find a value… (Scanner tab):** a step-by-step guide for one value. Name it (Health, Ammo, Money)
   and type the number the game shows; it scans, asks you to change it in the game and type the new
   number, and repeats until a few places are left, then adds them to the address list. For a bar

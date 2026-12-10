@@ -743,9 +743,10 @@ std::optional<Client::FreeCamera> Client::free_camera_start(bool pause, std::str
     if (!reply) return std::nullopt;
     FreeCamera camera;
     char scale[32] = {};
-    if (std::sscanf(reply->c_str(), "%d %lf,%lf,%lf %lf,%lf,%lf,%lf %31s", &camera.object, &camera.at[0], &camera.at[1],
-                    &camera.at[2], &camera.rotation[0], &camera.rotation[1], &camera.rotation[2], &camera.rotation[3], scale) != 9 ||
-        !camera.object) {
+    const int read = std::sscanf(reply->c_str(), "%d %lf,%lf,%lf %lf,%lf,%lf,%lf %31s %d %lf", &camera.object, &camera.at[0],
+                                 &camera.at[1], &camera.at[2], &camera.rotation[0], &camera.rotation[1], &camera.rotation[2],
+                                 &camera.rotation[3], scale, &camera.camera, &camera.fov);
+    if (read < 9 || !camera.object) {
         if (error) *error = "The helper's answer wasn't understood: " + *reply;
         return std::nullopt;
     }
@@ -763,6 +764,33 @@ bool Client::free_camera_move(const FreeCamera& camera, const std::array<double,
 
 bool Client::free_camera_stop(const FreeCamera& camera, std::string* error) {
     return ask("scene freecam\toff\t" + std::to_string(camera.object) + "\t" + camera.time_scale, error).has_value();
+}
+
+bool Client::free_camera_fov(const FreeCamera& camera, double degrees, std::string* error) {
+    if (!camera.camera) {
+        if (error) *error = "This free camera's view can't be changed (MMOD's helper in the game is older).";
+        return false;
+    }
+    char text[96];
+    std::snprintf(text, sizeof text, "scene freecam\tfov\t%d\t%.9g", camera.camera, degrees);
+    return ask(text, error).has_value();
+}
+
+std::optional<std::array<double, 4>> Client::sun_rotation(std::string* error) {
+    const auto reply = ask("scene sun\tget", error);
+    if (!reply) return std::nullopt;
+    std::array<double, 4> q{};
+    if (std::sscanf(reply->c_str(), "%lf,%lf,%lf,%lf", &q[0], &q[1], &q[2], &q[3]) != 4) {
+        if (error) *error = "The helper's answer wasn't understood: " + *reply;
+        return std::nullopt;
+    }
+    return q;
+}
+
+bool Client::set_sun_rotation(const std::array<double, 4>& q, std::string* error) {
+    char text[160];
+    std::snprintf(text, sizeof text, "scene sun\tset\t%.9g,%.9g,%.9g,%.9g", q[0], q[1], q[2], q[3]);
+    return ask(text, error).has_value();
 }
 
 bool Client::map_camera_stop(const MapCamera& camera, std::string* error) {

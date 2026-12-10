@@ -167,6 +167,13 @@ struct CameraObject {
     std::int32_t renders;
     RenderTextureObject* target;
     float depth = 0;
+    float fov = 60;
+};
+// The scene's sun (RenderSettings.sun): a Light component on the "Light" object.
+struct LightObject {
+    void* klass;
+    void* monitor;
+    GameObjectObject* owner;
 };
 struct RenderTextureObject {
     void* klass;
@@ -281,6 +288,9 @@ void* cameraMain(void*, void**, void**);
 void* tRotation(void* self, void**, void**);
 void* tSetRotation(void* self, void** params, void**);
 void* camDepth(void* self, void**, void**);
+void* camFov(void* self, void**, void**);
+void* camSetFov(void* self, void** params, void**);
+void* renderSun(void*, void**, void**);
 void* camSetDepth(void* self, void** params, void**);
 void* objectDestroy(void*, void** params, void**);
 void* tRoot(void* self, void**, void**);
@@ -317,6 +327,8 @@ struct World {
     Class physics{"UnityEngine", "Physics", &unity, 0x0200000C, &object, nullptr, kHeader, false, nullptr, {}, {}};
     // The game's speed and gravity (what the cheat library's Unity cheats change).
     Class time{"UnityEngine", "Time", &unity, 0x0200000D, &object, nullptr, kHeader, false, nullptr, {}, {}};
+    Class light{"UnityEngine", "Light", &unity, 0x0200000E, &behaviour, nullptr, sizeof(LightObject), false, nullptr, {}, {}};
+    Class renderSettings{"UnityEngine", "RenderSettings", &unity, 0x0200000F, &uobject, nullptr, kHeader, false, nullptr, {}, {}};
     Class single_box{"System", "Single", &corlib, 0x02000006, &object, nullptr, kHeader + 4, true, nullptr, {}, {}};
     float time_scale = 1.0f;
     float gravity_now[3] = {0.0f, -9.81f, 0.0f};
@@ -339,7 +351,8 @@ struct World {
     World() {
         for (Class* c : {&object, &string, &player, &inventory, &manager, &difficulty, &settings, &obf, &int32_box, &vec2,
                          &uobject, &gameObject, &component, &transform, &vector3, &sceneStruct, &sceneManager, &array,
-                         &healthComponent, &behaviour, &camera, &renderTexture, &physics, &time, &single_box}) {
+                         &healthComponent, &behaviour, &camera, &renderTexture, &physics, &time, &single_box, &light,
+                         &renderSettings}) {
             c->type = {c->value_type ? 0x11 : 0x12, nullptr, c};
         }
         object.type.name = "System.Object";
@@ -355,8 +368,10 @@ struct World {
         settings.flags = 0x100002;
         corlib.classes = {&object, &string, &int32_box, &array, &single_box};
         unity.classes = {&uobject, &gameObject, &component, &transform, &vector3, &sceneStruct, &sceneManager,
-                         &behaviour, &camera, &renderTexture, &physics, &time};
+                         &behaviour, &camera, &renderTexture, &physics, &time, &light, &renderSettings};
         time.type.name = "UnityEngine.Time";
+        light.type.name = "UnityEngine.Light";
+        renderSettings.type.name = "UnityEngine.RenderSettings";
         single_box.type = {0x0C, "System.Single", &single_box};
         behaviour.type.name = "UnityEngine.Behaviour";
         camera.type.name = "UnityEngine.Camera";
@@ -407,7 +422,9 @@ struct World {
             m(gameObject, "FindGameObjectsWithTag", &array.type, {&string.type}, 0x96, &goWithTag);
             m(renderTexture, ".ctor", &nothing, {&int32, &int32, &int32}, 0x1886, &rtCtor);
             m(camera, "set_targetTexture", &nothing, {&renderTexture.type}, 0x886, &camSetTarget);
-            m(camera, "set_fieldOfView", &nothing, {&single}, 0x886, &nothingCall);
+            m(camera, "set_fieldOfView", &nothing, {&single}, 0x886, &camSetFov);
+            m(camera, "get_fieldOfView", &single, {}, 0x886, &camFov);
+            m(renderSettings, "get_sun", &light.type, {}, 0x896, &renderSun);
             m(camera, "set_nearClipPlane", &nothing, {&single}, 0x886, &nothingCall);
             m(camera, "set_farClipPlane", &nothing, {&single}, 0x886, &nothingCall);
             m(camera, "Render", &nothing, {}, 0x86, &camRender);
@@ -698,6 +715,15 @@ void* tSetRotation(void* self, void** params, void**) {
     return nullptr;
 }
 void* camDepth(void* self, void**, void**) { return new FloatBox{&world().single_box, nullptr, static_cast<CameraObject*>(self)->depth}; }
+void* camFov(void* self, void**, void**) { return new FloatBox{&world().single_box, nullptr, static_cast<CameraObject*>(self)->fov}; }
+void* camSetFov(void* self, void** params, void**) {
+    static_cast<CameraObject*>(self)->fov = *static_cast<float*>(params[0]);
+    return nullptr;
+}
+void* renderSun(void*, void**, void**) {
+    static LightObject* sun = new LightObject{&world().light, nullptr, static_cast<GameObjectObject*>(byId(-1003))};
+    return sun;
+}
 void* camSetDepth(void* self, void** params, void**) {
     static_cast<CameraObject*>(self)->depth = *static_cast<float*>(params[0]);
     return nullptr;

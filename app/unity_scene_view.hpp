@@ -4,6 +4,7 @@
 #include <QWidget>
 
 #include <memory>
+#include <array>
 #include <optional>
 #include <utility>
 
@@ -12,6 +13,7 @@ class Client;
 }
 
 class QCheckBox;
+class QSlider;
 class QLabel;
 class QListWidget;
 class QPushButton;
@@ -60,6 +62,11 @@ public:
     // game's time meanwhile. Off puts the game's own view (and time) back. False with *error.
     bool setFreeCamera(bool on, bool pause, QString* error = nullptr);
     bool freeCameraOn() const { return freeCam_ != nullptr; }
+    // Photo tools: the free camera's field of view (degrees), and the scene's sun (height above
+    // the horizon and direction, in degrees) until restoreSun puts it back.
+    bool setFov(double degrees, QString* error = nullptr);
+    bool setSun(double height, double direction, QString* error = nullptr);
+    bool restoreSun(QString* error = nullptr);
     // Lists an object's components under the tree (also when it's selected); how many.
     int showComponents(qint32 id);
 
@@ -81,6 +88,13 @@ private:
     QPushButton* mapButton_ = nullptr;
     QCheckBox* freeCamBox_ = nullptr;
     QCheckBox* pauseBox_ = nullptr;
+    // Photo tools: the free camera's view and the scene's sun.
+    QSlider* fovSlider_ = nullptr;
+    QSlider* sunHeight_ = nullptr;
+    QSlider* sunDirection_ = nullptr;
+    QPushButton* sunBack_ = nullptr;
+    std::optional<std::array<double, 4>> sunWas_;  // the sun as the game had it (while MMOD moved it)
+    void updatePhoto();
     struct FreeCam;  // the camera and the thread flying it
     std::unique_ptr<FreeCam> freeCam_;
     QTreeWidget* tree_ = nullptr;

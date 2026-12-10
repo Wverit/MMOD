@@ -15,6 +15,10 @@
 - **Save .usmap (Unreal tab):** saves a running Unreal game's mappings file: every class, struct
   and enum with its fields' names and types (enum values included where they skip), which FModel
   and other asset tools need to open most Unreal 5 games' files. Agents: `unreal_save_usmap`.
+- **Photo tools for the free cameras.** Unreal tab: **View** (field of view), **Focus** and
+  **Blur** (depth of field) for the free camera, and **Sun height** and **Sun direction** for the
+  level's sun (a directional light that can move), with **Sun back**. Unity tab (Scene page):
+  **View** for the free camera, and the same sun controls for the scene's sun.
 - **Tests:** the "downloaded from the internet" check is tested on a text file, not on a DLL
   marked as downloaded (antivirus cloud lookups flagged that copy).
 

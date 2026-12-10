@@ -161,6 +161,7 @@ struct SceneMethods {
     void* allCameras = nullptr;        // Camera:get_allCameras (the ones switched on)
     void* targetTexture = nullptr;     // Camera:get_targetTexture
     void* cullingMask = nullptr;       // Camera:get_cullingMask
+    void* fieldOfView = nullptr;       // Camera:get_fieldOfView
     std::string missing;          // a needed one the game doesn't have ("" if all are there)
 };
 

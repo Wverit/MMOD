@@ -877,6 +877,43 @@ int wmain(int argc, wchar_t** argv) {
             Sleep(300);
             std::printf("stopped\n");
         }
+        if (argc >= 4 && std::wstring(argv[3]) == L"photo") {
+            // Photo tools: the free camera with a narrow view and depth of field, the sun low in the
+            // east; held for a screenshot (MMOD_PROBE_HOLD ms), then all put back.
+            auto cam = mmod::unreal::start_free_camera(*reader, process, *helper, *pe, &why);
+            if (!cam) {
+                std::printf("free camera: %s\n", why.c_str());
+                return 1;
+            }
+            const auto rot = mmod::unreal::view_rotation(*reader, process, *cam);
+            mmod::unreal::move_free_camera(*reader, process, *helper, *pe, *cam, {cam->at.x, cam->at.y, cam->at.z + 150},
+                                           rot ? *rot : mmod::unreal::Position{}, &why);
+            const auto fov = mmod::unreal::free_camera_fov(*reader, process, *cam);
+            std::printf("camera fov %.1f\n", fov ? *fov : -1.0);
+            const double newFov = argc >= 5 ? _wtof(argv[4]) : 60;
+            const double focus = argc >= 6 ? _wtof(argv[5]) : 300;
+            if (!mmod::unreal::set_free_camera_lens(*reader, process, *cam, newFov, focus, 1.4, &why)) std::printf("lens: %s\n", why.c_str());
+            std::printf("fov now %.1f\n", mmod::unreal::free_camera_fov(*reader, process, *cam).value_or(-1));
+            const auto suns = mmod::unreal::find_suns(*reader, process, *helper, *pe, &why);
+            std::printf("%zu sun(s)%s%s\n", suns.size(), suns.empty() ? ": " : "", suns.empty() ? why.c_str() : "");
+            for (const auto& sun : suns) std::printf("  %s at pitch %.1f yaw %.1f\n", reader->object_name(sun.actor).c_str(), sun.rotation.x, sun.rotation.y);
+            const char* height = std::getenv("MMOD_PROBE_SUN");
+            if (!suns.empty() && height && !mmod::unreal::set_suns(*reader, process, *helper, *pe, suns, std::atof(height), 90, &why)) {
+                std::printf("sun: %s\n", why.c_str());
+            }
+            if (height) {
+                for (const auto& sun : mmod::unreal::find_suns(*reader, process, *helper, *pe, &why)) {
+                    std::printf("  now %s at pitch %.1f yaw %.1f\n", reader->object_name(sun.actor).c_str(), sun.rotation.x, sun.rotation.y);
+                }
+            }
+            std::fflush(stdout);
+            const char* hold = std::getenv("MMOD_PROBE_HOLD");
+            Sleep(hold ? std::atoi(hold) : 4000);
+            if (!suns.empty() && !mmod::unreal::restore_suns(*reader, process, *helper, *pe, suns, &why)) std::printf("sun back: %s\n", why.c_str());
+            if (!mmod::unreal::stop_free_camera(*reader, process, *helper, *pe, *cam, &why)) std::printf("stop: %s\n", why.c_str());
+            std::printf("all back\n");
+            return 0;
+        }
         if (argc >= 4 && std::wstring(argv[3]) == L"go") {
             // As the map's double-click does: onto the ground 20 m east, look, then back where we were.
             const auto z = mmod::unreal::ground_height(*reader, process, *helper, *pe, at->x + 2000, at->y, at->z + 5000, at->z - 20000, &why);

@@ -21,6 +21,7 @@
 
 class QCheckBox;
 class QLabel;
+class QSlider;
 class QLineEdit;
 class QPushButton;
 class QTableWidget;
@@ -88,6 +89,12 @@ public:
     // the player holds still; off puts the player's own view back.
     bool setFreeCamera(bool on, QString* error = nullptr);
     bool freeCameraOn() const { return freeCamera_.has_value(); }
+    // Photo tools: the free camera's lens (field of view in degrees; focus in centimetres, 0 for
+    // no depth of field; aperture as an f-number), and the sun (height above the horizon and
+    // direction, in degrees) until restoreSun puts it back.
+    bool setLens(double fov, double focus, double fstop, QString* error = nullptr);
+    bool setSun(double height, double direction, QString* error = nullptr);
+    bool restoreSun(QString* error = nullptr);
 
 signals:
     // `bitMask`: for a true/false, its bits in the byte (Unreal bitfield bools; 0: the whole byte).
@@ -176,6 +183,16 @@ private:
     QPushButton* map_ = nullptr;
     QPushButton* changes_ = nullptr;
     QPushButton* usmap_ = nullptr;
+    // The photo row: the free camera's lens and the sun.
+    QWidget* photoRow_ = nullptr;
+    QSlider* fovSlider_ = nullptr;
+    QSlider* focusSlider_ = nullptr;
+    QSlider* blurSlider_ = nullptr;
+    QLabel* lensLabel_ = nullptr;
+    QSlider* sunHeight_ = nullptr;
+    QSlider* sunDirection_ = nullptr;
+    QPushButton* sunBack_ = nullptr;
+    std::vector<mmod::unreal::SunLight> suns_;  // the suns moved, as they were
     QPointer<MapDialog> mapDialog_;
     QCheckBox* fly_ = nullptr;
     QCheckBox* walls_ = nullptr;

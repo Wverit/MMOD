@@ -8,6 +8,8 @@
 #include <mmod/core/unreal_path.hpp>
 
 #include <QDir>
+#include <QSignalBlocker>
+#include <QSlider>
 #include <QEventLoop>
 #include <QFileDialog>
 #include <QFileInfo>
@@ -259,6 +261,67 @@ UnrealPanel::UnrealPanel(QWidget* parent) : QWidget(parent) {
         if (!openTeleport(&error)) QMessageBox::warning(this, tr("Teleport"), error);
     });
     layout->addLayout(consoleRow);
+
+    // Photo tools: the free camera's lens (while it's on) and the sun.
+    photoRow_ = new QWidget;
+    photoRow_->setObjectName(QStringLiteral("unrealPhotoRow"));
+    auto* photo = new QHBoxLayout(photoRow_);
+    photo->setContentsMargins(0, 0, 0, 0);
+    auto slider = [this, photo](const QString& label, const char* name, int low, int high, int value, const QString& tip) {
+        auto* text = new QLabel(label);
+        auto* s = new QSlider(Qt::Horizontal);
+        s->setObjectName(QLatin1String(name));
+        s->setRange(low, high);
+        s->setValue(value);
+        s->setToolTip(tip);
+        text->setToolTip(tip);
+        s->setMinimumWidth(70);
+        photo->addWidget(text);
+        photo->addWidget(s, 1);
+        return s;
+    };
+    fovSlider_ = slider(tr("View"), "unrealPhotoFov", 20, 140, 90, tr("The free camera's field of view: narrow (zoomed in) to wide"));
+    focusSlider_ = slider(tr("Focus"), "unrealPhotoFocus", 0, 100, 0,
+                          tr("Depth of field: how far away the camera focuses (all the way left: off). Things nearer "
+                             "and farther blur. Games set to low effects may not blur at all"));
+    blurSlider_ = slider(tr("Blur"), "unrealPhotoBlur", 0, 100, 60, tr("How much what's out of focus blurs (the lens's aperture)"));
+    lensLabel_ = new QLabel;
+    lensLabel_->setObjectName(QStringLiteral("unrealPhotoLens"));
+    photo->addWidget(lensLabel_);
+    photo->addSpacing(12);
+    sunHeight_ = slider(tr("Sun height"), "unrealSunHeight", -10, 90, 45,
+                        tr("Moves the level's sun (a directional light that can move): how high above the horizon. Games "
+                           "with their own day and night cycle move it back"));
+    sunDirection_ = slider(tr("Sun direction"), "unrealSunDirection", 0, 359, 0, tr("Where the sun is, around the horizon"));
+    sunBack_ = new QPushButton(tr("Sun back"));
+    sunBack_->setObjectName(QStringLiteral("unrealSunBack"));
+    sunBack_->setToolTip(tr("Puts the sun back where the game had it"));
+    photo->addWidget(sunBack_);
+    layout->addWidget(photoRow_);
+    auto lensTimer = new QTimer(this);
+    lensTimer->setSingleShot(true);
+    lensTimer->setInterval(40);
+    auto sunTimer = new QTimer(this);
+    sunTimer->setSingleShot(true);
+    sunTimer->setInterval(80);
+    for (auto* s : {fovSlider_, focusSlider_, blurSlider_}) connect(s, &QSlider::valueChanged, lensTimer, qOverload<>(&QTimer::start));
+    for (auto* s : {sunHeight_, sunDirection_}) connect(s, &QSlider::valueChanged, sunTimer, qOverload<>(&QTimer::start));
+    connect(lensTimer, &QTimer::timeout, this, [this] {
+        const int focusStep = focusSlider_->value();
+        const double focus = focusStep == 0 ? 0.0 : 30.0 * std::pow(10.0, focusStep * 3.8 / 100.0);  // 30 cm to 1.9 km
+        const double fstop = 22.0 * std::pow(1.2 / 22.0, blurSlider_->value() / 100.0);             // f/22 to f/1.2
+        QString error;
+        if (freeCameraOn() && !setLens(fovSlider_->value(), focus, fstop, &error)) statusLabel_->setText(error);
+    });
+    connect(sunTimer, &QTimer::timeout, this, [this] {
+        QString error;
+        if (!setSun(sunHeight_->value(), sunDirection_->value(), &error)) statusLabel_->setText(error);
+    });
+    connect(sunBack_, &QPushButton::clicked, this, [this] {
+        QString error;
+        if (!restoreSun(&error)) statusLabel_->setText(error);
+    });
+
     connect(consoleEdit_, &QLineEdit::returnPressed, consoleRun_, &QPushButton::click);
     connect(consoleRun_, &QPushButton::clicked, this, [this] {
         QString error;
@@ -388,6 +451,7 @@ UnrealPanel::UnrealPanel(QWidget* parent) : QWidget(parent) {
 
 UnrealPanel::~UnrealPanel() {
     setFreeCamera(false);
+    restoreSun();
     // The map first, while the game's reader is still here (it puts the player's view back).
     if (mapDialog_) {
         mapDialog_->waitForLoad();
@@ -406,6 +470,7 @@ void UnrealPanel::setProcess(mmod::Process* process, const mmod::ModuleMap& modu
         mapDialog_->close();  // it's about the old game
     }
     setFreeCamera(false);  // the player's own view back, while the old game's reader is still here
+    restoreSun();
     attaching_ = false;
     searching_ = false;
     reader_.reset();
@@ -972,6 +1037,61 @@ QString UnrealPanel::saveUsmap(const QString& path, QString* error) {
     return usmap_saved_text(path, summary);
 }
 
+bool UnrealPanel::setLens(double fov, double focus, double fstop, QString* error) {
+    if (!freeCamera_ || !reader_ || !process_) {
+        if (error) *error = tr("Tick Free camera first.");
+        return false;
+    }
+    std::string e;
+    if (!mmod::unreal::set_free_camera_lens(*reader_, *process_, *freeCamera_, fov, focus, fstop, &e)) {
+        if (error) *error = QString::fromStdString(e);
+        return false;
+    }
+    lensLabel_->setText(focus > 0 ? tr("%1°, focus %2 m, f/%3").arg(qRound(fov)).arg(focus / 100.0, 0, 'f', focus < 1000 ? 1 : 0).arg(fstop, 0, 'f', 1)
+                                  : tr("%1°").arg(qRound(fov)));
+    return true;
+}
+
+bool UnrealPanel::setSun(double height, double direction, QString* error) {
+    QString problem;
+    if (!prepareCalls(&problem)) {
+        if (error) *error = problem;
+        return false;
+    }
+    std::string e;
+    if (suns_.empty()) {
+        suns_ = mmod::unreal::find_suns(*reader_, *process_, *helper_, *processEvent_, &e);
+        if (suns_.empty()) {
+            if (error) *error = QString::fromStdString(e);
+            return false;
+        }
+        emit logMessage(tr("Sun: moving %n light(s); Sun back puts them where the game had them.", nullptr, static_cast<int>(suns_.size())));
+    }
+    if (!mmod::unreal::set_suns(*reader_, *process_, *helper_, *processEvent_, suns_, height, direction, &e)) {
+        if (error) *error = QString::fromStdString(e);
+        return false;
+    }
+    updateControls();
+    return true;
+}
+
+bool UnrealPanel::restoreSun(QString* error) {
+    if (suns_.empty()) return true;
+    QString problem;
+    if (!prepareCalls(&problem)) {
+        suns_.clear();  // the game is gone or can't be called: nothing to put back
+        if (error) *error = problem;
+        return false;
+    }
+    std::string e;
+    const bool ok = mmod::unreal::restore_suns(*reader_, *process_, *helper_, *processEvent_, suns_, &e);
+    suns_.clear();
+    updateControls();
+    if (!ok && error) *error = QString::fromStdString(e);
+    if (ok) emit logMessage(tr("Sun: back where the game had it."));
+    return ok;
+}
+
 QDialog* UnrealPanel::openChanges(QString* error) {
     if (!reader_ || !process_) {
         if (error) *error = tr("Attach to an Unreal Engine game first.");
@@ -1080,6 +1200,8 @@ bool UnrealPanel::setFreeCamera(bool on, QString* error) {
             emit logMessage(tr("Free camera off: the player's own view is back."));
         }
         freeCamera_.reset();
+        lensLabel_->clear();
+        updateControls();
         return true;
     }
     if (freeCamera_) return true;
@@ -1091,6 +1213,13 @@ bool UnrealPanel::setFreeCamera(bool on, QString* error) {
         return false;
     }
     emit logMessage(tr("Free camera on: WASD, Space and Ctrl move it while the game is in front (Shift: faster)."));
+    if (const auto fov = mmod::unreal::free_camera_fov(*reader_, *process_, *freeCamera_)) {
+        const QSignalBlocker block(fovSlider_);
+        fovSlider_->setValue(qRound(*fov));
+        focusSlider_->setValue(0);
+        lensLabel_->setText(tr("%1°").arg(qRound(*fov)));
+    }
+    updateControls();
     // Moving it: keys read while the game is in front, the camera moved about sixty times a second
     // (its own helper connection, off the window's thread).
     freeCamRun_ = true;
@@ -1444,6 +1573,10 @@ void UnrealPanel::updateControls() {
     map_->setEnabled(ready);
     changes_->setEnabled(ready);
     usmap_->setEnabled(ready);
+    for (auto* s : {fovSlider_, focusSlider_, blurSlider_}) s->setEnabled(ready && freeCameraOn());
+    sunHeight_->setEnabled(ready);
+    sunDirection_->setEnabled(ready);
+    sunBack_->setEnabled(ready && !suns_.empty());
     fly_->setEnabled(ready);
     walls_->setEnabled(ready);
     freeCam_->setEnabled(ready);
