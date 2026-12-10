@@ -19,6 +19,8 @@
   **Blur** (depth of field) for the free camera, and **Sun height** and **Sun direction** for the
   level's sun (a directional light that can move), with **Sun back**. Unity tab (Scene page):
   **View** for the free camera, and the same sun controls for the scene's sun.
+- **Spawn… (Unreal tab):** puts a new object of any loaded class in front of the player (the
+  engine's own spawning), and takes it out again. Agents: `unreal_spawn_classes`, `unreal_spawn`.
 - **Tests:** the "downloaded from the internet" check is tested on a text file, not on a DLL
   marked as downloaded (antivirus cloud lookups flagged that copy).
 

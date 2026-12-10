@@ -149,6 +149,8 @@ QString Change::summary() const {
                 .arg(target);
         case Kind::Fly:
             return QObject::tr("Set the player to %1 (undo puts it back)").arg(valueText);
+        case Kind::Spawn:
+            return QObject::tr("Put a new %1 in the world %2 m in front of the player (undo takes it out)").arg(target, valueText);
         case Kind::Teleport:
             if (target == QLatin1String("where")) return QObject::tr("Read where the player is (a call into the game)");
             return target == QLatin1String("by") ? QObject::tr("Move the player by %1 (undo moves it back)").arg(valueText)
@@ -587,6 +589,18 @@ QJsonArray Toolbox::definitions() {
                       schema({{"to", stringProp("x,y,z to go to")},
                               {"by", stringProp("x,y,z to move by, e.g. 0,0,500 for 5 m up")},
                               {"reason", stringProp("One sentence for the user (for a move)")}})));
+    tools.append(tool("unreal_spawn_classes",
+                      "Unreal Engine games: the actor classes that can be placed in the world now (loaded ones: native "
+                      "and Blueprint), by part of their name, for unreal_spawn. Reads only.",
+                      schema({{"filter", stringProp("Part of the class name, e.g. Pickup, Vehicle, BP_ (empty: all)")}})));
+    tools.append(tool("unreal_spawn",
+                      "Unreal Engine games: puts a new actor of a loaded class (from unreal_spawn_classes) in the world "
+                      "in front of the player, the engine's own way (BeginDeferredActorSpawnFromClass). Some classes "
+                      "need the game's own setup and do nothing. The user approves it first; undo takes it out again.",
+                      schema({{"class", stringProp("The class name, e.g. BP_HealthPickup_C")},
+                              {"distance", QJsonObject{{"type", "number"}, {"description", "Metres in front of the player (default 3)"}}},
+                              {"reason", stringProp("One sentence for the user")}},
+                             {"class", "reason"})));
     tools.append(tool("unreal_fly",
                       "Unreal Engine games: lets the player fly (CharacterMovement's Flying mode; it flies where it "
                       "looks) and/or walk through walls (no collision), or puts it back to walking. The user approves it "
@@ -853,7 +867,7 @@ bool Toolbox::needsApproval(const QString& name) {
            name == QLatin1String("disable_instruction") || name == QLatin1String("mono_call") ||
            name == QLatin1String("unity_scene_set") || name == QLatin1String("unreal_console") ||
            name == QLatin1String("unreal_unlock_console") || name == QLatin1String("unreal_call") ||
-           name == QLatin1String("unreal_teleport") || name == QLatin1String("unreal_fly") ||
+           name == QLatin1String("unreal_teleport") || name == QLatin1String("unreal_fly") || name == QLatin1String("unreal_spawn") ||
            name == QLatin1String("export_trainer") || name == QLatin1String("put_back_game_files") ||
            name == QLatin1String("restore_game_files") || name == QLatin1String("mods_switch");
 }
@@ -863,7 +877,7 @@ bool Toolbox::runsInBackground(const QString& name) {
            name == QLatin1String("unreal_find_objects") || name == QLatin1String("watch_access") ||
            name == QLatin1String("watch_changes") || name == QLatin1String("pointer_scan") ||
            name == QLatin1String("pointer_rescan") || name == QLatin1String("dump_game") ||
-           name == QLatin1String("unreal_save_usmap") ||
+           name == QLatin1String("unreal_save_usmap") || name == QLatin1String("unreal_spawn_classes") ||
            name == QLatin1String("mono_outline_classes") || (isFileTool(name) && name != QLatin1String("file_name_function"));
 }
 
@@ -912,6 +926,14 @@ ToolResult Toolbox::run(const ToolCall& call) {
     }
     if (n == "unreal_changes") return unrealChanges(call.input);
     if (n == "unreal_save_usmap") return unrealSaveUsmap(call.input);
+    if (n == "unreal_spawn_classes") {
+        if (!process_ || !reader_) return {"This isn't an Unreal Engine game MMOD can read.", true};
+        const auto found = mmod::unreal::spawnable_classes(*reader_, call.input.value("filter").toString().trimmed().toStdString(), 300);
+        if (found.empty()) return {"No loaded actor class has that in its name."};
+        QStringList names;
+        for (const auto& f : found) names << QString::fromStdString(f);
+        return {QStringLiteral("%1 class(es) that can be placed (unreal_spawn):\n%2").arg(names.size()).arg(names.join('\n'))};
+    }
     if (n == "check_lua") return checkLua(call.input);
     if (n == "dump_game") return dumpGameTool(call.input);
     if (n == "save_values") return saveValuesTool(call.input);
@@ -2256,6 +2278,23 @@ std::variant<ToolResult, Change> Toolbox::prepare(const ToolCall& call) {
         change.reason = call.input.value("reason").toString().trimmed();
         return change;
     }
+    if (call.name == "unreal_spawn") {
+        if (!reader_) return ToolResult{"This isn't an Unreal Engine game MMOD can read.", true};
+        if (!reader_->player_pawn()) return ToolResult{"There's no player right now (is a level loaded?).", true};
+        const QString className = call.input.value("class").toString().trimmed();
+        if (className.isEmpty() || !reader_->find_class(className.toStdString())) {
+            return ToolResult{"There's no loaded class called " + className + " (unreal_spawn_classes lists them).", true};
+        }
+        const double distance = call.input.value("distance").toDouble(3.0);
+        if (!(distance > 0 && distance <= 100)) return ToolResult{"distance is in metres, from 0 to 100.", true};
+        Change change;
+        change.kind = Change::Kind::Spawn;
+        change.target = className;
+        change.valueText = QString::number(distance);
+        change.currentText = QStringLiteral("not there");
+        change.reason = call.input.value("reason").toString().trimmed();
+        return change;
+    }
     if (call.name == "unreal_teleport") {
         if (!reader_) return ToolResult{"This isn't an Unreal Engine game MMOD can read.", true};
         if (!reader_->player_pawn()) return ToolResult{"There's no player right now (is a level loaded?).", true};
@@ -2783,6 +2822,25 @@ ToolResult Toolbox::apply(const Change& change) {
         entry.moveBack = *before;
         undo_.push_back(entry);
         return {QStringLiteral("Approved and done: the player can %1 now (undo puts it back).").arg(change.valueText)};
+    }
+    if (change.kind == Change::Kind::Spawn) {
+        if (!reader_) return {"This isn't an Unreal Engine game MMOD can read.", true};
+        std::string error;
+        const auto pe = mmod::unreal::find_process_event(*reader_, *process_, &error);
+        if (!pe) return {QString::fromStdString(error), true};
+        auto helper = mmod::HelperConnection::load(*process_, mmod::ModuleMap(process_->modules()), mmod::default_helper_path(), &error);
+        if (!helper) return {"MMOD's helper couldn't go into the game: " + QString::fromStdString(error), true};
+        const auto front = mmod::unreal::in_front_of_player(*reader_, *process_, *helper, *pe, change.valueText.toDouble() * 100.0, &error);
+        const auto actor = front ? mmod::unreal::spawn_actor(*reader_, *process_, *helper, *pe, change.target.toStdString(), front->first,
+                                                            front->second, &error)
+                                 : std::nullopt;
+        if (!actor) return {"Nothing was placed: " + QString::fromStdString(error), true};
+        UndoEntry entry;
+        entry.label = QStringLiteral("spawn %1").arg(change.target);
+        entry.spawned = *actor;
+        undo_.push_back(entry);
+        return {QStringLiteral("Approved and done: a %1 is in the world at %2 (object %3; undo takes it out).")
+                    .arg(change.target, QString::fromStdString(front->first.text()), formatAddress(*actor))};
     }
     if (change.kind == Change::Kind::Teleport) {
         if (!reader_) return {"This isn't an Unreal Engine game MMOD can read.", true};
@@ -3523,6 +3581,14 @@ QString Toolbox::undoLast() {
         auto helper = pe ? mmod::HelperConnection::load(*process_, mmod::ModuleMap(process_->modules()), mmod::default_helper_path(), &error)
                          : nullptr;
         if (!helper || !mmod::unreal::set_move_state(*reader_, *process_, *helper, *pe, pawn, *entry.moveBack, &error)) return {};
+        return entry.label;
+    }
+    if (entry.spawned) {
+        std::string error;
+        const auto pe = reader_ ? mmod::unreal::find_process_event(*reader_, *process_, &error) : std::nullopt;
+        auto helper = pe ? mmod::HelperConnection::load(*process_, mmod::ModuleMap(process_->modules()), mmod::default_helper_path(), &error)
+                         : nullptr;
+        if (!helper || !mmod::unreal::remove_actor(*reader_, *process_, *helper, *pe, entry.spawned, &error)) return {};
         return entry.label;
     }
     if (entry.teleportBack) {

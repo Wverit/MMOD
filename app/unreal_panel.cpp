@@ -8,6 +8,8 @@
 #include <mmod/core/unreal_path.hpp>
 
 #include <QDir>
+#include <QDoubleSpinBox>
+#include <QListWidget>
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QEventLoop>
@@ -175,6 +177,15 @@ UnrealPanel::UnrealPanel(QWidget* parent) : QWidget(parent) {
     connect(changes_, &QPushButton::clicked, this, [this] {
         QString error;
         if (!openChanges(&error)) QMessageBox::warning(this, tr("What changed?"), error);
+    });
+    spawn_ = new QPushButton(tr("Spawn…"));
+    spawn_->setObjectName(QStringLiteral("unrealSpawn"));
+    spawn_->setToolTip(tr("Put a new object (an item, a vehicle, a creature: any class the game has loaded) in front of "
+                          "the player"));
+    consoleRow->addWidget(spawn_);
+    connect(spawn_, &QPushButton::clicked, this, [this] {
+        QString error;
+        if (!openSpawn(&error)) QMessageBox::warning(this, tr("Spawn"), error);
     });
     usmap_ = new QPushButton(tr("Save .usmap…"));
     usmap_->setObjectName(QStringLiteral("unrealSaveUsmap"));
@@ -474,6 +485,7 @@ void UnrealPanel::setProcess(mmod::Process* process, const mmod::ModuleMap& modu
     attaching_ = false;
     searching_ = false;
     reader_.reset();
+    spawned_.clear();  // about the old game
     helper_.reset();  // the game's helper connection (MMOD's detach decides whether the helper stays)
     processEvent_.reset();
     groundTrace_ = std::make_shared<SharedTrace>();
@@ -1092,6 +1104,149 @@ bool UnrealPanel::restoreSun(QString* error) {
     return ok;
 }
 
+std::optional<mmod::Address> UnrealPanel::spawnInFront(const QString& className, double metres, QString* error) {
+    QString problem;
+    if (!prepareCalls(&problem)) {
+        if (error) *error = problem;
+        return std::nullopt;
+    }
+    std::string e;
+    const auto front = mmod::unreal::in_front_of_player(*reader_, *process_, *helper_, *processEvent_, metres * 100.0, &e);
+    std::optional<mmod::Address> actor;
+    if (front) actor = mmod::unreal::spawn_actor(*reader_, *process_, *helper_, *processEvent_, className.toStdString(), front->first, front->second, &e);
+    if (!actor) {
+        if (error) *error = QString::fromStdString(e);
+        return std::nullopt;
+    }
+    spawned_.emplace_back(*actor, className);
+    emit logMessage(tr("Spawn: placed a %1 %2 m in front of the player.").arg(className).arg(metres));
+    return actor;
+}
+
+bool UnrealPanel::removeSpawned(mmod::Address actor, QString* error) {
+    QString problem;
+    if (!prepareCalls(&problem)) {
+        if (error) *error = problem;
+        return false;
+    }
+    std::string e;
+    if (!mmod::unreal::remove_actor(*reader_, *process_, *helper_, *processEvent_, actor, &e)) {
+        if (error) *error = QString::fromStdString(e);
+        return false;
+    }
+    std::erase_if(spawned_, [actor](const auto& s) { return s.first == actor; });
+    return true;
+}
+
+QDialog* UnrealPanel::openSpawn(QString* error) {
+    if (!reader_ || !process_ || !reader_->gworld()) {
+        if (error) *error = tr("Attach to an Unreal Engine game with a level loaded first.");
+        return nullptr;
+    }
+    auto* dialog = new QDialog(this);
+    dialog->setObjectName(QStringLiteral("spawnDialog"));
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle(tr("Spawn"));
+    dialog->resize(560, 520);
+    auto* layout = new QVBoxLayout(dialog);
+    auto* intro = new QLabel(tr("Find a class the game has loaded (only those can be placed: things already in the level "
+                                "or that the game has used), then Place puts a new one in front of the player. Some "
+                                "classes need the game's own setup and do nothing, or fall through the floor."));
+    intro->setWordWrap(true);
+    layout->addWidget(intro);
+    auto* row = new QHBoxLayout;
+    auto* search = new QLineEdit;
+    search->setObjectName(QStringLiteral("spawnSearch"));
+    search->setPlaceholderText(tr("Part of a class name, e.g. Pickup, Vehicle, BP_"));
+    search->setClearButtonEnabled(true);
+    auto* find = new QPushButton(tr("Find"));
+    find->setObjectName(QStringLiteral("spawnFind"));
+    row->addWidget(search, 1);
+    row->addWidget(find);
+    layout->addLayout(row);
+    auto* classes = new QListWidget;
+    classes->setObjectName(QStringLiteral("spawnClasses"));
+    layout->addWidget(classes, 1);
+    auto* placeRow = new QHBoxLayout;
+    auto* distance = new QDoubleSpinBox;
+    distance->setObjectName(QStringLiteral("spawnDistance"));
+    distance->setRange(0.5, 100);
+    distance->setValue(3);
+    distance->setSuffix(tr(" m in front"));
+    auto* place = new QPushButton(tr("Place"));
+    place->setObjectName(QStringLiteral("spawnPlace"));
+    placeRow->addWidget(distance);
+    placeRow->addStretch(1);
+    placeRow->addWidget(place);
+    layout->addLayout(placeRow);
+    layout->addWidget(new QLabel(tr("Placed:")));
+    auto* placed = new QListWidget;
+    placed->setObjectName(QStringLiteral("spawnPlaced"));
+    placed->setMaximumHeight(110);
+    layout->addWidget(placed);
+    auto* removeRow = new QHBoxLayout;
+    auto* remove = new QPushButton(tr("Remove"));
+    remove->setObjectName(QStringLiteral("spawnRemove"));
+    auto* removeAll = new QPushButton(tr("Remove all"));
+    removeAll->setObjectName(QStringLiteral("spawnRemoveAll"));
+    removeRow->addStretch(1);
+    removeRow->addWidget(remove);
+    removeRow->addWidget(removeAll);
+    layout->addLayout(removeRow);
+    auto* status = new QLabel;
+    status->setObjectName(QStringLiteral("spawnStatus"));
+    status->setWordWrap(true);
+    layout->addWidget(status);
+
+    auto showPlaced = [this, placed] {
+        placed->clear();
+        for (const auto& [actor, name] : spawned_) {
+            auto* item = new QListWidgetItem(name, placed);
+            item->setData(Qt::UserRole, QVariant::fromValue<qulonglong>(actor));
+        }
+    };
+    showPlaced();
+    auto runFind = [this, search, classes, status] {
+        classes->clear();
+        const auto found = mmod::unreal::spawnable_classes(*reader_, search->text().trimmed().toStdString(), 500);
+        for (const auto& name : found) classes->addItem(QString::fromStdString(name));
+        status->setText(found.empty() ? tr("No loaded actor class has that in its name.")
+                                      : tr("%n class(es); pick one and press Place.", nullptr, static_cast<int>(found.size())));
+    };
+    connect(find, &QPushButton::clicked, dialog, runFind);
+    connect(search, &QLineEdit::returnPressed, dialog, runFind);
+    auto placeIt = [this, classes, distance, status, showPlaced] {
+        auto* item = classes->currentItem();
+        if (!item) return status->setText(tr("Pick a class first."));
+        QString why;
+        if (spawnInFront(item->text(), distance->value(), &why)) {
+            status->setText(tr("Placed a %1.").arg(item->text()));
+            showPlaced();
+        } else {
+            status->setText(why);
+        }
+    };
+    connect(place, &QPushButton::clicked, dialog, placeIt);
+    connect(classes, &QListWidget::itemDoubleClicked, dialog, placeIt);
+    connect(remove, &QPushButton::clicked, dialog, [this, placed, status, showPlaced] {
+        auto* item = placed->currentItem();
+        if (!item) return status->setText(tr("Pick something placed first."));
+        QString why;
+        if (!removeSpawned(item->data(Qt::UserRole).toULongLong(), &why)) status->setText(why);
+        showPlaced();
+    });
+    connect(removeAll, &QPushButton::clicked, dialog, [this, status, showPlaced] {
+        QString why;
+        const auto all = spawned_;
+        for (const auto& s : all) {
+            if (!removeSpawned(s.first, &why)) status->setText(why);
+        }
+        showPlaced();
+    });
+    dialog->show();
+    return dialog;
+}
+
 QDialog* UnrealPanel::openChanges(QString* error) {
     if (!reader_ || !process_) {
         if (error) *error = tr("Attach to an Unreal Engine game first.");
@@ -1573,6 +1728,7 @@ void UnrealPanel::updateControls() {
     map_->setEnabled(ready);
     changes_->setEnabled(ready);
     usmap_->setEnabled(ready);
+    spawn_->setEnabled(ready && reader_->gworld());
     for (auto* s : {fovSlider_, focusSlider_, blurSlider_}) s->setEnabled(ready && freeCameraOn());
     sunHeight_->setEnabled(ready);
     sunDirection_->setEnabled(ready);

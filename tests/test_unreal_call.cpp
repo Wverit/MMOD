@@ -417,6 +417,37 @@ TEST_CASE("free camera: the game seen through a camera while the player holds st
     CHECK(process.read<std::uint8_t>(camera->camera + 0x4FC).value_or(0) == 1);  // gone
 }
 
+TEST_CASE("spawning: an actor class put in the world in front of the player, and taken out") {
+    TestTarget target;
+    auto process = mmod::Process::open(target.pid());
+    const mmod::ModuleMap modules(process.modules());
+    std::string error;
+    auto reader = mmod::unreal::Reader::attach(process, modules, &error);
+    REQUIRE(reader);
+    const auto pe = mmod::unreal::find_process_event(*reader, process, &error);
+    REQUIRE(pe);
+    auto helper = mmod::HelperConnection::load(process, modules, MMOD_HELPER_PATH_W, &error);
+    REQUIRE(helper);
+    const auto classes = mmod::unreal::spawnable_classes(*reader, "camera", 20);
+    CHECK(std::find(classes.begin(), classes.end(), "CameraActor") != classes.end());
+    CHECK(std::find(classes.begin(), classes.end(), "Actor") == classes.end());
+    CHECK(mmod::unreal::spawnable_classes(*reader, "TestStats", 20).empty());  // a struct, not an actor
+    const auto front = mmod::unreal::in_front_of_player(*reader, process, *helper, *pe, 200, &error);
+    INFO(error);
+    REQUIRE(front);
+    CHECK(front->second == 45.0);  // where the player looks
+    const auto actor = mmod::unreal::spawn_actor(*reader, process, *helper, *pe, "CameraActor", front->first, front->second, &error);
+    REQUIRE(actor);
+    CHECK(reader->class_name(*actor) == "CameraActor");
+    const auto at = mmod::unreal::fast_location(*reader, process, *actor);
+    REQUIRE(at);
+    CHECK(std::abs(at->x - front->first.x) < 0.01);
+    CHECK_FALSE(mmod::unreal::spawn_actor(*reader, process, *helper, *pe, "NoSuchThing", front->first, 0, &error));
+    CHECK(error.find("no loaded class") != std::string::npos);
+    REQUIRE(mmod::unreal::remove_actor(*reader, process, *helper, *pe, *actor, &error));
+    CHECK(process.read<std::uint8_t>(*actor + 0x4FC).value_or(0) == 1);  // gone
+}
+
 TEST_CASE("fly: going up and down (the movement's velocity)") {
     TestTarget target;
     auto process = mmod::Process::open(target.pid());

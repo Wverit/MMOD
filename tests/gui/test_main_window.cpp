@@ -2382,6 +2382,24 @@ void MainWindowTest::unrealTools() {
         QVERIFY2(photoError.contains(QStringLiteral("no sun")), qPrintable(photoError));
         QVERIFY(!panel->findChild<QPushButton*>(QStringLiteral("unrealSunBack"))->isEnabled());
     }
+    {
+        // Spawn…: a loaded actor class placed in front of the player, then taken out.
+        QString spawnError;
+        auto* spawnDialog = panel->openSpawn(&spawnError);
+        QVERIFY2(spawnDialog, qPrintable(spawnError));
+        spawnDialog->findChild<QLineEdit*>(QStringLiteral("spawnSearch"))->setText(QStringLiteral("camera"));
+        spawnDialog->findChild<QPushButton*>(QStringLiteral("spawnFind"))->click();
+        auto* spawnClasses = spawnDialog->findChild<QListWidget*>(QStringLiteral("spawnClasses"));
+        const auto found = spawnClasses->findItems(QStringLiteral("CameraActor"), Qt::MatchExactly);
+        QCOMPARE(found.size(), 1);
+        spawnClasses->setCurrentItem(found.first());
+        spawnDialog->findChild<QPushButton*>(QStringLiteral("spawnPlace"))->click();
+        QCOMPARE(panel->spawned().size(), std::size_t{1});
+        QCOMPARE(spawnDialog->findChild<QListWidget*>(QStringLiteral("spawnPlaced"))->count(), 1);
+        spawnDialog->findChild<QPushButton*>(QStringLiteral("spawnRemoveAll"))->click();
+        QVERIFY2(panel->spawned().empty(), qPrintable(spawnDialog->findChild<QLabel*>(QStringLiteral("spawnStatus"))->text()));
+        spawnDialog->close();
+    }
 
     QString error;
     const mmod::Address pawn = panel->reader()->player_pawn();

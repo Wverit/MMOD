@@ -216,6 +216,25 @@ bool move_free_camera(const Reader& reader, const Process& process, HelperConnec
 bool stop_free_camera(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
                       const FreeCamera& camera, std::string* error);
 
+// ---- Spawning ----
+
+// The classes that can be put in the world now: loaded Actor classes (native and Blueprint, by
+// name) whose name contains `text` (case-insensitive), sorted. At most `max`. (Abstract classes
+// are listed too; the game refuses to make those.)
+std::vector<std::string> spawnable_classes(const Reader& reader, std::string_view text, std::size_t max);
+// Puts a new actor of class `class_name` in the world at `at`, turned by `yaw` degrees, the way
+// the engine's own spawning does (BeginDeferredActorSpawnFromClass + FinishSpawningActor), moved
+// out of the way of anything solid there. Returns the actor; remove_actor takes it out again.
+std::optional<Address> spawn_actor(const Reader& reader, const Process& process, HelperConnection& helper,
+                                   const ProcessEventInfo& pe, std::string_view class_name, const Position& at, double yaw,
+                                   std::string* error);
+bool remove_actor(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
+                  Address actor, std::string* error);
+// A place `distance` units in front of the player (where it looks, level), and its yaw.
+std::optional<std::pair<Position, double>> in_front_of_player(const Reader& reader, const Process& process,
+                                                              HelperConnection& helper, const ProcessEventInfo& pe,
+                                                              double distance, std::string* error);
+
 // ---- Photo tools for the free camera ----
 
 // The free camera's lens: its field of view (degrees), and depth of field focused `focus` units

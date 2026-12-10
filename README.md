@@ -153,6 +153,11 @@ the source and how to contribute.
   or a hidden number, untick **I can see it as a number** and answer whether it went up or down
   instead. In Unreal games it first lists the player's fields with that name, which you can add
   straight away.
+- **Spawn… (Unreal tab):** puts a new object in front of the player: find a class the game has
+  loaded (an item, a light, a vehicle, a creature; native or Blueprint), set how far in front, and
+  **Place**. **Remove** and **Remove all** take what you placed out again. Some classes need the
+  game's own setup and do nothing, or fall through the floor. Agents: `unreal_spawn_classes`,
+  `unreal_spawn` (approved first; undo takes it out).
 - **Save .usmap (Unreal tab):** saves the game's mappings file: every class, struct and enum
   with its fields' names and types, read from the running game in a second or two. Asset tools such
   as FModel need one to open the files of games that save their assets without field names (most

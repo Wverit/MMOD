@@ -673,6 +673,28 @@ Unreal Engine games: moves the player (K2_SetActorLocation, as a teleport) to a 
 | `reason` | string | no | One sentence for the user (for a move) |
 | `to` | string | no | x,y,z to go to |
 
+### unreal_spawn_classes
+
+Unreal Engine games: the actor classes that can be placed in the world now (loaded ones: native and Blueprint), by part of their name, for unreal_spawn. Reads only.
+
+`mmod-cli unreal_spawn_classes [filter=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `filter` | string | no | Part of the class name, e.g. Pickup, Vehicle, BP_ (empty: all) |
+
+### unreal_spawn
+
+Unreal Engine games: puts a new actor of a loaded class (from unreal_spawn_classes) in the world in front of the player, the engine's own way (BeginDeferredActorSpawnFromClass). Some classes need the game's own setup and do nothing. The user approves it first; undo takes it out again.
+
+`mmod-cli unreal_spawn <class> <reason> [distance=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `class` | string | yes | The class name, e.g. BP_HealthPickup_C |
+| `distance` | number | no | Metres in front of the player (default 3) |
+| `reason` | string | yes | One sentence for the user |
+
 ### unreal_fly
 
 Unreal Engine games: lets the player fly (CharacterMovement's Flying mode; it flies where it looks) and/or walk through walls (no collision), or puts it back to walking. The user approves it first; undo puts the previous state back.

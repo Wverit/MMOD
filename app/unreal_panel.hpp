@@ -79,6 +79,11 @@ public:
     MapDialog* openMap(QString* error = nullptr);
     // What changed?…: snapshots of the player's numbers and what changed between them (null with *error).
     QDialog* openChanges(QString* error = nullptr);
+    // Spawn…: put a loaded actor class in front of the player; what was placed can be taken out.
+    QDialog* openSpawn(QString* error = nullptr);
+    std::optional<mmod::Address> spawnInFront(const QString& className, double metres, QString* error = nullptr);
+    bool removeSpawned(mmod::Address actor, QString* error = nullptr);
+    const std::vector<std::pair<mmod::Address, QString>>& spawned() const { return spawned_; }
     // The player's numbers whose path has `word` (Find a value's first look), and adding one to the
     // address list.
     QList<QPair<QString, QString>> namedFields(const QString& word) const;
@@ -183,6 +188,8 @@ private:
     QPushButton* map_ = nullptr;
     QPushButton* changes_ = nullptr;
     QPushButton* usmap_ = nullptr;
+    QPushButton* spawn_ = nullptr;
+    std::vector<std::pair<mmod::Address, QString>> spawned_;  // actors placed with Spawn…, and their class
     // The photo row: the free camera's lens and the sun.
     QWidget* photoRow_ = nullptr;
     QSlider* fovSlider_ = nullptr;

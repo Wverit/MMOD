@@ -877,6 +877,36 @@ int wmain(int argc, wchar_t** argv) {
             Sleep(300);
             std::printf("stopped\n");
         }
+        if (argc >= 5 && std::wstring(argv[3]) == L"spawn") {
+            // Spawning: the loaded classes matching argv[4]; with argv[5], one placed 3 m in front,
+            // held for MMOD_PROBE_HOLD ms, then taken out.
+            std::string filter(argv[4], argv[4] + std::wcslen(argv[4]));
+            const auto t = std::chrono::steady_clock::now();
+            const auto classes = mmod::unreal::spawnable_classes(*reader, filter, 30);
+            std::printf("%zu class(es) in %.0f ms:", classes.size(),
+                        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count());
+            for (const auto& c : classes) std::printf(" %s", c.c_str());
+            std::printf("\n");
+            if (argc >= 6) {
+                std::string name(argv[5], argv[5] + std::wcslen(argv[5]));
+                const auto front = mmod::unreal::in_front_of_player(*reader, process, *helper, *pe, 300, &why);
+                const auto actor = front ? mmod::unreal::spawn_actor(*reader, process, *helper, *pe, name, front->first, front->second, &why)
+                                         : std::nullopt;
+                if (!actor) {
+                    std::printf("spawn: %s\n", why.c_str());
+                    return 1;
+                }
+                const auto at = mmod::unreal::fast_location(*reader, process, *actor);
+                std::printf("placed %s (%s) at %.0f, %.0f, %.0f (asked %.0f, %.0f, %.0f)\n", reader->object_name(*actor).c_str(),
+                            reader->class_name(*actor).c_str(), at ? at->x : 0, at ? at->y : 0, at ? at->z : 0, front->first.x,
+                            front->first.y, front->first.z);
+                std::fflush(stdout);
+                const char* hold = std::getenv("MMOD_PROBE_HOLD");
+                Sleep(hold ? std::atoi(hold) : 1000);
+                std::printf("removed: %s\n", mmod::unreal::remove_actor(*reader, process, *helper, *pe, *actor, &why) ? "yes" : why.c_str());
+            }
+            return 0;
+        }
         if (argc >= 4 && std::wstring(argv[3]) == L"photo") {
             // Photo tools: the free camera with a narrow view and depth of field, the sun low in the
             // east; held for a screenshot (MMOD_PROBE_HOLD ms), then all put back.

@@ -1372,6 +1372,121 @@ bool move_free_camera(const Reader& reader, const Process& process, HelperConnec
     return true;
 }
 
+std::vector<std::string> spawnable_classes(const Reader& reader, std::string_view text, std::size_t max) {
+    std::vector<std::string> out;
+    std::string wanted(text);
+    std::transform(wanted.begin(), wanted.end(), wanted.begin(), [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    const Address actor = reader.find_class("Actor");
+    if (!actor) return out;
+    const std::int32_t count = reader.object_count();
+    for (std::int32_t i = 0; i < count && out.size() < max; ++i) {
+        const Address object = reader.object_at(i);
+        if (!object) continue;
+        const std::string c = reader.class_name(object);
+        if (c != "Class" && !c.ends_with("GeneratedClass")) continue;
+        std::string name = reader.object_name(object);
+        if (name.starts_with("SKEL_") || name.starts_with("REINST_") || name.starts_with("Default__")) continue;
+        std::string lower = name;
+        std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char ch) { return static_cast<char>(std::tolower(ch)); });
+        if (!wanted.empty() && lower.find(wanted) == std::string::npos) continue;
+        bool isActor = false;
+        for (Address s = object; s && !isActor; s = reader.super_of(s)) isActor = s == actor;
+        if (!isActor || object == actor) continue;
+        out.push_back(std::move(name));
+    }
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    return out;
+}
+
+std::optional<Address> spawn_actor(const Reader& reader, const Process& process, HelperConnection& helper,
+                                   const ProcessEventInfo& pe, std::string_view class_name, const Position& at, double yaw,
+                                   std::string* error) {
+    const Address actorClass = reader.find_class(class_name);
+    if (!actorClass) {
+        *error = "There's no loaded class called " + std::string(class_name) + " (only classes the game has loaded can be placed).";
+        return std::nullopt;
+    }
+    const Address statics = reader.find_class("GameplayStatics");
+    const auto begin = statics ? function_named(reader, process, pe, statics, "BeginDeferredActorSpawnFromClass") : std::nullopt;
+    const auto finish = statics ? function_named(reader, process, pe, statics, "FinishSpawningActor") : std::nullopt;
+    const FunctionParam* transformParam = nullptr;
+    if (begin) {
+        for (const auto& p : begin->params) {
+            if (p.name == "SpawnTransform") transformParam = &p;
+        }
+    }
+    if (!begin || !finish || !transformParam || !transformParam->property.struct_type) {
+        *error = "This game can't have things put in it this way (no BeginDeferredActorSpawnFromClass).";
+        return std::nullopt;
+    }
+    const Address ts = transformParam->property.struct_type;
+    const auto rotation = reader.find_property(ts, "Rotation");
+    const auto translation = reader.find_property(ts, "Translation");
+    const auto scale = reader.find_property(ts, "Scale3D");
+    if (!rotation || !translation || !scale) {
+        *error = "This game's Transform isn't one MMOD knows.";
+        return std::nullopt;
+    }
+    // The yaw as a quaternion: turned about Z (up).
+    const double half = yaw * 3.14159265358979323846 / 360.0;
+    std::vector<std::uint8_t> transform(static_cast<std::size_t>(transformParam->size), 0);
+    putNumbers(reader, *rotation, transform.data() + rotation->offset, {0, 0, std::sin(half), std::cos(half)});
+    putNumbers(reader, *translation, transform.data() + translation->offset, {at.x, at.y, at.z});
+    putNumbers(reader, *scale, transform.data() + scale->offset, {1, 1, 1});
+    const std::string transformArg = hexBytes(transform);
+    // CollisionHandlingOverride 2: moved out of the way of what's there, but always placed.
+    const auto spawned = callNamed(reader, process, helper, pe, statics, *begin,
+                                   {{"WorldContextObject", hex(reader.world())}, {"ActorClass", hex(actorClass)},
+                                    {"SpawnTransform", transformArg}, {"CollisionHandlingOverride", "2"}},
+                                   error);
+    if (!spawned) return std::nullopt;
+    const Address actor = returnedObject(*begin, *spawned);
+    if (!actor) {
+        *error = "The game didn't make it (the class may be one that can't be placed on its own).";
+        return std::nullopt;
+    }
+    if (!callNamed(reader, process, helper, pe, statics, *finish, {{"Actor", hex(actor)}, {"SpawnTransform", transformArg}}, error)) {
+        std::string ignored;
+        remove_actor(reader, process, helper, pe, actor, &ignored);
+        return std::nullopt;
+    }
+    return actor;
+}
+
+bool remove_actor(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
+                  Address actor, std::string* error) {
+    if (!actor || !reader.is_object(actor)) return true;  // gone already
+    const auto destroy = function_named(reader, process, pe, actor, "K2_DestroyActor");
+    if (!destroy) {
+        *error = "It can't be taken out (no K2_DestroyActor).";
+        return false;
+    }
+    return callNamed(reader, process, helper, pe, actor, *destroy, {}, error).has_value();
+}
+
+std::optional<std::pair<Position, double>> in_front_of_player(const Reader& reader, const Process& process,
+                                                              HelperConnection& helper, const ProcessEventInfo& pe,
+                                                              double distance, std::string* error) {
+    const Address pawn = reader.player_pawn();
+    if (!pawn) {
+        *error = "There's no player right now (is a level loaded?).";
+        return std::nullopt;
+    }
+    const auto here = actor_location(reader, process, helper, pe, pawn, error);
+    if (!here) return std::nullopt;
+    double yaw = 0;
+    const auto controllerField = reader.find_property(reader.class_of(pawn), "Controller");
+    const Address controller = controllerField ? process.read<Address>(pawn + static_cast<Address>(controllerField->offset)).value_or(0) : 0;
+    if (controller) {
+        FreeCamera probe;
+        probe.controller = controller;
+        if (const auto look = view_rotation(reader, process, probe)) yaw = look->y;
+    }
+    const double r = yaw * 3.14159265358979323846 / 180.0;
+    return std::make_pair(Position{here->x + std::cos(r) * distance, here->y + std::sin(r) * distance, here->z}, yaw);
+}
+
 namespace {
 
 // The free camera's CameraComponent (CameraActor.CameraComponent).
