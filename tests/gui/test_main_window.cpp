@@ -1426,8 +1426,9 @@ void MainWindowTest::saveEditorValues() {
     typeName(ue5, "Vector", 1);
     typeName(ue5, "/Script/CoreUObject", 0);
     i32(ue5, 24);
-    ue5 += '\x08';  // kept natively: shown, not read
-    ue5 += QByteArray(24, '\0');
+    ue5 += '\x08';  // kept in the engine's own format, which for a vector is its three numbers
+    const double ue5Pos[3] = {1.0, -2.5, 3.0};
+    ue5.append(reinterpret_cast<const char*>(ue5Pos), 24);
     QByteArray tags;
     i32(tags, 2);
     fstr(tags, "a");
@@ -1459,7 +1460,8 @@ void MainWindowTest::saveEditorValues() {
         QCOMPARE(editor.fields().fields.size(), 6);
         QCOMPARE(value("Gold"), QStringLiteral("7"));
         QCOMPARE(value("Flag"), QStringLiteral("true"));
-        QVERIFY(!editor.fields().fields[editor.fieldIndex(QStringLiteral("Pos"))].editable);
+        QCOMPARE(value("Pos"), QStringLiteral("1, -2.5, 3"));
+        QVERIFY(editor.setField(editor.fieldIndex(QStringLiteral("Pos")), QStringLiteral("10, 20, 30"), &error));
         QCOMPARE(value("Tags[1]"), QStringLiteral("b"));
         QCOMPARE(value("Mode"), QStringLiteral("EMode::Fast"));
         QVERIFY(editor.setField(editor.fieldIndex(QStringLiteral("Flag")), QStringLiteral("false"), &error));
@@ -1470,6 +1472,62 @@ void MainWindowTest::saveEditorValues() {
         QCOMPARE(value("Tags[1]"), QStringLiteral("b"));
         QCOMPARE(value("Mode"), QStringLiteral("EMode::Slow"));
         QCOMPARE(value("Gold"), QStringLiteral("7"));
+        QCOMPARE(value("Pos"), QStringLiteral("10, 20, 30"));
+    }
+
+    // Unreal 4: a list of structs MMOD can't read (shown as one value, its size left alone when
+    // text after it grows), then a map from Guid keys to structs (both entries read).
+    QByteArray odd;
+    gvasHeader(odd, 2, 0);
+    QByteArray boxes;
+    i32(boxes, 2);
+    QByteArray boxTag;
+    tag(boxTag, "Boxes", "StructProperty", 32);
+    fstr(boxTag, "Box");
+    boxTag += QByteArray(17, '\0');
+    boxes += boxTag + QByteArray(32, '\x7F');
+    tag(odd, "Boxes", "ArrayProperty", static_cast<qint32>(boxes.size()));
+    fstr(odd, "StructProperty");
+    odd += '\0';
+    const qint64 boxesSizeAt = odd.size() - 1 - 15 - 4 - 4 - 4;  // the list's size, in its tag
+    odd += boxes;
+    QByteArray entry;
+    tag(entry, "Level", "IntProperty", 4);
+    entry += '\0';
+    i32(entry, 4);
+    fstr(entry, "None");
+    QByteArray map;
+    i32(map, 0);
+    i32(map, 2);
+    map += QByteArray(16, '\x01') + entry + QByteArray(16, '\x02') + entry;
+    tag(odd, "Rooms", "MapProperty", static_cast<qint32>(map.size()));
+    fstr(odd, "StructProperty");
+    fstr(odd, "StructProperty");
+    odd += '\0';
+    odd += map;
+    tag(odd, "Note", "StrProperty", 7);
+    odd += '\0';
+    fstr(odd, "hi");
+    fstr(odd, "None");
+    i32(odd, 0);
+    {
+        mmod::app::SaveEditor editor;
+        editor.setAttribute(Qt::WA_DeleteOnClose, false);
+        QVERIFY2(editor.openFile(writeFile(QStringLiteral("Odd.sav"), odd), &error), qPrintable(error));
+        auto value = [&editor](const char* name) {
+            const int i = editor.fieldIndex(QLatin1String(name));
+            return i < 0 ? QStringLiteral("(missing)") : editor.fields().fields[i].value;
+        };
+        QCOMPARE(editor.fields().format, mmod::app::SaveFormat::UnrealSave);
+        QVERIFY(!editor.fields().fields[editor.fieldIndex(QStringLiteral("Boxes"))].editable);
+        QCOMPARE(value("Rooms{0}.Level"), QStringLiteral("4"));
+        QCOMPARE(value("Rooms{1}.Level"), QStringLiteral("4"));
+        const int count = static_cast<int>(editor.fields().fields.size());
+        QVERIFY2(editor.setField(editor.fieldIndex(QStringLiteral("Note")), QStringLiteral("a longer note"), &error), qPrintable(error));
+        QCOMPARE(value("Note"), QStringLiteral("a longer note"));
+        QCOMPARE(static_cast<int>(editor.fields().fields.size()), count);
+        QCOMPARE(editor.data().mid(boxesSizeAt, 4), odd.mid(boxesSizeAt, 4));
+        QCOMPARE(editor.data().size(), odd.size() + 11);
     }
 
     // A file without structure MMOD knows: the bytes only.

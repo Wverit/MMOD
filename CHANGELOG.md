@@ -6,8 +6,8 @@
   including the new layout from Unreal 5.4) open on the Values tab as named values: whole numbers,
   numbers, true/false, text, vectors and the like, with lists, maps and structs opened up
   (`Inventory[2].Count`, `Stats{Kills}`). Change one and only its bytes change; longer or shorter
-  text updates the sizes Unreal keeps in front of it. Values kept in a game's own format are shown
-  but not changed. Agents: `save_values` lists a save's named values (read-only).
+  text updates the sizes Unreal keeps in front of it. Values a game keeps in a format of its own
+  are shown but not changed. Agents: `save_values` lists a save's named values (read-only).
 - **Tests:** the "downloaded from the internet" check is tested on a text file, not on a DLL
   marked as downloaded (antivirus cloud lookups flagged that copy).
 

@@ -707,7 +707,7 @@ public:
             if (ue5_ >= kUe5PropertyTagExtensions && u8(end) != 0) return false;
             newTags_ = ue5_ >= kUe5PropertyTagTypeTree;
             wideVectors_ = ue5_ >= kUe5LargeWorldCoordinates;
-            properties(QString(), end);
+            properties(QString(), end, 0);
             out_.format = SaveFormat::UnrealSave;
             return true;
         } catch (const Bad&) {
@@ -798,7 +798,8 @@ private:
     }
 
     // A list of tagged properties up to "None".
-    void properties(const QString& path, qint64 end) {
+    void properties(const QString& path, qint64 end, int depth) {
+        if (depth > 64) throw Bad{};
         for (int guard = 0;; ++guard) {
             if (guard > 1'000'000) throw Bad{};
             const QString name = fstring(end);
@@ -864,35 +865,41 @@ private:
                 p_ = valueEnd;
                 continue;
             }
-            if (native) {
-                addUnread(here, tr("(kept in the game's own format)"), valueAt, size);
-                p_ = valueEnd;
-                continue;
-            }
             // Old saves don't say whether a byte in a list is a number or an enum's name, or what
-            // a map's structs are: try each reading until one fills the value exactly.
+            // a map's structs are: try each reading until one fills the value exactly. Values the
+            // engine keeps in its own format (Unreal 5.4 on) are read only where they're structs
+            // MMOD knows (vectors, colours, dates), which are written the same way.
             const int mark = static_cast<int>(out_.fields.size());
             const bool wasTruncated = out_.truncated;
+            const qsizetype sizesMark = sizes_.size();
+            const bool byteNames = byteNames_, keyGuid = keyGuid_, knownOnly = knownStructsOnly_;
             bool read = false;
             const int tries = newTags_ ? 1 : 4;
             for (int mode = 0; mode < tries && !read; ++mode) {
                 byteNames_ = mode % 2 == 0;
                 keyGuid_ = mode >= 2;
+                knownStructsOnly_ = knownOnly || native;
                 out_.fields.resize(mark);
                 out_.truncated = wasTruncated;
                 p_ = valueAt;
+                sizes_.resize(sizesMark);
                 sizes_.push_back(sizeAt);
                 try {
-                    value(type, here, valueEnd, size, false);
+                    value(type, here, valueEnd, size, false, depth + 1);
                     read = p_ == valueEnd;
                 } catch (const Bad&) {
                 }
-                sizes_.pop_back();
             }
+            sizes_.resize(sizesMark);
+            byteNames_ = byteNames;
+            keyGuid_ = keyGuid;
+            knownStructsOnly_ = knownOnly;
             if (!read) {
                 out_.fields.resize(mark);
                 out_.truncated = wasTruncated;
-                addUnread(here, tr("(%1: MMOD can't read this kind of value)").arg(type.name), valueAt, size);
+                addUnread(here, native ? tr("(kept in the game's own format)")
+                                       : tr("(%1: MMOD can't read this kind of value)").arg(type.name),
+                          valueAt, size);
             }
             p_ = valueEnd;
         }
@@ -1066,7 +1073,10 @@ private:
                 const int keyAt = static_cast<int>(out_.fields.size());
                 element(type.inner[0], path + QStringLiteral("{%1}.key").arg(i), end, depth, true);
                 QString label = QString::number(i);
-                if (out_.fields.size() == keyAt + 1 && out_.fields[keyAt].value.size() <= 40) label = out_.fields[keyAt].value;
+                if (out_.fields.size() == keyAt + 1 && out_.fields[keyAt].kind != Kind::Other &&
+                    out_.fields[keyAt].value.size() <= 40) {
+                    label = out_.fields[keyAt].value;
+                }
                 element(type.inner[1], path + QStringLiteral("{%1}").arg(label), end, depth, false);
             }
             return;
@@ -1130,8 +1140,8 @@ private:
             const auto* c = reinterpret_cast<const quint8*>(d_.constData() + at);
             return addUnread(path, QStringLiteral("B %1, G %2, R %3, A %4").arg(c[0]).arg(c[1]).arg(c[2]).arg(c[3]), at, 4);
         }
-        if (name.isEmpty() && newTags_) throw Bad{};
-        properties(path, end);
+        if ((name.isEmpty() && newTags_) || knownStructsOnly_) throw Bad{};
+        properties(path, end, depth + 1);
     }
 
     const QByteArray& d_;
@@ -1143,6 +1153,7 @@ private:
     bool wideVectors_ = false;
     bool byteNames_ = true;
     bool keyGuid_ = false;
+    bool knownStructsOnly_ = false;  // inside a value the engine keeps in its own format
     QVector<qint64> sizes_;  // where the sizes of the tags being read are
 };
 
