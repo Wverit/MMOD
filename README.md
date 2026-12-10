@@ -145,8 +145,11 @@ the source and how to contribute.
   **WASD**, **Space** and **Ctrl** (**Shift**: faster) and turn it with the mouse while the game is
   in front. The game's own camera and player stay where they are. Tick **Pause the game** first to
   stop the game's time meanwhile. Untick it (or disconnect) and the game's view and time come back.
-  Under it, **View** changes the free camera's field of view, and **Sun height**, **Sun direction**
-  and **Sun back** turn the scene's sun (its main directional light) and put it back.
+  Under it, **View** changes the free camera's field of view, **Focus** and **Blur** give it depth
+  of field (games drawn with URP, Unity's Universal Render Pipeline), and **Sun height**, **Sun
+  direction** and **Sun back** turn the scene's sun (its main directional light) and put it back.
+  In URP games the free camera takes the game camera's own effects settings, so it looks like the
+  game's view.
 - **Find a value… (Scanner tab):** a step-by-step guide for one value. Name it (Health, Ammo, Money)
   and type the number the game shows; it scans, asks you to change it in the game and type the new
   number, and repeats until a few places are left, then adds them to the address list. For a bar

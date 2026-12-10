@@ -306,12 +306,24 @@ public:
         std::string time_scale = "-";  // what it was before the pause ("-": not paused)
         std::int32_t camera = 0;       // the Camera component (0: an older helper)
         double fov = -1;               // its field of view when it started (-1: not known)
+        // Set by free_camera_match_pipeline and free_camera_depth_of_field ("object:<hex>"; "" if not).
+        std::string pipeline;          // its URP camera settings (UniversalAdditionalCameraData)
+        std::int32_t volume_mask = 0;  // the layers its effects (volumes) come from
+        std::string dof_volume, dof_profile, dof;  // MMOD's own depth-of-field volume, its profile and effect
     };
     std::optional<FreeCamera> free_camera_start(bool pause, std::string* error = nullptr);
     bool free_camera_move(const FreeCamera& camera, const std::array<double, 3>& at, const std::array<double, 4>& rotation,
                           std::string* error = nullptr);
     bool free_camera_stop(const FreeCamera& camera, std::string* error = nullptr);
     bool free_camera_fov(const FreeCamera& camera, double degrees, std::string* error = nullptr);
+    // Games drawn with URP (Unity's Universal Render Pipeline): gives the free camera the game
+    // camera's URP settings (post-processing on, the layers its effects come from, anti-aliasing),
+    // so it looks like the game's view. False with *error for other pipelines (nothing changes).
+    bool free_camera_match_pipeline(const Process& process, FreeCamera& camera, std::string* error = nullptr);
+    // URP only: depth of field on the free camera, through a volume of MMOD's own on it (focus in
+    // metres, 0: off; aperture as an f-number). free_camera_stop takes it out.
+    bool free_camera_depth_of_field(Process& process, FreeCamera& camera, double focus, double fstop,
+                                    std::string* error = nullptr);
     // The scene's sun (RenderSettings.sun): its rotation, and turning it.
     std::optional<std::array<double, 4>> sun_rotation(std::string* error = nullptr);
     bool set_sun_rotation(const std::array<double, 4>& rotation, std::string* error = nullptr);

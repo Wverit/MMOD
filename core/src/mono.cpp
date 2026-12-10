@@ -763,6 +763,11 @@ bool Client::free_camera_move(const FreeCamera& camera, const std::array<double,
 }
 
 bool Client::free_camera_stop(const FreeCamera& camera, std::string* error) {
+    if (!camera.dof_profile.empty()) {
+        // The volume goes with the camera's object; its profile (an asset MMOD made) on its own.
+        std::string ignored;
+        call("UnityEngine.Object:Destroy(UnityEngine.Object)", {camera.dof_profile}, &ignored);
+    }
     return ask("scene freecam\toff\t" + std::to_string(camera.object) + "\t" + camera.time_scale, error).has_value();
 }
 
@@ -774,6 +779,147 @@ bool Client::free_camera_fov(const FreeCamera& camera, double degrees, std::stri
     char text[96];
     std::snprintf(text, sizeof text, "scene freecam\tfov\t%d\t%.9g", camera.camera, degrees);
     return ask(text, error).has_value();
+}
+
+namespace {
+
+constexpr const char* kUrpCameraData = "UnityEngine.Rendering.Universal.UniversalAdditionalCameraData";
+constexpr const char* kFreeCameraName = "MMOD free camera";  // the helper's name for its object
+
+Address objectIn(const std::string& text) {
+    return text.starts_with("object:") ? std::strtoull(text.c_str() + 7, nullptr, 16) : 0;
+}
+
+}  // namespace
+
+// Where an object's field (its own or inherited) is, 0 if it has none by that name.
+static Address fieldOf(Client& client, const std::string& object, std::string_view name) {
+    const Address o = objectIn(object);
+    if (!o) return 0;
+    std::string why;
+    const auto k = client.object_class(o, &why);
+    if (!k) return 0;
+    for (const auto& f : client.all_fields(*k)) {
+        if (!f.is_static() && f.name == name) return o + f.offset;
+    }
+    return 0;
+}
+
+bool Client::free_camera_match_pipeline(const Process& process, FreeCamera& camera, std::string* error) {
+    if (!camera.pipeline.empty()) return true;
+    auto fail = [&](const std::string& why) {
+        if (error) *error = why;
+        return false;
+    };
+    std::string why, mainCam, mainData, ours;
+    if (!call("UnityEngine.Camera:get_main", {}, &why, &mainCam) || mainCam.empty()) {
+        return fail("The game has no main camera to copy from" + (why.empty() ? std::string(".") : " (" + why + ")."));
+    }
+    if (!call_on(process, mainCam, "UnityEngine.Component:GetComponent(System.Type)", {kUrpCameraData}, &why, &mainData) ||
+        mainData.empty()) {
+        return fail("This game isn't drawn with URP (Unity's Universal Render Pipeline).");
+    }
+    if (!call_on(process, kFreeCameraName, "UnityEngine.GameObject:GetComponent(System.Type)", {kUrpCameraData}, &why, &ours) ||
+        ours.empty()) {
+        ours.clear();
+        if (!call_on(process, kFreeCameraName, "UnityEngine.GameObject:AddComponent(System.Type)", {kUrpCameraData}, &why, &ours) ||
+            ours.empty()) {
+            return fail("The free camera's URP settings can't be added: " + why);
+        }
+    }
+    const std::string cls = std::string(kUrpCameraData) + ":";
+    // True/false settings, as the game's camera has them (each one only where this URP has it).
+    for (const char* name : {"renderPostProcessing", "stopNaN", "dithering", "renderShadows"}) {
+        const auto value = call_on(process, mainData, cls + "get_" + name, {}, &why);
+        if (value && (*value == "True" || *value == "False")) {
+            call_on(process, ours, cls + "set_" + name, {*value == "True" ? "true" : "false"}, &why);
+        }
+    }
+    // Numbers kept in fields: anti-aliasing (and its quality), and the layers effects come from.
+    for (const auto& [field, setter] : {std::pair{"m_Antialiasing", "set_antialiasing"},
+                                        std::pair{"m_AntialiasingQuality", "set_antialiasingQuality"}}) {
+        if (const Address at = fieldOf(*this, mainData, field)) {
+            if (const auto v = process.read<std::int32_t>(at)) call_on(process, ours, cls + setter, {std::to_string(*v)}, &why);
+        }
+    }
+    std::int32_t mask = 1;  // URP's default: the Default layer
+    if (const Address at = fieldOf(*this, mainData, "m_VolumeLayerMask")) mask = process.read<std::int32_t>(at).value_or(1);
+    call_on(process, ours, cls + "set_volumeLayerMask", {std::to_string(mask)}, &why);
+    camera.pipeline = ours;
+    camera.volume_mask = mask;
+    return true;
+}
+
+bool Client::free_camera_depth_of_field(Process& process, FreeCamera& camera, double focus, double fstop,
+                                        std::string* error) {
+    auto fail = [&](const std::string& why) {
+        if (error) *error = why;
+        return false;
+    };
+    std::string why;
+    auto setMode = [&](std::int32_t mode) {  // DepthOfFieldMode: 0 off, 1 Gaussian, 2 Bokeh
+        const Address param = process.read_pointer(fieldOf(*this, camera.dof, "mode")).value_or(0);
+        char text[32];
+        std::snprintf(text, sizeof text, "object:%llX", static_cast<unsigned long long>(param));
+        const Address value = param ? fieldOf(*this, text, "m_Value") : 0;
+        return value && process.write(value, mode);
+    };
+    if (focus <= 0) {
+        if (camera.dof.empty()) return true;
+        return setMode(0) || fail("The depth of field can't be switched off.");
+    }
+    if (camera.dof.empty()) {
+        std::string urp;
+        if (!free_camera_match_pipeline(process, camera, &urp)) {
+            return fail("Depth of field for Unity's free camera works in games drawn with URP (Unity's Universal "
+                        "Render Pipeline): " + urp);
+        }
+        if (camera.volume_mask == 0) return fail("The game's camera takes no effects (volumes) from any layer.");
+        // The volume goes on the free camera's own object, on a layer the camera takes effects from
+        // (a camera object's layer doesn't change what it draws).
+        int layer = 0;
+        while (!(camera.volume_mask & (1 << layer))) ++layer;
+        call_on(process, kFreeCameraName, "UnityEngine.GameObject:set_layer", {std::to_string(layer)}, &why);
+        std::string volume, profile, dof;
+        if (!call_on(process, kFreeCameraName, "UnityEngine.GameObject:AddComponent(System.Type)",
+                     {"UnityEngine.Rendering.Volume"}, &why, &volume) || volume.empty()) {
+            return fail("Can't add a volume to the free camera: " + why);
+        }
+        if (!call("UnityEngine.ScriptableObject:CreateInstance(System.Type)", {"UnityEngine.Rendering.VolumeProfile"}, &why, &profile) ||
+            profile.empty()) {
+            return fail("Can't make a volume profile: " + why);
+        }
+        camera.dof_volume = volume;
+        camera.dof_profile = profile;
+        if (!call_on(process, volume, "UnityEngine.Rendering.Volume:set_profile", {profile}, &why)) {
+            return fail("Can't give the volume its profile: " + why);
+        }
+        if (!call_on(process, profile, "UnityEngine.Rendering.VolumeProfile:Add(System.Type,System.Boolean)",
+                     {"UnityEngine.Rendering.Universal.DepthOfField", "true"}, &why, &dof) || dof.empty()) {
+            return fail("Can't add depth of field to the profile: " + why);
+        }
+        camera.dof = dof;
+        // Everywhere, and ahead of the game's own volumes (which may switch depth of field off).
+        if (const Address global = fieldOf(*this, volume, "isGlobal")) process.write(global, std::uint8_t{1});
+        if (!call_on(process, volume, "UnityEngine.Rendering.Volume:set_priority", {"1000"}, &why)) {
+            if (const Address priority = fieldOf(*this, volume, "priority")) process.write(priority, 1000.0f);
+        }
+    }
+    if (!setMode(2)) return fail("The depth of field's mode can't be set.");
+    auto set = [&](const char* field, double value) {
+        const Address param = process.read_pointer(fieldOf(*this, camera.dof, field)).value_or(0);
+        if (!param) return false;
+        char at[32], text[32];
+        std::snprintf(at, sizeof at, "object:%llX", static_cast<unsigned long long>(param));
+        std::snprintf(text, sizeof text, "%.6g", value);
+        // The parameter's own class (MinFloatParameter, ClampedFloatParameter) has its value setter.
+        const auto k = object_class(param, &why);
+        return k && call_on(process, at, k->full_name + ":set_value", {text}, &why).has_value();
+    };
+    if (!set("focusDistance", focus) || !set("aperture", std::clamp(fstop, 1.0, 32.0)) || !set("focalLength", 85)) {
+        return fail("The depth of field can't be set: " + why);
+    }
+    return true;
 }
 
 std::optional<std::array<double, 4>> Client::sun_rotation(std::string* error) {

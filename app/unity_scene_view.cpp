@@ -93,6 +93,10 @@ UnitySceneView::UnitySceneView(QWidget* parent) : QWidget(parent) {
         return s;
     };
     fovSlider_ = slider(tr("View"), "unityPhotoFov", 20, 140, 60, tr("The free camera's field of view: narrow (zoomed in) to wide"));
+    focusSlider_ = slider(tr("Focus"), "unityPhotoFocus", 0, 100, 0,
+                          tr("Depth of field: how far away the free camera focuses (all the way left: off). Things "
+                             "nearer and farther blur. For games drawn with URP (Unity's Universal Render Pipeline)"));
+    blurSlider_ = slider(tr("Blur"), "unityPhotoBlur", 0, 100, 60, tr("How much what's out of focus blurs (the lens's aperture)"));
     sunHeight_ = slider(tr("Sun height"), "unitySunHeight", -10, 90, 45,
                         tr("Turns the scene's sun (its main directional light): how high above the horizon. Games with "
                            "their own day and night cycle turn it back"));
@@ -109,6 +113,20 @@ UnitySceneView::UnitySceneView(QWidget* parent) : QWidget(parent) {
     sunTimer->setSingleShot(true);
     sunTimer->setInterval(80);
     connect(fovSlider_, &QSlider::valueChanged, fovTimer, qOverload<>(&QTimer::start));
+    auto* lensTimer = new QTimer(this);
+    lensTimer->setSingleShot(true);
+    lensTimer->setInterval(60);
+    for (auto* s : {focusSlider_, blurSlider_}) connect(s, &QSlider::valueChanged, lensTimer, qOverload<>(&QTimer::start));
+    connect(lensTimer, &QTimer::timeout, this, [this] {
+        const int focusStep = focusSlider_->value();
+        const double focus = focusStep == 0 ? 0.0 : 0.3 * std::pow(10.0, focusStep * 3.8 / 100.0);  // 30 cm to 1.9 km
+        const double fstop = 22.0 * std::pow(1.2 / 22.0, blurSlider_->value() / 100.0);             // f/22 to f/1.2
+        QString error;
+        if (freeCameraOn() && !setDepthOfField(focus, fstop, &error)) status_->setText(error);
+        else if (freeCameraOn() && focus > 0)
+            status_->setText(tr("Focus %1, f/%2.").arg(focus < 1 ? tr("%1 cm").arg(qRound(focus * 100)) : tr("%1 m").arg(focus, 0, 'f', 1))
+                                 .arg(fstop, 0, 'f', 1));
+    });
     for (auto* s : {sunHeight_, sunDirection_}) {
         connect(s, &QSlider::valueChanged, sunTimer, [this, s, sunTimer] {
             sunTouched_ = s;
@@ -875,6 +893,10 @@ bool UnitySceneView::setFreeCamera(bool on, bool pause, QString* error) {
         if (error) *error = QString::fromStdString(e);
         return false;
     }
+    // URP games: the free camera gets the game camera's settings, so its picture has the game's
+    // effects (and can have depth of field). Other games: as it is.
+    std::string urp;
+    client_->free_camera_match_pipeline(*process_, *camera, &urp);
     freeCam_ = std::make_unique<FreeCam>();
     freeCam_->camera = *camera;
     if (camera->fov > 0) {
@@ -890,8 +912,27 @@ bool UnitySceneView::setFreeCamera(bool on, bool pause, QString* error) {
     return true;
 }
 
+bool UnitySceneView::setDepthOfField(double focus, double fstop, QString* error) {
+    if (!freeCam_ || !client_ || !process_) {
+        if (error) *error = tr("Turn the free camera on first.");
+        return false;
+    }
+    std::string e;
+    if (!client_->free_camera_depth_of_field(*process_, freeCam_->camera, focus, fstop, &e)) {
+        if (error) *error = QString::fromStdString(e);
+        return false;
+    }
+    return true;
+}
+
 void UnitySceneView::updatePhoto() {
     fovSlider_->setEnabled(freeCameraOn());
+    focusSlider_->setEnabled(freeCameraOn());
+    blurSlider_->setEnabled(freeCameraOn());
+    if (!freeCameraOn()) {
+        const QSignalBlocker block(focusSlider_);
+        focusSlider_->setValue(0);  // a new free camera starts without depth of field
+    }
     sunHeight_->setEnabled(client_ != nullptr);
     sunDirection_->setEnabled(client_ != nullptr);
     sunBack_->setEnabled(client_ != nullptr && sunWas_.has_value());

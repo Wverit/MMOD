@@ -123,6 +123,51 @@ int wmain(int argc, wchar_t** argv) {
         std::printf("off: %s\n", client->free_camera_stop(*cam, &why) ? "ok" : why.c_str());
         return 0;
     }
+    if (argc >= 4 && std::wstring(argv[2]) == L"unitydof") {
+        // Unity (URP): the free camera with the game camera's settings and depth of field focused at
+        // argv[3] metres, aperture argv[4] (f-number, default 1.4); a screenshot by the game to
+        // MMOD_PROBE_SHOT; then off.
+        std::string why;
+        auto client = mmod::mono::Client::attach(process, modules, mmod::default_helper_path(), &why);
+        if (!client) return std::printf("connect: %s\n", why.c_str()), 1;
+        auto cam = client->free_camera_start(false, &why);
+        if (!cam) return std::printf("start: %s\n", why.c_str()), 1;
+        const auto t = std::chrono::steady_clock::now();
+        std::printf("match: %s\n", client->free_camera_match_pipeline(process, *cam, &why) ? cam->pipeline.c_str() : why.c_str());
+        std::printf("volume layers: %08X\n", static_cast<unsigned>(cam->volume_mask));
+        const bool dof = client->free_camera_depth_of_field(process, *cam, _wtof(argv[3]), argc >= 5 ? _wtof(argv[4]) : 1.4, &why);
+        std::printf("depth of field: %s (%.0f ms)\n", dof ? cam->dof.c_str() : why.c_str(),
+                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count());
+        if (const char* shot = std::getenv("MMOD_PROBE_SHOT")) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(500));
+            const auto r = client->call("UnityEngine.ScreenCapture:CaptureScreenshot(System.String,System.Int32)", {shot, "1"}, &why);
+            std::printf("screenshot: %s\n", r ? "asked" : why.c_str());
+            std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+        }
+        if (std::getenv("MMOD_PROBE_OFF")) {
+            std::printf("dof off: %s\n", client->free_camera_depth_of_field(process, *cam, 0, 1.4, &why) ? "ok" : why.c_str());
+        }
+        std::printf("off: %s\n", client->free_camera_stop(*cam, &why) ? "ok" : why.c_str());
+        return 0;
+    }
+    if (argc >= 4 && std::wstring(argv[2]) == L"unityclasses") {
+        // Unity: classes whose name has argv[3]; with argv[4] ("fields"), each one's fields too.
+        std::string why;
+        auto client = mmod::mono::Client::attach(process, modules, mmod::default_helper_path(), &why);
+        if (!client) {
+            std::printf("connect: %s\n", why.c_str());
+            return 1;
+        }
+        const std::string text(argv[3], argv[3] + std::wcslen(argv[3]));
+        for (const auto& [assembly, type] : client->search(text, 60)) {
+            std::printf("%s  [%s]\n", type.full_name.c_str(), assembly.name.c_str());
+            if (argc < 5) continue;
+            const auto k = client->class_at(assembly.image, type.token, &why);
+            if (!k) continue;
+            for (const auto& f : k->fields) std::printf("    %s %s\n", f.type_name.c_str(), f.name.c_str());
+        }
+        return 0;
+    }
     if (argc >= 4 && std::wstring(argv[2]) == L"unityphoto") {
         // Unity photo tools: the free camera with field of view argv[3], the sun at height argv[4]
         // and direction argv[5] (degrees; leave them out to keep the sun), a screenshot by the game

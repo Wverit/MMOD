@@ -741,6 +741,15 @@ TEST_CASE("Unity (IL2CPP): the free camera, with the game's time stopped") {
     const auto turnedSun = game.client->sun_rotation(&error);
     REQUIRE(turnedSun);
     for (int i = 0; i < 4; ++i) CHECK(std::abs((*turnedSun)[i] - low[i]) < 1e-6);
+    // Depth of field needs URP, which this made-up game doesn't have: said so, nothing changed.
+    std::string urp;
+    CHECK_FALSE(game.client->free_camera_match_pipeline(game.process, *camera, &urp));
+    CHECK_FALSE(urp.empty());
+    CHECK(camera->pipeline.empty());
+    CHECK(game.client->free_camera_depth_of_field(game.process, *camera, 0, 2, &urp));  // off: nothing to do
+    CHECK_FALSE(game.client->free_camera_depth_of_field(game.process, *camera, 3, 2, &urp));
+    CHECK(urp.find("URP") != std::string::npos);
+    CHECK(camera->dof.empty());
     // Off: the camera gone, the game's time going again.
     REQUIRE(game.client->free_camera_stop(*camera, &error));
     CHECK_FALSE(game.client->scene_object(camera->object, &error));

@@ -65,6 +65,8 @@ public:
     // Photo tools: the free camera's field of view (degrees), and the scene's sun (height above
     // the horizon and direction, in degrees) until restoreSun puts it back.
     bool setFov(double degrees, QString* error = nullptr);
+    // The free camera's depth of field (URP games): focus in metres (0: off), aperture as an f-number.
+    bool setDepthOfField(double focus, double fstop, QString* error = nullptr);
     bool setSun(double height, double direction, QString* error = nullptr);
     bool restoreSun(QString* error = nullptr);
     // Lists an object's components under the tree (also when it's selected); how many.
@@ -90,6 +92,8 @@ private:
     QCheckBox* pauseBox_ = nullptr;
     // Photo tools: the free camera's view and the scene's sun.
     QSlider* fovSlider_ = nullptr;
+    QSlider* focusSlider_ = nullptr;
+    QSlider* blurSlider_ = nullptr;
     QSlider* sunHeight_ = nullptr;
     QSlider* sunDirection_ = nullptr;
     QPushButton* sunBack_ = nullptr;
