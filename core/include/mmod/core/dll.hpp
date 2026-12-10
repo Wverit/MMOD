@@ -40,6 +40,9 @@ struct DllCheck {
 // Looks at a DLL file without loading it. The signature check uses only what's on this PC (no
 // network).
 DllCheck check_dll(const std::filesystem::path& dll);
+// Windows' "downloaded from the internet" mark on any file (check_dll reads it for DLLs): sets
+// `downloaded` and `downloaded_from` of `check`.
+void read_download_mark(const std::filesystem::path& file, DllCheck& check);
 // The file's SHA-256 in lower-case hex, or "" if it can't be read.
 std::string sha256_file(const std::filesystem::path& file);
 

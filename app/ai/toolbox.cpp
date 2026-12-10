@@ -32,6 +32,7 @@
 #include "../address_list.hpp"
 #include "../cheat_library.hpp"
 #include "../mod_manager.hpp"
+#include "../save_fields.hpp"
 #include "../game_clock.hpp"
 #include "../lua_runtime.hpp"
 #include "../analysis.hpp"
@@ -703,6 +704,14 @@ QJsonArray Toolbox::definitions() {
                       schema({{"game", stringProp("The game's folder (where its .exe is)")},
                               {"mod", stringProp("A mod's name, to list its files")}},
                              {"game"})));
+    tools.append(tool("save_values",
+                      "The named values in a game's save file, as Tools > Edit a save file shows them: JSON, key = "
+                      "value settings files, Godot's binary values and Unreal's .sav files (a SaveGame's properties, "
+                      "lists, maps and structs). Each line is a value's name, its value and its kind. Read-only; "
+                      "the user changes values in the save editor (it keeps a backup).",
+                      schema({{"path", stringProp("The save file")},
+                              {"filter", stringProp("Only values whose name has this text in it")}},
+                             {"path"})));
     tools.append(tool("mods_add",
                       "Adds a mod to a game's list in Tools > Mods from a folder or a .zip file: its files are copied "
                       "(a zip unpacked) into MMOD's own mod folder, not into the game; mods_switch puts it in the game. "
@@ -895,6 +904,7 @@ ToolResult Toolbox::run(const ToolCall& call) {
     if (n == "unreal_changes") return unrealChanges(call.input);
     if (n == "check_lua") return checkLua(call.input);
     if (n == "dump_game") return dumpGameTool(call.input);
+    if (n == "save_values") return saveValuesTool(call.input);
     if (n == "mods_list" || n == "mods_add") {
         ModLibrary library(call.input.value("game").toString().trimmed());
         QString error;
@@ -2478,6 +2488,46 @@ ToolResult Toolbox::testHelper(const mmod::Process& process, const mmod::ModuleM
 }
 
 // dump_game: MMOD-Dump.exe, waited for (it runs on a worker thread).
+ToolResult Toolbox::saveValuesTool(const QJsonObject& input) const {
+    const QString path = input.value("path").toString().trimmed();
+    QFile file(path);
+    if (path.isEmpty() || !file.open(QIODevice::ReadOnly)) return {"Can't open the save file " + path + ".", true};
+    constexpr qint64 kMost = 64 * 1024 * 1024;
+    if (file.size() > kMost) return {"The save is bigger than 64 MB; MMOD reads named values only in smaller files.", true};
+    const QByteArray data = file.readAll();
+    const SaveFields fields = read_save_fields(data);
+    if (fields.format == SaveFormat::None) {
+        return {"MMOD finds no named values in this file (it may be packed, encrypted or a format of the game's own). "
+                "The save editor's Bytes tab still finds and changes values in it.", true};
+    }
+    const QString filter = input.value("filter").toString().trimmed();
+    auto kindName = [](SaveField::Kind k) {
+        switch (k) {
+        case SaveField::Kind::Whole: return QStringLiteral("whole number");
+        case SaveField::Kind::Number: return QStringLiteral("number");
+        case SaveField::Kind::Text: return QStringLiteral("text");
+        case SaveField::Kind::TrueFalse: return QStringLiteral("true/false");
+        case SaveField::Kind::Numbers: return QStringLiteral("numbers");
+        case SaveField::Kind::Other: break;
+        }
+        return QStringLiteral("other");
+    };
+    QStringList lines;
+    int matched = 0;
+    for (const auto& f : fields.fields) {
+        if (!filter.isEmpty() && !f.path.contains(filter, Qt::CaseInsensitive)) continue;
+        ++matched;
+        if (lines.size() >= 400) continue;
+        QString value = f.value;
+        if (value.size() > 200) value = value.left(200) + QStringLiteral("…");
+        lines << QStringLiteral("%1 = %2 (%3%4)").arg(f.path, value, kindName(f.kind), f.editable ? QString() : QStringLiteral(", can't be changed"));
+    }
+    QString head = QStringLiteral("%1, %2 value(s)%3").arg(save_format_name(fields.format)).arg(matched)
+                       .arg(fields.truncated ? QStringLiteral(" (the file has more than MMOD lists)") : QString());
+    if (matched > lines.size()) head += QStringLiteral(", the first %1 shown (use filter)").arg(lines.size());
+    return ToolResult{head + ":\n" + lines.join('\n')};
+}
+
 ToolResult Toolbox::dumpGameTool(const QJsonObject& input) const {
     QString game = input.value("game").toString().trimmed();
     if (game.isEmpty()) {

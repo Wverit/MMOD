@@ -14,6 +14,7 @@ enum class SaveFormat {
     Json,         // JSON (many Unity and Godot games)
     Settings,     // key=value text: Godot ConfigFile (.cfg) and text resources (.tres), INI files
     GodotBinary,  // Godot's own binary values (FileAccess.store_var), Godot 3 or 4
+    UnrealSave,   // Unreal's own saves (.sav, "GVAS"): a SaveGame's properties
 };
 
 struct SaveField {
@@ -37,6 +38,12 @@ struct SaveField {
     int components = 0;     // Numbers: how many
     bool wholeComponents = false;
     qint64 record = -1;     // the length in front of the value this one is part of
+    // Unreal saves: a whole number's bytes, a true/false kept as one bit of a byte (0: the whole
+    // byte), and the sizes in front of the values this one is part of (each grows with its text).
+    int width = 0;
+    bool isUnsigned = false;
+    quint8 bit = 0;
+    QVector<qint64> sizes;
 };
 
 struct SaveFields {

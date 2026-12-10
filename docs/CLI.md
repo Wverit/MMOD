@@ -804,6 +804,17 @@ The mods MMOD keeps for a game (Tools > Mods): each one's name, whether it's on,
 | `game` | string | yes | The game's folder (where its .exe is) |
 | `mod` | string | no | A mod's name, to list its files |
 
+### save_values
+
+The named values in a game's save file, as Tools > Edit a save file shows them: JSON, key = value settings files, Godot's binary values and Unreal's .sav files (a SaveGame's properties, lists, maps and structs). Each line is a value's name, its value and its kind. Read-only; the user changes values in the save editor (it keeps a backup).
+
+`mmod-cli save_values <path> [filter=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `filter` | string | no | Only values whose name has this text in it |
+| `path` | string | yes | The save file |
+
 ### mods_add
 
 Adds a mod to a game's list in Tools > Mods from a folder or a .zip file: its files are copied (a zip unpacked) into MMOD's own mod folder, not into the game; mods_switch puts it in the game. install_to is where in the game's folder its files go (e.g. Mods, BepInEx/plugins, Content/Paks/~mods); empty for the game's top folder. A zip or folder with one folder in it named like it is unwrapped.

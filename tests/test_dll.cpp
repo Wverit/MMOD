@@ -52,19 +52,24 @@ TEST_CASE("check_dll describes a DLL file without loading it") {
     std::ofstream(abc, std::ios::binary) << "abc";
     CHECK(mmod::sha256_file(abc) == "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad");
 
-    // Windows' "downloaded from the internet" mark, as a browser leaves it.
-    const auto downloaded = scratch("Downloaded.dll");
-    std::filesystem::copy_file(dll, downloaded, std::filesystem::copy_options::overwrite_existing);
+    // Windows' "downloaded from the internet" mark, as a browser leaves it. On a text file: a real
+    // DLL marked as downloaded from a made-up address gets judged by antivirus cloud lookups.
+    const auto downloaded = scratch("Downloaded.txt");
+    std::ofstream(downloaded, std::ios::binary) << "not a program";
     {
         std::filesystem::path stream = downloaded;
         stream += L":Zone.Identifier";
         std::ofstream(stream) << "[ZoneTransfer]\r\nZoneId=3\r\nReferrerUrl=https://example.com/mods\r\n"
                                  "HostUrl=https://example.com/mods/Downloaded.dll\r\n";
     }
-    const auto marked = mmod::check_dll(downloaded);
+    mmod::DllCheck marked;
+    mmod::read_download_mark(downloaded, marked);
     CHECK(marked.downloaded);
     CHECK(marked.downloaded_from == "https://example.com/mods");
-    CHECK(marked.sha256 == check.sha256);
+    mmod::DllCheck plain;
+    mmod::read_download_mark(abc, plain);
+    CHECK_FALSE(plain.downloaded);
+    CHECK_FALSE(check.downloaded);  // MMOD's own test DLL, built here
 
     // Not DLLs.
     CHECK_THAT(mmod::check_dll(MMOD_TEST_TARGET_PATH_W).problem, ContainsSubstring("not a DLL"));

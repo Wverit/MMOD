@@ -202,6 +202,7 @@ private:
     ToolResult suggestCSharpNames(const QJsonObject& input) const;
     ToolResult csharpSourceTool(const QJsonObject& input) const;
     ToolResult dumpGameTool(const QJsonObject& input) const;
+    ToolResult saveValuesTool(const QJsonObject& input) const;
     ToolResult monoOutlineClasses(const QJsonObject& input) const;
     ToolResult readValue(const QJsonObject& input) const;
     ToolResult scan(const QJsonObject& input, bool first);

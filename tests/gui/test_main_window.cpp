@@ -1284,6 +1284,194 @@ void MainWindowTest::saveEditorValues() {
         QCOMPARE(editor.fields().fields[0].value, QStringLiteral("7"));
     }
 
+    // Unreal saves (GVAS). First as Unreal 4.27 writes them: a tag of name, type, size and the
+    // type's details in front of each value.
+    auto i32 = [](QByteArray& b, qint32 v) { b.append(reinterpret_cast<const char*>(&v), 4); };
+    auto fstr = [&i32](QByteArray& b, const QByteArray& s) {
+        i32(b, static_cast<qint32>(s.size() + 1));
+        b += s;
+        b += '\0';
+    };
+    auto tag = [&](QByteArray& b, const QByteArray& name, const QByteArray& type, qint32 size) {
+        fstr(b, name);
+        fstr(b, type);
+        i32(b, size);
+        i32(b, 0);  // array index
+    };
+    auto gvasHeader = [&](QByteArray& b, qint32 saveVersion, qint32 ue5) {
+        b += "GVAS";
+        i32(b, saveVersion);
+        i32(b, 522);
+        if (saveVersion >= 3) i32(b, ue5);
+        b += QByteArray(10, '\0');  // engine version
+        fstr(b, "++UE+Release");
+        i32(b, 3);
+        i32(b, 1);  // one custom version
+        b += QByteArray(20, '\x11');
+        fstr(b, "/Game/SaveSlot.SaveSlot_C");
+    };
+    QByteArray ue4;
+    gvasHeader(ue4, 2, 0);
+    tag(ue4, "Gold", "IntProperty", 4);
+    ue4 += '\0';
+    i32(ue4, 250);
+    tag(ue4, "PlayerName", "StrProperty", 9);
+    ue4 += '\0';
+    fstr(ue4, "Hero");
+    tag(ue4, "Alive", "BoolProperty", 0);
+    ue4 += '\x01';
+    ue4 += '\0';
+    tag(ue4, "Speed", "FloatProperty", 4);
+    ue4 += '\0';
+    const float ue4Speed = 1.5f;
+    ue4.append(reinterpret_cast<const char*>(&ue4Speed), 4);
+    tag(ue4, "Spot", "StructProperty", 12);
+    fstr(ue4, "Vector");
+    ue4 += QByteArray(17, '\0');
+    const float ue4Spot[3] = {1.f, 2.f, 3.f};
+    ue4.append(reinterpret_cast<const char*>(ue4Spot), 12);
+    // A list of Blueprint structs, with a tag for them in front: names with Blueprint's suffix.
+    QByteArray item;
+    tag(item, "Count_2_0123456789ABCDEF0123456789ABCDEF", "IntProperty", 4);
+    item += '\0';
+    i32(item, 3);
+    tag(item, "Label_5_0123456789ABCDEF0123456789ABCDEF", "StrProperty", 8);
+    item += '\0';
+    fstr(item, "Rod");
+    fstr(item, "None");
+    QByteArray items;
+    i32(items, 2);
+    QByteArray itemTag;
+    tag(itemTag, "Items", "StructProperty", static_cast<qint32>(item.size() * 2));
+    fstr(itemTag, "Item");
+    itemTag += QByteArray(17, '\0');
+    items += itemTag + item + item;
+    tag(ue4, "Items", "ArrayProperty", static_cast<qint32>(items.size()));
+    fstr(ue4, "StructProperty");
+    ue4 += '\0';
+    ue4 += items;
+    // A map of text to whole numbers.
+    QByteArray stats;
+    i32(stats, 0);
+    i32(stats, 1);
+    fstr(stats, "Kills");
+    i32(stats, 5);
+    tag(ue4, "Stats", "MapProperty", static_cast<qint32>(stats.size()));
+    fstr(ue4, "StrProperty");
+    fstr(ue4, "IntProperty");
+    ue4 += '\0';
+    ue4 += stats;
+    fstr(ue4, "None");
+    i32(ue4, 0);
+    {
+        mmod::app::SaveEditor editor;
+        editor.setAttribute(Qt::WA_DeleteOnClose, false);
+        const QString path = writeFile(QStringLiteral("SaveSlot.sav"), ue4);
+        QVERIFY2(editor.openFile(path, &error), qPrintable(error));
+        auto value = [&editor](const char* name) {
+            const int i = editor.fieldIndex(QLatin1String(name));
+            return i < 0 ? QStringLiteral("(missing)") : editor.fields().fields[i].value;
+        };
+        QCOMPARE(editor.fields().format, mmod::app::SaveFormat::UnrealSave);
+        QCOMPARE(editor.fields().fields.size(), 11);
+        QCOMPARE(value("Gold"), QStringLiteral("250"));
+        QCOMPARE(value("PlayerName"), QStringLiteral("Hero"));
+        QCOMPARE(value("Alive"), QStringLiteral("true"));
+        QCOMPARE(value("Speed"), QStringLiteral("1.5"));
+        QCOMPARE(value("Spot"), QStringLiteral("1, 2, 3"));
+        QCOMPARE(value("Items[1].Count"), QStringLiteral("3"));
+        QCOMPARE(value("Items[1].Label"), QStringLiteral("Rod"));
+        QCOMPARE(value("Stats{Kills}"), QStringLiteral("5"));
+        QVERIFY(!editor.setField(editor.fieldIndex(QStringLiteral("Gold")), QStringLiteral("5000000000"), &error));
+        QVERIFY(editor.setField(editor.fieldIndex(QStringLiteral("Gold")), QStringLiteral("99999"), &error));
+        QVERIFY(editor.setField(editor.fieldIndex(QStringLiteral("Alive")), QStringLiteral("false"), &error));
+        QVERIFY(editor.setField(editor.fieldIndex(QStringLiteral("Spot")), QStringLiteral("4, 5, 6.5"), &error));
+        // Longer text: the sizes of the list, of the structs' tag and of the text's own tag grow.
+        QVERIFY2(editor.setField(editor.fieldIndex(QStringLiteral("Items[1].Label")), QStringLiteral("Golden rod"), &error),
+                 qPrintable(error));
+        QVERIFY2(editor.setField(editor.fieldIndex(QStringLiteral("PlayerName")), QStringLiteral("Héro"), &error), qPrintable(error));
+        QCOMPARE(editor.fields().fields.size(), 11);
+        QCOMPARE(value("Gold"), QStringLiteral("99999"));
+        QCOMPARE(value("Alive"), QStringLiteral("false"));
+        QCOMPARE(value("Spot"), QStringLiteral("4, 5, 6.5"));
+        QCOMPARE(value("Items[1].Label"), QStringLiteral("Golden rod"));
+        QCOMPARE(value("Items[0].Label"), QStringLiteral("Rod"));
+        QCOMPARE(value("PlayerName"), QStringLiteral("Héro"));  // not ASCII: written as UTF-16
+        QCOMPARE(value("Stats{Kills}"), QStringLiteral("5"));
+        QCOMPARE(editor.data().size(), ue4.size() + 7 + (4 * 2 + 2 - 5));
+        QVERIFY(editor.save(&error));
+        QCOMPARE(readFile(path), editor.data());
+    }
+
+    // Unreal 5.4 and later: the type as a tree of names, the size, then a flags byte (a
+    // true/false is one bit of it); vectors hold doubles.
+    auto typeName = [&](QByteArray& b, const QByteArray& name, qint32 inner) {
+        fstr(b, name);
+        i32(b, inner);
+    };
+    QByteArray ue5;
+    gvasHeader(ue5, 3, 1012);
+    ue5 += '\0';  // the object's own flags byte
+    fstr(ue5, "Gold");
+    typeName(ue5, "IntProperty", 0);
+    i32(ue5, 4);
+    ue5 += '\0';
+    i32(ue5, 7);
+    fstr(ue5, "Flag");
+    typeName(ue5, "BoolProperty", 0);
+    i32(ue5, 0);
+    ue5 += '\x10';
+    fstr(ue5, "Pos");
+    typeName(ue5, "StructProperty", 1);
+    typeName(ue5, "Vector", 1);
+    typeName(ue5, "/Script/CoreUObject", 0);
+    i32(ue5, 24);
+    ue5 += '\x08';  // kept natively: shown, not read
+    ue5 += QByteArray(24, '\0');
+    QByteArray tags;
+    i32(tags, 2);
+    fstr(tags, "a");
+    fstr(tags, "b");
+    fstr(ue5, "Tags");
+    typeName(ue5, "ArrayProperty", 1);
+    typeName(ue5, "StrProperty", 0);
+    i32(ue5, static_cast<qint32>(tags.size()));
+    ue5 += '\0';
+    ue5 += tags;
+    fstr(ue5, "Mode");
+    typeName(ue5, "ByteProperty", 1);
+    typeName(ue5, "EMode", 1);
+    typeName(ue5, "/Script/Game", 0);
+    i32(ue5, 16);
+    ue5 += '\0';
+    fstr(ue5, "EMode::Fast");
+    fstr(ue5, "None");
+    i32(ue5, 0);
+    {
+        mmod::app::SaveEditor editor;
+        editor.setAttribute(Qt::WA_DeleteOnClose, false);
+        QVERIFY2(editor.openFile(writeFile(QStringLiteral("Profile.sav"), ue5), &error), qPrintable(error));
+        auto value = [&editor](const char* name) {
+            const int i = editor.fieldIndex(QLatin1String(name));
+            return i < 0 ? QStringLiteral("(missing)") : editor.fields().fields[i].value;
+        };
+        QCOMPARE(editor.fields().format, mmod::app::SaveFormat::UnrealSave);
+        QCOMPARE(editor.fields().fields.size(), 6);
+        QCOMPARE(value("Gold"), QStringLiteral("7"));
+        QCOMPARE(value("Flag"), QStringLiteral("true"));
+        QVERIFY(!editor.fields().fields[editor.fieldIndex(QStringLiteral("Pos"))].editable);
+        QCOMPARE(value("Tags[1]"), QStringLiteral("b"));
+        QCOMPARE(value("Mode"), QStringLiteral("EMode::Fast"));
+        QVERIFY(editor.setField(editor.fieldIndex(QStringLiteral("Flag")), QStringLiteral("false"), &error));
+        QVERIFY(editor.setField(editor.fieldIndex(QStringLiteral("Tags[0]")), QStringLiteral("alpha"), &error));
+        QVERIFY(editor.setField(editor.fieldIndex(QStringLiteral("Mode")), QStringLiteral("EMode::Slow"), &error));
+        QCOMPARE(value("Flag"), QStringLiteral("false"));
+        QCOMPARE(value("Tags[0]"), QStringLiteral("alpha"));
+        QCOMPARE(value("Tags[1]"), QStringLiteral("b"));
+        QCOMPARE(value("Mode"), QStringLiteral("EMode::Slow"));
+        QCOMPARE(value("Gold"), QStringLiteral("7"));
+    }
+
     // A file without structure MMOD knows: the bytes only.
     {
         mmod::app::SaveEditor editor;

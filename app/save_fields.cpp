@@ -1,6 +1,7 @@
 #include "save_fields.hpp"
 
 #include <QCoreApplication>
+#include <QRegularExpression>
 #include <QStringDecoder>
 
 #include <charconv>
@@ -673,6 +674,498 @@ bool readGodot(const QByteArray& d, int version, SaveFields& out, int maxFields)
     return true;
 }
 
+// ---- Unreal saves (GVAS: a USaveGame as UGameplayStatics::SaveGameToSlot writes it) -------------
+//
+// The header (engine versions, custom versions, the save's class), then the save's properties as
+// tagged properties: name, type, size, then the value; "None" ends a list. Unreal 5.4 and later
+// write the type as a tree of names (StructProperty(Vector(/Script/CoreUObject))) and a flags byte.
+
+constexpr int kUe5LargeWorldCoordinates = 1004;   // vectors and rotators hold doubles
+constexpr int kUe5SoftPathsWithoutFName = 1007;   // a soft object path is package, asset, sub-path
+constexpr int kUe5PropertyTagExtensions = 1011;   // an object's properties start with a flags byte
+constexpr int kUe5PropertyTagTypeTree = 1012;     // the type as a tree of names, sizes then flags
+
+class GvasReader {
+public:
+    GvasReader(const QByteArray& data, SaveFields& out, int maxFields) : d_(data), out_(out), max_(maxFields) {}
+
+    bool readAll() {
+        try {
+            if (!d_.startsWith("GVAS") || d_.size() < 32) return false;
+            const qint64 end = d_.size();
+            p_ = 4;
+            const qint32 saveVersion = i32(end);
+            i32(end);  // the Unreal 4 package version
+            if (saveVersion >= 3) ue5_ = i32(end);
+            skip(10, end);  // the engine's version: major, minor, patch, changelist
+            fstring(end);   // its branch
+            i32(end);       // how custom versions are written
+            const qint32 customs = i32(end);
+            if (customs < 0 || customs > 10000) return false;
+            skip(qint64{customs} * 20, end);
+            fstring(end);  // the save's class
+            if (ue5_ >= kUe5PropertyTagExtensions && u8(end) != 0) return false;
+            newTags_ = ue5_ >= kUe5PropertyTagTypeTree;
+            wideVectors_ = ue5_ >= kUe5LargeWorldCoordinates;
+            properties(QString(), end);
+            out_.format = SaveFormat::UnrealSave;
+            return true;
+        } catch (const Bad&) {
+            return false;
+        }
+    }
+
+private:
+    struct Bad {};
+    struct Type {
+        QString name;
+        QVector<Type> inner;
+        QString param(int i) const { return i < inner.size() ? inner[i].name : QString(); }
+    };
+
+    // ---- reading, bounded by `end` (the value's own end where it's known)
+    void need(qint64 n, qint64 end) const {
+        if (n < 0 || p_ + n > end) throw Bad{};
+    }
+    void skip(qint64 n, qint64 end) {
+        need(n, end);
+        p_ += n;
+    }
+    template <typename T>
+    T num(qint64 end) {
+        need(sizeof(T), end);
+        T v;
+        std::memcpy(&v, d_.constData() + p_, sizeof(T));
+        p_ += sizeof(T);
+        return v;
+    }
+    qint32 i32(qint64 end) { return num<qint32>(end); }
+    quint8 u8(qint64 end) { return num<quint8>(end); }
+    // An FString: its length with the terminating zero (negative for UTF-16), then the characters.
+    QString fstring(qint64 end) {
+        const qint32 n = i32(end);
+        if (n == 0) return {};
+        if (n > 0) {
+            if (n > (1 << 24)) throw Bad{};
+            need(n, end);
+            if (d_[p_ + n - 1] != '\0') throw Bad{};
+            const QString s = QString::fromLatin1(d_.constData() + p_, n - 1);
+            p_ += n;
+            return s;
+        }
+        if (n < -(1 << 24)) throw Bad{};
+        const qint64 chars = -qint64{n};
+        need(chars * 2, end);
+        const QString s = QString::fromUtf16(reinterpret_cast<const char16_t*>(d_.constData() + p_), chars - 1);
+        p_ += chars * 2;
+        return s;
+    }
+    Type typeTree(qint64 end, int depth = 0) {
+        if (depth > 8) throw Bad{};
+        Type t;
+        t.name = fstring(end);
+        const qint32 inner = i32(end);
+        if (inner < 0 || inner > 16) throw Bad{};
+        for (qint32 i = 0; i < inner; ++i) t.inner.push_back(typeTree(end, depth + 1));
+        return t;
+    }
+
+    // ---- fields
+    void add(SaveField f) {
+        if (out_.fields.size() >= max_) {
+            out_.truncated = true;
+            return;
+        }
+        f.sizes = sizes_;
+        out_.fields.push_back(std::move(f));
+    }
+    void addUnread(const QString& path, const QString& what, qint64 at, qint64 length) {
+        SaveField f;
+        f.path = path;
+        f.kind = Kind::Other;
+        f.value = what;
+        f.editable = false;
+        f.offset = at;
+        f.length = length;
+        add(std::move(f));
+    }
+    // Blueprint structs' members are saved as Name_12_<32 hex digits>: shown as Name.
+    static QString shownName(const QString& name) {
+        static const QRegularExpression suffix(QStringLiteral("_\\d+_[0-9A-Fa-f]{32}$"));
+        QString shown = name;
+        shown.remove(suffix);
+        return shown.isEmpty() ? name : shown;
+    }
+
+    // A list of tagged properties up to "None".
+    void properties(const QString& path, qint64 end) {
+        for (int guard = 0;; ++guard) {
+            if (guard > 1'000'000) throw Bad{};
+            const QString name = fstring(end);
+            if (name == QLatin1String("None")) return;
+            Type type;
+            qint32 size = 0;
+            qint64 sizeAt = 0;
+            bool boolValue = false;
+            qint64 boolAt = -1;
+            quint8 boolBit = 0;
+            bool native = false;
+            if (newTags_) {
+                type = typeTree(end);
+                sizeAt = p_;
+                size = i32(end);
+                const qint64 flagsAt = p_;
+                const quint8 flags = u8(end);
+                if (flags & 0x01) i32(end);         // an index into a fixed array
+                if (flags & 0x02) skip(16, end);    // the property's GUID
+                if (flags & 0x04) {                 // extensions
+                    const quint8 ext = u8(end);
+                    if (ext & ~0x02) throw Bad{};
+                    if (ext & 0x02) skip(2, end);   // overridable: operation, experimental flag
+                }
+                native = flags & 0x08;
+                boolValue = flags & 0x10;
+                boolAt = flagsAt;
+                boolBit = 0x10;
+            } else {
+                type.name = fstring(end);
+                sizeAt = p_;
+                size = i32(end);
+                i32(end);  // an index into a fixed array
+                if (type.name == QLatin1String("BoolProperty")) {
+                    boolAt = p_;
+                    boolValue = u8(end) != 0;
+                } else if (type.name == QLatin1String("StructProperty")) {
+                    type.inner.push_back({fstring(end), {}});
+                    skip(16, end);  // the struct's GUID
+                } else if (type.name == QLatin1String("ArrayProperty") || type.name == QLatin1String("SetProperty") ||
+                           type.name == QLatin1String("ByteProperty") || type.name == QLatin1String("EnumProperty")) {
+                    type.inner.push_back({fstring(end), {}});
+                } else if (type.name == QLatin1String("MapProperty")) {
+                    type.inner.push_back({fstring(end), {}});
+                    type.inner.push_back({fstring(end), {}});
+                }
+                if (u8(end) != 0) skip(16, end);  // the property's GUID
+            }
+            if (size < 0) throw Bad{};
+            const qint64 valueAt = p_;
+            const qint64 valueEnd = valueAt + size;
+            if (valueEnd > end) throw Bad{};
+            const QString here = joinKey(path, shownName(name));
+            if (type.name == QLatin1String("BoolProperty")) {
+                SaveField f;
+                f.path = here;
+                f.kind = Kind::TrueFalse;
+                f.value = boolValue ? QStringLiteral("true") : QStringLiteral("false");
+                f.offset = boolAt;
+                f.length = 1;
+                f.bit = boolBit;
+                add(std::move(f));
+                p_ = valueEnd;
+                continue;
+            }
+            if (native) {
+                addUnread(here, tr("(kept in the game's own format)"), valueAt, size);
+                p_ = valueEnd;
+                continue;
+            }
+            // Old saves don't say whether a byte in a list is a number or an enum's name, or what
+            // a map's structs are: try each reading until one fills the value exactly.
+            const int mark = static_cast<int>(out_.fields.size());
+            const bool wasTruncated = out_.truncated;
+            bool read = false;
+            const int tries = newTags_ ? 1 : 4;
+            for (int mode = 0; mode < tries && !read; ++mode) {
+                byteNames_ = mode % 2 == 0;
+                keyGuid_ = mode >= 2;
+                out_.fields.resize(mark);
+                out_.truncated = wasTruncated;
+                p_ = valueAt;
+                sizes_.push_back(sizeAt);
+                try {
+                    value(type, here, valueEnd, size, false);
+                    read = p_ == valueEnd;
+                } catch (const Bad&) {
+                }
+                sizes_.pop_back();
+            }
+            if (!read) {
+                out_.fields.resize(mark);
+                out_.truncated = wasTruncated;
+                addUnread(here, tr("(%1: MMOD can't read this kind of value)").arg(type.name), valueAt, size);
+            }
+            p_ = valueEnd;
+        }
+    }
+
+    void whole(const QString& path, int width, bool isUnsigned, qint64 end) {
+        need(width, end);
+        SaveField f;
+        f.path = path;
+        f.kind = Kind::Whole;
+        f.offset = p_;
+        f.length = width;
+        f.width = width;
+        f.isUnsigned = isUnsigned;
+        switch (width) {
+        case 1: f.value = isUnsigned ? QString::number(num<quint8>(end)) : QString::number(num<qint8>(end)); break;
+        case 2: f.value = isUnsigned ? QString::number(num<quint16>(end)) : QString::number(num<qint16>(end)); break;
+        case 4: f.value = isUnsigned ? QString::number(num<quint32>(end)) : QString::number(num<qint32>(end)); break;
+        default: f.value = isUnsigned ? QString::number(num<quint64>(end)) : QString::number(num<qint64>(end)); break;
+        }
+        add(std::move(f));
+    }
+    void number(const QString& path, bool wide, qint64 end) {
+        SaveField f;
+        f.path = path;
+        f.kind = Kind::Number;
+        f.offset = p_;
+        f.length = wide ? 8 : 4;
+        f.wide = wide;
+        f.value = wide ? shortest(num<double>(end), false) : shortest(num<float>(end), true);
+        add(std::move(f));
+    }
+    void text(const QString& path, qint64 end, bool editable) {
+        SaveField f;
+        f.path = path;
+        f.kind = Kind::Text;
+        f.offset = p_;
+        f.value = fstring(end);
+        f.length = p_ - f.offset;
+        f.editable = editable;
+        add(std::move(f));
+    }
+    void numbers(const QString& path, int count, bool wide, bool whole, qint64 end) {
+        const int each = wide ? 8 : 4;
+        need(qint64{count} * each, end);
+        SaveField f;
+        f.path = path;
+        f.kind = Kind::Numbers;
+        f.offset = p_;
+        f.length = count * each;
+        f.components = count;
+        f.wide = wide;
+        f.wholeComponents = whole;
+        QStringList parts;
+        for (int i = 0; i < count; ++i) {
+            if (whole) parts << QString::number(num<qint32>(end));
+            else if (wide) parts << shortest(num<double>(end), false);
+            else parts << shortest(num<float>(end), true);
+        }
+        f.value = parts.join(QStringLiteral(", "));
+        add(std::move(f));
+    }
+
+    // One value of `type`; `size` is its tag's size (-1 inside a list, a set or a map).
+    void value(const Type& type, const QString& path, qint64 end, qint64 size, bool inList, int depth = 0) {
+        if (depth > 64) throw Bad{};
+        const QString& t = type.name;
+        if (t == QLatin1String("IntProperty")) return whole(path, 4, false, end);
+        if (t == QLatin1String("UInt32Property")) return whole(path, 4, true, end);
+        if (t == QLatin1String("Int64Property")) return whole(path, 8, false, end);
+        if (t == QLatin1String("UInt64Property")) return whole(path, 8, true, end);
+        if (t == QLatin1String("Int16Property")) return whole(path, 2, false, end);
+        if (t == QLatin1String("UInt16Property")) return whole(path, 2, true, end);
+        if (t == QLatin1String("Int8Property")) return whole(path, 1, false, end);
+        if (t == QLatin1String("FloatProperty")) return number(path, false, end);
+        if (t == QLatin1String("DoubleProperty")) return number(path, true, end);
+        if (t == QLatin1String("BoolProperty")) {  // in a list: a byte
+            need(1, end);
+            SaveField f;
+            f.path = path;
+            f.kind = Kind::TrueFalse;
+            f.offset = p_;
+            f.length = 1;
+            f.value = u8(end) ? QStringLiteral("true") : QStringLiteral("false");
+            return add(std::move(f));
+        }
+        if (t == QLatin1String("StrProperty") || t == QLatin1String("NameProperty") || t == QLatin1String("EnumProperty")) {
+            return text(path, end, true);
+        }
+        if (t == QLatin1String("ObjectProperty") || t == QLatin1String("ClassProperty") ||
+            t == QLatin1String("WeakObjectProperty") || t == QLatin1String("LazyObjectProperty")) {
+            return text(path, end, false);
+        }
+        if (t == QLatin1String("SoftObjectProperty") || t == QLatin1String("SoftClassProperty")) {
+            const qint64 at = p_;
+            QString shown = fstring(end);
+            if (ue5_ >= kUe5SoftPathsWithoutFName) {
+                const QString asset = fstring(end);
+                if (!asset.isEmpty()) shown += QLatin1Char('.') + asset;
+            }
+            const QString sub = fstring(end);
+            if (!sub.isEmpty()) shown += QLatin1Char(':') + sub;
+            SaveField f;
+            f.path = path;
+            f.kind = Kind::Text;
+            f.value = shown;
+            f.editable = false;
+            f.offset = at;
+            f.length = p_ - at;
+            return add(std::move(f));
+        }
+        if (t == QLatin1String("ByteProperty")) {
+            bool named;
+            if (newTags_) named = !type.param(0).isEmpty() && type.param(0) != QLatin1String("None");
+            else if (inList) named = byteNames_;
+            else named = size != 1;
+            if (!named) return whole(path, 1, true, end);
+            return text(path, end, true);
+        }
+        if (t == QLatin1String("TextProperty")) return ftext(path, end);
+        if (t == QLatin1String("StructProperty")) return structValue(type.param(0), path, end, depth);
+        if (t == QLatin1String("ArrayProperty") || t == QLatin1String("SetProperty")) {
+            if (type.inner.isEmpty()) throw Bad{};
+            const Type& inner = type.inner[0];
+            const bool set = t == QLatin1String("SetProperty");
+            if (set) {
+                const qint32 removed = i32(end);
+                if (removed < 0 || removed > (1 << 24)) throw Bad{};
+                const int mark = static_cast<int>(out_.fields.size());
+                for (qint32 i = 0; i < removed; ++i) element(inner, path, end, depth, true);
+                out_.fields.resize(mark);  // taken out: not shown
+            }
+            const qint64 countAt = p_;
+            const qint32 count = i32(end);
+            if (count < 0 || count > end - p_) throw Bad{};
+            if (inner.name == QLatin1String("ByteProperty") && !set &&
+                (newTags_ ? inner.param(0).isEmpty() || inner.param(0) == QLatin1String("None") : !byteNames_)) {
+                skip(count, end);  // raw bytes (often a whole file or picture)
+                addUnread(path, tr("(%1 bytes of data)").arg(count), countAt + 4, count);
+                return;
+            }
+            if (inner.name == QLatin1String("StructProperty") && !set && !newTags_) {
+                // Older saves put a tag for the structs in front of them.
+                fstring(end);
+                fstring(end);
+                const qint64 innerSizeAt = p_;
+                i32(end);
+                i32(end);
+                const QString structName = fstring(end);
+                skip(16, end);
+                if (u8(end) != 0) skip(16, end);
+                sizes_.push_back(innerSizeAt);
+                for (qint32 i = 0; i < count; ++i) structValue(structName, joinIndex(path, i), end, depth);
+                sizes_.pop_back();
+                return;
+            }
+            for (qint32 i = 0; i < count; ++i) element(inner, joinIndex(path, i), end, depth, set);
+            return;
+        }
+        if (t == QLatin1String("MapProperty")) {
+            if (type.inner.size() < 2) throw Bad{};
+            const qint32 removed = i32(end);
+            if (removed < 0 || removed > (1 << 24)) throw Bad{};
+            const int mark = static_cast<int>(out_.fields.size());
+            for (qint32 i = 0; i < removed; ++i) element(type.inner[0], path, end, depth, true);
+            out_.fields.resize(mark);  // keys taken out: not shown
+            const qint32 count = i32(end);
+            if (count < 0 || count > end - p_) throw Bad{};
+            for (qint32 i = 0; i < count; ++i) {
+                // The key's text names the entry where it's short text or a number.
+                const int keyAt = static_cast<int>(out_.fields.size());
+                element(type.inner[0], path + QStringLiteral("{%1}.key").arg(i), end, depth, true);
+                QString label = QString::number(i);
+                if (out_.fields.size() == keyAt + 1 && out_.fields[keyAt].value.size() <= 40) label = out_.fields[keyAt].value;
+                element(type.inner[1], path + QStringLiteral("{%1}").arg(label), end, depth, false);
+            }
+            return;
+        }
+        throw Bad{};
+    }
+    // An element of a list, a set or a map, whose structs have no tag of their own.
+    void element(const Type& type, const QString& path, qint64 end, int depth, bool key) {
+        if (type.name == QLatin1String("StructProperty")) {
+            QString name = type.param(0);
+            if (name.isEmpty() && !newTags_) name = key && keyGuid_ ? QStringLiteral("Guid") : QString();
+            return structValue(name, path, end, depth);
+        }
+        value(type, path, end, -1, true, depth + 1);
+    }
+    // FText: flags, how it was made, then that; shown, not changed.
+    void ftext(const QString& path, qint64 end) {
+        const qint64 at = p_;
+        i32(end);
+        const qint8 history = num<qint8>(end);
+        QString shown;
+        if (history == -1) {
+            if (i32(end) != 0) shown = fstring(end);
+        } else if (history == 0) {
+            fstring(end);  // namespace
+            fstring(end);  // key
+            shown = fstring(end);
+        } else if (history == 11) {
+            fstring(end);  // string table
+            shown = fstring(end);
+        } else {
+            throw Bad{};
+        }
+        SaveField f;
+        f.path = path;
+        f.kind = Kind::Text;
+        f.value = shown;
+        f.editable = false;
+        f.offset = at;
+        f.length = p_ - at;
+        add(std::move(f));
+    }
+    void structValue(const QString& name, const QString& path, qint64 end, int depth) {
+        if (depth > 64) throw Bad{};
+        const bool wide = wideVectors_;
+        if (name == QLatin1String("Vector") || name == QLatin1String("Rotator")) return numbers(path, 3, wide, false, end);
+        if (name == QLatin1String("Vector2D")) return numbers(path, 2, wide, false, end);
+        if (name == QLatin1String("Vector4") || name == QLatin1String("Quat")) return numbers(path, 4, wide, false, end);
+        if (name == QLatin1String("LinearColor")) return numbers(path, 4, false, false, end);
+        if (name == QLatin1String("IntPoint")) return numbers(path, 2, false, true, end);
+        if (name == QLatin1String("IntVector")) return numbers(path, 3, false, true, end);
+        if (name == QLatin1String("DateTime") || name == QLatin1String("Timespan")) return whole(path, 8, false, end);
+        if (name == QLatin1String("Guid")) {
+            const qint64 at = p_;
+            skip(16, end);
+            return addUnread(path, QString::fromLatin1(d_.mid(at, 16).toHex()), at, 16);
+        }
+        if (name == QLatin1String("Color")) {
+            const qint64 at = p_;
+            skip(4, end);
+            const auto* c = reinterpret_cast<const quint8*>(d_.constData() + at);
+            return addUnread(path, QStringLiteral("B %1, G %2, R %3, A %4").arg(c[0]).arg(c[1]).arg(c[2]).arg(c[3]), at, 4);
+        }
+        if (name.isEmpty() && newTags_) throw Bad{};
+        properties(path, end);
+    }
+
+    const QByteArray& d_;
+    SaveFields& out_;
+    int max_;
+    qint64 p_ = 0;
+    int ue5_ = 0;
+    bool newTags_ = false;
+    bool wideVectors_ = false;
+    bool byteNames_ = true;
+    bool keyGuid_ = false;
+    QVector<qint64> sizes_;  // where the sizes of the tags being read are
+};
+
+// An FString as Unreal writes it: plain bytes when every character is ASCII, otherwise UTF-16.
+QByteArray fstringBytes(const QString& s) {
+    QByteArray out(4, '\0');
+    if (s.isEmpty()) return out;
+    bool ascii = true;
+    for (const QChar c : s) ascii = ascii && c.unicode() < 0x80;
+    qint32 n;
+    if (ascii) {
+        n = static_cast<qint32>(s.size() + 1);
+        out += s.toLatin1();
+        out += '\0';
+    } else {
+        n = -static_cast<qint32>(s.size() + 1);
+        out.append(reinterpret_cast<const char*>(s.utf16()), s.size() * 2);
+        out += QByteArray(2, '\0');
+    }
+    std::memcpy(out.data(), &n, 4);
+    return out;
+}
+
 QByteArray jsonQuote(const QString& s) {
     QByteArray out = "\"";
     for (const char c : s.toUtf8()) {
@@ -706,6 +1199,106 @@ bool parseTrueFalse(const QString& text, bool* on) {
     return false;
 }
 
+bool setUnrealField(QByteArray& data, const SaveField& f, const QString& typed, const QString& text, QString* error) {
+    auto fail = [error](const QString& why) {
+        if (error) *error = why;
+        return false;
+    };
+    char* at = data.data() + f.offset;
+    switch (f.kind) {
+    case Kind::TrueFalse: {
+        bool on = false;
+        if (!parseTrueFalse(text, &on)) return fail(tr("Type true or false."));
+        if (f.bit) {
+            at[0] = static_cast<char>(on ? (static_cast<quint8>(at[0]) | f.bit) : (static_cast<quint8>(at[0]) & ~f.bit));
+        } else {
+            at[0] = on ? 1 : 0;
+        }
+        return true;
+    }
+    case Kind::Whole: {
+        bool ok = false;
+        if (f.isUnsigned) {
+            const quint64 v = text.toULongLong(&ok);
+            const quint64 most = f.width >= 8 ? std::numeric_limits<quint64>::max() : (quint64{1} << (8 * f.width)) - 1;
+            if (!ok) return fail(tr("Type a whole number, 0 or more."));
+            if (v > most) return fail(tr("This value holds whole numbers from 0 to %1.").arg(most));
+            std::memcpy(at, &v, f.width);  // little-endian: the low bytes first
+        } else {
+            const qint64 v = text.toLongLong(&ok);
+            if (!ok) return fail(tr("Type a whole number."));
+            if (f.width < 8) {
+                const qint64 most = (qint64{1} << (8 * f.width - 1)) - 1;
+                if (v < -most - 1 || v > most) return fail(tr("This value holds whole numbers from %1 to %2.").arg(-most - 1).arg(most));
+            }
+            std::memcpy(at, &v, f.width);
+        }
+        return true;
+    }
+    case Kind::Number: {
+        bool ok = false;
+        const double v = text.toDouble(&ok);
+        if (!ok || !std::isfinite(v)) return fail(tr("Type a number."));
+        if (f.wide) {
+            std::memcpy(at, &v, 8);
+        } else {
+            const float x = static_cast<float>(v);
+            std::memcpy(at, &x, 4);
+        }
+        return true;
+    }
+    case Kind::Numbers: {
+        QString list = text;
+        list.remove(QLatin1Char('(')).remove(QLatin1Char(')'));
+        const QStringList parts = list.split(QLatin1Char(','), Qt::SkipEmptyParts);
+        if (parts.size() != f.components) return fail(tr("Type %1 numbers separated by commas.").arg(f.components));
+        QByteArray bytes;
+        for (const QString& part : parts) {
+            bool ok = false;
+            if (f.wholeComponents) {
+                const qint32 v = part.trimmed().toInt(&ok);
+                if (!ok) return fail(tr("Type whole numbers here."));
+                bytes.append(reinterpret_cast<const char*>(&v), 4);
+            } else {
+                const double v = part.trimmed().toDouble(&ok);
+                if (!ok || !std::isfinite(v)) return fail(tr("Type numbers here."));
+                if (f.wide) {
+                    bytes.append(reinterpret_cast<const char*>(&v), 8);
+                } else {
+                    const float x = static_cast<float>(v);
+                    bytes.append(reinterpret_cast<const char*>(&x), 4);
+                }
+            }
+        }
+        if (bytes.size() != f.length) return fail(tr("MMOD can't change this kind of value."));
+        std::memcpy(at, bytes.constData(), bytes.size());
+        return true;
+    }
+    case Kind::Text: {
+        // The text with its length in front; every size in front of a value it's part of grows
+        // or shrinks with it.
+        const QByteArray written = fstringBytes(typed);
+        const qint64 delta = written.size() - f.length;
+        for (const qint64 sizeAt : f.sizes) {
+            if (sizeAt < 0 || sizeAt + 4 > f.offset) return fail(tr("The file changed; open it again."));
+            qint32 size = 0;
+            std::memcpy(&size, data.constData() + sizeAt, 4);
+            if (size + delta < 0 || size + delta > std::numeric_limits<qint32>::max()) return fail(tr("That text is too long."));
+        }
+        for (const qint64 sizeAt : f.sizes) {
+            qint32 size = 0;
+            std::memcpy(&size, data.constData() + sizeAt, 4);
+            size = static_cast<qint32>(size + delta);
+            std::memcpy(data.data() + sizeAt, &size, 4);
+        }
+        data.replace(f.offset, f.length, written);
+        return true;
+    }
+    case Kind::Other: break;
+    }
+    return fail(tr("MMOD can't change this kind of value."));
+}
+
 }  // namespace
 
 QString save_format_name(SaveFormat format) {
@@ -713,6 +1306,7 @@ QString save_format_name(SaveFormat format) {
     case SaveFormat::Json: return tr("JSON");
     case SaveFormat::Settings: return tr("Settings (key = value)");
     case SaveFormat::GodotBinary: return tr("Godot values");
+    case SaveFormat::UnrealSave: return tr("Unreal save");
     case SaveFormat::None: break;
     }
     return tr("No named values");
@@ -721,6 +1315,11 @@ QString save_format_name(SaveFormat format) {
 SaveFields read_save_fields(const QByteArray& data, int maxFields) {
     SaveFields out;
     if (data.isEmpty()) return out;
+    if (data.startsWith("GVAS")) {
+        SaveFields unreal;
+        if (GvasReader(data, unreal, maxFields).readAll()) return unreal;
+        return out;
+    }
     // Godot's binary values: Godot 4 first, then 3 (their type numbers differ).
     for (const int version : {4, 3}) {
         SaveFields godot;
@@ -840,6 +1439,8 @@ bool set_save_field(QByteArray& data, const SaveFields& fields, int index, const
         }
         return fail(tr("MMOD can't change this kind of value."));
     }
+
+    if (fields.format == SaveFormat::UnrealSave) return setUnrealField(data, f, typed, text, error);
 
     // JSON and settings: the value's text in the file.
     QByteArray written;

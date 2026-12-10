@@ -596,7 +596,9 @@ the source and how to contribute.
   `<name>.mmod-backup`. Many games check or pack their saves, so a changed save may not load; the
   backup gets you back. Saves with structure open on the **Values** tab as named values: JSON (many
   Unity and Godot games), key = value settings files (Godot `.cfg` and `.tres`, INI files) and
-  Godot's own binary save format (`store_var`, Godot 3 and 4), found by what's in the file rather
+  Godot's own binary save format (`store_var`, Godot 3 and 4), and Unreal's own saves (`.sav`
+  files starting with `GVAS`, Unreal 4 and 5): the SaveGame's properties by name, with lists, maps
+  and structs opened up (`Inventory[2].Count`, `Stats{Kills}`), found by what's in the file rather
   than its name. Double-click a value to change it; only that value's bytes change, so the rest of
   the file (order, spacing, comments) stays as it was. A whole number stays whole. **Compare with**
   also highlights the named values that differ from the other save. **Bytes** is the hex view.

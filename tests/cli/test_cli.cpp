@@ -850,7 +850,16 @@ void CliTest::modFolders() {
     QVERIFY(write(dir.filePath("Other/Data/config.ini"), "other"));
     QVERIFY(write(dir.filePath("Plugin/plugin.dll"), "plugin"));
 
-    Run r = cli({"mods_list", game});
+    // save_values: a save's named values, read-only.
+    QVERIFY(write(dir.filePath("slot.sav"), "{\"player\": {\"gold\": 250, \"name\": \"Gnome\"}}"));
+    Run r = cli({"save_values", dir.filePath("slot.sav"), "filter=gold"});
+    QVERIFY2(r.exit == 0 && r.out.contains("JSON, 1 value(s)") && r.out.contains("player.gold = 250 (whole number)"),
+             qPrintable(r.out + r.err));
+    QVERIFY(write(dir.filePath("packed.sav"), QByteArray("\x01\x02\x00\xFF", 4)));
+    r = cli({"save_values", dir.filePath("packed.sav")});
+    QVERIFY2(r.exit != 0 && (r.out + r.err).contains("no named values"), qPrintable(r.out + r.err));
+
+    r = cli({"mods_list", game});
     QVERIFY2(r.exit == 0 && r.out.contains("No mods yet"), qPrintable(r.out + r.err));
     r = cli({"mods_add", game, zip});
     QVERIFY2(r.exit == 0 && r.out.contains("Added \"BetterConfig\" (2 file(s)"), qPrintable(r.out + r.err));

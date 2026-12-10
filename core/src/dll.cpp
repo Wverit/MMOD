@@ -108,31 +108,6 @@ void checkSignature(const std::filesystem::path& dll, DllCheck& check) {
     WinVerifyTrust(static_cast<HWND>(INVALID_HANDLE_VALUE), &action, &trust);
 }
 
-// Windows' "downloaded from the internet" mark: the Zone.Identifier stream browsers add to files.
-void checkDownloaded(const std::filesystem::path& dll, DllCheck& check) {
-    std::filesystem::path stream = dll;
-    stream += L":Zone.Identifier";
-    std::ifstream in(stream);
-    if (!in) return;
-    std::string line;
-    std::string host;
-    std::string referrer;
-    while (std::getline(in, line)) {
-        line = trim(line);
-        if (line.rfind("ZoneId=", 0) == 0) {
-            const int zone = std::atoi(line.c_str() + 7);
-            check.downloaded = zone >= 3;  // 3: internet, 4: untrusted sites
-        } else if (line.rfind("HostUrl=", 0) == 0) {
-            host = line.substr(8);
-        } else if (line.rfind("ReferrerUrl=", 0) == 0) {
-            referrer = line.substr(12);
-        }
-    }
-    // about:internet is what Windows writes when it knows nothing more.
-    if (host == "about:internet") host.clear();
-    check.downloaded_from = !referrer.empty() ? referrer : host;
-}
-
 bool sameFile(const std::filesystem::path& a, const std::filesystem::path& b) {
     std::error_code ec;
     return std::filesystem::equivalent(a, b, ec) && !ec;
@@ -170,6 +145,31 @@ std::string sha256_file(const std::filesystem::path& file) {
     return out;
 }
 
+// Windows' "downloaded from the internet" mark: the Zone.Identifier stream browsers add to files.
+void read_download_mark(const std::filesystem::path& file, DllCheck& check) {
+    std::filesystem::path stream = file;
+    stream += L":Zone.Identifier";
+    std::ifstream in(stream);
+    if (!in) return;
+    std::string line;
+    std::string host;
+    std::string referrer;
+    while (std::getline(in, line)) {
+        line = trim(line);
+        if (line.rfind("ZoneId=", 0) == 0) {
+            const int zone = std::atoi(line.c_str() + 7);
+            check.downloaded = zone >= 3;  // 3: internet, 4: untrusted sites
+        } else if (line.rfind("HostUrl=", 0) == 0) {
+            host = line.substr(8);
+        } else if (line.rfind("ReferrerUrl=", 0) == 0) {
+            referrer = line.substr(12);
+        }
+    }
+    // about:internet is what Windows writes when it knows nothing more.
+    if (host == "about:internet") host.clear();
+    check.downloaded_from = !referrer.empty() ? referrer : host;
+}
+
 DllCheck check_dll(const std::filesystem::path& dll) {
     DllCheck check;
     std::error_code ec;
@@ -196,7 +196,7 @@ DllCheck check_dll(const std::filesystem::path& dll) {
         return check;
     }
     checkSignature(dll, check);
-    checkDownloaded(dll, check);
+    read_download_mark(dll, check);
     return check;
 }
 
