@@ -81,7 +81,10 @@ public:
     QDialog* openChanges(QString* error = nullptr);
     // Spawn…: put a loaded actor class in front of the player; what was placed can be taken out.
     QDialog* openSpawn(QString* error = nullptr);
+    // `className`: a loaded class's name, or a class's path (loaded first if it isn't).
     std::optional<mmod::Address> spawnInFront(const QString& className, double metres, QString* error = nullptr);
+    // Every Blueprint class in the game, loaded or not (read from the game once), by part of its path.
+    QStringList allClasses(const QString& text, QString* error = nullptr);
     bool removeSpawned(mmod::Address actor, QString* error = nullptr);
     const std::vector<std::pair<mmod::Address, QString>>& spawned() const { return spawned_; }
     // The player's numbers whose path has `word` (Find a value's first look), and adding one to the
@@ -194,6 +197,7 @@ private:
     QSlider* sunTouched_ = nullptr;  // the sun slider moved last (the other follows the sun at first)
     bool loadSuns(QString* error);
     std::vector<std::pair<mmod::Address, QString>> spawned_;  // actors placed with Spawn…, and their class
+    QStringList registryClasses_;  // every Blueprint class in the game (asset registry), read once per game
     // The photo row: the free camera's lens and the sun.
     QWidget* photoRow_ = nullptr;
     QSlider* fovSlider_ = nullptr;

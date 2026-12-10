@@ -477,6 +477,8 @@ void CliTest::sessionAcrossCommands() {
     // Spawning: the classes that can be placed, one placed in front of the player, undo takes it out.
     r = cli({"unreal_spawn_classes", "filter=camera"});
     QVERIFY2(r.exit == 0 && r.out.contains("CameraActor"), qPrintable(r.out + r.err));
+    r = cli({"unreal_spawn_classes", "filter=camera", "all=true"});
+    QVERIFY2(r.exit == 0 && r.out.contains("CameraActor") && r.out.contains("couldn't be read"), qPrintable(r.out + r.err));
     r = cli({"unreal_spawn", "NoSuchClass", "Test the refusal"});
     QVERIFY2(r.exit != 0 && (r.out + r.err).contains("no loaded class"), qPrintable(r.out + r.err));
     r = cli({"unreal_spawn", "CameraActor", "Test spawning", "distance=2"});

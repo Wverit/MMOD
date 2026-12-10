@@ -8,6 +8,7 @@
 #include <mmod/core/unreal_path.hpp>
 
 #include <QDir>
+#include <QSet>
 #include <QDoubleSpinBox>
 #include <QListWidget>
 #include <QSignalBlocker>
@@ -504,6 +505,7 @@ void UnrealPanel::setProcess(mmod::Process* process, const mmod::ModuleMap& modu
     searching_ = false;
     reader_.reset();
     spawned_.clear();  // about the old game
+    registryClasses_.clear();
     helper_.reset();  // the game's helper connection (MMOD's detach decides whether the helper stays)
     processEvent_.reset();
     groundTrace_ = std::make_shared<SharedTrace>();
@@ -1145,9 +1147,33 @@ std::optional<mmod::Address> UnrealPanel::spawnInFront(const QString& className,
         if (error) *error = QString::fromStdString(e);
         return std::nullopt;
     }
-    spawned_.emplace_back(*actor, className);
-    emit logMessage(tr("Spawn: placed a %1 %2 m in front of the player.").arg(className).arg(metres));
+    const QString shown = className.section(QLatin1Char('.'), -1);
+    spawned_.emplace_back(*actor, shown);
+    emit logMessage(tr("Spawn: placed a %1 %2 m in front of the player.").arg(shown).arg(metres));
     return actor;
+}
+
+QStringList UnrealPanel::allClasses(const QString& text, QString* error) {
+    if (registryClasses_.isEmpty()) {
+        QString problem;
+        if (!prepareCalls(&problem)) {
+            if (error) *error = problem;
+            return {};
+        }
+        std::string e;
+        for (const auto& c : mmod::unreal::registry_classes(*reader_, *process_, *helper_, *processEvent_, &e)) {
+            registryClasses_ << QString::fromStdString(c);
+        }
+        if (registryClasses_.isEmpty()) {
+            if (error) *error = QString::fromStdString(e);
+            return {};
+        }
+    }
+    QStringList out;
+    for (const auto& c : registryClasses_) {
+        if (text.isEmpty() || c.contains(text, Qt::CaseInsensitive)) out << c;
+    }
+    return out;
 }
 
 bool UnrealPanel::removeSpawned(mmod::Address actor, QString* error) {
@@ -1197,6 +1223,11 @@ QDialog* UnrealPanel::openSpawn(QString* error) {
     row->addWidget(search, 1);
     row->addWidget(find);
     layout->addLayout(row);
+    auto* everything = new QCheckBox(tr("Also classes the game hasn't loaded yet (from its list of assets; loaded when placed)"));
+    everything->setObjectName(QStringLiteral("spawnAllClasses"));
+    everything->setToolTip(tr("Blueprint classes from the game's own list of what it has. Placing one loads it first, as the "
+                              "game would. Many are parts of other things (attachments, effects) that do little alone."));
+    layout->addWidget(everything);
     auto* classes = new QListWidget;
     classes->setObjectName(QStringLiteral("spawnClasses"));
     layout->addWidget(classes, 1);
@@ -1239,13 +1270,35 @@ QDialog* UnrealPanel::openSpawn(QString* error) {
         }
     };
     showPlaced();
-    auto runFind = [this, search, classes, status] {
+    auto runFind = [this, search, classes, status, everything] {
         classes->clear();
         if (!reader_) return status->setText(tr("Attach to an Unreal Engine game first."));
-        const auto found = mmod::unreal::spawnable_classes(*reader_, search->text().trimmed().toStdString(), 500);
-        for (const auto& name : found) classes->addItem(QString::fromStdString(name));
-        status->setText(found.empty() ? tr("No loaded actor class has that in its name.")
-                                      : tr("%n class(es); pick one and press Place.", nullptr, static_cast<int>(found.size())));
+        const QString text = search->text().trimmed();
+        const auto found = mmod::unreal::spawnable_classes(*reader_, text.toStdString(), 500);
+        QSet<QString> loaded;
+        for (const auto& name : found) {
+            const QString n = QString::fromStdString(name);
+            loaded.insert(n);
+            auto* item = new QListWidgetItem(n, classes);
+            item->setData(Qt::UserRole, n);
+        }
+        int more = 0;
+        if (everything->isChecked()) {
+            QString why;
+            const QStringList all = allClasses(text, &why);
+            if (all.isEmpty() && !why.isEmpty()) return status->setText(why);
+            for (const auto& path : all) {
+                const QString n = path.section(QLatin1Char('.'), -1);
+                if (loaded.contains(n) || more >= 2000) continue;
+                auto* item = new QListWidgetItem(tr("%1 (not loaded)").arg(n), classes);
+                item->setData(Qt::UserRole, path);
+                item->setToolTip(path);
+                ++more;
+            }
+        }
+        const int total = static_cast<int>(found.size()) + more;
+        status->setText(total == 0 ? tr("No class has that in its name.")
+                                   : tr("%n class(es); pick one and press Place.", nullptr, total));
     };
     connect(find, &QPushButton::clicked, dialog, runFind);
     connect(search, &QLineEdit::returnPressed, dialog, runFind);
@@ -1253,8 +1306,9 @@ QDialog* UnrealPanel::openSpawn(QString* error) {
         auto* item = classes->currentItem();
         if (!item) return status->setText(tr("Pick a class first."));
         QString why;
-        if (spawnInFront(item->text(), distance->value(), &why)) {
-            status->setText(tr("Placed a %1.").arg(item->text()));
+        const QString what = item->data(Qt::UserRole).toString();
+        if (spawnInFront(what, distance->value(), &why)) {
+            status->setText(tr("Placed a %1.").arg(what.section(QLatin1Char('.'), -1)));
             showPlaced();
         } else {
             status->setText(why);

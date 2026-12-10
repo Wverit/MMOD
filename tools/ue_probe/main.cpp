@@ -877,6 +877,43 @@ int wmain(int argc, wchar_t** argv) {
             Sleep(300);
             std::printf("stopped\n");
         }
+        if (argc >= 5 && std::wstring(argv[3]) == L"registry") {
+            // Every Blueprint class from the asset registry matching argv[4]; with argv[5] (a path),
+            // that class loaded and one placed, held, removed.
+            std::string filter(argv[4], argv[4] + std::wcslen(argv[4]));
+            const auto t = std::chrono::steady_clock::now();
+            const auto all = mmod::unreal::registry_classes(*reader, process, *helper, *pe, &why);
+            std::printf("%zu Blueprint classes in %.0f ms%s%s\n", all.size(),
+                        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count(), all.empty() ? ": " : "",
+                        all.empty() ? why.c_str() : "");
+            int shown = 0;
+            for (const auto& c : all) {
+                if (c.find(filter) != std::string::npos && shown++ < 25) std::printf("  %s (%s)\n", c.c_str(),
+                    reader->find_class(c.substr(c.rfind('.') + 1)) ? "loaded" : "not loaded");
+            }
+            if (argc >= 6) {
+                std::string path(argv[5], argv[5] + std::wcslen(argv[5]));
+                const auto cls = mmod::unreal::load_class(*reader, process, *helper, *pe, path, &why);
+                if (!cls) {
+                    std::printf("load: %s\n", why.c_str());
+                    return 1;
+                }
+                std::printf("loaded %s\n", reader->object_name(*cls).c_str());
+                const auto front = mmod::unreal::in_front_of_player(*reader, process, *helper, *pe, 300, &why);
+                const auto actor = front ? mmod::unreal::spawn_actor_class(*reader, process, *helper, *pe, *cls, front->first, front->second, &why)
+                                         : std::nullopt;
+                if (!actor) {
+                    std::printf("spawn: %s\n", why.c_str());
+                    return 1;
+                }
+                std::printf("placed %s\n", reader->object_name(*actor).c_str());
+                std::fflush(stdout);
+                const char* hold = std::getenv("MMOD_PROBE_HOLD");
+                Sleep(hold ? std::atoi(hold) : 1000);
+                std::printf("removed: %s\n", mmod::unreal::remove_actor(*reader, process, *helper, *pe, *actor, &why) ? "yes" : why.c_str());
+            }
+            return 0;
+        }
         if (argc >= 5 && std::wstring(argv[3]) == L"spawn") {
             // Spawning: the loaded classes matching argv[4]; with argv[5], one placed 3 m in front,
             // held for MMOD_PROBE_HOLD ms, then taken out.

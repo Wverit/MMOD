@@ -591,13 +591,17 @@ QJsonArray Toolbox::definitions() {
                               {"reason", stringProp("One sentence for the user (for a move)")}})));
     tools.append(tool("unreal_spawn_classes",
                       "Unreal Engine games: the actor classes that can be placed in the world now (loaded ones: native "
-                      "and Blueprint), by part of their name, for unreal_spawn. Reads only.",
-                      schema({{"filter", stringProp("Part of the class name, e.g. Pickup, Vehicle, BP_ (empty: all)")}})));
+                      "and Blueprint), by part of their name, for unreal_spawn. With all, also every Blueprint class in "
+                      "the game's list of assets, loaded or not, as paths (unreal_spawn loads one first; that's a call "
+                      "into the game, which this reading also makes once). Reads only.",
+                      schema({{"filter", stringProp("Part of the class name or path, e.g. Pickup, Vehicle, BP_ (empty: all)")},
+                              {"all", QJsonObject{{"type", "boolean"}, {"description", "Also classes not loaded yet (default false)"}}}})));
     tools.append(tool("unreal_spawn",
-                      "Unreal Engine games: puts a new actor of a loaded class (from unreal_spawn_classes) in the world "
-                      "in front of the player, the engine's own way (BeginDeferredActorSpawnFromClass). Some classes "
+                      "Unreal Engine games: puts a new actor of a class (from unreal_spawn_classes) in the world in "
+                      "front of the player, the engine's own way (BeginDeferredActorSpawnFromClass). A class's path "
+                      "(/Game/Items/BP_Torch.BP_Torch_C) is loaded first if the game hasn't loaded it. Some classes "
                       "need the game's own setup and do nothing. The user approves it first; undo takes it out again.",
-                      schema({{"class", stringProp("The class name, e.g. BP_HealthPickup_C")},
+                      schema({{"class", stringProp("A loaded class's name (BP_HealthPickup_C) or a class's path")},
                               {"distance", QJsonObject{{"type", "number"}, {"description", "Metres in front of the player (default 3)"}}},
                               {"reason", stringProp("One sentence for the user")}},
                              {"class", "reason"})));
@@ -928,11 +932,35 @@ ToolResult Toolbox::run(const ToolCall& call) {
     if (n == "unreal_save_usmap") return unrealSaveUsmap(call.input);
     if (n == "unreal_spawn_classes") {
         if (!process_ || !reader_) return {"This isn't an Unreal Engine game MMOD can read.", true};
-        const auto found = mmod::unreal::spawnable_classes(*reader_, call.input.value("filter").toString().trimmed().toStdString(), 300);
-        if (found.empty()) return {"No loaded actor class has that in its name."};
+        const QString filter = call.input.value("filter").toString().trimmed();
+        const auto found = mmod::unreal::spawnable_classes(*reader_, filter.toStdString(), 300);
         QStringList names;
         for (const auto& f : found) names << QString::fromStdString(f);
-        return {QStringLiteral("%1 class(es) that can be placed (unreal_spawn):\n%2").arg(names.size()).arg(names.join('\n'))};
+        QString text = names.isEmpty() ? QStringLiteral("No loaded actor class has that in its name.")
+                                       : QStringLiteral("%1 loaded class(es) that can be placed (unreal_spawn):\n%2").arg(names.size()).arg(names.join('\n'));
+        if (call.input.value("all").toBool()) {
+            std::string error;
+            const auto pe = mmod::unreal::find_process_event(*reader_, *process_, &error);
+            auto helper = pe ? mmod::HelperConnection::load(*process_, mmod::ModuleMap(process_->modules()), mmod::default_helper_path(), &error)
+                             : nullptr;
+            const auto all = helper ? mmod::unreal::registry_classes(*reader_, *process_, *helper, *pe, &error) : std::vector<std::string>{};
+            QStringList paths;
+            for (const auto& c : all) {
+                const QString path = QString::fromStdString(c);
+                if (filter.isEmpty() || path.contains(filter, Qt::CaseInsensitive)) paths << path;
+            }
+            if (all.empty()) {
+                text += QStringLiteral("\nThe game's list of assets couldn't be read: %1").arg(QString::fromStdString(error));
+            } else {
+                const int total = static_cast<int>(paths.size());
+                if (paths.size() > 300) paths = paths.mid(0, 300);
+                text += QStringLiteral("\n%1 Blueprint class path(s) in the game's list of assets%2 (loaded first when placed):\n%3")
+                            .arg(total)
+                            .arg(total > 300 ? QStringLiteral(", the first 300") : QString())
+                            .arg(paths.join('\n'));
+            }
+        }
+        return {text};
     }
     if (n == "check_lua") return checkLua(call.input);
     if (n == "dump_game") return dumpGameTool(call.input);
@@ -2282,8 +2310,10 @@ std::variant<ToolResult, Change> Toolbox::prepare(const ToolCall& call) {
         if (!reader_) return ToolResult{"This isn't an Unreal Engine game MMOD can read.", true};
         if (!reader_->player_pawn()) return ToolResult{"There's no player right now (is a level loaded?).", true};
         const QString className = call.input.value("class").toString().trimmed();
-        if (className.isEmpty() || !reader_->find_class(className.toStdString())) {
-            return ToolResult{"There's no loaded class called " + className + " (unreal_spawn_classes lists them).", true};
+        if (className.isEmpty() || (!className.startsWith(QLatin1Char('/')) && !reader_->find_class(className.toStdString()))) {
+            return ToolResult{"There's no loaded class called " + className +
+                                  " (unreal_spawn_classes lists them; with all=true, also paths of ones not loaded yet).",
+                              true};
         }
         const double distance = call.input.value("distance").toDouble(3.0);
         if (!(distance > 0 && distance <= 100)) return ToolResult{"distance is in metres, from 0 to 100.", true};

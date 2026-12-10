@@ -522,7 +522,15 @@ std::optional<PreparedCall> prepareCall(const Reader& reader, Address object, co
             *error = p.name + " (" + p.type + "): " + why;
             return std::nullopt;
         };
-        if (p.type == "BoolProperty") {
+        if (p.type != "StrProperty" && arg.rfind("hex:", 0) == 0) {
+            // Any value's bytes as they are in memory (two hex digits each), e.g. a Transform or a
+            // soft class reference another call gave back.
+            const std::string bytes = arg.substr(4);
+            if (bytes.size() != static_cast<std::size_t>(p.size) * 2) return bad("give its " + std::to_string(p.size) + " bytes");
+            for (std::size_t i = 0; i < static_cast<std::size_t>(p.size); ++i) {
+                at[i] = static_cast<std::uint8_t>(std::strtoul(bytes.substr(i * 2, 2).c_str(), nullptr, 16));
+            }
+        } else if (p.type == "BoolProperty") {
             const std::string v = lower(arg);
             if (v != "true" && v != "false" && v != "1" && v != "0") return bad("give true or false");
             if (v == "true" || v == "1") at[p.property.bool_byte_offset] |= p.property.bool_mask ? p.property.bool_mask : 1;
@@ -563,13 +571,6 @@ std::optional<PreparedCall> prepareCall(const Reader& reader, Address object, co
         } else if (p.type == "ArrayProperty") {
             if (arg != "" && arg != "[]" && lower(arg) != "empty") return bad("MMOD can only pass an empty list here ([])");
             // An empty TArray: all zeros, as the parameters already are.
-        } else if (p.type == "StructProperty" && arg.rfind("hex:", 0) == 0) {
-            // The struct's bytes as they are in memory (two hex digits each), e.g. for a Transform.
-            const std::string bytes = arg.substr(4);
-            if (bytes.size() != static_cast<std::size_t>(p.size) * 2) return bad("give its " + std::to_string(p.size) + " bytes");
-            for (std::size_t i = 0; i < static_cast<std::size_t>(p.size); ++i) {
-                at[i] = static_cast<std::uint8_t>(std::strtoul(bytes.substr(i * 2, 2).c_str(), nullptr, 16));
-            }
         } else if (p.type == "StructProperty" && p.property.struct_type) {
             const auto fields = numberFields(reader, p.property.struct_type);
             if (fields.empty()) return bad("MMOD can only pass structs made of numbers (a Vector, a Rotator)");
@@ -1402,9 +1403,29 @@ std::vector<std::string> spawnable_classes(const Reader& reader, std::string_vie
 std::optional<Address> spawn_actor(const Reader& reader, const Process& process, HelperConnection& helper,
                                    const ProcessEventInfo& pe, std::string_view class_name, const Position& at, double yaw,
                                    std::string* error) {
+    // A path ("/Game/Items/BP_Torch.BP_Torch_C") is loaded first if it isn't loaded yet.
+    if (class_name.starts_with("/")) {
+        const auto loaded = load_class(reader, process, helper, pe, class_name, error);
+        if (!loaded) return std::nullopt;
+        return spawn_actor_class(reader, process, helper, pe, *loaded, at, yaw, error);
+    }
     const Address actorClass = reader.find_class(class_name);
     if (!actorClass) {
-        *error = "There's no loaded class called " + std::string(class_name) + " (only classes the game has loaded can be placed).";
+        *error = "There's no loaded class called " + std::string(class_name) +
+                 " (give its path, e.g. /Game/Items/BP_Torch.BP_Torch_C, to load it first).";
+        return std::nullopt;
+    }
+    return spawn_actor_class(reader, process, helper, pe, actorClass, at, yaw, error);
+}
+
+std::optional<Address> spawn_actor_class(const Reader& reader, const Process& process, HelperConnection& helper,
+                                         const ProcessEventInfo& pe, Address actorClass, const Position& at, double yaw,
+                                         std::string* error) {
+    const Address actor = reader.find_class("Actor");
+    bool isActor = false;
+    for (Address s = actorClass; s && !isActor; s = reader.super_of(s)) isActor = s == actor;
+    if (!isActor) {
+        *error = reader.object_name(actorClass) + " isn't something that can be placed in the world (not an Actor).";
         return std::nullopt;
     }
     const Address statics = reader.find_class("GameplayStatics");
@@ -1441,18 +1462,162 @@ std::optional<Address> spawn_actor(const Reader& reader, const Process& process,
                                     {"SpawnTransform", transformArg}, {"CollisionHandlingOverride", "2"}},
                                    error);
     if (!spawned) return std::nullopt;
-    const Address actor = returnedObject(*begin, *spawned);
-    if (!actor) {
-        *error = "The game didn't make it (the class may be one that can't be placed on its own).";
+    const Address made = returnedObject(*begin, *spawned);
+    if (!made) {
+        *error = "The game didn't make it (the class may be abstract, or one that can't be placed on its own).";
         return std::nullopt;
     }
-    if (!callNamed(reader, process, helper, pe, statics, *finish, {{"Actor", hex(actor)}, {"SpawnTransform", transformArg}}, error)) {
+    if (!callNamed(reader, process, helper, pe, statics, *finish, {{"Actor", hex(made)}, {"SpawnTransform", transformArg}}, error)) {
         std::string ignored;
-        remove_actor(reader, process, helper, pe, actor, &ignored);
+        remove_actor(reader, process, helper, pe, made, &ignored);
         return std::nullopt;
     }
-    return actor;
+    if (!reader.is_object(made)) {
+        *error = "The game made it and took it out again straight away (its own setup removed it).";
+        return std::nullopt;
+    }
+    return made;
 }
+
+std::vector<std::string> registry_classes(const Reader& reader, const Process& process, HelperConnection& helper,
+                                          const ProcessEventInfo& pe, std::string* error) {
+    std::vector<std::string> out;
+    // The engine's asset registry (UAssetRegistryImpl) knows every asset of the game, loaded or not.
+    // AssetRegistryHelpers.GetAssetRegistry() gives it (in Unreal 5 it's the class's default object).
+    Address registry = 0;
+    if (const Address helpers = reader.find_class("AssetRegistryHelpers")) {
+        if (const auto get = function_named(reader, process, pe, helpers, "GetAssetRegistry")) {
+            if (const auto got = call_function_raw(reader, process, helper, pe, helpers, *get, {}, error)) registry = returnedObject(*get, *got);
+        }
+    }
+    if (!registry) {
+        const auto registries = reader.instances_of("AssetRegistryImpl", 1);
+        if (!registries.empty()) registry = registries.front().address;
+    }
+    const Address iface = reader.find_class("AssetRegistry");
+    const auto all = iface ? function_named(reader, process, pe, iface, "GetAllAssets") : std::nullopt;
+    if (!registry || !reader.is_object(registry) || !all) {
+        *error = "This game's asset list can't be read (no AssetRegistry).";
+        return out;
+    }
+    const FunctionParam* list = nullptr;
+    for (const auto& p : all->params) {
+        if (p.type == "ArrayProperty" && p.output) list = &p;
+    }
+    if (!list) {
+        *error = "This game's GetAllAssets isn't one MMOD knows.";
+        return out;
+    }
+    const auto after = callNamed(reader, process, helper, pe, registry, *all, {{"bIncludeOnlyOnDiskAssets", "false"}}, error);
+    if (!after) return out;
+    // TArray<FAssetData>: its data, count; each entry's names by FAssetData's own fields.
+    Address data = 0;
+    std::int32_t count = 0;
+    std::memcpy(&data, after->data() + list->offset, 8);
+    std::memcpy(&count, after->data() + list->offset + 8, 4);
+    const Property inner = list->property.inner && reader.looks_like_property(list->property.inner) ? reader.read_property(list->property.inner)
+                                                                                                     : Property{};
+    const Address assetData = inner.struct_type;
+    const std::int32_t stride = assetData ? reader.struct_size(assetData) : 0;
+    const auto packageName = assetData ? reader.find_property(assetData, "PackageName") : std::nullopt;
+    const auto assetName = assetData ? reader.find_property(assetData, "AssetName") : std::nullopt;
+    auto classPath = assetData ? reader.find_property(assetData, "AssetClassPath") : std::nullopt;  // Unreal 5.1 on
+    const auto className = assetData ? reader.find_property(assetData, "AssetClass") : std::nullopt;  // before
+    if (!data || count <= 0 || count > 5'000'000 || stride <= 0 || !packageName || !assetName || (!classPath && !className)) {
+        *error = "The game's asset list didn't come back in a form MMOD knows.";
+        return out;
+    }
+    std::vector<std::uint8_t> bytes(static_cast<std::size_t>(count) * static_cast<std::size_t>(stride));
+    if (process.read(data, bytes.data(), bytes.size()) != bytes.size()) {
+        *error = "The game's asset list couldn't be read.";
+        return out;
+    }
+    auto nameAt = [&](const std::uint8_t* at) {
+        std::uint32_t index = 0, number = 0;
+        std::memcpy(&index, at, 4);
+        std::memcpy(&number, at + 4, 4);
+        return reader.name(index, number);
+    };
+    // FTopLevelAssetPath {PackageName, AssetName}: the class's own name is the second.
+    const std::int32_t classAt = classPath ? classPath->offset + 8 : className->offset;
+    for (std::int32_t i = 0; i < count; ++i) {
+        const std::uint8_t* e = bytes.data() + static_cast<std::size_t>(i) * static_cast<std::size_t>(stride);
+        const std::string c = nameAt(e + classAt);
+        if (c != "BlueprintGeneratedClass" && c != "Blueprint") continue;
+        const std::string package = nameAt(e + packageName->offset);
+        std::string asset = nameAt(e + assetName->offset);
+        if (package.empty() || asset.empty()) continue;
+        if (!asset.ends_with("_C")) asset += "_C";
+        out.push_back(package + "." + asset);
+    }
+    std::sort(out.begin(), out.end());
+    out.erase(std::unique(out.begin(), out.end()), out.end());
+    if (out.empty()) *error = "The game's asset list has no Blueprint classes.";
+    return out;
+}
+
+std::optional<Address> load_class(const Reader& reader, const Process& process, HelperConnection& helper,
+                                  const ProcessEventInfo& pe, std::string_view path, std::string* error) {
+    // "/Game/Items/BP_Torch.BP_Torch_C": loaded already?
+    const auto dot = path.rfind('.');
+    if (dot != std::string_view::npos) {
+        if (const Address loaded = reader.find_class(path.substr(dot + 1))) return loaded;
+    }
+    // KismetSystemLibrary: MakeSoftClassPath(path) -> a soft class reference -> LoadClassAsset_Blocking.
+    const Address kismet = reader.find_class("KismetSystemLibrary");
+    const auto make = kismet ? function_named(reader, process, pe, kismet, "MakeSoftClassPath") : std::nullopt;
+    const auto load = kismet ? function_named(reader, process, pe, kismet, "LoadClassAsset_Blocking") : std::nullopt;
+    if (!make || !load || make->params.empty() || load->params.empty()) {
+        *error = "This game can't load classes this way (no LoadClassAsset_Blocking).";
+        return std::nullopt;
+    }
+    const auto made = call_function_raw(reader, process, helper, pe, kismet, *make, {std::string(path)}, error);
+    if (!made) return std::nullopt;
+    const FunctionParam* madeValue = nullptr;
+    for (const auto& p : make->params) {
+        if (p.returned) madeValue = &p;
+    }
+    const FunctionParam* asked = nullptr;
+    for (const auto& p : load->params) {
+        if (p.input) asked = &p;
+    }
+    if (!madeValue || !asked || asked->size < madeValue->size) {
+        *error = "This game's class loading isn't one MMOD knows.";
+        return std::nullopt;
+    }
+    std::vector<std::uint8_t> soft;
+    if (const auto conv = function_named(reader, process, pe, kismet, "Conv_SoftClassPathToSoftClassRef")) {
+        const auto converted = call_function_raw(reader, process, helper, pe, kismet, *conv,
+                                                 {hexBytes(std::vector<std::uint8_t>(made->begin() + madeValue->offset,
+                                                                                     made->begin() + madeValue->offset + madeValue->size))},
+                                                 error);
+        if (!converted) return std::nullopt;
+        for (const auto& p : conv->params) {
+            if (p.returned && p.size == asked->size) soft.assign(converted->begin() + p.offset, converted->begin() + p.offset + p.size);
+        }
+    }
+    if (soft.empty()) {
+        // A soft reference is {weak pointer (none yet), ..., the path}: the path last.
+        soft.assign(static_cast<std::size_t>(asked->size), 0);
+        std::memcpy(soft.data() + asked->size - madeValue->size, made->data() + madeValue->offset, static_cast<std::size_t>(madeValue->size));
+    }
+    std::vector<std::string> args;
+    for (const auto& p : load->params) {
+        if (p.input) args.push_back(&p == asked ? hexBytes(soft) : "0");
+    }
+    const auto loaded = call_function_raw(reader, process, helper, pe, kismet, *load, args, error);
+    if (!loaded) return std::nullopt;
+    const Address cls = returnedObject(*load, *loaded);
+    if (!cls || !reader.is_object(cls)) {
+        *error = "The game couldn't load " + std::string(path) + ".";
+        return std::nullopt;
+    }
+    return cls;
+}
+
+std::optional<Address> spawn_actor_class(const Reader& reader, const Process& process, HelperConnection& helper,
+                                         const ProcessEventInfo& pe, Address actorClass, const Position& at, double yaw,
+                                         std::string* error);
 
 bool remove_actor(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
                   Address actor, std::string* error) {

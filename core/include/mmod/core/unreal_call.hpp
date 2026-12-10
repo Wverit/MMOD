@@ -222,14 +222,27 @@ bool stop_free_camera(const Reader& reader, const Process& process, HelperConnec
 // name) whose name contains `text` (case-insensitive), sorted. At most `max`. (Abstract classes
 // are listed too; the game refuses to make those.)
 std::vector<std::string> spawnable_classes(const Reader& reader, std::string_view text, std::size_t max);
-// Puts a new actor of class `class_name` in the world at `at`, turned by `yaw` degrees, the way
+// Puts a new actor of class `class_name` (a loaded class's name, or a class's path such as
+// "/Game/Items/BP_Torch.BP_Torch_C", loaded first) in the world at `at`, turned by `yaw` degrees, the way
 // the engine's own spawning does (BeginDeferredActorSpawnFromClass + FinishSpawningActor), moved
 // out of the way of anything solid there. Returns the actor; remove_actor takes it out again.
 std::optional<Address> spawn_actor(const Reader& reader, const Process& process, HelperConnection& helper,
                                    const ProcessEventInfo& pe, std::string_view class_name, const Position& at, double yaw,
                                    std::string* error);
+// The same with a class (e.g. from load_class).
+std::optional<Address> spawn_actor_class(const Reader& reader, const Process& process, HelperConnection& helper,
+                                         const ProcessEventInfo& pe, Address actor_class, const Position& at, double yaw,
+                                         std::string* error);
 bool remove_actor(const Reader& reader, const Process& process, HelperConnection& helper, const ProcessEventInfo& pe,
                   Address actor, std::string* error);
+// Every Blueprint class in the game, loaded or not, from the engine's asset registry (the game's
+// list of its assets): "/Game/Items/BP_Torch.BP_Torch_C". Calls GetAllAssets once in the game.
+std::vector<std::string> registry_classes(const Reader& reader, const Process& process, HelperConnection& helper,
+                                          const ProcessEventInfo& pe, std::string* error);
+// Loads a class by its path (as registry_classes gives it), the engine's way
+// (KismetSystemLibrary.LoadClassAsset_Blocking); a class already loaded is just found.
+std::optional<Address> load_class(const Reader& reader, const Process& process, HelperConnection& helper,
+                                  const ProcessEventInfo& pe, std::string_view path, std::string* error);
 // A place `distance` units in front of the player (where it looks, level), and its yaw.
 std::optional<std::pair<Position, double>> in_front_of_player(const Reader& reader, const Process& process,
                                                               HelperConnection& helper, const ProcessEventInfo& pe,

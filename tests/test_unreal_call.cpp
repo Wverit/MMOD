@@ -446,6 +446,16 @@ TEST_CASE("spawning: an actor class put in the world in front of the player, and
     CHECK(error.find("no loaded class") != std::string::npos);
     REQUIRE(mmod::unreal::remove_actor(*reader, process, *helper, *pe, *actor, &error));
     CHECK(process.read<std::uint8_t>(*actor + 0x4FC).value_or(0) == 1);  // gone
+    // By path: a class that's loaded already is just found (one that isn't is loaded first).
+    const auto byPath = mmod::unreal::spawn_actor(*reader, process, *helper, *pe, "/Script/Engine.CameraActor", front->first, 0, &error);
+    REQUIRE(byPath);
+    CHECK(reader->class_name(*byPath) == "CameraActor");
+    CHECK(mmod::unreal::remove_actor(*reader, process, *helper, *pe, *byPath, &error));
+    // Not an actor: refused.
+    CHECK_FALSE(mmod::unreal::spawn_actor(*reader, process, *helper, *pe, "/Script/Engine.TestStats", front->first, 0, &error));
+    // The made-up game has no asset registry: said so.
+    CHECK(mmod::unreal::registry_classes(*reader, process, *helper, *pe, &error).empty());
+    CHECK(error.find("asset list") != std::string::npos);
 }
 
 TEST_CASE("fly: going up and down (the movement's velocity)") {

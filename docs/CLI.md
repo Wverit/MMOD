@@ -675,23 +675,24 @@ Unreal Engine games: moves the player (K2_SetActorLocation, as a teleport) to a 
 
 ### unreal_spawn_classes
 
-Unreal Engine games: the actor classes that can be placed in the world now (loaded ones: native and Blueprint), by part of their name, for unreal_spawn. Reads only.
+Unreal Engine games: the actor classes that can be placed in the world now (loaded ones: native and Blueprint), by part of their name, for unreal_spawn. With all, also every Blueprint class in the game's list of assets, loaded or not, as paths (unreal_spawn loads one first; that's a call into the game, which this reading also makes once). Reads only.
 
-`mmod-cli unreal_spawn_classes [filter=…]`
+`mmod-cli unreal_spawn_classes [all=…] [filter=…]`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
-| `filter` | string | no | Part of the class name, e.g. Pickup, Vehicle, BP_ (empty: all) |
+| `all` | boolean | no | Also classes not loaded yet (default false) |
+| `filter` | string | no | Part of the class name or path, e.g. Pickup, Vehicle, BP_ (empty: all) |
 
 ### unreal_spawn
 
-Unreal Engine games: puts a new actor of a loaded class (from unreal_spawn_classes) in the world in front of the player, the engine's own way (BeginDeferredActorSpawnFromClass). Some classes need the game's own setup and do nothing. The user approves it first; undo takes it out again.
+Unreal Engine games: puts a new actor of a class (from unreal_spawn_classes) in the world in front of the player, the engine's own way (BeginDeferredActorSpawnFromClass). A class's path (/Game/Items/BP_Torch.BP_Torch_C) is loaded first if the game hasn't loaded it. Some classes need the game's own setup and do nothing. The user approves it first; undo takes it out again.
 
 `mmod-cli unreal_spawn <class> <reason> [distance=…]`
 
 | Argument | Type | Required | Description |
 |---|---|---|---|
-| `class` | string | yes | The class name, e.g. BP_HealthPickup_C |
+| `class` | string | yes | A loaded class's name (BP_HealthPickup_C) or a class's path |
 | `distance` | number | no | Metres in front of the player (default 3) |
 | `reason` | string | yes | One sentence for the user |
 

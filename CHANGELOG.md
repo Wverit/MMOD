@@ -19,8 +19,10 @@
   **Blur** (depth of field) for the free camera, and **Sun height** and **Sun direction** for the
   level's sun (a directional light that can move), with **Sun back**. Unity tab (Scene page):
   **View** for the free camera, and the same sun controls for the scene's sun.
-- **Spawn… (Unreal tab):** puts a new object of any loaded class in front of the player (the
-  engine's own spawning), and takes it out again. Agents: `unreal_spawn_classes`, `unreal_spawn`.
+- **Spawn… (Unreal tab):** puts a new object in front of the player (the engine's own spawning),
+  and takes it out again: any loaded class, or any Blueprint class in the game's list of assets
+  (the engine's asset registry), loaded first. Agents: `unreal_spawn_classes` (`all=true` for the
+  ones not loaded), `unreal_spawn` (a name or a class path).
 - **Version details in MMOD's programs.** MMOD.exe, mmod-cli, the helpers, the trainer (and so
   every exported trainer) and the practice program now say what they are in Explorer's
   Properties > Details: product MMOD, a description, the version and where the code is. Programs

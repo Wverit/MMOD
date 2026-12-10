@@ -155,8 +155,10 @@ the source and how to contribute.
   straight away.
 - **Spawn… (Unreal tab):** puts a new object in front of the player: find a class the game has
   loaded (an item, a light, a vehicle, a creature; native or Blueprint), set how far in front, and
-  **Place**. **Remove** and **Remove all** take what you placed out again. Some classes need the
-  game's own setup and do nothing, or fall through the floor. Agents: `unreal_spawn_classes`,
+  **Place**. Tick **Also classes the game hasn't loaded yet** to list every Blueprint class in the
+  game's own list of assets; placing one of those loads it first, as the game would. **Remove**
+  and **Remove all** take what you placed out again. Some classes need the game's own setup and
+  do nothing, or fall through the floor. Agents: `unreal_spawn_classes`,
   `unreal_spawn` (approved first; undo takes it out).
 - **Save .usmap (Unreal tab):** saves the game's mappings file: every class, struct and enum
   with its fields' names and types, read from the running game in a second or two. Asset tools such
