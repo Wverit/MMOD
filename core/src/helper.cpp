@@ -297,6 +297,29 @@ std::unique_ptr<HelperConnection> HelperConnection::load(const Process& process,
         return nullptr;
     }
     const std::uint32_t pid = process.pid();
+    // One load at a time for each game (from any MMOD program): two at once could both find the
+    // helper missing and both load it, and Windows would then count it loaded twice, so it would
+    // stay in the game after unloading.
+    struct LoadTurn {
+        HANDLE mutex = nullptr;
+        ~LoadTurn() {
+            if (mutex) {
+                ReleaseMutex(mutex);
+                CloseHandle(mutex);
+            }
+        }
+    } turn;
+    const std::wstring turnName = L"Local\\mmod-helper-load-" + std::to_wstring(pid);
+    if (HANDLE mutex = CreateMutexW(nullptr, FALSE, turnName.c_str())) {
+        const DWORD waited = WaitForSingleObject(mutex, 30000);
+        if (waited == WAIT_OBJECT_0 || waited == WAIT_ABANDONED) {
+            turn.mutex = mutex;
+        } else {
+            CloseHandle(mutex);
+            problem = "Another MMOD program has been loading the helper into this game for too long.";
+            return nullptr;
+        }
+    }
     if (helper_loaded(process)) {
         auto existing = connect(pid, &problem);
         if (!existing) return nullptr;

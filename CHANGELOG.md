@@ -35,6 +35,15 @@
   of MMOD's is put where the game's camera is and the game is shown through it; fly it with WASD,
   Space and Ctrl (Shift: faster) and turn it with the mouse while the game is in front. **Pause the
   game** stops the game's time meanwhile. Unticking it brings the game's own view (and time) back.
+- **Fix: trees missing from the Unity map's Game view.** Some games add things such as trees only
+  to the frames they draw themselves, so MMOD's map camera, drawn apart from them, showed the
+  ground and the trees' shadows but no trees. It now draws with the game's own frame (switched on
+  for one frame per picture), which is also lighter on the game. (Effects off still draws the
+  plain map apart, so there they can still be missing.)
+- **Fix: MMOD's helper could stay in a game after it said goodbye.** Two connections to a game
+  started at the same moment (MMOD's window and the map's or free camera's own, or MMOD and its
+  command line) could both load the helper, and Windows then kept it loaded after it left. Loading
+  is now one at a time for each game.
 - **Scanner fix:** a next scan could lose real results when memory near them was freed between
   scans (common in a busy game): a whole block of results was dropped when any page in it couldn't
   be read. Now only the values on the pages that went are dropped. The first scan reads the same

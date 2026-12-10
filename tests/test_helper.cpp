@@ -11,7 +11,9 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <thread>
+#include <vector>
 
 #include "test_target_process.hpp"
 
@@ -112,6 +114,35 @@ TEST_CASE("the helper loads into a game, answers, and unloads cleanly") {
     REQUIRE(third);
     CHECK(third->unload(process, &error));
     CHECK_FALSE(mmod::helper_loaded(process));
+}
+
+TEST_CASE("the helper loaded from several connections at once still unloads") {
+    // Each load checks whether the helper is in the game before loading it: two at once must not
+    // both load it (Windows would then count it loaded twice, and it would stay after unloading).
+    TestTarget target;
+    auto process = mmod::Process::open(target.pid());
+    const std::filesystem::path dll = MMOD_HELPER_PATH_W;
+    for (int round = 0; round < 3; ++round) {
+        std::array<std::unique_ptr<mmod::HelperConnection>, 6> helpers;
+        std::array<std::string, 6> errors;
+        std::vector<std::thread> threads;
+        for (std::size_t i = 0; i < helpers.size(); ++i) {
+            threads.emplace_back([&, i] {
+                helpers[i] = mmod::HelperConnection::load(process, mmod::ModuleMap(process.modules()), dll, &errors[i]);
+            });
+        }
+        for (auto& t : threads) t.join();
+        for (std::size_t i = 0; i < helpers.size(); ++i) {
+            INFO("connection " << i << ": " << errors[i]);
+            REQUIRE(helpers[i]);
+        }
+        std::string error;
+        INFO("round " << round);
+        CHECK(helpers[0]->unload(process, &error));
+        INFO(error);
+        CHECK_FALSE(mmod::helper_loaded(process));
+    }
+    CHECK(target.running());
 }
 
 TEST_CASE("the helper isn't loaded where anti-cheat runs, or without its DLL") {
