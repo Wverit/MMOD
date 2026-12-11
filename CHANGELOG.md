@@ -4,7 +4,7 @@
 
 - **Spawn… for Unity games** (Unity tab, Scene page): a copy of a loaded prefab, or (right-click)
   of an object in the scene, placed where the camera looks, on the floor, and taken out again.
-  Works in Mono and IL2CPP games. Agents: `unity_prefabs`, `unity_spawn`.
+  Agents: `unity_prefabs`, `unity_spawn`.
 - **In-game menu for exported trainers.** Tick **In-game menu (Insert)** in a trainer and Insert
   opens a menu over the game: the arrow keys pick a cheat, Enter switches it, Esc closes it (the
   game doesn't get those keys meanwhile). It's a see-through window of the trainer's own on top

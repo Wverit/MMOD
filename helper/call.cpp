@@ -972,7 +972,13 @@ std::string scene(Runtime& r, const SceneMethods& m, const std::vector<std::stri
         std::string out = "ok\n";
         int shown = 0;
         const std::size_t n = r.arrayLength(all);
+        // On the game's main thread: at most about a second of it (games with very many objects).
+        const ULONGLONG until = GetTickCount64() + 1000;
         for (std::size_t i = 0; i < n && shown < most; ++i) {
+            if (GetTickCount64() > until) {
+                out += "+\t" + std::to_string(n - i) + "\n";  // not looked at
+                break;
+            }
             void* go = r.arrayItem(all, i);
             if (!go) continue;
             void* boxed = nullptr;
