@@ -162,6 +162,11 @@ struct SceneMethods {
     void* targetTexture = nullptr;     // Camera:get_targetTexture
     void* cullingMask = nullptr;       // Camera:get_cullingMask
     void* fieldOfView = nullptr;       // Camera:get_fieldOfView
+    // Spawning copies (all optional).
+    void* instantiate = nullptr;       // Object:Instantiate(Object, Vector3, Quaternion)
+    void* findAllObjects = nullptr;    // Resources:FindObjectsOfTypeAll(Type)
+    void* objectScene = nullptr;       // GameObject:get_scene (a Scene: its handle, 0 for none)
+    void* hideFlags = nullptr;         // Object:get_hideFlags
     std::string missing;          // a needed one the game doesn't have ("" if all are there)
 };
 
@@ -172,6 +177,9 @@ struct SceneMethods {
 //   set <id> active <0|1>  -> "ok <old value>"
 //   set <id> position|scale <x,y,z> -> "ok <old x,y,z>"
 //   components <id>        -> "ok\n" + "C\t<address hex>\t<Namespace.Class>" per component
+//   prefabs <text> <most>  -> "ok\n" + the loaded objects in no scene (prefabs) whose name has <text>
+//   spawn <id> <metres>    -> "ok\n" + a copy of the object, put where the camera looks (on the floor)
+//   destroy <id>           -> "ok" (the object taken out)
 //   walk <levels> <most> <ms> -> "ok\n" + the shown objects, the top first ("+\t1" if cut short)
 //   camera <w> <h> <x,y,z> <vertical fov> <far> -> "ok <object id> <picture id> <camera id>": the map's camera,
 //                             looking straight down (north up), drawing into a w x h picture

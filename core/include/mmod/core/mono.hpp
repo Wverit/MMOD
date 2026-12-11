@@ -262,6 +262,12 @@ public:
     std::optional<std::vector<SceneNode>> scene_roots(std::string* error = nullptr, int* more = nullptr);
     std::optional<std::vector<SceneNode>> scene_children(std::int32_t id, std::string* error = nullptr);
     std::optional<SceneNode> scene_object(std::int32_t id, std::string* error = nullptr);
+    // Spawning: the loaded objects in no scene (prefabs) whose name has `text`; a copy of an
+    // object (a prefab or one in the scene) put where the camera looks, up to `metres` away, on
+    // the floor (the free camera's view while it's on); and taking an object out again.
+    std::optional<std::vector<SceneNode>> scene_prefabs(std::string_view text, int most, std::string* error = nullptr);
+    std::optional<SceneNode> scene_spawn(std::int32_t id, double metres, std::string* error = nullptr);
+    bool scene_destroy(std::int32_t id, std::string* error = nullptr);
     // The active objects of every scene down to `levels` below the top, nearest the top first, in
     // one call on one of the game's frames (the map). Stops at `most` objects or after `ms` of the
     // game's time (*cut says so).

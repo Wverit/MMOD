@@ -138,6 +138,7 @@ struct GameObjectObject {
     std::uint8_t active;
     TransformObject* transform;
     HealthComponentObject* health = nullptr;  // a component of the game's own (the Player has one)
+    std::int32_t scene = 7;                    // its scene's handle; 0: in none (a prefab)
 };
 struct HealthComponentObject {  // Game.PlayerHealth : UnityEngine.Component
     void* klass;
@@ -295,6 +296,11 @@ void* camSetDepth(void* self, void** params, void**);
 void* objectDestroy(void*, void** params, void**);
 void* tRoot(void* self, void**, void**);
 void* physicsRaycast(void*, void** params, void**);
+// Spawning: every loaded GameObject, an object's scene, its hide flags, and copies.
+void* findAllObjects(void*, void** params, void**);
+void* goScene(void* self, void**, void**);
+void* objectHideFlags(void*, void**, void**);
+void* objectInstantiate(void*, void** params, void**);
 
 struct World {
     Image corlib{"mscorlib.dll", "mscorlib.dll"};
@@ -330,6 +336,9 @@ struct World {
     Class light{"UnityEngine", "Light", &unity, 0x0200000E, &behaviour, nullptr, sizeof(LightObject), false, nullptr, {}, {}};
     Class renderSettings{"UnityEngine", "RenderSettings", &unity, 0x0200000F, &uobject, nullptr, kHeader, false, nullptr, {}, {}};
     Class single_box{"System", "Single", &corlib, 0x02000006, &object, nullptr, kHeader + 4, true, nullptr, {}, {}};
+    Class resources{"UnityEngine", "Resources", &unity, 0x02000010, &object, nullptr, kHeader, false, nullptr, {}, {}};
+    Class quaternion{"UnityEngine", "Quaternion", &unity, 0x02000011, nullptr, nullptr, kHeader + 16, true, nullptr, {}, {}};
+    std::vector<GameObjectObject*> assets;  // loaded but in no scene: the prefab Crate and its Lid
     float time_scale = 1.0f;
     float gravity_now[3] = {0.0f, -9.81f, 0.0f};
     std::vector<CameraObject*> cameras;
@@ -352,7 +361,7 @@ struct World {
         for (Class* c : {&object, &string, &player, &inventory, &manager, &difficulty, &settings, &obf, &int32_box, &vec2,
                          &uobject, &gameObject, &component, &transform, &vector3, &sceneStruct, &sceneManager, &array,
                          &healthComponent, &behaviour, &camera, &renderTexture, &physics, &time, &single_box, &light,
-                         &renderSettings}) {
+                         &renderSettings, &resources, &quaternion}) {
             c->type = {c->value_type ? 0x11 : 0x12, nullptr, c};
         }
         object.type.name = "System.Object";
@@ -368,7 +377,12 @@ struct World {
         settings.flags = 0x100002;
         corlib.classes = {&object, &string, &int32_box, &array, &single_box};
         unity.classes = {&uobject, &gameObject, &component, &transform, &vector3, &sceneStruct, &sceneManager,
-                         &behaviour, &camera, &renderTexture, &physics, &time, &light, &renderSettings};
+                         &behaviour, &camera, &renderTexture, &physics, &time, &light, &renderSettings, &resources, &quaternion};
+        resources.type.name = "UnityEngine.Resources";
+        quaternion.type.name = "UnityEngine.Quaternion";
+        quaternion.flags = 0x109;
+        quaternion.fields = {{"x", &single, kHeader, 0x06}, {"y", &single, kHeader + 4, 0x06}, {"z", &single, kHeader + 8, 0x06},
+                             {"w", &single, kHeader + 12, 0x06}};
         time.type.name = "UnityEngine.Time";
         light.type.name = "UnityEngine.Light";
         renderSettings.type.name = "UnityEngine.RenderSettings";
@@ -442,6 +456,10 @@ struct World {
             m(physics, "get_gravity", &vector3.type, {}, 0x896, &gravity);
             m(physics, "set_gravity", &nothing, {&vector3.type}, 0x896, &setGravity);
             m(physics, "Raycast", &boolean, {&vector3.type, &vector3.type, &object.type, &single, &int32, &int32}, 0x96, &physicsRaycast);
+            m(resources, "FindObjectsOfTypeAll", &array.type, {&object.type}, 0x96, &findAllObjects);
+            m(gameObject, "get_scene", &sceneStruct.type, {}, 0x886, &goScene);
+            m(uobject, "get_hideFlags", &int32, {}, 0x886, &objectHideFlags);
+            m(uobject, "Instantiate", &uobject.type, {&uobject.type, &vector3.type, &quaternion.type}, 0x96, &objectInstantiate);
         }
         // The scene: Player (with a Hat), Light, and Secret (switched off).
         auto add = [&](std::int32_t id, const wchar_t* n, bool active, TransformObject* parent, float x, float y, float z) {
@@ -458,6 +476,15 @@ struct World {
         add(-1002, L"Hat", true, hero, 1.5f, 1.8f, -2.0f);
         add(-1003, L"Light", true, nullptr, 0.0f, 10.0f, 0.0f);
         add(-1004, L"Secret", false, nullptr, 5.0f, 0.0f, 5.0f);
+        {
+            // A prefab (kept switched off, as some are) with a part.
+            auto* crate = new GameObjectObject{&gameObject, nullptr, -2001, L"Crate", 0, nullptr, nullptr, 0};
+            crate->transform = new TransformObject{&transform, nullptr, crate, nullptr, new std::vector<TransformObject*>, {0, 0, 0}, {1, 1, 1}};
+            auto* lid = new GameObjectObject{&gameObject, nullptr, -2002, L"Lid", 1, nullptr, nullptr, 0};
+            lid->transform = new TransformObject{&transform, nullptr, lid, crate->transform, new std::vector<TransformObject*>, {0, 1, 0}, {1, 1, 1}};
+            crate->transform->children->push_back(lid->transform);
+            assets = {crate, lid};
+        }
         game.classes = {&player, &inventory, &manager, &difficulty, &settings, &obf, &vec2};
         vec2.type.name = "Game.Vec2";
         vec2.flags = 0x109;  // public sealed sequential
@@ -549,6 +576,9 @@ StringObject* newString(const std::wstring& text) {
 Vector3Box* vector(const float* v) { return new Vector3Box{&world().vector3, nullptr, {v[0], v[1], v[2]}}; }
 GameObjectObject* byId(std::int32_t id) {
     for (auto* go : world().sceneObjects) {
+        if (go->id == id) return go;
+    }
+    for (auto* go : world().assets) {
         if (go->id == id) return go;
     }
     return nullptr;
@@ -768,6 +798,37 @@ void* physicsRaycast(void*, void** params, void**) {
         }
     }
     return new BoxObject{&world().int32_box, nullptr, met ? 1 : 0};
+}
+
+void* findAllObjects(void*, void**, void**) {
+    auto* a = new ArrayObject{&world().array, nullptr, nullptr, 0, {}};
+    for (auto* list : {&world().sceneObjects, &world().assets}) {
+        for (auto* go : *list) {
+            if (a->length < 16) a->items[a->length++] = go;
+        }
+    }
+    return a;
+}
+void* goScene(void* self, void**, void**) {
+    return new BoxObject{&world().sceneStruct, nullptr, static_cast<GameObjectObject*>(self)->scene};
+}
+void* objectHideFlags(void*, void**, void**) { return new BoxObject{&world().int32_box, nullptr, 0}; }
+// Object.Instantiate(original, position, rotation): a copy at the top of the scene, "(Clone)" added.
+void* objectInstantiate(void*, void** params, void** exception) {
+    auto& w = world();
+    auto* original = static_cast<GameObjectObject*>(params[0]);
+    if (!original || original->klass != &w.gameObject) {
+        *exception = newString(L"ArgumentException: The Object you want to instantiate is null.");
+        return nullptr;
+    }
+    const std::wstring name = std::wstring(original->name) + L"(Clone)";
+    auto* go = new GameObjectObject{&w.gameObject, nullptr, w.nextId--, _wcsdup(name.c_str()), original->active, nullptr};
+    go->transform = new TransformObject{&w.transform, nullptr, go, nullptr, new std::vector<TransformObject*>, {0, 0, 0}, {1, 1, 1}};
+    std::memcpy(go->transform->position, params[1], 12);
+    std::memcpy(go->transform->rotation, params[2], 16);
+    w.sceneObjects.push_back(go);
+    w.sceneRootList.push_back(go->transform);
+    return go;
 }
 
 void* tSetScale(void* self, void** params, void**) {

@@ -292,6 +292,31 @@ int wmain(int argc, wchar_t** argv) {
         std::printf("off: %s\n", client->free_camera_stop(*cam, &why) ? "ok" : why.c_str());
         return 0;
     }
+    if (argc >= 4 && std::wstring(argv[2]) == L"unityspawn") {
+        // Unity spawning: the prefabs whose name has argv[3]; with argv[4] (an ID), a copy of it
+        // 3 m where the camera looks, a screenshot by the game to MMOD_PROBE_SHOT, then out again.
+        std::string why;
+        auto client = mmod::mono::Client::attach(process, modules, mmod::default_helper_path(), &why);
+        if (!client) return std::printf("connect: %s\n", why.c_str()), 1;
+        const std::string text(argv[3], argv[3] + std::wcslen(argv[3]));
+        const auto t = std::chrono::steady_clock::now();
+        const auto prefabs = client->scene_prefabs(text == "*" ? "" : text, 40, &why);
+        if (!prefabs) return std::printf("prefabs: %s\n", why.c_str()), 1;
+        std::printf("%zu prefab(s) in %.0f ms\n", prefabs->size(),
+                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count());
+        for (const auto& p : *prefabs) std::printf("  %d %s (%d children)\n", p.id, p.name.c_str(), p.children);
+        if (argc < 5) return 0;
+        const auto copy = client->scene_spawn(_wtoi(argv[4]), argc >= 6 ? _wtof(argv[5]) : 3, &why);
+        if (!copy) return std::printf("spawn: %s\n", why.c_str()), 1;
+        std::printf("placed %s (%d) at %s, active %d\n", copy->name.c_str(), copy->id, copy->position.c_str(), copy->active);
+        if (const char* shot = std::getenv("MMOD_PROBE_SHOT")) {
+            std::this_thread::sleep_for(std::chrono::milliseconds(700));
+            client->call("UnityEngine.ScreenCapture:CaptureScreenshot(System.String,System.Int32)", {shot, "1"}, &why);
+            std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+        }
+        std::printf("removed: %s\n", client->scene_destroy(copy->id, &why) ? "yes" : why.c_str());
+        return 0;
+    }
     if (argc >= 4 && std::wstring(argv[2]) == L"unityclasses") {
         // Unity: classes whose name has argv[3]; with argv[4] ("fields"), each one's fields too.
         std::string why;

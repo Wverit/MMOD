@@ -765,6 +765,30 @@ void MemoryPanelTest::unitySceneView() {
     QVERIFY(!view->setValue(99999, QStringLiteral("position"), QStringLiteral("1,1,1"), &error));
     QVERIFY(error.contains(QStringLiteral("no object with that ID")));
 
+    // Spawn…: the loaded prefabs, a copy placed where the camera looks, and taken out again.
+    {
+        auto* spawn = view->findChild<QPushButton*>(QStringLiteral("unitySpawn"));
+        QVERIFY(spawn && spawn->isEnabled());
+        spawn->click();
+        auto* dialog = view->findChild<QDialog*>(QStringLiteral("unitySpawnDialog"));
+        QVERIFY(dialog);
+        auto* prefabs = dialog->findChild<QListWidget*>(QStringLiteral("unitySpawnPrefabs"));
+        dialog->findChild<QPushButton*>(QStringLiteral("unitySpawnFind"))->click();
+        QCOMPARE(prefabs->count(), 1);
+        QCOMPARE(prefabs->item(0)->text(), QStringLiteral("Crate"));
+        prefabs->setCurrentRow(0);
+        dialog->findChild<QPushButton*>(QStringLiteral("unitySpawnPlace"))->click();
+        auto* status = dialog->findChild<QLabel*>(QStringLiteral("unitySpawnStatus"));
+        QVERIFY2(status->text().contains(QStringLiteral("0,0,-2")), qPrintable(status->text()));
+        auto* placed = dialog->findChild<QListWidget*>(QStringLiteral("unitySpawnPlaced"));
+        QCOMPARE(placed->count(), 1);
+        QCOMPARE(view->spawned().size(), std::size_t{1});
+        dialog->findChild<QPushButton*>(QStringLiteral("unitySpawnRemoveAll"))->click();
+        QCOMPARE(placed->count(), 0);
+        QVERIFY(view->spawned().empty());
+        dialog->close();
+    }
+
     // The map, with Player as the player: the scene's objects from above (Unity's X right and Z
     // up the map), in metres; going somewhere at the player's height moves it there.
     auto* map = view->openMap(-1001, QStringLiteral("Player"));

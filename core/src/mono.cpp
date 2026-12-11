@@ -965,6 +965,33 @@ std::optional<SceneNode> Client::scene_object(std::int32_t id, std::string* erro
     return nodes.front();
 }
 
+std::optional<std::vector<SceneNode>> Client::scene_prefabs(std::string_view text, int most, std::string* error) {
+    std::string clean(text);
+    for (char& c : clean) {
+        if (c == '\t' || c == '\n' || c == '\r') c = ' ';
+    }
+    const auto reply = ask("scene prefabs\t" + clean + "\t" + std::to_string(most), error);
+    if (!reply) return std::nullopt;
+    return sceneNodes(*reply, nullptr);
+}
+
+std::optional<SceneNode> Client::scene_spawn(std::int32_t id, double metres, std::string* error) {
+    char distance[32];
+    std::snprintf(distance, sizeof distance, "%.3f", metres);
+    const auto reply = ask("scene spawn\t" + std::to_string(id) + "\t" + distance, error);
+    if (!reply) return std::nullopt;
+    auto nodes = sceneNodes(*reply, nullptr);
+    if (nodes.empty()) {
+        if (error) *error = "The copy can't be read.";
+        return std::nullopt;
+    }
+    return nodes.front();
+}
+
+bool Client::scene_destroy(std::int32_t id, std::string* error) {
+    return ask("scene destroy\t" + std::to_string(id), error).has_value();
+}
+
 std::optional<std::vector<std::pair<Address, std::string>>> Client::scene_components(std::int32_t id, std::string* error) {
     const auto reply = ask("scene components\t" + std::to_string(id), error);
     if (!reply) return std::nullopt;

@@ -151,6 +151,8 @@ QString Change::summary() const {
             return QObject::tr("Set the player to %1 (undo puts it back)").arg(valueText);
         case Kind::Spawn:
             return QObject::tr("Put a new %1 in the world %2 m in front of the player (undo takes it out)").arg(target, valueText);
+        case Kind::UnitySpawn:
+            return QObject::tr("Put a copy of %1 where the camera looks, up to %2 m away (undo takes it out)").arg(target, valueText);
         case Kind::Teleport:
             if (target == QLatin1String("where")) return QObject::tr("Read where the player is (a call into the game)");
             return target == QLatin1String("by") ? QObject::tr("Move the player by %1 (undo moves it back)").arg(valueText)
@@ -663,6 +665,20 @@ QJsonArray Toolbox::definitions() {
                               {"value", stringProp("true/false for active; x,y,z for position and scale")},
                               {"reason", stringProp("One sentence for the user")}},
                              {"object", "field", "value", "reason"})));
+    tools.append(tool("unity_prefabs",
+                      "Unity games, after mono_connect: what the game has loaded but isn't in a scene (prefabs: the "
+                      "templates it makes copies of, such as items, enemies or props), by part of their name, with IDs "
+                      "for unity_spawn. Only what's loaded now. Reads only.",
+                      schema({{"filter", stringProp("Part of the name, e.g. Crate, Enemy (empty: all)")}})));
+    tools.append(tool("unity_spawn",
+                      "Unity games, after mono_connect: puts a copy of an object (a prefab from unity_prefabs, or an "
+                      "object in the scene from unity_scene) where the camera looks, on the floor (Object.Instantiate, "
+                      "on the game's main thread). Some copies need the game's own setup and do nothing. The user "
+                      "approves it first; undo takes it out again.",
+                      schema({{"object", intProp("The ID of what to copy (unity_prefabs or unity_scene)")},
+                              {"distance", QJsonObject{{"type", "number"}, {"description", "Furthest metres along where the camera looks (default 3); nearer if something is in the way"}}},
+                              {"reason", stringProp("One sentence for the user")}},
+                             {"object", "reason"})));
     tools.append(tool("mono_find_objects",
                       "Unity games (Mono or IL2CPP), after mono_connect. Lists the objects of a C# class in the game's memory, "
                       "as mono:object:<hex> paths (use them with mono_describe, read_value, write_value, "
@@ -872,6 +888,7 @@ bool Toolbox::needsApproval(const QString& name) {
            name == QLatin1String("unity_scene_set") || name == QLatin1String("unreal_console") ||
            name == QLatin1String("unreal_unlock_console") || name == QLatin1String("unreal_call") ||
            name == QLatin1String("unreal_teleport") || name == QLatin1String("unreal_fly") || name == QLatin1String("unreal_spawn") ||
+           name == QLatin1String("unity_spawn") ||
            name == QLatin1String("export_trainer") || name == QLatin1String("put_back_game_files") ||
            name == QLatin1String("restore_game_files") || name == QLatin1String("mods_switch");
 }
@@ -1028,6 +1045,17 @@ ToolResult Toolbox::run(const ToolCall& call) {
         if (n == "mono_describe") return monoDescribe(call.input);
         if (n == "mono_find_objects") return monoFindObjects(call.input);
         if (n == "unity_scene") return unityScene(call.input);
+        if (n == "unity_prefabs") {
+            const auto client = MonoLink::instance().client(process_->pid());
+            if (!client) return {"Not connected to the game's C# code yet: call mono_connect first.", true};
+            std::string error;
+            const auto found = client->scene_prefabs(call.input.value("filter").toString().trimmed().toStdString(), 500, &error);
+            if (!found) return {QString::fromStdString(error), true};
+            QStringList lines;
+            for (const auto& p : *found) lines << QStringLiteral("  %1  %2").arg(p.id).arg(QString::fromStdString(p.name));
+            return {found->empty() ? QStringLiteral("Nothing loaded (and not in a scene) has that in its name.")
+                                   : QStringLiteral("%1 prefab(s), ID and name (for unity_spawn):\n%2").arg(lines.size()).arg(lines.join('\n'))};
+        }
         if (n == "unreal_functions") return unrealFunctions(call.input);
         if (n == "mono_method") return monoMethod(call.input);
         if (n == "rename_csharp") return renameCSharp(call.input);
@@ -2399,6 +2427,23 @@ std::variant<ToolResult, Change> Toolbox::prepare(const ToolCall& call) {
         change.target = QStringLiteral("console");
         return change;
     }
+    if (call.name == "unity_spawn") {
+        const auto client = MonoLink::instance().client(process_->pid());
+        if (!client) return ToolResult{"Not connected to the game's C# code yet: call mono_connect first.", true};
+        const double distance = call.input.value("distance").toDouble(3.0);
+        if (!(distance > 0 && distance <= 100)) return ToolResult{"distance is in metres, from 0 to 100.", true};
+        Change change;
+        change.kind = Change::Kind::UnitySpawn;
+        change.sceneId = call.input.value("object").toInt();
+        std::string why;
+        const auto node = client->scene_object(change.sceneId, &why);
+        if (!node) return ToolResult{QString::fromStdString(why), true};
+        change.target = QStringLiteral("%1 (ID %2)").arg(QString::fromStdString(node->name)).arg(node->id);
+        change.valueText = QString::number(distance);
+        change.currentText = QStringLiteral("not there");
+        change.reason = call.input.value("reason").toString().trimmed();
+        return change;
+    }
     if (call.name == "unity_scene_set") {
         const auto client = MonoLink::instance().client(process_->pid());
         if (!client) return ToolResult{"Not connected to the game's C# code yet: call mono_connect first.", true};
@@ -2956,6 +3001,20 @@ ToolResult Toolbox::apply(const Change& change) {
         const auto done = mmod::unreal::unlock_console(*reader_, *process_, *helper, *pe, &error);
         if (!done) return {"The console couldn't be made: " + QString::fromStdString(error), true};
         return {QStringLiteral("Approved and done: ") + QString::fromStdString(*done)};
+    }
+    if (change.kind == Change::Kind::UnitySpawn) {
+        const auto client = MonoLink::instance().client(process_->pid());
+        if (!client) return {"Not connected to the game's C# code any more: call mono_connect again.", true};
+        std::string error;
+        const auto copy = client->scene_spawn(change.sceneId, change.valueText.toDouble(), &error);
+        if (!copy) return {"Nothing was placed: " + QString::fromStdString(error), true};
+        UndoEntry entry;
+        entry.label = QStringLiteral("spawn %1").arg(change.target);
+        entry.unitySpawned = copy->id;
+        undo_.push_back(entry);
+        return {QStringLiteral("Approved and done: a copy of %1 is at %2 (ID %3; undo takes it out).")
+                    .arg(change.target, QString::fromStdString(copy->position))
+                    .arg(copy->id)};
     }
     if (change.kind == Change::Kind::Scene) {
         const auto client = MonoLink::instance().client(process_->pid());
@@ -3628,6 +3687,12 @@ QString Toolbox::undoLast() {
         auto helper = pe ? mmod::HelperConnection::load(*process_, mmod::ModuleMap(process_->modules()), mmod::default_helper_path(), &error)
                          : nullptr;
         if (!helper || !mmod::unreal::set_actor_location(*reader_, *process_, *helper, *pe, pawn, *entry.teleportBack, &error)) return {};
+        return entry.label;
+    }
+    if (entry.unitySpawned) {
+        const auto client = MonoLink::instance().client(process_->pid());
+        std::string error;
+        if (!client || !client->scene_destroy(*entry.unitySpawned, &error)) return {};
         return entry.label;
     }
     if (entry.sceneId) {

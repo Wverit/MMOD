@@ -3,6 +3,9 @@
 #include "teleport_dialog.hpp"
 
 #include <QCheckBox>
+#include <QDialog>
+#include <QDoubleSpinBox>
+#include <QLineEdit>
 #include <QHBoxLayout>
 #include <QHeaderView>
 #include <QInputDialog>
@@ -75,6 +78,10 @@ UnitySceneView::UnitySceneView(QWidget* parent) : QWidget(parent) {
     top->addWidget(status_, 1);
     top->addWidget(freeCamBox_);
     top->addWidget(pauseBox_);
+    spawnButton_ = new QPushButton(tr("Spawn…"));
+    spawnButton_->setObjectName(QStringLiteral("unitySpawn"));
+    spawnButton_->setToolTip(tr("Put a copy of something the game has loaded (a prefab) where the camera looks"));
+    top->addWidget(spawnButton_);
     top->addWidget(mapButton_);
     top->addWidget(refresh_);
     layout->addLayout(top);
@@ -208,6 +215,11 @@ UnitySceneView::UnitySceneView(QWidget* parent) : QWidget(parent) {
         const qint32 id = item->data(NameColumn, kIdRole).toInt();
         QMenu menu(this);
         menu.addAction(tr("Teleport…"), this, [this, id, item] { openTeleport(id, item->text(NameColumn)); });
+        menu.addAction(tr("Spawn a copy where you look"), this, [this, id, item] {
+            QString error;
+            if (!spawnCopy(id, item->text(NameColumn), 3, &error)) QMessageBox::warning(this, tr("Spawn"), error);
+            else status_->setText(lastSpawnText_);
+        });
         menu.addAction(tr("Map, with this as the player…"), this, [this, id, item] {
             if (!openMap(id, item->text(NameColumn))) {
                 QMessageBox::warning(this, tr("Map"), tr("The map needs the game's C# code connected."));
@@ -216,6 +228,7 @@ UnitySceneView::UnitySceneView(QWidget* parent) : QWidget(parent) {
         menu.exec(tree_->viewport()->mapToGlobal(pos));
     });
     connect(refresh_, &QPushButton::clicked, this, &UnitySceneView::refresh);
+    connect(spawnButton_, &QPushButton::clicked, this, [this] { openSpawn(); });
     connect(freeCamBox_, &QCheckBox::clicked, this, [this](bool on) {
         QString error;
         if (!setFreeCamera(on, pauseBox_->isChecked(), &error)) {
@@ -251,7 +264,10 @@ void UnitySceneView::setClient(std::shared_ptr<mmod::mono::Client> client) {
     setFreeCamera(false, false);  // with the old connection, while it's there
     restoreSun();
     client_ = std::move(client);
+    if (spawnDialog_) spawnDialog_->close();  // about the old connection
+    spawned_.clear();
     tree_->clear();
+    spawnButton_->setEnabled(client_ != nullptr);
     refresh_->setEnabled(client_ != nullptr);
     mapButton_->setEnabled(client_ != nullptr);
     freeCamBox_->setEnabled(client_ != nullptr);
@@ -325,6 +341,153 @@ void UnitySceneView::expand(QTreeWidgetItem* item) {
         return;
     }
     for (const auto& n : *children) fill(new QTreeWidgetItem(item), &n);
+}
+
+std::optional<qint32> UnitySceneView::spawnCopy(qint32 id, const QString& name, double metres, QString* error) {
+    if (!client_) {
+        if (error) *error = tr("Connect to the game's C# code first.");
+        return std::nullopt;
+    }
+    std::string e;
+    const auto copy = client_->scene_spawn(id, metres, &e);
+    if (!copy) {
+        if (error) *error = QString::fromStdString(e);
+        return std::nullopt;
+    }
+    spawned_.emplace_back(copy->id, name);
+    lastSpawnText_ = tr("Placed a copy of %1 at %2 (where the camera looks, on the floor).")
+                         .arg(name, QString::fromStdString(copy->position));
+    emit logMessage(tr("Spawn: %1").arg(lastSpawnText_));
+    return copy->id;
+}
+
+bool UnitySceneView::removeSpawned(qint32 id, QString* error) {
+    std::string e;
+    const bool ok = client_ && client_->scene_destroy(id, &e);
+    // Gone from the list either way: an object that's gone already (a new level) can't come back.
+    std::erase_if(spawned_, [id](const auto& p) { return p.first == id; });
+    if (!ok && error) *error = client_ ? QString::fromStdString(e) : tr("Connect to the game's C# code first.");
+    return ok;
+}
+
+QDialog* UnitySceneView::openSpawn() {
+    if (spawnDialog_) {
+        spawnDialog_->raise();
+        spawnDialog_->activateWindow();
+        return spawnDialog_;
+    }
+    auto* dialog = new QDialog(this);
+    spawnDialog_ = dialog;
+    dialog->setObjectName(QStringLiteral("unitySpawnDialog"));
+    dialog->setAttribute(Qt::WA_DeleteOnClose);
+    dialog->setWindowTitle(tr("Spawn"));
+    dialog->resize(520, 500);
+    auto* layout = new QVBoxLayout(dialog);
+    auto* intro = new QLabel(tr("Find something the game has loaded but isn't in the scene (a prefab: what the game makes "
+                                "copies of, such as items, enemies or props), then Place puts a copy where the camera looks, "
+                                "on the floor. To copy something that's in the scene, right-click it in the scene list. "
+                                "Some copies need the game's own setup and do nothing, or fall through the floor."));
+    intro->setWordWrap(true);
+    layout->addWidget(intro);
+    auto* row = new QHBoxLayout;
+    auto* search = new QLineEdit;
+    search->setObjectName(QStringLiteral("unitySpawnSearch"));
+    search->setPlaceholderText(tr("Part of a name, e.g. Crate, Enemy, Item (empty: all)"));
+    search->setClearButtonEnabled(true);
+    auto* find = new QPushButton(tr("Find"));
+    find->setObjectName(QStringLiteral("unitySpawnFind"));
+    row->addWidget(search, 1);
+    row->addWidget(find);
+    layout->addLayout(row);
+    auto* prefabs = new QListWidget;
+    prefabs->setObjectName(QStringLiteral("unitySpawnPrefabs"));
+    layout->addWidget(prefabs, 1);
+    auto* placeRow = new QHBoxLayout;
+    auto* distance = new QDoubleSpinBox;
+    distance->setObjectName(QStringLiteral("unitySpawnDistance"));
+    distance->setRange(0.5, 100);
+    distance->setValue(3);
+    distance->setSuffix(tr(" m away at most"));
+    distance->setToolTip(tr("How far along where the camera looks it may go; nearer if something is in the way."));
+    auto* place = new QPushButton(tr("Place"));
+    place->setObjectName(QStringLiteral("unitySpawnPlace"));
+    placeRow->addWidget(distance);
+    placeRow->addStretch(1);
+    placeRow->addWidget(place);
+    layout->addLayout(placeRow);
+    layout->addWidget(new QLabel(tr("Placed:")));
+    auto* placed = new QListWidget;
+    placed->setObjectName(QStringLiteral("unitySpawnPlaced"));
+    placed->setMaximumHeight(110);
+    layout->addWidget(placed);
+    auto* removeRow = new QHBoxLayout;
+    auto* remove = new QPushButton(tr("Remove"));
+    remove->setObjectName(QStringLiteral("unitySpawnRemove"));
+    auto* removeAll = new QPushButton(tr("Remove all"));
+    removeAll->setObjectName(QStringLiteral("unitySpawnRemoveAll"));
+    removeRow->addStretch(1);
+    removeRow->addWidget(remove);
+    removeRow->addWidget(removeAll);
+    layout->addLayout(removeRow);
+    auto* status = new QLabel;
+    status->setObjectName(QStringLiteral("unitySpawnStatus"));
+    status->setWordWrap(true);
+    layout->addWidget(status);
+
+    auto showPlaced = [this, placed] {
+        placed->clear();
+        for (const auto& [id, name] : spawned_) {
+            auto* item = new QListWidgetItem(name, placed);
+            item->setData(Qt::UserRole, id);
+        }
+    };
+    showPlaced();
+    auto runFind = [this, search, prefabs, status] {
+        prefabs->clear();
+        if (!client_) return status->setText(tr("Connect to the game's C# code first."));
+        std::string e;
+        const auto found = client_->scene_prefabs(search->text().trimmed().toStdString(), 2000, &e);
+        if (!found) return status->setText(QString::fromStdString(e));
+        for (const auto& node : *found) {
+            auto* item = new QListWidgetItem(QString::fromStdString(node.name), prefabs);
+            item->setData(Qt::UserRole, node.id);
+        }
+        status->setText(found->empty() ? tr("Nothing loaded has that in its name (only what the game has loaded now is listed).")
+                                       : tr("%n prefab(s); pick one and press Place.", nullptr, static_cast<int>(found->size())));
+    };
+    connect(find, &QPushButton::clicked, dialog, runFind);
+    connect(search, &QLineEdit::returnPressed, dialog, runFind);
+    auto placeIt = [this, prefabs, distance, status, showPlaced] {
+        auto* item = prefabs->currentItem();
+        if (!item) return status->setText(tr("Pick a prefab first."));
+        QString why;
+        if (spawnCopy(item->data(Qt::UserRole).toInt(), item->text(), distance->value(), &why)) {
+            status->setText(lastSpawnText_);
+            showPlaced();
+        } else {
+            status->setText(why);
+        }
+    };
+    connect(place, &QPushButton::clicked, dialog, placeIt);
+    connect(prefabs, &QListWidget::itemDoubleClicked, dialog, placeIt);
+    connect(remove, &QPushButton::clicked, dialog, [this, placed, status, showPlaced] {
+        auto* item = placed->currentItem();
+        if (!item) return status->setText(tr("Pick something placed first."));
+        QString why;
+        if (!removeSpawned(item->data(Qt::UserRole).toInt(), &why)) status->setText(why);
+        else status->setText(tr("Taken out."));
+        showPlaced();
+    });
+    connect(removeAll, &QPushButton::clicked, dialog, [this, status, showPlaced] {
+        int failed = 0;
+        while (!spawned_.empty()) {
+            if (!removeSpawned(spawned_.back().first)) ++failed;
+        }
+        status->setText(failed ? tr("Taken out (%n were gone already).", nullptr, failed) : tr("All taken out."));
+        showPlaced();
+    });
+    dialog->show();
+    return dialog;
 }
 
 int UnitySceneView::showComponents(qint32 id) {

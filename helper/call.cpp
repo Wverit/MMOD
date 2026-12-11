@@ -956,6 +956,45 @@ std::string scene(Runtime& r, const SceneMethods& m, const std::vector<std::stri
         }
         return "ok";
     }
+    if (what == "prefabs" && request.size() == 3) {
+        // Loaded objects that are in no scene: prefabs (and other loaded templates) a copy can be
+        // made of. Only top-level ones, not hidden, whose name has the text (case-insensitive).
+        if (!m.findAllObjects || !m.objectScene) return "error this game's Unity can't list what it has loaded";
+        auto lower = [](std::string t) {
+            for (char& c : t) c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            return t;
+        };
+        const std::string want = lower(request[1]);
+        const int most = std::clamp(std::atoi(request[2].c_str()), 1, 5000);
+        void* tp[1] = {r.typeObject(m.gameObject)};
+        void* all = nullptr;
+        if (!invokeOk(r, m.findAllObjects, nullptr, tp, &all) || !all) return "error Unity couldn't list what it has loaded";
+        std::string out = "ok\n";
+        int shown = 0;
+        const std::size_t n = r.arrayLength(all);
+        for (std::size_t i = 0; i < n && shown < most; ++i) {
+            void* go = r.arrayItem(all, i);
+            if (!go) continue;
+            void* boxed = nullptr;
+            if (!invokeOk(r, m.objectScene, go, nullptr, &boxed) || !boxed) continue;
+            if (*static_cast<std::int32_t*>(r.unbox(boxed)) != 0) continue;  // in a scene
+            std::int32_t flags = 0;
+            if (m.hideFlags && intResult(r, m.hideFlags, go, &flags) && flags != 0) continue;  // Unity's own, hidden
+            void* t = nullptr;
+            void* top = nullptr;
+            if (m.root && invokeOk(r, m.transform, go, nullptr, &t) && t && invokeOk(r, m.root, t, nullptr, &top) && top != t) {
+                continue;  // a part of a prefab, not the prefab
+            }
+            void* nameObject = nullptr;
+            if (!want.empty() && (!r.getName || !invokeOk(r, r.getName, go, nullptr, &nameObject) || !nameObject ||
+                                  lower(r.stringText(nameObject)).find(want) == std::string::npos)) {
+                continue;
+            }
+            out += node(r, m, go);
+            ++shown;
+        }
+        return out;
+    }
     if (what == "roots") {
         std::int32_t count = 0;
         if (!intResult(r, m.sceneCount, nullptr, &count)) return "error Unity couldn't say which scenes are loaded";
@@ -994,6 +1033,97 @@ std::string scene(Runtime& r, const SceneMethods& m, const std::vector<std::stri
     void* go = gameObjectById(r, m, request[1], &error);
     if (!go) return "error " + error;
     if (what == "get") return "ok\n" + node(r, m, go);
+    if (what == "destroy") {
+        if (!m.destroy) return "error this game's Unity can't take objects out";
+        void* ignored = nullptr;
+        void* dp[1] = {go};
+        return invokeOk(r, m.destroy, nullptr, dp, &ignored) ? "ok" : "error Unity refused to take it out";
+    }
+    if (what == "spawn" && request.size() == 3) {
+        // A copy of the object (Object.Instantiate), where the camera looks: along its view up to
+        // <metres>, stopping short of anything solid, then down onto the floor there; turned the
+        // way the camera faces. The free camera, if it's on, else the game's camera.
+        if (!m.instantiate) return "error this game's Unity can't make copies of objects";
+        if (!m.rotation) return "error this game's Unity can't say which way the camera looks";
+        const float metres = std::clamp(static_cast<float>(std::atof(request[2].c_str())), 0.5f, 100.0f);
+        void* cam = nullptr;
+        void* list = nullptr;
+        if (m.allCameras && invokeOk(r, m.allCameras, nullptr, nullptr, &list) && list) {
+            for (std::size_t i = 0; i < r.arrayLength(list) && !cam; ++i) {
+                void* c = r.arrayItem(list, i);
+                void* owner = nullptr;
+                void* nameObject = nullptr;
+                if (c && invokeOk(r, m.ownerObject, c, nullptr, &owner) && owner && r.getName &&
+                    invokeOk(r, r.getName, owner, nullptr, &nameObject) && nameObject && r.stringText(nameObject) == "MMOD free camera") {
+                    cam = c;
+                }
+            }
+        }
+        if (!cam) cam = screenCameras(r, m).picked;
+        if (!cam) return "error there's no camera drawing the game now";
+        void* camObject = nullptr;
+        void* camT = nullptr;
+        if (!invokeOk(r, m.ownerObject, cam, nullptr, &camObject) || !camObject ||
+            !invokeOk(r, m.transform, camObject, nullptr, &camT) || !camT) {
+            return "error the camera has no object";
+        }
+        void* boxed = nullptr;
+        alignas(16) float eye[4] = {};
+        alignas(16) float q[4] = {0, 0, 0, 1};
+        if (!invokeOk(r, m.position, camT, nullptr, &boxed) || !boxed) return "error the camera's position couldn't be read";
+        std::memcpy(eye, r.unbox(boxed), 12);
+        if (!invokeOk(r, m.rotation, camT, nullptr, &boxed) || !boxed) return "error the camera's rotation couldn't be read";
+        std::memcpy(q, r.unbox(boxed), 16);
+        // Its forward (+Z turned by the rotation), and that flat on the ground.
+        alignas(16) float forward[4] = {2 * (q[0] * q[2] + q[3] * q[1]), 2 * (q[1] * q[2] - q[3] * q[0]),
+                                        1 - 2 * (q[0] * q[0] + q[1] * q[1]), 0};
+        float flatX = forward[0], flatZ = forward[2];
+        const float flat = std::sqrt(flatX * flatX + flatZ * flatZ);
+        if (flat < 1e-4f) {
+            flatX = 0;
+            flatZ = 1;  // straight down or up: no way it faces; north
+        } else {
+            flatX /= flat;
+            flatZ /= flat;
+        }
+        auto ray = [&](const float* from, const float* direction, float most, float* hitAt) {
+            if (!m.raycast) return false;
+            alignas(16) float o[4] = {from[0], from[1], from[2], 0};
+            alignas(16) float d[4] = {direction[0], direction[1], direction[2], 0};
+            std::int32_t layers = -1;
+            std::int32_t triggers = 1;  // QueryTriggerInteraction.Ignore
+            alignas(16) std::uint8_t hit[128] = {};
+            void* params[6] = {o, d, hit, &most, &layers, &triggers};
+            void* result = nullptr;
+            if (!invokeOk(r, m.raycast, nullptr, params, &result) || !result || !*static_cast<std::uint8_t*>(r.unbox(result))) return false;
+            std::memcpy(hitAt, hit, 12);  // RaycastHit starts with its point
+            return true;
+        };
+        float aim[3] = {eye[0] + forward[0] * metres, eye[1] + forward[1] * metres, eye[2] + forward[2] * metres};
+        float back = 0;
+        float hitAt[3];
+        if (ray(eye, forward, metres, hitAt)) {
+            std::memcpy(aim, hitAt, sizeof aim);
+            if (hitAt[1] > eye[1] - 1.0f) back = 0.5f;  // a wall or a thing, not the floor looked at: half a metre back
+        }
+        const float reach = std::max(1.0f, (aim[0] - eye[0]) * flatX + (aim[2] - eye[2]) * flatZ - back);
+        alignas(16) float at[4] = {eye[0] + flatX * reach, std::min(eye[1], aim[1]), eye[2] + flatZ * reach, 0};
+        const float above[3] = {at[0], at[1] + 0.5f, at[2]};
+        const float down[3] = {0, -1, 0};
+        if (ray(above, down, 50, hitAt)) at[1] = hitAt[1];
+        const float yaw = std::atan2(flatX, flatZ);
+        alignas(16) float turned[4] = {0, std::sin(yaw / 2), 0, std::cos(yaw / 2)};
+        void* params[3] = {go, at, turned};
+        void* copy = nullptr;
+        if (!invokeOk(r, m.instantiate, nullptr, params, &copy) || !copy) return "error Unity couldn't make a copy (it threw)";
+        if (!activeSelf(r, m, copy)) {  // a prefab kept switched off: its copy on
+            std::uint8_t on = 1;
+            void* ap[1] = {&on};
+            void* ignored = nullptr;
+            invokeOk(r, m.setActive, copy, ap, &ignored);
+        }
+        return "ok\n" + node(r, m, copy);
+    }
     if (what == "root") {
         // The object at the top of the one asked about (itself if it's at the top).
         if (!m.root) return "error this game's Unity can't say what an object is part of";

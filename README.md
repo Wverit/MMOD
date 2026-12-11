@@ -140,6 +140,14 @@ the source and how to contribute.
   can move), with or without the free camera, and **Sun back** puts it where the game had it. Games
   with their own day and night cycle turn their sun back each frame (MMOD says so when it sees the
   sun move back), and games set to low effects may draw no depth of field.
+- **Spawn… (Unity tab, Scene page):** puts a copy of something the game has loaded where the
+  camera looks, on the floor (Unity's own `Object.Instantiate`). **Find** lists the prefabs the game
+  has loaded but aren't in the scene (the templates it makes items, enemies and props from); pick
+  one, set how far away it may go, and **Place**. To copy something that's in the scene,
+  right-click it in the list > **Spawn a copy where you look**. **Remove** and **Remove all** take
+  the copies out again. With the free camera on, copies go where it looks. Some copies need the
+  game's own setup and do nothing. Agents: `unity_prefabs`, `unity_spawn` (approved first; undo
+  takes it out).
 - **Free camera (Unity tab, Scene page):** the same for Unity games. MMOD puts a camera of its own
   where the game's camera is, set up the same way, and the game is shown through it; fly it with
   **WASD**, **Space** and **Ctrl** (**Shift**: faster) and turn it with the mouse while the game is

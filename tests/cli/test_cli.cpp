@@ -1320,6 +1320,17 @@ void CliTest::unityIl2cppGame() {
     r = cli({"unity_scene"});
     QVERIFY2(r.out.contains("-1001  Player  children 1  position 1.5,0,-2") && r.out.contains("Secret (inactive)"),
              qPrintable(r.out));
+    // Spawning: the loaded prefabs, a copy where the camera looks (approved), and undo taking it out.
+    r = cli({"unity_prefabs"});
+    QVERIFY2(r.exit == 0 && r.out.contains("-2001  Crate") && !r.out.contains("Lid") && !r.out.contains("Player"),
+             qPrintable(r.out + r.err));
+    r = cli({"unity_spawn", "object=-2001", "reason=Test spawning a crate"});
+    QVERIFY2(r.exit == 0 && r.out.contains("a copy of Crate (ID -2001) is at 0,0,-2"), qPrintable(r.out + r.err));
+    QVERIFY2(cli({"unity_scene"}).out.contains("Crate(Clone)"), "the copy isn't in the scene");
+    QVERIFY(cli({"undo"}).exit == 0);
+    QVERIFY2(!cli({"unity_scene"}).out.contains("Crate(Clone)"), "undo didn't take the copy out");
+    r = cli({"unity_spawn", "object=12345", "reason=No such object"});
+    QVERIFY2(r.exit != 0, qPrintable(r.out + r.err));
     // The map's walk: every shown object in one call, the top first; hidden ones left out.
     r = cli({"run_lua", "for _, n in ipairs(unity.all()) do print(n.id .. '=' .. n.name) end", "Scene walk", "Test the scene walk"});
     QVERIFY2(r.exit == 0 && r.out.contains("-1001=Player") && r.out.contains("-1002=Hat") && !r.out.contains("Secret") &&

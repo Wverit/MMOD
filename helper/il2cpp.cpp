@@ -795,6 +795,10 @@ void findSceneMethods(call::SceneMethods* m, Il2CppCalls* runtime) {
     m->targetTexture = need("UnityEngine.Camera:get_targetTexture", 0, true);
     m->cullingMask = need("UnityEngine.Camera:get_cullingMask", 0, true);
     m->fieldOfView = need("UnityEngine.Camera:get_fieldOfView", 0, true);
+    m->instantiate = need("UnityEngine.Object:Instantiate(UnityEngine.Object,UnityEngine.Vector3,UnityEngine.Quaternion)", 3, true);
+    m->findAllObjects = need("UnityEngine.Resources:FindObjectsOfTypeAll", 1, true);
+    m->objectScene = need("UnityEngine.GameObject:get_scene", 0, true);
+    m->hideFlags = need("UnityEngine.Object:get_hideFlags", 0, true);
     m->timeScale = need("UnityEngine.Time:get_timeScale", 0, true);
     m->setTimeScale = need("UnityEngine.Time:set_timeScale", 1, true);
     runtime->getName = need("UnityEngine.Object:get_name", 0);

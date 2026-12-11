@@ -704,6 +704,40 @@ TEST_CASE("the free camera's looking and flying (Unity's rotations)") {
     CHECK(up[1] == Catch::Approx(10));
 }
 
+TEST_CASE("Unity (IL2CPP): spawning copies of prefabs and scene objects where the camera looks") {
+    MonoGame game(L"--il2cpp");
+    std::string error;
+    // The loaded prefabs: Crate, not its part Lid, and nothing that's in the scene.
+    auto prefabs = game.client->scene_prefabs("", 100, &error);
+    INFO(error);
+    REQUIRE(prefabs);
+    REQUIRE(prefabs->size() == 1);
+    CHECK(prefabs->front().name == "Crate");
+    CHECK(prefabs->front().id == -2001);
+    CHECK(game.client->scene_prefabs("CRA", 100, &error)->size() == 1);  // by part of its name
+    CHECK(game.client->scene_prefabs("player", 100, &error)->empty());   // the Player is in the scene
+    // A copy 3 m where the camera (at 0,2,-5, looking along +z) looks, down on the floor (y = 0),
+    // switched on although the prefab is kept off.
+    auto copy = game.client->scene_spawn(-2001, 3, &error);
+    INFO(error);
+    REQUIRE(copy);
+    CHECK(copy->name == "Crate(Clone)");
+    CHECK(copy->active);
+    CHECK(copy->position == "0,0,-2");
+    auto again = game.client->scene_object(copy->id, &error);
+    REQUIRE(again);
+    // A scene object can be copied too.
+    auto hat = game.client->scene_spawn(-1002, 5, &error);
+    REQUIRE(hat);
+    CHECK(hat->name == "Hat(Clone)");
+    CHECK(hat->position == "0,0,0");
+    // Taken out again.
+    REQUIRE(game.client->scene_destroy(copy->id, &error));
+    CHECK_FALSE(game.client->scene_object(copy->id, &error));
+    REQUIRE(game.client->scene_destroy(hat->id, &error));
+    CHECK_FALSE(game.client->scene_spawn(12345, 3, &error));  // no such object
+}
+
 TEST_CASE("Unity (IL2CPP): the free camera, with the game's time stopped") {
     MonoGame game(L"--il2cpp");
     std::string error;

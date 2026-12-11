@@ -7,12 +7,14 @@
 #include <array>
 #include <optional>
 #include <utility>
+#include <vector>
 
 namespace mmod::mono {
 class Client;
 }
 
 class QCheckBox;
+class QDialog;
 class QSlider;
 class QLabel;
 class QListWidget;
@@ -71,6 +73,12 @@ public:
     bool restoreSun(QString* error = nullptr);
     // Lists an object's components under the tree (also when it's selected); how many.
     int showComponents(qint32 id);
+    // Spawn…: copies of loaded prefabs (or of objects in the scene) put where the camera looks,
+    // on the floor; what was placed can be taken out again.
+    QDialog* openSpawn();
+    std::optional<qint32> spawnCopy(qint32 id, const QString& name, double metres, QString* error = nullptr);
+    bool removeSpawned(qint32 id, QString* error = nullptr);
+    const std::vector<std::pair<qint32, QString>>& spawned() const { return spawned_; }
 
 signals:
     void logMessage(const QString& message);
@@ -88,6 +96,10 @@ private:
     QLabel* status_ = nullptr;
     QPushButton* refresh_ = nullptr;
     QPushButton* mapButton_ = nullptr;
+    QPushButton* spawnButton_ = nullptr;
+    QPointer<QDialog> spawnDialog_;                       // closed when the game changes
+    std::vector<std::pair<qint32, QString>> spawned_;     // copies placed with Spawn…, and their names
+    QString lastSpawnText_;                               // where the last copy went (the dialog's status)
     QCheckBox* freeCamBox_ = nullptr;
     QCheckBox* pauseBox_ = nullptr;
     // Photo tools: the free camera's view and the scene's sun.

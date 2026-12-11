@@ -54,7 +54,7 @@ struct Change {
     // PutBack: put a dump's (target) changed files (arguments) back into its game (currentText, or on
     // if given). Restore: put back the game's (target) own files that MMOD changed.
     enum class Kind { Write, Freeze, Patch, Script, Lua, Helper, Clock, Mono, Call, Scene, Console, ConsoleUnlock, UnrealCall,
-                      Teleport, Fly, Trainer, PutBack, Restore, Mods, Spawn };
+                      Teleport, Fly, Trainer, PutBack, Restore, Mods, Spawn, UnitySpawn };
     double speed = 1.0;     // Clock: the new speed
     Kind kind = Kind::Write;
     mmod::PointerPath path;
@@ -150,6 +150,7 @@ private:
         std::optional<mmod::unreal::Position> teleportBack;  // a teleport: undo moves the player back here
         std::optional<mmod::unreal::MoveState> moveBack;     // fly / through walls: undo sets this again
         mmod::Address spawned = 0;                            // an actor placed with unreal_spawn: undo removes it
+        std::optional<std::int32_t> unitySpawned;             // a copy placed with unity_spawn: undo takes it out
         std::uint8_t bitMask = 0;  // a true/false's bits: undo puts back only those
     };
 

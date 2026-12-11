@@ -767,6 +767,28 @@ Unity games, after mono_connect: changes an object in the scene (from unity_scen
 | `reason` | string | yes | One sentence for the user |
 | `value` | string | yes | true/false for active; x,y,z for position and scale |
 
+### unity_prefabs
+
+Unity games, after mono_connect: what the game has loaded but isn't in a scene (prefabs: the templates it makes copies of, such as items, enemies or props), by part of their name, with IDs for unity_spawn. Only what's loaded now. Reads only.
+
+`mmod-cli unity_prefabs [filter=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `filter` | string | no | Part of the name, e.g. Crate, Enemy (empty: all) |
+
+### unity_spawn
+
+Unity games, after mono_connect: puts a copy of an object (a prefab from unity_prefabs, or an object in the scene from unity_scene) where the camera looks, on the floor (Object.Instantiate, on the game's main thread). Some copies need the game's own setup and do nothing. The user approves it first; undo takes it out again.
+
+`mmod-cli unity_spawn <object> <reason> [distance=…]`
+
+| Argument | Type | Required | Description |
+|---|---|---|---|
+| `distance` | number | no | Furthest metres along where the camera looks (default 3); nearer if something is in the way |
+| `object` | integer | yes | The ID of what to copy (unity_prefabs or unity_scene) |
+| `reason` | string | yes | One sentence for the user |
+
 ### mono_find_objects
 
 Unity games (Mono or IL2CPP), after mono_connect. Lists the objects of a C# class in the game's memory, as mono:object:<hex> paths (use them with mono_describe, read_value, write_value, add_to_address_list; they're valid until the object goes away).
