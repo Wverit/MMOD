@@ -1,6 +1,6 @@
 # Changes
 
-## Next
+## 1.8.0 (2026-12-11)
 
 - **Cheat settings:** a library cheat's numbers are boxes under it in the Scripts tab: how strong
   the gravity, how fast Slow motion, Double speed and Fast character are, how high Super jump, how
