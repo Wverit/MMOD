@@ -223,6 +223,11 @@ the source and how to contribute.
   controller buttons held together (`Pad Back+Pad A`; Xbox-style controllers through XInput): in
   the trainer, open **Change hotkey…** and press them; in Export Trainer or a Lua `createHotkey`,
   type their names (A, B, X, Y, LB, RB, LT, RT, Back, Start, LS, RS, Up, Down, Left, Right).
+  Tick **In-game menu (Insert)** in the trainer and **Insert** opens a small menu over the game:
+  the arrow keys pick a cheat and **Enter** switches it (the game doesn't get those keys while the
+  menu shows; **Esc** or **Insert** closes it). It's a see-through window of the trainer's own on
+  top of the game, nothing is drawn inside the game, so it shows over games in a window or in
+  borderless full screen, not in exclusive full screen. The box is kept for next time.
   From the command line (or an agent), `mmod-cli export_trainer "My trainer.exe" "why"
   lua_files=cheats\godmode.lua` writes one too: each `.lua` file becomes a cheat (a `-- name:` line
   names it, a `-- hotkey: F5` line gives its hotkey), and `cheats=[{...}]` adds Lua, Auto Assembler

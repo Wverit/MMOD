@@ -1,5 +1,13 @@
 # Changes
 
+## Next
+
+- **In-game menu for exported trainers.** Tick **In-game menu (Insert)** in a trainer and Insert
+  opens a menu over the game: the arrow keys pick a cheat, Enter switches it, Esc closes it (the
+  game doesn't get those keys meanwhile). It's a see-through window of the trainer's own on top
+  of the game (nothing is drawn inside the game or hooked), so it shows in windowed and borderless
+  games, not in exclusive full screen.
+
 ## 1.7.0 (2026-12-10)
 
 - **Save file editor: Unreal saves by name.** Unreal's own save files (`.sav`, Unreal 4 and 5,

@@ -20,6 +20,7 @@
 #include <iterator>
 #include <thread>
 
+#include "menu.hpp"
 #include "runtime.hpp"
 #include "test_target_process.hpp"
 
@@ -619,6 +620,75 @@ TEST_CASE("a trainer cheat keeps several values together and can put them back w
     CHECK(process.read<std::int32_t>(health).value_or(0) == healthBefore);  // put back
     CHECK(process.read<float>(health + 4).value_or(0) == full);             // just no longer kept
     process.write(health + 4, staminaBefore);
+}
+
+TEST_CASE("a trainer's in-game menu picks a cheat with the arrows and switches it with Enter") {
+    TestTarget target;
+    const Address health = target.address("health");
+    REQUIRE(health != 0);
+    auto process = mmod::Process::open(target.pid());
+    const mmod::ModuleMap modules(process.modules());
+    const mmod::ModuleInfo& exe = modules.modules().front();
+    // The player is on the heap; the EXE points to it (g_player).
+    std::vector<std::uint8_t> image(exe.size);
+    image.resize(process.read(exe.base, image.data(), image.size()));
+    Address slot = 0;
+    for (std::size_t i = 0; i + 8 <= image.size() && !slot; i += 8) {
+        Address v = 0;
+        std::memcpy(&v, image.data() + i, 8);
+        if (v == health) slot = exe.base + i;
+    }
+    REQUIRE(slot != 0);
+    const std::int32_t before = process.read<std::int32_t>(health).value_or(0);
+
+    Cheat keep;
+    keep.kind = Cheat::Kind::Value;
+    keep.name = "Lots of health";
+    keep.hotkey = "F5";
+    const std::int32_t lots = 4321;
+    mmod::trainer::HeldValue h{{exe.name, slot - exe.base, {0}}, mmod::ValueType::Int32, {}, true};
+    h.bytes.assign(reinterpret_cast<const std::uint8_t*>(&lots), reinterpret_cast<const std::uint8_t*>(&lots) + 4);
+    keep.values = {h};
+    Cheat other = keep;
+    other.name = "Other";
+    other.hotkey.clear();
+    Spec spec;
+    spec.title = "Menu";
+    spec.process = exeName();
+    spec.cheats = {keep, other};
+    Runtime runtime(spec);
+    runtime.setKeysForTests([](int) { return false; });
+    runtime.setPidForTests(target.pid());
+    run(runtime, 50ms);
+    REQUIRE(runtime.state() == Runtime::State::Attached);
+
+    mmod::trainer::Menu menu;
+    auto lines = menu.lines(runtime);
+    REQUIRE(lines.size() == 2);
+    CHECK(lines[0].picked);
+    CHECK(lines[0].name == "Lots of health");
+    CHECK(lines[0].state == "off");
+    CHECK(lines[0].value == "4321");
+    CHECK(lines[0].hotkey == "F5");
+    // The arrows go round: up from the first is the last.
+    menu.up(2);
+    CHECK(menu.picked(2) == 1);
+    menu.down(2);
+    CHECK(menu.picked(2) == 0);
+    // Enter switches the picked one on, and again off (the game's value put back).
+    std::string error;
+    REQUIRE(menu.use(runtime, &error));
+    lines = menu.lines(runtime);
+    CHECK(lines[0].state == "ON");
+    CHECK(lines[0].on);
+    run(runtime, 100ms);
+    CHECK(process.read<std::int32_t>(health).value_or(0) == lots);
+    REQUIRE(menu.use(runtime, &error));
+    CHECK(menu.lines(runtime)[0].state == "off");
+    CHECK(process.read<std::int32_t>(health).value_or(0) == before);
+    // A cheat list that got shorter keeps the pick in range.
+    menu.down(2);
+    CHECK(menu.picked(1) == 0);
 }
 
 TEST_CASE("a trainer cheat's choices and typed values change what it keeps, and still put back the game's own") {

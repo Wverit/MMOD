@@ -22,6 +22,7 @@
 #include <mmod/core/value.hpp>
 #include <mmod/scripting/gamepad.hpp>
 
+#include "menu.hpp"
 #include "runtime.hpp"
 
 #pragma comment(linker, "\"/manifestdependency:type='win32' name='Microsoft.Windows.Common-Controls' version='6.0.0.0' processorArchitecture='*' publicKeyToken='6595b64144ccf1df' language='*'\"")
@@ -35,8 +36,10 @@ constexpr UINT_PTR kTimer = 1;
 constexpr UINT kSync = WM_APP + 1;
 enum : int {
     kList = 100, kLog = 101, kLicences = 102, kChangeKey = 103, kNoKey = 104, kDefaultKey = 105, kCancelKey = 106,
-    kChoice = 107, kEditValue = 108, kValueOk = 109, kValueCancel = 110,
+    kChoice = 107, kEditValue = 108, kValueOk = 109, kValueCancel = 110, kMenuBox = 111,
 };
+// The in-game menu's keys, taken from the game only while the menu shows (RegisterHotKey).
+enum : int { kMenuToggle = 0x4D01, kMenuUp, kMenuDown, kMenuUse, kMenuClose };
 
 std::wstring wide(const std::string& text) {
     if (text.empty()) return {};
@@ -168,6 +171,180 @@ std::filesystem::path hotkeyFile(const mmod::trainer::Spec& spec) {
 
 struct Window;
 
+// The in-game menu: a see-through window of the trainer's own, kept over the game's window while
+// the game is in front (nothing is drawn inside the game, and nothing is hooked). Insert opens and
+// closes it; while it shows, the arrows, Enter and Esc are taken from the game for it. It shows in
+// windowed and borderless games; over exclusive full screen it can't.
+struct Overlay {
+    Window* owner = nullptr;
+    HWND hwnd = nullptr;
+    HWND keysTo = nullptr;     // the trainer's window, which gets the keys (WM_HOTKEY)
+    bool enabled = false;      // the trainer's "In-game menu" box
+    bool open = false;
+    bool toggleKey = false;    // Insert taken
+    bool navKeys = false;      // the arrows, Enter and Esc taken
+    mmod::trainer::Menu menu;
+    std::string shown;         // what's drawn now (redrawn when it changes)
+    UINT dpi = 96;
+    HFONT font = nullptr;
+    HFONT bold = nullptr;
+
+    int px(int v) const { return MulDiv(v, static_cast<int>(dpi), 96); }
+    void tick(Runtime& runtime);
+    void keys(bool toggle, bool nav);
+    void paint(HDC dc, const Runtime& runtime);
+    void hide() {
+        if (hwnd && IsWindowVisible(hwnd)) ShowWindow(hwnd, SW_HIDE);
+    }
+};
+
+// The game's main window: its biggest visible top-level window (0 if it has none).
+HWND gameWindow(std::uint32_t pid) {
+    struct Look {
+        std::uint32_t pid;
+        HWND best = nullptr;
+        long area = 0;
+    } look{pid};
+    EnumWindows([](HWND h, LPARAM p) -> BOOL {
+        auto* l = reinterpret_cast<Look*>(p);
+        DWORD owner = 0;
+        GetWindowThreadProcessId(h, &owner);
+        if (owner != l->pid || !IsWindowVisible(h) || GetWindow(h, GW_OWNER)) return TRUE;
+        RECT r;
+        GetClientRect(h, &r);
+        const long area = static_cast<long>(r.right) * r.bottom;
+        if (area > l->area) {
+            l->area = area;
+            l->best = h;
+        }
+        return TRUE;
+    }, reinterpret_cast<LPARAM>(&look));
+    return look.best;
+}
+
+void Overlay::keys(bool toggle, bool nav) {
+    if (toggle != toggleKey) {
+        toggleKey = toggle && RegisterHotKey(keysTo, kMenuToggle, MOD_NOREPEAT, VK_INSERT);
+        if (!toggle) UnregisterHotKey(keysTo, kMenuToggle);
+    }
+    if (nav != navKeys) {
+        const std::pair<int, UINT> all[] = {{kMenuUp, VK_UP}, {kMenuDown, VK_DOWN}, {kMenuUse, VK_RETURN}, {kMenuClose, VK_ESCAPE}};
+        for (const auto& [id, vk] : all) {
+            if (nav) RegisterHotKey(keysTo, id, 0, vk);
+            else UnregisterHotKey(keysTo, id);
+        }
+        navKeys = nav;
+    }
+}
+
+void Overlay::tick(Runtime& runtime) {
+    const std::uint32_t pid = runtime.pid();
+    HWND game = enabled && pid ? gameWindow(pid) : nullptr;
+    DWORD front = 0;
+    GetWindowThreadProcessId(GetForegroundWindow(), &front);
+    // MMOD_TRAINER_MENU_DEMO: shown open over the game even when it isn't in front (for checking
+    // how it looks without taking the keyboard from whoever is at the computer).
+    static const bool demo = GetEnvironmentVariableW(L"MMOD_TRAINER_MENU_DEMO", nullptr, 0) > 0;
+    const bool gameInFront = game && (front == pid || demo);
+    if (demo && game) open = true;
+    const bool show = open && gameInFront && !IsIconic(game);
+    keys(gameInFront && !demo, show && !demo);
+    if (!show) return hide();
+    const UINT gameDpi = GetDpiForWindow(game);
+    if (gameDpi && gameDpi != dpi) {
+        dpi = gameDpi;
+        if (font) DeleteObject(font);
+        if (bold) DeleteObject(bold);
+        font = bold = nullptr;
+        shown.clear();
+    }
+    if (!font) {
+        LOGFONTW lf{};
+        lf.lfHeight = -px(15);
+        lf.lfWeight = FW_NORMAL;
+        lf.lfQuality = CLEARTYPE_QUALITY;
+        wcscpy_s(lf.lfFaceName, L"Segoe UI");
+        font = CreateFontIndirectW(&lf);
+        lf.lfWeight = FW_SEMIBOLD;
+        bold = CreateFontIndirectW(&lf);
+    }
+    // What it shows, as text: redrawn only when that changes.
+    std::string now = runtime.spec().title;
+    for (const auto& line : menu.lines(runtime)) {
+        now += "\n" + line.name + "|" + line.state + "|" + line.value + "|" + line.hotkey + (line.picked ? "<" : "");
+    }
+    const auto lines = menu.lines(runtime);
+    const int rowHeight = px(24);
+    const int width = px(420);
+    const int height = px(16) + rowHeight * (static_cast<int>(lines.size()) + 2) + px(8);
+    POINT at{0, 0};
+    ClientToScreen(game, &at);
+    SetWindowPos(hwnd, HWND_TOPMOST, at.x + px(24), at.y + px(24), width, height, SWP_NOACTIVATE | SWP_SHOWWINDOW);
+    if (now != shown) {
+        shown = now;
+        InvalidateRect(hwnd, nullptr, FALSE);
+    }
+}
+
+void Overlay::paint(HDC target, const Runtime& runtime) {
+    RECT r;
+    GetClientRect(hwnd, &r);
+    HDC dc = CreateCompatibleDC(target);
+    HBITMAP bitmap = CreateCompatibleBitmap(target, r.right, r.bottom);
+    HGDIOBJ oldBitmap = SelectObject(dc, bitmap);
+    HBRUSH back = CreateSolidBrush(RGB(18, 18, 22));
+    FillRect(dc, &r, back);
+    DeleteObject(back);
+    HBRUSH edge = CreateSolidBrush(RGB(70, 110, 190));
+    FrameRect(dc, &r, edge);
+    DeleteObject(edge);
+    SetBkMode(dc, TRANSPARENT);
+    const int rowHeight = px(24);
+    const int left = px(12), right = r.right - px(12);
+    int y = px(8);
+    HGDIOBJ oldFont = SelectObject(dc, bold);
+    SetTextColor(dc, RGB(235, 235, 240));
+    std::wstring title = wide(runtime.spec().title);
+    RECT line{left, y, right, y + rowHeight};
+    DrawTextW(dc, title.c_str(), -1, &line, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+    y += rowHeight + px(4);
+    SelectObject(dc, font);
+    for (const auto& item : menu.lines(runtime)) {
+        RECT row{px(4), y, r.right - px(4), y + rowHeight};
+        if (item.picked) {
+            HBRUSH pick = CreateSolidBrush(RGB(45, 75, 140));
+            FillRect(dc, &row, pick);
+            DeleteObject(pick);
+        }
+        RECT state{left, y, left + px(40), y + rowHeight};
+        SetTextColor(dc, item.state == "ON" ? RGB(110, 220, 120) : item.state == "run" ? RGB(120, 170, 255) : RGB(140, 140, 150));
+        const std::wstring stateText = wide(item.state);
+        DrawTextW(dc, stateText.c_str(), -1, &state, DT_SINGLELINE | DT_VCENTER | DT_NOPREFIX);
+        RECT hotkey{right - px(110), y, right, y + rowHeight};
+        SetTextColor(dc, RGB(150, 150, 160));
+        const std::wstring hotkeyText = wide(item.hotkey);
+        DrawTextW(dc, hotkeyText.c_str(), -1, &hotkey, DT_SINGLELINE | DT_VCENTER | DT_RIGHT | DT_NOPREFIX);
+        RECT name{left + px(44), y, right - px(116), y + rowHeight};
+        SetTextColor(dc, RGB(235, 235, 240));
+        std::wstring nameText = wide(item.name);
+        if (!item.value.empty()) nameText += L"  (" + wide(item.value) + L")";
+        DrawTextW(dc, nameText.c_str(), -1, &name, DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+        y += rowHeight;
+    }
+    y += px(4);
+    RECT hint{left, y, right, y + rowHeight};
+    SetTextColor(dc, RGB(150, 150, 160));
+    DrawTextW(dc, L"\u2191 \u2193 pick    Enter: on / off    Esc or Insert: close", -1, &hint,
+              DT_SINGLELINE | DT_VCENTER | DT_END_ELLIPSIS | DT_NOPREFIX);
+    BitBlt(target, 0, 0, r.right, r.bottom, dc, 0, 0, SRCCOPY);
+    SelectObject(dc, oldFont);
+    SelectObject(dc, oldBitmap);
+    DeleteObject(bitmap);
+    DeleteDC(dc);
+}
+
+LRESULT CALLBACK overlayProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam);
+
 // The small window that asks for a cheat's new hotkey. Its keys are taken before any control sees
 // them (see Window::chooseHotkey), so Tab, Space and Enter can be hotkeys too.
 struct KeyChooser {
@@ -207,6 +384,8 @@ struct Window {
     HWND log = nullptr;
     HWND footer = nullptr;
     HWND licences = nullptr;
+    HWND menuBox = nullptr;  // "In-game menu (Insert)"
+    Overlay overlay;
     HFONT font = nullptr;
     HFONT titleFont = nullptr;
     HBRUSH background = nullptr;
@@ -225,7 +404,7 @@ struct Window {
         big.lfHeight = big.lfHeight * 3 / 2;
         big.lfWeight = FW_SEMIBOLD;
         titleFont = CreateFontIndirectW(&big);
-        for (HWND h : {status, list, log, footer, licences, change, settingLabel, choice, editValue}) {
+        for (HWND h : {status, list, log, footer, licences, change, settingLabel, choice, editValue, menuBox}) {
             SendMessageW(h, WM_SETFONT, reinterpret_cast<WPARAM>(font), TRUE);
         }
         SendMessageW(title, WM_SETFONT, reinterpret_cast<WPARAM>(titleFont), TRUE);
@@ -262,8 +441,11 @@ struct Window {
         y += logHeight + px(6);
         const int button = px(90);
         const int changeButton = px(120);
+        const int menuWidth = px(150);
         MoveWindow(change, x, y, changeButton, footerHeight, TRUE);
-        MoveWindow(footer, x + changeButton + px(8), y + px(4), w - changeButton - button - px(16), footerHeight - px(4), TRUE);
+        MoveWindow(menuBox, x + changeButton + px(8), y, menuWidth, footerHeight, TRUE);
+        MoveWindow(footer, x + changeButton + menuWidth + px(16), y + px(4), std::max(0, w - changeButton - menuWidth - button - px(24)),
+                   footerHeight - px(4), TRUE);
         MoveWindow(licences, x + w - button, y, button, footerHeight, TRUE);
         ListView_SetColumnWidth(list, 0, std::max(px(80), w - px(224) - GetSystemMetricsForDpi(SM_CXVSCROLL, dpi)));
     }
@@ -431,6 +613,55 @@ struct Window {
 
     void chooseHotkey(std::size_t index);
 
+    std::filesystem::path menuFile() const {
+        auto file = hotkeys;
+        return file.replace_extension(L".menu");
+    }
+
+    // The "In-game menu" box was ticked or unticked: kept for next time.
+    void menuSwitched() {
+        overlay.enabled = SendMessageW(menuBox, BM_GETCHECK, 0, 0) == BST_CHECKED;
+        if (!overlay.enabled) {
+            overlay.open = false;
+            overlay.keys(false, false);
+            overlay.hide();
+        }
+        if (!hotkeys.empty()) {
+            std::error_code ec;
+            std::filesystem::create_directories(hotkeys.parent_path(), ec);
+            if (overlay.enabled) {
+                if (FILE* f = _wfopen(menuFile().c_str(), L"wb")) fclose(f);
+            } else {
+                std::filesystem::remove(menuFile(), ec);
+            }
+        }
+        if (overlay.enabled) {
+            addLog("In-game menu: press Insert in the game to open it; the arrow keys pick a cheat and Enter switches it "
+                   "(the game doesn't get those keys while the menu shows). It shows over games in a window or borderless "
+                   "full screen, not in exclusive full screen.");
+        }
+    }
+
+    // A key of the in-game menu was pressed (only while the game is in front).
+    void menuKey(int id) {
+        Overlay& o = overlay;
+        const std::size_t count = runtime->spec().cheats.size();
+        if (id == kMenuToggle) o.open = !o.open;
+        else if (id == kMenuClose) o.open = false;
+        else if (id == kMenuUp) o.menu.up(count);
+        else if (id == kMenuDown) o.menu.down(count);
+        else if (id == kMenuUse) {
+            std::string why;
+            if (!o.menu.use(*runtime, &why)) {
+                addLog(why);
+                MessageBeep(MB_ICONWARNING);
+            }
+            showValue(o.menu.picked(count));
+            sync();
+        }
+        o.tick(*runtime);
+    }
+
 
     void create(HINSTANCE instance) {
         title = CreateWindowExW(0, WC_STATICW, wide(runtime->spec().title).c_str(), WS_CHILD | WS_VISIBLE | SS_NOPREFIX,
@@ -464,6 +695,13 @@ struct Window {
                                        nullptr, instance, nullptr);
         choice = CreateWindowExW(0, WC_COMBOBOXW, L"", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_VSCROLL | WS_DISABLED | CBS_DROPDOWNLIST,
                                  0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kChoice)), instance, nullptr);
+        menuBox = CreateWindowExW(0, WC_BUTTONW, L"In-game menu (Insert)", WS_CHILD | WS_VISIBLE | WS_TABSTOP | BS_AUTOCHECKBOX, 0, 0,
+                                  0, 0, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kMenuBox)), instance, nullptr);
+        overlay.owner = this;
+        overlay.keysTo = hwnd;
+        overlay.hwnd = CreateWindowExW(WS_EX_LAYERED | WS_EX_TRANSPARENT | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+                                       L"MMODTrainerMenu", L"", WS_POPUP, 0, 0, 0, 0, nullptr, nullptr, instance, this);
+        if (overlay.hwnd) SetLayeredWindowAttributes(overlay.hwnd, 0, 235, LWA_ALPHA);
         editValue = CreateWindowExW(0, WC_BUTTONW, L"Change value…", WS_CHILD | WS_VISIBLE | WS_TABSTOP | WS_DISABLED | BS_PUSHBUTTON,
                                     0, 0, 0, 0, hwnd, reinterpret_cast<HMENU>(static_cast<INT_PTR>(kEditValue)), instance, nullptr);
         dpi = GetDpiForWindow(hwnd);
@@ -472,6 +710,12 @@ struct Window {
         hotkeys = hotkeyFile(runtime->spec());
         runtime->setHelperPath(helperFile());
         if (!hotkeys.empty()) runtime->loadHotkeys(hotkeys);
+        if (!hotkeys.empty()) {
+            // The in-game menu's box, as it was left (a file of its own next to the hotkeys).
+            std::error_code ec;
+            overlay.enabled = std::filesystem::exists(menuFile(), ec);
+            SendMessageW(menuBox, BM_SETCHECK, overlay.enabled ? BST_CHECKED : BST_UNCHECKED, 0);
+        }
         fill();
         // A sound for each hotkey press: high for on, low for off, the Windows error sound if it
         // didn't work. Beep() waits, so it runs off the window's thread.
@@ -759,6 +1003,28 @@ void Window::editValues(std::size_t index) {
     if (quit) PostQuitMessage(static_cast<int>(msg.wParam));
 }
 
+LRESULT CALLBACK overlayProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
+    auto* w = reinterpret_cast<Window*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
+    switch (message) {
+    case WM_NCCREATE:
+        SetWindowLongPtrW(hwnd, GWLP_USERDATA,
+                          reinterpret_cast<LONG_PTR>(reinterpret_cast<CREATESTRUCTW*>(lParam)->lpCreateParams));
+        break;
+    case WM_MOUSEACTIVATE:
+        return MA_NOACTIVATE;
+    case WM_ERASEBKGND:
+        return 1;
+    case WM_PAINT: {
+        PAINTSTRUCT ps;
+        HDC dc = BeginPaint(hwnd, &ps);
+        if (w && w->runtime) w->overlay.paint(dc, *w->runtime);
+        EndPaint(hwnd, &ps);
+        return 0;
+    }
+    }
+    return DefWindowProcW(hwnd, message, wParam, lParam);
+}
+
 LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lParam) {
     auto* w = reinterpret_cast<Window*>(GetWindowLongPtrW(hwnd, GWLP_USERDATA));
     switch (message) {
@@ -802,6 +1068,7 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
             GetWindowThreadProcessId(GetForegroundWindow(), &foreground);
             w->runtime->setHotkeysEnabled(foreground != GetCurrentProcessId());
             if (w->runtime->poll()) w->sync();
+            w->overlay.tick(*w->runtime);
         }
         return 0;
     case WM_NOTIFY: {
@@ -845,13 +1112,23 @@ LRESULT CALLBACK windowProc(HWND hwnd, UINT message, WPARAM wParam, LPARAM lPara
             w->choicePicked();
             return 0;
         }
+        if (LOWORD(wParam) == kMenuBox && HIWORD(wParam) == BN_CLICKED) {
+            w->menuSwitched();
+            return 0;
+        }
         if (LOWORD(wParam) == kEditValue) {
             if (const int row = w->selected(); row >= 0) w->editValues(static_cast<std::size_t>(row));
             return 0;
         }
         break;
+    case WM_HOTKEY:
+        if (w) w->menuKey(static_cast<int>(wParam));
+        return 0;
     case WM_CLOSE:
         KillTimer(hwnd, kTimer);
+        w->overlay.keys(false, false);
+        if (w->overlay.hwnd) DestroyWindow(w->overlay.hwnd);
+        w->overlay.hwnd = nullptr;
         w->runtime->allOff();
         DestroyWindow(hwnd);
         return 0;
@@ -895,6 +1172,12 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
     wc.hbrBackground = window.background;
     wc.lpszClassName = L"MMODTrainer";
     RegisterClassExW(&wc);
+    WNDCLASSEXW menuClass{sizeof menuClass};
+    menuClass.lpfnWndProc = overlayProc;
+    menuClass.hInstance = instance;
+    menuClass.hCursor = LoadCursorW(nullptr, IDC_ARROW);
+    menuClass.lpszClassName = L"MMODTrainerMenu";
+    RegisterClassExW(&menuClass);
 
     const UINT dpi = GetDpiForSystem();
     const std::wstring title = wide(window.runtime->spec().title);
@@ -912,6 +1195,8 @@ int WINAPI wWinMain(HINSTANCE instance, HINSTANCE, PWSTR, int show) {
         }
     }
     window.runtime.reset();
+    if (window.overlay.font) DeleteObject(window.overlay.font);
+    if (window.overlay.bold) DeleteObject(window.overlay.bold);
     if (window.font) DeleteObject(window.font);
     if (window.titleFont) DeleteObject(window.titleFont);
     return 0;

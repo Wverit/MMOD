@@ -7,6 +7,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <array>
 #include <map>
 #include <vector>
 #include <cstdio>
@@ -16,12 +17,14 @@
 #include <mmod/core/helper.hpp>
 #include <mmod/core/live_view.hpp>
 #include <mmod/core/free_look.hpp>
+#include <mmod/core/godot.hpp>
 #include <thread>
 #include <mmod/core/mono.hpp>
 #include <mmod/core/pointer.hpp>
 #include <mmod/core/process.hpp>
 #include <mmod/core/unreal.hpp>
 #include <mmod/core/unreal_call.hpp>
+#include <mmod/core/trainer.hpp>
 
 using mmod::Address;
 
@@ -30,6 +33,27 @@ int wmain(int argc, wchar_t** argv) {
     if (argc < 2) {
         std::printf("usage: MMOD-UEProbe <process name or PID> [search]\n");
         return 2;
+    }
+    if (argc >= 5 && std::wstring(argv[1]) == L"maketrainer") {
+        // A trainer for checking the trainer's window: MMOD-Trainer.exe argv[2] made into argv[3],
+        // for the game argv[4], with a few Lua cheats that only print.
+        mmod::trainer::Spec spec;
+        spec.title = "Practice program trainer";
+        spec.process = argv[4];
+        const char* names[] = {"Infinite health", "Fly", "Lots of money", "Slow motion"};
+        const char* keys[] = {"F1", "F2", "Ctrl+F3", ""};
+        for (int i = 0; i < 4; ++i) {
+            mmod::trainer::Cheat c;
+            c.kind = mmod::trainer::Cheat::Kind::Lua;
+            c.name = names[i];
+            c.hotkey = keys[i];
+            c.script = std::string("print('") + names[i] + " on')";
+            spec.cheats.push_back(c);
+        }
+        std::string why;
+        const bool ok = mmod::trainer::make_trainer(argv[2], spec, argv[3], &why);
+        std::printf("make_trainer: %s\n", ok ? "ok" : why.c_str());
+        return ok ? 0 : 1;
     }
     std::uint32_t pid = 0;
     for (const auto& p : mmod::list_processes()) {
@@ -48,6 +72,120 @@ int wmain(int argc, wchar_t** argv) {
     }
     const mmod::ModuleMap modules(process.modules());
 
+    if (argc >= 3 && std::wstring(argv[2]) == L"godot") {
+        // Godot (read-only): the version, the scene tree (argv[3] levels deep, default 3), and the
+        // nodes of the classes a free camera, map or teleport would use.
+        std::string version, why;
+        std::printf("is godot: %s (%s)\n", mmod::godot::is_godot(process, modules, &version) ? "yes" : "no", version.c_str());
+        const auto t = std::chrono::steady_clock::now();
+        auto reader = mmod::godot::Reader::attach(process, modules, &why);
+        if (!reader) return std::printf("attach: %s\n", why.c_str()), 1;
+        std::printf("attached in %.0f ms: %s, %zu objects\n",
+                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count(),
+                    reader->engine_name().c_str(), reader->object_count());
+        const int depth = argc >= 4 ? _wtoi(argv[3]) : 3;
+        std::map<std::string, int> classes;
+        std::vector<std::pair<Address, int>> todo{{reader->root(), 0}};
+        int shown = 0;
+        while (!todo.empty()) {
+            const auto [node, level] = todo.back();
+            todo.pop_back();
+            const std::string cls = reader->class_name(node);
+            ++classes[cls];
+            if (level <= depth && shown++ < 200) std::printf("%*s%s (%s)\n", level * 2, "", reader->node_name(node).c_str(), cls.c_str());
+            const auto kids = reader->children(node);
+            for (auto it = kids.rbegin(); it != kids.rend(); ++it) todo.push_back({*it, level + 1});
+        }
+        std::printf("classes in the tree:\n");
+        for (const auto& [cls, n] : classes) {
+            if (cls.find("Camera") != std::string::npos || cls.find("Body") != std::string::npos || cls == "Node3D" ||
+                cls.find("Light") != std::string::npos || cls.find("Viewport") != std::string::npos || cls == "Window") {
+                std::printf("  %s: %d\n", cls.c_str(), n);
+            }
+        }
+        for (const Address cam : reader->find_nodes("camera", 10)) {
+            std::printf("camera-named node: %s (%s)\n", reader->node_path(cam).c_str(), reader->class_name(cam).c_str());
+        }
+        return 0;
+    }
+    if (argc >= 5 && std::wstring(argv[2]) == L"godotpoke") {
+        // Godot spike: the transform (12 floats) at address argv[3] moved up argv[4] units, written
+        // again every frame for MMOD_PROBE_HOLD ms (default 3000), then put back as it was.
+        const Address at = std::wcstoull(argv[3], nullptr, 16);
+        std::array<float, 12> was{};
+        if (process.read(at, was.data(), 48) != 48) return std::printf("can't read\n"), 1;
+        auto moved = was;
+        moved[10] += static_cast<float>(_wtof(argv[4]));
+        const char* hold = std::getenv("MMOD_PROBE_HOLD");
+        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(hold ? std::atoi(hold) : 3000);
+        int writes = 0, changedBack = 0;
+        while (std::chrono::steady_clock::now() < until) {
+            std::array<float, 12> now{};
+            process.read(at, now.data(), 48);
+            if (writes && now != moved) ++changedBack;
+            process.write(at, moved.data(), 48);
+            ++writes;
+            std::this_thread::sleep_for(std::chrono::milliseconds(5));
+        }
+        process.write(at, was.data(), 48);
+        std::printf("%d writes; the game changed it back %d times; put back\n", writes, changedBack);
+        return 0;
+    }
+    if (argc >= 4 && std::wstring(argv[2]) == L"godotcam") {
+        // Godot spike (read-only): the transforms (basis + origin, 12 floats) inside node argv[3],
+        // then every other place in the game's memory holding the first one.
+        std::string why;
+        auto reader = mmod::godot::Reader::attach(process, modules, &why);
+        if (!reader) return std::printf("attach: %s\n", why.c_str()), 1;
+        const std::string path(argv[3], argv[3] + std::wcslen(argv[3]));
+        const Address node = reader->find_node(path);
+        if (!node) return std::printf("no node %s\n", path.c_str()), 1;
+        std::printf("%s at %llX (%s)\n", path.c_str(), static_cast<unsigned long long>(node), reader->class_name(node).c_str());
+        std::vector<std::uint8_t> bytes(4096);
+        bytes.resize(process.read(node, bytes.data(), bytes.size()));
+        auto isTransform = [](const float* f) {
+            for (int i = 0; i < 12; ++i) if (!std::isfinite(f[i]) || std::abs(f[i]) > 1e6) return false;
+            for (int c = 0; c < 3; ++c) {  // basis columns about unit length (scale 1)
+                const double len = std::sqrt(f[c] * f[c] + f[3 + c] * f[3 + c] + f[6 + c] * f[6 + c]);
+                if (std::abs(len - 1) > 0.01) return false;
+            }
+            return true;
+        };
+        std::vector<std::pair<std::size_t, std::array<float, 12>>> found;
+        for (std::size_t o = 0; o + 48 <= bytes.size(); o += 4) {
+            std::array<float, 12> f;
+            std::memcpy(f.data(), bytes.data() + o, 48);
+            if (!isTransform(f.data())) continue;
+            found.push_back({o, f});
+            std::printf("  +%zu: basis %.3f %.3f %.3f / %.3f %.3f %.3f / %.3f %.3f %.3f origin %.3f %.3f %.3f\n", o, f[0], f[1], f[2], f[3], f[4],
+                        f[5], f[6], f[7], f[8], f[9], f[10], f[11]);
+        }
+        if (found.empty()) return 0;
+        const std::size_t pick = argc >= 5 ? static_cast<std::size_t>(_wtoi(argv[4])) : found.front().first;
+        std::array<float, 12> want{};
+        for (const auto& [o, f] : found) if (o == pick) want = f;
+        std::printf("looking for +%zu's transform elsewhere:\n", pick);
+        int hits = 0;
+        std::vector<std::uint8_t> block;
+        for (const auto& region : process.regions()) {
+            if (!region.readable() || !region.writable() || region.size > (512u << 20)) continue;
+            block.resize(region.size);
+            block.resize(process.read(region.base, block.data(), block.size()));
+            for (std::size_t o = 0; o + 48 <= block.size(); o += 4) {
+                const float* f = reinterpret_cast<const float*>(block.data() + o);
+                if (std::abs(f[9] - want[9]) > 1e-3f || std::abs(f[10] - want[10]) > 1e-3f || std::abs(f[11] - want[11]) > 1e-3f) continue;
+                bool same = true;
+                for (int i = 0; i < 9 && same; ++i) same = std::abs(f[i] - want[i]) < 1e-3f;
+                if (!same) continue;
+                const Address at = region.base + o;
+                if (at >= node && at < node + 4096) continue;
+                std::printf("  %llX (%s region)\n", static_cast<unsigned long long>(at), region.type == 0x1000000 ? "image" : "heap");
+                if (++hits > 30) break;
+            }
+            if (hits > 30) break;
+        }
+        return 0;
+    }
     if (argc >= 3 && std::wstring(argv[2]) == L"unload") {
         // MMOD's helper taken out of the game (its live view stopped first).
         std::string why;
