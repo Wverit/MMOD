@@ -303,6 +303,55 @@ int wmain(int argc, wchar_t** argv) {
         std::printf("off: %s\n", client->free_camera_stop(*cam, &why) ? "ok" : why.c_str());
         return 0;
     }
+    if (argc >= 3 && std::wstring(argv[2]) == L"unitydiag") {
+        // Read-only: a few top-level objects, one looked up by its ID, and direct calls whose errors
+        // the scene requests don't show.
+        std::string why;
+        auto client = mmod::mono::Client::attach(process, modules, mmod::default_helper_path(), &why);
+        if (!client) return std::printf("connect: %s\n", why.c_str()), 1;
+        if (auto list = client->assemblies(&why)) {
+            for (const auto& a : *list) {
+                if (a.name.find("UnityEngine") != std::string::npos || a.name.find("Assembly-CSharp") != std::string::npos) {
+                    if (a.name == "UnityEngine.CoreModule" || a.name == "Assembly-CSharp") std::printf("assembly %llx %s [%s]\n", static_cast<unsigned long long>(a.image), a.name.c_str(), a.file.c_str());
+                }
+            }
+        }
+        auto roots = client->scene_roots(&why);
+        if (!roots) return std::printf("roots: %s\n", why.c_str()), 1;
+        for (std::size_t i = 0; i < roots->size() && i < 5; ++i) {
+            const auto& n = (*roots)[i];
+            std::printf("root %d %s pos=[%s] scale=[%s]\n", n.id, n.name.c_str(), n.position.c_str(), n.scale.c_str());
+        }
+        if (!roots->empty()) {
+            const auto one = client->scene_object(roots->front().id, &why);
+            std::printf("by id: %s\n", one ? one->name.c_str() : why.c_str());
+        }
+        const std::string firstName = roots->empty() ? "" : roots->front().name;
+        const std::string firstId = roots->empty() ? "0" : std::to_string(roots->front().id);
+        const std::vector<std::pair<const char*, std::vector<std::string>>> calls = {
+            {"UnityEngine.Camera:get_main", {}},
+            {"UnityEngine.GameObject:Find", {firstName}},
+            {"UnityEngine.Object:FindObjectFromInstanceID", {firstId}},
+            {"UnityEngine.Time:get_time", {}}};
+        for (const auto& [m, arguments] : calls) {
+            std::string obj;
+            auto r = client->call(m, arguments, &why, &obj);
+            std::printf("%s -> %s [%s]\n", m, r ? r->c_str() : why.c_str(), obj.c_str());
+            if (r && !obj.empty()) {
+                std::string t;
+                auto r2 = client->call_on(process, obj,
+                                          std::string(m).find("Camera") != std::string::npos ? "UnityEngine.Component:get_transform"
+                                                                                             : "UnityEngine.GameObject:get_transform",
+                                          {}, &why, &t);
+                std::printf("  get_transform -> %s [%s]\n", r2 ? r2->c_str() : why.c_str(), t.c_str());
+                if (r2 && !t.empty()) {
+                    auto r3 = client->call_on(process, t, "UnityEngine.Transform:get_position", {}, &why);
+                    std::printf("  get_position -> %s\n", r3 ? r3->c_str() : why.c_str());
+                }
+            }
+        }
+        return 0;
+    }
     if (argc >= 4 && std::wstring(argv[2]) == L"unitycall") {
         // A call on a Unity object by name: argv[3] the object, argv[4] the method, then a second
         // method on what that returned (argv[5], optional).

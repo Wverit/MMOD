@@ -91,8 +91,17 @@ TEST_CASE("Unity (Mono and IL2CPP): assemblies, classes, fields and methods") {
     std::string error;
     const auto assemblies = game.client->assemblies(&error);
     REQUIRE(assemblies);
-    REQUIRE(assemblies->size() == (il2cpp ? 3u : 2u));  // the fake IL2CPP game also has UnityEngine.CoreModule
+    // The fake IL2CPP game also has UnityEngine.CoreModule; the fake Mono game two mscorlibs.
+    REQUIRE(assemblies->size() == 3u);
     CHECK((*assemblies)[0].name == "Assembly-CSharp");  // the game's own code first
+    if (!il2cpp) {
+        // Two of one name (as when BepInEx loads its patched UnityEngine.CoreModule beside the
+        // file's): the one the game's code uses first, though Mono lists the other first; its
+        // classes are the ones found (the other's GameObject would fail every cast; the scene
+        // tests below use it).
+        CHECK((*assemblies)[1].file == "C:\\FakeGame\\Game_Data\\Managed\\mscorlib.dll");
+        CHECK((*assemblies)[2].file == "C:\\FakeGame\\Game_Data\\Managed\\unused\\mscorlib.dll");
+    }
     const auto types = game.client->types((*assemblies)[0].image, &error);
     REQUIRE(types);
     std::vector<std::string> names;

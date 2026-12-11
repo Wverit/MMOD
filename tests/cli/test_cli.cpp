@@ -1155,7 +1155,7 @@ void CliTest::unityGame() {
     QVERIFY2(r.exit != 0 && (r.out + r.err).contains("mono_connect"), qPrintable(r.out + r.err));
 
     r = cli({"mono_connect", "Testing the Unity tools"});
-    QVERIFY2(r.exit == 0 && r.out.contains("connected to the game's C# code (mono-2.0-bdwgc.dll, 2 assemblies)"),
+    QVERIFY2(r.exit == 0 && r.out.contains("connected to the game's C# code (mono-2.0-bdwgc.dll, 3 assemblies)"),
              qPrintable(r.out + r.err));
     QVERIFY(cli({"get_context"}).out.contains("Unity game (Mono): connected"));
     // The scene view works the same in Mono games.

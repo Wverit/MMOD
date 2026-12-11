@@ -16,6 +16,11 @@
 - **Fix: Spawn said Mono games "can't make copies of objects".** MMOD's helper looked Unity's
   functions up by their full parameter names, as IL2CPP games write them; Mono writes short ones
   (`Object`, `string`). Both forms now match in Mono games, also in Call a function and Lua.
+- **Fix: Mono games with BepInEx showed every object as gone.** BepInEx loads its own patched copy
+  of Unity's core code, and the file's copy can be loaded too; MMOD used the copy the game doesn't,
+  so the Scene page showed no positions and "There's no object with that ID any more", and
+  `Camera.main` or `GameObject.Find` threw "Specified cast is not valid". MMOD now uses the copy
+  the game's own code is bound to.
 
 ## 1.7.0 (2026-12-10)
 

@@ -35,6 +35,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <map>
 #include <mutex>
 #include <string>
 #include <unordered_set>
@@ -114,6 +115,10 @@ struct Api {
     void* (*object_get_virtual_method)(void*, void*) = nullptr;
 };
 
+constexpr int kTableTypeRef = 0x01;  // columns: ResolutionScope, Name, Namespace
+constexpr int kTableAssemblyRef = 0x23;
+constexpr int kAssemblyRefColumns = 9;  // its name: column 6
+constexpr U32 kTokenTypeRef = 0x01000000;
 constexpr int kTableTypeDef = 0x02;
 constexpr int kTableNestedClass = 0x29;
 constexpr int kTypeDefColumns = 6;  // flags, name, namespace, extends, field list, method list
@@ -287,10 +292,72 @@ struct Images {
 void collectImage(void* assembly, void* user) {
     if (void* image = g_api.assembly_get_image(assembly)) static_cast<Images*>(user)->list.push_back(image);
 }
+// Of several loaded assemblies with one name, the one the game's code uses. Mod loaders do this:
+// BepInEx loads its patched copy of UnityEngine.CoreModule from memory, and the file's copy can be
+// loaded as well; the game's objects are of the patched copy's classes, so a class from the other
+// copy fails every cast (Camera.main, GameObject.Find: "Specified cast is not valid"). Which copy
+// the game uses: a type its code refers to in that assembly, resolved by Mono as the game's code
+// is (Assembly-CSharp first, then any other assembly referring to it). Null if none tells.
+void* boundImage(const std::string& name, const std::vector<void*>& all, const std::vector<void*>& copies) {
+    if (!g_api.class_get_image) return nullptr;
+    std::vector<void*> users;
+    for (void* image : all) {
+        const std::string n = clean(g_api.image_get_name(image));
+        if (n == "Assembly-CSharp") users.insert(users.begin(), image);
+        else if (n != name) users.push_back(image);
+    }
+    for (void* user : users) {
+        const void* refs = g_api.image_get_table_info(user, kTableAssemblyRef);
+        const void* typeRefs = g_api.image_get_table_info(user, kTableTypeRef);
+        if (!refs || !typeRefs) continue;
+        U32 wanted = 0;  // the AssemblyRef row naming it
+        for (int i = 0, n = g_api.table_info_get_rows(refs); i < n && !wanted; ++i) {
+            U32 cols[kAssemblyRefColumns] = {};
+            g_api.metadata_decode_row(refs, i, cols, kAssemblyRefColumns);
+            if (clean(g_api.metadata_string_heap(user, cols[6])) == name) wanted = static_cast<U32>(i) + 1;
+        }
+        if (!wanted) continue;
+        for (int i = 0, n = g_api.table_info_get_rows(typeRefs), tried = 0; i < n && tried < 8; ++i) {
+            U32 cols[3] = {};
+            g_api.metadata_decode_row(typeRefs, i, cols, 3);
+            if ((cols[0] & 3) != 2 || (cols[0] >> 2) != wanted) continue;  // resolution scope: that AssemblyRef
+            ++tried;
+            void* klass = g_api.class_get(user, kTokenTypeRef | (static_cast<U32>(i) + 1));
+            void* image = klass ? g_api.class_get_image(klass) : nullptr;
+            if (std::find(copies.begin(), copies.end(), image) != copies.end()) return image;
+        }
+    }
+    return nullptr;
+}
+
+std::mutex g_boundLock;
+std::map<std::string, void*> g_bound;  // assembly name -> the copy the game uses (see boundImage)
+
 std::vector<void*> images() {
     Images all;
     g_api.assembly_foreach(&collectImage, &all);
     for (void* i : all.list) g_images.insert(reinterpret_cast<std::uintptr_t>(i));
+    // Several of one name: the one the game uses first, so classes are found in it.
+    std::map<std::string, std::vector<void*>> byName;
+    for (void* i : all.list) byName[clean(g_api.image_get_name(i))].push_back(i);
+    for (const auto& [name, copies] : byName) {
+        if (copies.size() < 2) continue;
+        void* bound = nullptr;
+        {
+            std::lock_guard lock(g_boundLock);
+            const auto known = g_bound.find(name);
+            if (known != g_bound.end() && std::find(copies.begin(), copies.end(), known->second) != copies.end()) bound = known->second;
+        }
+        if (!bound) {
+            bound = boundImage(name, all.list, copies);
+            if (!bound) continue;
+            std::lock_guard lock(g_boundLock);
+            g_bound[name] = bound;
+        }
+        const auto at = std::find(all.list.begin(), all.list.end(), bound);
+        const auto first = std::find(all.list.begin(), all.list.end(), copies.front());
+        if (at > first) std::rotate(first, at, at + 1);  // before the other copies, otherwise in order
+    }
     return all.list;
 }
 

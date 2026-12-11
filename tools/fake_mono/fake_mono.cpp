@@ -86,6 +86,12 @@ struct Image {
     std::vector<std::string> strings;
     Table typedefs{this, 0x02};
     Table nested{this, 0x29};
+    // What this assembly refers to elsewhere: assemblies by name, and types in them (each with the
+    // AssemblyRef row it's in and the class Mono resolves it to).
+    std::vector<const char*> assemblyRefs;
+    std::vector<std::pair<U32, Class*>> typeRefs;
+    Table typerefs{this, 0x01};
+    Table asmrefs{this, 0x23};
     U32 string(const char* s) {
         strings.emplace_back(s);
         return static_cast<U32>(strings.size());
@@ -234,7 +240,11 @@ void* callTakeDamage(void* self, void** params, void**);
 struct World {
     Image corlib{"mscorlib", "C:\\FakeGame\\Game_Data\\Managed\\mscorlib.dll"};
     Image game{"Assembly-CSharp", "C:\\FakeGame\\Game_Data\\Managed\\Assembly-CSharp.dll"};
-    std::vector<Assembly> assemblies{{&corlib}, {&game}};
+    // A second assembly of the same name, listed first, that the game doesn't use (as when a mod
+    // loader loads its patched copy of Unity's and the file's is loaded too): its GameObject isn't
+    // the game objects' class. The game's code refers to the real one (Assembly-CSharp's TypeRef).
+    Image unused{"mscorlib", "C:\\FakeGame\\Game_Data\\Managed\\unused\\mscorlib.dll"};
+    std::vector<Assembly> assemblies{{&unused}, {&corlib}, {&game}};
     Class object{"System", "Object", &corlib, 0x02000002, nullptr, nullptr, kHeader, false, nullptr, {}, {}};
     Class string{"System", "String", &corlib, 0x02000003, &object, nullptr, kHeader + 4, false, nullptr, {}, {}};
     Class player{"Game", "PlayerStats", &game, 0x02000002, &object, nullptr, sizeof(PlayerObject), false, nullptr, {}, {}};
@@ -254,6 +264,7 @@ struct World {
     Class sceneStruct{"UnityEngine.SceneManagement", "Scene", &corlib, 0x0200000A, nullptr, nullptr, kHeader + 4, true, nullptr, {}, {}};
     Class sceneManager{"UnityEngine.SceneManagement", "SceneManager", &corlib, 0x0200000B, &object, nullptr, kHeader, false, nullptr, {}, {}};
     Class array{"System", "Array", &corlib, 0x0200000C, &object, nullptr, kHeader, false, nullptr, {}, {}};
+    Class unusedGameObject{"UnityEngine", "GameObject", &unused, 0x02000002, &object, nullptr, sizeof(MonoGameObject), false, nullptr, {}, {}};
     std::vector<MonoGameObject*> sceneObjects;
     std::vector<MonoTransform*> sceneRoots;
     Type single{0x0C, "System.Single"};
@@ -282,10 +293,15 @@ struct World {
         gameFile = gameFile.substr(0, gameFile.find_last_of('\\') + 1) + "Assembly-CSharp.dll";
         game.file = gameFile.c_str();
         for (Class* c : {&object, &string, &player, &inventory, &manager, &difficulty, &settings, &obf, &int32_box, &vec2,
-                         &uobject, &gameObject, &component, &transform, &vector3, &sceneStruct, &sceneManager, &array}) {
+                         &uobject, &gameObject, &component, &transform, &vector3, &sceneStruct, &sceneManager, &array,
+                         &unusedGameObject}) {
             c->vtable = {c, c->statics};
             c->type = {c->value_type ? 0x11 : 0x12, nullptr, c};
         }
+        unusedGameObject.type.name = "UnityEngine.GameObject";
+        unused.classes = {&unusedGameObject};
+        game.assemblyRefs = {"mscorlib"};
+        game.typeRefs = {{1, &object}, {1, &gameObject}};
         player.type.name = "Game.PlayerStats";
         inventory.type.name = "Game.Inventory";
         manager.type.name = "Game.GameManager";
@@ -561,11 +577,15 @@ EXPORT const void* mono_image_get_table_info(void* image, int id) {
     auto* i = static_cast<Image*>(image);
     if (id == 0x02) return &i->typedefs;
     if (id == 0x29) return &i->nested;
+    if (id == 0x01) return &i->typerefs;
+    if (id == 0x23) return &i->asmrefs;
     return nullptr;
 }
 EXPORT int mono_table_info_get_rows(const void* table) {
     const auto* t = static_cast<const Table*>(table);
     if (t->id == 0x02) return static_cast<int>(t->image->classes.size()) + 1;
+    if (t->id == 0x01) return static_cast<int>(t->image->typeRefs.size());
+    if (t->id == 0x23) return static_cast<int>(t->image->assemblyRefs.size());
     int nested = 0;
     for (Class* c : t->image->classes) nested += c->outer ? 1 : 0;
     return nested;
@@ -574,6 +594,17 @@ EXPORT void mono_metadata_decode_row(const void* table, int index, U32* cols, in
     const auto* t = static_cast<const Table*>(table);
     Image* image = t->image;
     std::memset(cols, 0, sizeof(U32) * static_cast<std::size_t>(count));
+    if (t->id == 0x23) {
+        if (count > 6) cols[6] = image->string(image->assemblyRefs[static_cast<std::size_t>(index)]);
+        return;
+    }
+    if (t->id == 0x01) {
+        const auto& [scope, c] = image->typeRefs[static_cast<std::size_t>(index)];
+        cols[0] = scope << 2 | 2;  // an AssemblyRef
+        if (count > 1) cols[1] = image->string(c->name);
+        if (count > 2) cols[2] = image->string(c->ns);
+        return;
+    }
     if (t->id == 0x02) {
         if (index == 0) {
             if (count > 1) cols[1] = image->string("<Module>");
@@ -599,7 +630,12 @@ EXPORT const char* mono_metadata_string_heap(void* image, U32 index) {
     return index >= 1 && index <= i->strings.size() ? i->strings[index - 1].c_str() : "";
 }
 EXPORT void* mono_class_get(void* image, U32 token) {
-    for (Class* c : static_cast<Image*>(image)->classes) {
+    auto* i = static_cast<Image*>(image);
+    if ((token >> 24) == 0x01) {  // a TypeRef: what it resolves to
+        const U32 row = token & 0xFFFFFF;
+        return row >= 1 && row <= i->typeRefs.size() ? i->typeRefs[row - 1].second : nullptr;
+    }
+    for (Class* c : i->classes) {
         if (c->token == token) return c;
     }
     return nullptr;

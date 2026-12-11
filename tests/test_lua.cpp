@@ -577,7 +577,8 @@ TEST_CASE("Lua reads and changes a Unity game's fields (Mono and IL2CPP)") {
     CHECK(host.printed[1] == "Game.PlayerStats\tSystem.Object\t7\t2\thealth\t16");
     CHECK(host.printed[2] == "Gnome\ttrue");
     CHECK(host.printed[3] == "1234");
-    CHECK(host.printed[4] == "2\t7");  // the 6 Game classes, and UnityEngine.GameObject
+    // The 6 Game classes, and UnityEngine.GameObject (the fake Mono game has it in both its mscorlibs).
+    CHECK(host.printed[4] == (runtime == L"--mono" ? "2\t8" : "2\t7"));
     CHECK_THAT(host.printed[5], ContainsSubstring("Game.PlayerStats.TakeDamage"));
     CHECK(host.printed[6] == "true");
     CHECK_THAT(host.printed[7], ContainsSubstring("false") && ContainsSubstring("isn't static"));
