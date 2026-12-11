@@ -20,6 +20,7 @@
 #include <QLineEdit>
 #include <QMessageBox>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QSpinBox>
 #include <QStandardPaths>
 #include <QTableWidget>
@@ -38,6 +39,26 @@ namespace mmod::app {
 namespace {
 
 enum Column { NameColumn, KindColumn, ValueColumn, HotkeyColumn, RestoreColumn, EditableColumn };
+
+// The keys a Lua script listens for itself (createHotkey('F8', ...)), sorted as parse_hotkey's.
+std::vector<std::vector<int>> scriptHotkeys(const QString& script) {
+    static const QRegularExpression call(QStringLiteral(R"(createHotkey\s*\(\s*(['"])([^'"\r\n]+)\1)"));
+    std::vector<std::vector<int>> out;
+    for (auto it = call.globalMatch(script); it.hasNext();) {
+        auto keys = mmod::scripting::parse_hotkey(it.next().captured(2).toStdString());
+        std::sort(keys.begin(), keys.end());
+        keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
+        if (!keys.empty()) out.push_back(std::move(keys));
+    }
+    return out;
+}
+
+std::vector<int> sortedKeys(const QString& text) {
+    auto keys = mmod::scripting::parse_hotkey(text.toStdString());
+    std::sort(keys.begin(), keys.end());
+    keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
+    return keys;
+}
 
 // Why an address list entry can't go into a trainer ("" if it can).
 QString unusable(const AddressEntry& e) {
@@ -134,9 +155,34 @@ ExportTrainerDialog::ExportTrainerDialog(const AddressListModel& entries, const 
         auto* valueItem = new QTableWidgetItem(value);
         valueItem->setFlags(row.kind == Row::Kind::Value ? Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsEditable
                                                          : Qt::ItemIsEnabled | Qt::ItemIsSelectable);
-        auto* keyItem = new QTableWidgetItem(problem.isEmpty() && !another && nextKey_ <= 12
-                                                 ? QStringLiteral("F%1").arg(nextKey_++)
-                                                 : QString());
+        // F1, F2, ... in order, but not a key a script listens for itself (Pause key's F8): one press
+        // would do both. A script added later takes its keys back from the cheats that had them.
+        const auto ownKeys = row.kind == Row::Kind::Lua ? scriptHotkeys(row.script.text)
+                                                        : std::vector<std::vector<int>>{};
+        auto scriptsUse = [&](const std::vector<int>& keys) {
+            if (std::find(ownKeys.begin(), ownKeys.end(), keys) != ownKeys.end()) return true;
+            for (const Row& other : rows_) {
+                if (other.kind != Row::Kind::Lua) continue;
+                const auto used = scriptHotkeys(other.script.text);
+                if (std::find(used.begin(), used.end(), keys) != used.end()) return true;
+            }
+            return false;
+        };
+        auto nextFree = [&]() -> QString {
+            for (; nextKey_ <= 12; ++nextKey_) {
+                const QString key = QStringLiteral("F%1").arg(nextKey_);
+                if (!scriptsUse(sortedKeys(key))) return QStringLiteral("F%1").arg(nextKey_++);
+            }
+            return {};
+        };
+        for (int other = 0; other < table_->rowCount(); ++other) {
+            QTableWidgetItem* theirs = table_->item(other, HotkeyColumn);
+            if (!theirs || theirs->text().isEmpty()) continue;
+            if (std::find(ownKeys.begin(), ownKeys.end(), sortedKeys(theirs->text())) != ownKeys.end()) {
+                theirs->setText(nextFree());
+            }
+        }
+        auto* keyItem = new QTableWidgetItem(problem.isEmpty() && !another ? nextFree() : QString());
         keyItem->setFlags(Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsEditable);
         keyItem->setToolTip(tr("e.g. F5, Ctrl+Shift+H, Numpad1, Insert, Minus. Leave empty for none."));
         auto* restoreItem = new QTableWidgetItem;
@@ -333,6 +379,14 @@ std::optional<mmod::trainer::Spec> ExportTrainerDialog::spec(QString* error) con
             keys.erase(std::unique(keys.begin(), keys.end()), keys.end());
             for (const auto& [used, by] : keysUsed) {
                 if (used == keys) return fail(tr("%1: the hotkey %2 is already %3's.").arg(name, key, by));
+            }
+            for (int s = 0; s < table_->rowCount(); ++s) {
+                if (rows_.at(s).kind != Row::Kind::Lua || table_->item(s, NameColumn)->checkState() != Qt::Checked) continue;
+                const auto inside = scriptHotkeys(rows_.at(s).script.text);
+                if (std::find(inside.begin(), inside.end(), keys) == inside.end()) continue;
+                const QString by = table_->item(s, NameColumn)->text().trimmed();
+                return fail(tr("%1: %2 uses the key %3 itself, so one press would do both. Pick another hotkey.")
+                                .arg(name, by.isEmpty() ? rows_.at(s).script.name : by, key));
             }
             keysUsed.emplace_back(keys, name);
             (joins ? joins->hotkey : cheat.hotkey) = key.toStdString();

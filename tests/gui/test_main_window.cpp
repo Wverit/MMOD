@@ -2841,6 +2841,33 @@ void MainWindowTest::exportTrainer() {
     QCOMPARE(back->cheats.size(), std::size_t{3});
     QVERIFY(QFileInfo(out).size() > QFileInfo(mmod::app::ExportTrainerDialog::runtimePath()).size());
 
+    // A key a script listens for itself (Pause key's F8) isn't given to a cheat: one press would do
+    // both. A script listed later takes its key back; typing it in is refused.
+    {
+        auto lua = [](const QString& name, const QString& text) {
+            return mmod::app::ScriptsPanel::Script{name, text, false, true};
+        };
+        QList<mmod::app::ScriptsPanel::Script> keyed;
+        for (int i = 1; i <= 7; ++i) keyed << lua(QStringLiteral("Cheat %1").arg(i), QStringLiteral("print(1)"));
+        keyed << lua(QStringLiteral("Pause"), QStringLiteral("createHotkey('F8', function() end)"))
+              << lua(QStringLiteral("Later"), QStringLiteral("createHotkey( \"f2\" , function() end)"));
+        mmod::app::AddressListModel none;
+        mmod::app::ExportTrainerDialog d(none, keyed, QStringLiteral("Game.exe"));
+        auto* t = d.findChild<QTableWidget*>(QStringLiteral("trainerCheats"));
+        QVERIFY(t);
+        QCOMPARE(t->rowCount(), 9);
+        QCOMPARE(t->item(0, 3)->text(), QStringLiteral("F1"));
+        QCOMPARE(t->item(1, 3)->text(), QStringLiteral("F10"));  // gave F2 to Later's own key
+        QCOMPARE(t->item(6, 3)->text(), QStringLiteral("F7"));
+        QCOMPARE(t->item(7, 3)->text(), QStringLiteral("F9"));   // not F8
+        QCOMPARE(t->item(8, 3)->text(), QStringLiteral("F11"));
+        QString why;
+        QVERIFY2(d.spec(&why), qPrintable(why));
+        t->item(0, 3)->setText(QStringLiteral("F8"));
+        QVERIFY(!d.spec(&why));
+        QVERIFY2(why.contains(QStringLiteral("Pause uses the key F8 itself")), qPrintable(why));
+    }
+
     // Ready-made Unreal cheats (Add a ready-made cheat…) become Lua cheats that undo themselves.
     {
         mmod::app::ExportTrainerDialog ready(model, {}, QStringLiteral("Game.exe"));
