@@ -525,6 +525,10 @@ TEST_CASE("Unity (Mono and IL2CPP): static C# methods run on the game's main thr
     const float health = game.read<float>("mono:Game.GameManager.instance.player.health");
     REQUIRE(client.call(heal, {address, "2.5"}, &error));
     CHECK(game.read<float>("mono:Game.GameManager.instance.player.health") == health + 2.5f);
+    // Full names (System.Single) work in Mono games too, as do short ones (PlayerStats).
+    REQUIRE(client.call("Game.GameManager:Heal(Game.PlayerStats,System.Single)", {address, "1"}, &error));
+    if (runtime == L"--mono") REQUIRE(client.call("Game.GameManager:Heal(PlayerStats,single)", {address, "1"}, &error));
+    CHECK(game.read<float>("mono:Game.GameManager.instance.player.health") == health + (runtime == L"--mono" ? 4.5f : 3.5f));
 
     // The game's exception, the first line of it.
     CHECK_FALSE(client.call("Game.GameManager:Fail", {}, &error));

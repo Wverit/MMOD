@@ -13,6 +13,10 @@
   of the game (nothing is drawn inside the game or hooked), so it shows in windowed and borderless
   games, not in exclusive full screen.
 
+- **Fix: Spawn said Mono games "can't make copies of objects".** MMOD's helper looked Unity's
+  functions up by their full parameter names, as IL2CPP games write them; Mono writes short ones
+  (`Object`, `string`). Both forms now match in Mono games, also in Call a function and Lua.
+
 ## 1.7.0 (2026-12-10)
 
 - **Save file editor: Unreal saves by name.** Unreal's own save files (`.sav`, Unreal 4 and 5,

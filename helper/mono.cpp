@@ -516,6 +516,32 @@ void* findClass(const std::string& ns, const std::string& name) {
 
 // A method by "Namespace.Class:Method[(parameters)]" taking `arguments` (when its parameters
 // aren't given).
+// Parameters as Mono writes them ("Object,Vector3,Quaternion", "string,Type"; some builds with
+// namespaces), so "(UnityEngine.Object,UnityEngine.Vector3,UnityEngine.Quaternion)" and
+// "(System.String,System.Type)" (IL2CPP's way, and the way MMOD's tools take them) match too.
+std::string plainParameters(const std::string& text) {
+    static const std::pair<const char*, const char*> kBuiltIn[] = {
+        {"System.String", "string"}, {"System.Int32", "int"},    {"System.Single", "single"}, {"System.Boolean", "bool"},
+        {"System.Double", "double"}, {"System.Int64", "long"},   {"System.Object", "object"}, {"System.Byte", "byte"},
+        {"System.UInt32", "uint"},   {"System.Int16", "short"},  {"System.UInt16", "ushort"}, {"System.UInt64", "ulong"},
+        {"System.SByte", "sbyte"},   {"System.Char", "char"},    {"System.IntPtr", "intptr"}, {"System.Void", "void"}};
+    std::string out;
+    std::size_t start = 0;
+    const std::string inner = text.size() >= 2 && text.front() == '(' && text.back() == ')' ? text.substr(1, text.size() - 2) : text;
+    while (start <= inner.size()) {
+        const std::size_t comma = inner.find(',', start);
+        std::string part = inner.substr(start, comma == std::string::npos ? std::string::npos : comma - start);
+        for (const auto& [full, mono] : kBuiltIn) {
+            if (part == full) part = mono;
+        }
+        if (const auto dot = part.rfind('.'); dot != std::string::npos) part = part.substr(dot + 1);
+        out += (out.empty() && start == 0 ? "" : ",") + part;
+        if (comma == std::string::npos) break;
+        start = comma + 1;
+    }
+    return "(" + out + ")";
+}
+
 void* findMethod(const std::string& text, std::size_t arguments, std::string* error) {
     call::MethodText m;
     if (!call::parse_method(text, &m, error)) return nullptr;
@@ -532,7 +558,7 @@ void* findMethod(const std::string& text, std::size_t arguments, std::string* er
         void* signature = g_api.method_signature(method);
         const std::string desc = "(" + (signature ? owned(g_api.signature_get_desc(signature, 0)) : std::string()) + ")";
         seen += (seen.empty() ? "" : ", ") + m.method + desc;
-        if (!m.parameters.empty() ? desc == m.parameters
+        if (!m.parameters.empty() ? desc == m.parameters || plainParameters(desc) == plainParameters(m.parameters)
                                   : signature && g_api.signature_get_param_count(signature) == arguments) {
             found.push_back(method);
         }
