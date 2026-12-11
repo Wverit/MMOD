@@ -28,6 +28,19 @@ QString cheatLibraryFolder();
 // A cheat from a .lua file's text (its name from `fallbackName` unless a "-- name:" line gives one).
 LibraryCheat cheatFromLua(const QString& text, const QString& fallbackName);
 
+// A number a Lua cheat lets the player change: a line
+//   local times = 0.33  -- setting: Gravity (times the game's)
+// The Scripts tab shows a number box for it ("Gravity (times the game's)") that rewrites the
+// number. It's plain Lua, so it runs the same everywhere (trainers keep the number it had).
+struct CheatSetting {
+    QString variable;  // "times"
+    QString label;     // "Gravity (times the game's)"
+    double value = 0;
+};
+QList<CheatSetting> cheatSettings(const QString& script);
+// The script with that setting's number changed (as it was if it has no such setting).
+QString withCheatSetting(const QString& script, const QString& variable, double value);
+
 // Scripts tab > Cheat library…: the cheats, each one's script, and adding it to the Scripts tab
 // (where it's switched on and off, and saved with the project).
 class CheatLibraryDialog final : public QDialog {

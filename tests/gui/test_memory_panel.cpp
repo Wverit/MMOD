@@ -47,6 +47,7 @@
 #include "address_list.hpp"
 #include "dissect_panel.hpp"
 #include "scripts_panel.hpp"
+#include "cheat_library.hpp"
 #include "hex_view.hpp"
 #include "game_clock.hpp"
 #include "decompile_panel.hpp"
@@ -543,6 +544,38 @@ void MemoryPanelTest::luaScripts() {
     QTRY_VERIFY_WITH_TIMEOUT(scripts->runConsole(QStringLiteral("assert(unreal.characterSpeed() == 2)")), 3000);
     QVERIFY(scripts->setEnabled(faster, false, &error));
     QVERIFY(scripts->runConsole(QStringLiteral("assert(unreal.characterSpeed() == 1)")));
+
+    // A cheat's setting: the "-- setting:" line read and rewritten...
+    const QString sample = QStringLiteral("local a = 1\nlocal times = 0.33  -- setting: Gravity (times the game's)\n"
+                                          "local n = -2 -- setting: Count\nlocal b = 3 -- not one\n");
+    const auto found = mmod::app::cheatSettings(sample);
+    QCOMPARE(found.size(), 2);
+    QCOMPARE(found[0].variable, QStringLiteral("times"));
+    QCOMPARE(found[0].label, QStringLiteral("Gravity (times the game's)"));
+    QCOMPARE(found[0].value, 0.33);
+    QCOMPARE(found[1].value, -2.0);
+    QCOMPARE(mmod::app::withCheatSetting(sample, QStringLiteral("times"), 2.5),
+             QString(sample).replace(QStringLiteral("= 0.33"), QStringLiteral("= 2.5")));
+    QCOMPARE(mmod::app::withCheatSetting(sample, QStringLiteral("b"), 9), sample);  // not a setting
+    // ...as a number box in the Scripts tab: the library's Gravity at a third, then (changed while
+    // it runs) started again at twice the game's, and the game's own back when it's stopped.
+    const auto library = mmod::app::cheatLibrary();
+    const auto gravityCheat = std::find_if(library.begin(), library.end(), [](const auto& c) { return c.name == QStringLiteral("Gravity"); });
+    QVERIFY(gravityCheat != library.end());
+    const QString gravity = scripts->addScript(gravityCheat->name, gravityCheat->script, true);
+    scripts->select(gravity);
+    auto* box = scripts->findChild<QDoubleSpinBox*>(QStringLiteral("scriptSetting_times"));
+    QVERIFY(box && box->isVisibleTo(scripts));
+    QCOMPARE(box->value(), 0.33);
+    QVERIFY2(scripts->setEnabled(gravity, true, &error), qPrintable(error));
+    const QString scale = QStringLiteral("player.CharacterMovement.GravityScale");
+    QVERIFY(scripts->runConsole(QStringLiteral("assert(math.abs(unreal.read('%1') - 0.33) < 0.001)").arg(scale)));
+    box->setValue(2);
+    QVERIFY(scripts->isEnabled(gravity));
+    QVERIFY(scripts->scripts().last().text.contains(QStringLiteral("local times = 2  -- setting:")));
+    QVERIFY(scripts->runConsole(QStringLiteral("assert(unreal.read('%1') == 2)").arg(scale)));
+    QVERIFY(scripts->setEnabled(gravity, false, &error));
+    QVERIFY(scripts->runConsole(QStringLiteral("assert(unreal.read('%1') == 1)").arg(scale)));
     window.newProject();
 }
 

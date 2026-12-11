@@ -770,6 +770,13 @@ const FakeUnreal& build_fake_unreal() {
         put<float>(movement, 0x214, 420.0f);   // JumpZVelocity
         put<float>(movement, 0x218, 1.0f);     // GravityScale
         put<std::int32_t>(pawn, 0x4F8, 1);     // JumpMaxCount
+        // AActor.bCanBeDamaged: one bit of a byte of bits, as the engine keeps it (on).
+        std::uint8_t* damaged = add_property(actor, "bCanBeDamaged", "BoolProperty", 0x5A, 1);
+        put<std::uint8_t>(damaged, kExtra, 1);         // FieldSize
+        put<std::uint8_t>(damaged, kExtra + 1, 0);     // ByteOffset
+        put<std::uint8_t>(damaged, kExtra + 2, 0x04);  // ByteMask
+        put<std::uint8_t>(damaged, kExtra + 3, 0x04);  // FieldMask
+        put<std::uint8_t>(pawn, 0x5A, 0x04 | 0x01);    // on, beside another bit that stays as it is
         put<void*>(pawn, 0x4D0, movement);
         put<std::uint8_t>(pawn, kCollision, 1);
         g_set_mode = object("SetMovementMode", function_class, movement_class, 0xE0);

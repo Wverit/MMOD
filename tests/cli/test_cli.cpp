@@ -336,8 +336,9 @@ void CliTest::exportTrainer() {
     r = cli({"cheat_library"});
     QVERIFY2(r.exit == 0 && r.out.contains("Super jump") && r.out.contains("Slow motion"), qPrintable(r.out + r.err));
     for (const QString& name : {QStringLiteral("Fly"), QStringLiteral("Slow motion"), QStringLiteral("Double speed"),
-                                QStringLiteral("Fast character"), QStringLiteral("Super jump"), QStringLiteral("Moon gravity"),
-                                QStringLiteral("Many jumps"), QStringLiteral("Save spot and go back"), QStringLiteral("Show FPS")}) {
+                                QStringLiteral("Fast character"), QStringLiteral("Super jump"), QStringLiteral("Gravity"),
+                                QStringLiteral("Many jumps"), QStringLiteral("No damage"), QStringLiteral("Save spot and go back"),
+                                QStringLiteral("Show FPS")}) {
         r = cli({"cheat_library", "name=" + name});
         QVERIFY2(r.exit == 0, qPrintable(name + ": " + r.out + r.err));
         const QString script = r.out.section('\n', 1);
@@ -345,8 +346,14 @@ void CliTest::exportTrainer() {
         QVERIFY2(r.exit == 0 && !r.out.contains("error", Qt::CaseInsensitive), qPrintable(name + ": " + r.out + r.err));
         QVERIFY2(cli({"undo"}).exit == 0, qPrintable(name));
     }
+    // Each put back what it changed (No damage: only its own bit of the byte).
+    r = cli({"run_lua",
+             "print(unreal.read('player.CharacterMovement.GravityScale'), unreal.read('player.JumpMaxCount'), "
+             "unreal.read('player.bCanBeDamaged'))",
+             "Put back", "Testing the cheat library"});
+    QVERIFY2(r.exit == 0 && r.out.contains("1.0\t1\ttrue"), qPrintable(r.out + r.err));
     const QString fromLibrary = dir.filePath(QStringLiteral("library trainer.exe"));
-    r = cli({"export_trainer", fromLibrary, "Testing", "library=Super jump", "library=Moon gravity"});
+    r = cli({"export_trainer", fromLibrary, "Testing", "library=Super jump", "library=Gravity"});
     QVERIFY2(r.exit == 0, qPrintable(r.out + r.err));
     const auto librarySpec = mmod::trainer::embedded_spec(fromLibrary.toStdWString(), &error);
     QVERIFY(librarySpec && librarySpec->cheats.size() == 2);
@@ -1398,7 +1405,9 @@ void CliTest::unityIl2cppGame() {
 
     // The cheat library's Unity cheats run in the game, and undoing them puts things back.
     for (const QString& name : {QStringLiteral("Slow motion (Unity)"), QStringLiteral("Double speed (Unity)"),
-                                QStringLiteral("Moon gravity (Unity)"), QStringLiteral("Save spot and go back (Unity)")}) {
+                                QStringLiteral("Gravity (Unity)"), QStringLiteral("Save spot and go back (Unity)"),
+                                QStringLiteral("Pause key (Unity)"), QStringLiteral("Free mouse (Unity)"),
+                                QStringLiteral("Field of view (Unity)")}) {
         r = cli({"cheat_library", "name=" + name});
         QVERIFY2(r.exit == 0, qPrintable(name + ": " + r.out + r.err));
         const QString script = r.out.section('\n', 1);
@@ -1410,6 +1419,12 @@ void CliTest::unityIl2cppGame() {
              "print(mono.call('UnityEngine.Time:get_timeScale'), mono.call('UnityEngine.Physics:get_gravity'))",
              "Speed and gravity", "Testing the cheat library"});
     QVERIFY2(r.exit == 0 && r.out.contains("1\t(0.00, -9.81, 0.00)"), qPrintable(r.out + r.err));
+    r = cli({"run_lua",
+             "local _, cam = mono.call('UnityEngine.Camera:get_main')\n"
+             "print(mono.call('UnityEngine.Cursor:get_lockState'), mono.call('UnityEngine.Cursor:get_visible'), "
+             "mono.callOn(cam, 'UnityEngine.Camera:get_fieldOfView'))",
+             "Mouse and view", "Testing the cheat library"});
+    QVERIFY2(r.exit == 0 && r.out.contains("1\t0\t"), qPrintable(r.out + r.err));  // held and hidden again
     auto process = mmod::Process::open(pid);
     QVERIFY(cli({"detach"}).exit == 0);
     QTRY_VERIFY_WITH_TIMEOUT(!mmod::helper_loaded(process), 5000);

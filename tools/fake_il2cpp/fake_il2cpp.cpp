@@ -257,6 +257,10 @@ void* timeScale(void*, void**, void**);
 void* setTimeScale(void*, void** params, void**);
 void* gravity(void*, void**, void**);
 void* setGravity(void*, void** params, void**);
+void* cursorLock(void*, void**, void**);
+void* setCursorLock(void*, void** params, void**);
+void* cursorVisible(void*, void**, void**);
+void* setCursorVisible(void*, void** params, void**);
 void* callTakeDamage(void* self, void** params, void**);
 void* sceneCount(void*, void**, void**);
 void* sceneAt(void*, void** params, void**);
@@ -340,6 +344,10 @@ struct World {
     Class resources{"UnityEngine", "Resources", &unity, 0x02000010, &object, nullptr, kHeader, false, nullptr, {}, {}};
     Class systemType{"System", "Type", &corlib, 0x02000007, &object, nullptr, kHeader, false, nullptr, {}, {}};
     Class quaternion{"UnityEngine", "Quaternion", &unity, 0x02000011, nullptr, nullptr, kHeader + 16, true, nullptr, {}, {}};
+    // The mouse pointer: held in the window and hidden, as in most first-person games.
+    Class cursor{"UnityEngine", "Cursor", &unity, 0x02000012, &object, nullptr, kHeader, false, nullptr, {}, {}};
+    std::int32_t cursor_lock = 1;  // CursorLockMode.Locked
+    std::int32_t cursor_visible = 0;
     std::vector<GameObjectObject*> assets;  // loaded but in no scene: the prefab Crate and its Lid
     float time_scale = 1.0f;
     float gravity_now[3] = {0.0f, -9.81f, 0.0f};
@@ -363,7 +371,7 @@ struct World {
         for (Class* c : {&object, &string, &player, &inventory, &manager, &difficulty, &settings, &obf, &int32_box, &vec2,
                          &uobject, &gameObject, &component, &transform, &vector3, &sceneStruct, &sceneManager, &array,
                          &healthComponent, &behaviour, &camera, &renderTexture, &physics, &time, &single_box, &light,
-                         &renderSettings, &resources, &quaternion, &systemType}) {
+                         &renderSettings, &resources, &quaternion, &systemType, &cursor}) {
             c->type = {c->value_type ? 0x11 : 0x12, nullptr, c};
         }
         object.type.name = "System.Object";
@@ -379,7 +387,9 @@ struct World {
         settings.flags = 0x100002;
         corlib.classes = {&object, &string, &int32_box, &array, &single_box};
         unity.classes = {&uobject, &gameObject, &component, &transform, &vector3, &sceneStruct, &sceneManager,
-                         &behaviour, &camera, &renderTexture, &physics, &time, &light, &renderSettings, &resources, &quaternion};
+                         &behaviour, &camera, &renderTexture, &physics, &time, &light, &renderSettings, &resources, &quaternion,
+                         &cursor};
+        cursor.type.name = "UnityEngine.Cursor";
         resources.type.name = "UnityEngine.Resources";
         quaternion.type.name = "UnityEngine.Quaternion";
         systemType.type.name = "System.Type";
@@ -456,6 +466,10 @@ struct World {
             m(uobject, "Destroy", &nothing, {&uobject.type}, 0x96, &objectDestroy);
             m(time, "get_timeScale", &single, {}, 0x896, &timeScale);
             m(time, "set_timeScale", &nothing, {&single}, 0x896, &setTimeScale);
+            m(cursor, "get_lockState", &int32, {}, 0x896, &cursorLock);
+            m(cursor, "set_lockState", &nothing, {&int32}, 0x896, &setCursorLock);
+            m(cursor, "get_visible", &boolean, {}, 0x896, &cursorVisible);
+            m(cursor, "set_visible", &nothing, {&boolean}, 0x896, &setCursorVisible);
             m(physics, "get_gravity", &vector3.type, {}, 0x896, &gravity);
             m(physics, "set_gravity", &nothing, {&vector3.type}, 0x896, &setGravity);
             m(physics, "Raycast", &boolean, {&vector3.type, &vector3.type, &object.type, &single, &int32, &int32}, 0x96, &physicsRaycast);
@@ -900,6 +914,16 @@ void* callVector3ToString(void* self, void**, void**) {
     wchar_t text[96];
     swprintf(text, 96, L"(%.2f, %.2f, %.2f)", v[0], v[1], v[2]);
     return newString(text);
+}
+void* cursorLock(void*, void**, void**) { return new BoxObject{&world().int32_box, nullptr, world().cursor_lock}; }
+void* setCursorLock(void*, void** params, void**) {
+    world().cursor_lock = *static_cast<std::int32_t*>(params[0]);
+    return nullptr;
+}
+void* cursorVisible(void*, void**, void**) { return new BoxObject{&world().int32_box, nullptr, world().cursor_visible}; }
+void* setCursorVisible(void*, void** params, void**) {
+    world().cursor_visible = *static_cast<std::uint8_t*>(params[0]);
+    return nullptr;
 }
 void* timeScale(void*, void**, void**) { return new FloatBox{&world().single_box, nullptr, world().time_scale}; }
 void* setTimeScale(void*, void** params, void**) {

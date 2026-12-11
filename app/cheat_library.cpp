@@ -9,6 +9,7 @@
 #include <QListWidget>
 #include <QPlainTextEdit>
 #include <QPushButton>
+#include <QRegularExpression>
 #include <QSplitter>
 #include <QStandardPaths>
 #include <QUrl>
@@ -40,32 +41,51 @@ QList<LibraryCheat> builtIns() {
                        "  if up ~= down then unreal.flyVertical(up and 1 or -1) end\n"
                        "end)\n"
                        "function onDisable() unreal.fly(false) end\n"));
-    add(QStringLiteral("Slow motion"), QStringLiteral("Unreal: the whole world at half speed."),
-        QStringLiteral("local before = unreal.gameSpeed() or 1\n"
-                       "unreal.setGameSpeed(0.5)\n"
+    add(QStringLiteral("Slow motion"), QStringLiteral("Unreal: the whole world slower (half speed; the speed is a setting)."),
+        QStringLiteral("local speed = 0.5  -- setting: Speed (times normal)\n"
+                       "local before = unreal.gameSpeed() or 1\n"
+                       "unreal.setGameSpeed(speed)\n"
                        "function onDisable() unreal.setGameSpeed(before) end\n"));
-    add(QStringLiteral("Double speed"), QStringLiteral("Unreal: the whole world twice as fast."),
-        QStringLiteral("local before = unreal.gameSpeed() or 1\n"
-                       "unreal.setGameSpeed(2)\n"
+    add(QStringLiteral("Double speed"), QStringLiteral("Unreal: the whole world faster (twice; the speed is a setting)."),
+        QStringLiteral("local speed = 2  -- setting: Speed (times normal)\n"
+                       "local before = unreal.gameSpeed() or 1\n"
+                       "unreal.setGameSpeed(speed)\n"
                        "function onDisable() unreal.setGameSpeed(before) end\n"));
-    add(QStringLiteral("Fast character"), QStringLiteral("Unreal: only you move twice as fast (the world doesn't)."),
-        QStringLiteral("local before = unreal.characterSpeed() or 1\n"
-                       "assert(unreal.setCharacterSpeed(2))\n"
+    add(QStringLiteral("Fast character"),
+        QStringLiteral("Unreal: only you move faster, the world doesn't (twice as fast; how fast is a setting)."),
+        QStringLiteral("local speed = 2  -- setting: Speed (times normal)\n"
+                       "local before = unreal.characterSpeed() or 1\n"
+                       "assert(unreal.setCharacterSpeed(speed))\n"
                        "function onDisable() unreal.setCharacterSpeed(before) end\n"));
-    add(QStringLiteral("Super jump"), QStringLiteral("Unreal characters: jump three times as high."),
-        QStringLiteral("local path = 'player.CharacterMovement.JumpZVelocity'\n"
+    add(QStringLiteral("Super jump"), QStringLiteral("Unreal characters: jump higher (three times; how high is a setting)."),
+        QStringLiteral("local times = 3  -- setting: Jump (times the game's)\n"
+                       "local path = 'player.CharacterMovement.JumpZVelocity'\n"
                        "local before = assert(unreal.read(path))\n"
-                       "unreal.write(path, before * 3)\n"
+                       "unreal.write(path, before * times)\n"
                        "function onDisable() unreal.write(path, before) end\n"));
-    add(QStringLiteral("Moon gravity"), QStringLiteral("Unreal characters: fall slowly (a third of the gravity)."),
-        QStringLiteral("local path = 'player.CharacterMovement.GravityScale'\n"
+    add(QStringLiteral("Gravity"),
+        QStringLiteral("Unreal characters: your own gravity, as a setting (1 is the game's; 0.33 like the moon, falling "
+                       "slowly; 2 twice as heavy; 0 floats). Only your character: things around you fall as before."),
+        QStringLiteral("local times = 0.33  -- setting: Gravity (times the game's)\n"
+                       "local path = 'player.CharacterMovement.GravityScale'\n"
                        "local before = assert(unreal.read(path))\n"
-                       "unreal.write(path, before / 3)\n"
+                       "unreal.write(path, before * times)\n"
                        "function onDisable() unreal.write(path, before) end\n"));
-    add(QStringLiteral("Many jumps"), QStringLiteral("Unreal characters: jump again in the air (up to 10 times)."),
-        QStringLiteral("local before = assert(unreal.read('player.JumpMaxCount'))\n"
-                       "unreal.write('player.JumpMaxCount', 10)\n"
+    add(QStringLiteral("Many jumps"), QStringLiteral("Unreal characters: jump again in the air (10 jumps; how many is a setting)."),
+        QStringLiteral("local jumps = 10  -- setting: Jumps\n"
+                       "local before = assert(unreal.read('player.JumpMaxCount'))\n"
+                       "unreal.write('player.JumpMaxCount', math.max(1, math.floor(jumps)))\n"
                        "function onDisable() unreal.write('player.JumpMaxCount', before) end\n"));
+    add(QStringLiteral("No damage"),
+        QStringLiteral("Unreal: you take no damage (the engine's own \"can be damaged\" switch on your character). Games "
+                       "that work out damage their own way may still hurt you. Switching it off puts the switch back."),
+        QStringLiteral("local path = 'player.bCanBeDamaged'\n"
+                       "local before = unreal.read(path)\n"
+                       "assert(before ~= nil, \"This game's character has no 'can be damaged' switch\")\n"
+                       "assert(unreal.write(path, false))\n"
+                       "-- Some games switch it back (e.g. after loading): kept off\n"
+                       "createTimer(500, function() if unreal.read(path) then unreal.write(path, false) end end)\n"
+                       "function onDisable() unreal.write(path, before) end\n"));
     add(QStringLiteral("Save spot and go back"),
         QStringLiteral("Unreal: F6 remembers where you are, F7 takes you back there."),
         QStringLiteral("local spot\n"
@@ -100,11 +120,12 @@ QList<LibraryCheat> builtIns() {
                        "  for _, h in ipairs(hidden) do unreal.call(h[1], 'SetVisibility', h[2]) end\n"
                        "end\n"));
     add(QStringLiteral("Wider view"),
-        QStringLiteral("Unreal: a field of view 20 degrees wider than the game's (change the number in the script for "
-                       "more or less). Switching it off gives the game its own back."),
-        QStringLiteral("local pc = 'world.OwningGameInstance.LocalPlayers[0].PlayerController'\n"
+        QStringLiteral("Unreal: a field of view wider than the game's (20 degrees; how much is a setting). Switching it "
+                       "off gives the game its own back."),
+        QStringLiteral("local wider = 20  -- setting: Wider by (degrees)\n"
+                       "local pc = 'world.OwningGameInstance.LocalPlayers[0].PlayerController'\n"
                        "local now = (unreal.call(pc .. '.PlayerCameraManager', 'GetFOVAngle') or ''):match('ReturnValue = (.+)')\n"
-                       "local fov = math.min((tonumber(now) or 90) + 20, 150)\n"
+                       "local fov = math.max(5, math.min((tonumber(now) or 90) + wider, 170))\n"
                        "assert(unreal.call(pc, 'FOV', fov))\n"
                        "print(('Field of view: %g degrees (it was %s)'):format(fov, now or 'unknown'))\n"
                        "function onDisable() unreal.call(pc, 'FOV', 0) end  -- 0: the game's own again\n"));
@@ -134,34 +155,106 @@ QList<LibraryCheat> builtIns() {
 
     // Unity games (Mono or IL2CPP): Unity's own Time and Physics, and the player as MMOD's map
     // finds it. They connect to the game's C# code first (loading MMOD's helper).
-    add(QStringLiteral("Slow motion (Unity)"), QStringLiteral("Unity: the whole game at half speed (Time.timeScale)."),
-        QStringLiteral("assert(mono.connect())\n"
+    add(QStringLiteral("Slow motion (Unity)"),
+        QStringLiteral("Unity: the whole game slower (half speed; the speed is a setting; Time.timeScale)."),
+        QStringLiteral("local speed = 0.5  -- setting: Speed (times normal)\n"
+                       "assert(mono.connect())\n"
                        "local now = mono.call('UnityEngine.Time:get_timeScale') or ''\n"
                        "local before = tonumber((now:gsub(',', '.'))) or 1  -- '0,5' in some languages\n"
-                       "assert(mono.call('UnityEngine.Time:set_timeScale', 0.5))\n"
+                       "assert(mono.call('UnityEngine.Time:set_timeScale', speed))\n"
                        "function onDisable() mono.call('UnityEngine.Time:set_timeScale', before) end\n"));
-    add(QStringLiteral("Double speed (Unity)"), QStringLiteral("Unity: the whole game twice as fast (Time.timeScale)."),
-        QStringLiteral("assert(mono.connect())\n"
+    add(QStringLiteral("Double speed (Unity)"),
+        QStringLiteral("Unity: the whole game faster (twice; the speed is a setting; Time.timeScale)."),
+        QStringLiteral("local speed = 2  -- setting: Speed (times normal)\n"
+                       "assert(mono.connect())\n"
                        "local now = mono.call('UnityEngine.Time:get_timeScale') or ''\n"
                        "local before = tonumber((now:gsub(',', '.'))) or 1  -- '0,5' in some languages\n"
-                       "assert(mono.call('UnityEngine.Time:set_timeScale', 2))\n"
+                       "assert(mono.call('UnityEngine.Time:set_timeScale', speed))\n"
                        "function onDisable() mono.call('UnityEngine.Time:set_timeScale', before) end\n"));
-    add(QStringLiteral("Moon gravity (Unity)"),
-        QStringLiteral("Unity: things fall slowly (a third of the gravity). Games that move their player with "
-                       "physics; some games do their own falling. Switching it off puts back the gravity as Unity "
-                       "shows it (to 2 decimals: -9.81 stays -9.81)."),
-        QStringLiteral("assert(mono.connect())\n"
-                       "local now = assert(mono.call('UnityEngine.Physics:get_gravity'))  -- e.g. (0.00, -9.81, 0.00)\n"
-                       "-- In some languages the decimals are commas: (0,00, -9,81, 0,00)\n"
-                       "local parts = {}\n"
-                       "for p in now:gsub('[()]', ''):gmatch('[^ ]+') do\n"
-                       "  parts[#parts + 1] = tonumber((p:gsub(',$', ''):gsub(',', '.')))\n"
+    add(QStringLiteral("Gravity (Unity)"),
+        QStringLiteral("Unity: the game's gravity, as a setting (1 is the game's; 0.33 like the moon, things fall "
+                       "slowly; 2 twice as heavy; 0 everything floats). The whole world's, in 3D and 2D games. Games "
+                       "that do their own falling (many character controllers) aren't changed. Switching it off puts "
+                       "back the gravity as Unity shows it (to 2 decimals: -9.81 stays -9.81)."),
+        QStringLiteral("local times = 0.33  -- setting: Gravity (times the game's)\n"
+                       "assert(mono.connect())\n"
+                       "-- Unity shows it as (0.00, -9.81, 0.00); in some languages (0,00, -9,81, 0,00)\n"
+                       "local function numbers(text)\n"
+                       "  local out = {}\n"
+                       "  for p in (text or ''):gsub('[()]', ''):gmatch('[^ ]+') do\n"
+                       "    out[#out + 1] = tonumber((p:gsub(',$', ''):gsub(',', '.')))\n"
+                       "  end\n"
+                       "  return out\n"
                        "end\n"
-                       "local x, y, z = parts[1], parts[2], parts[3]\n"
-                       "assert(#parts == 3 and x and y and z, 'Unity says the gravity is ' .. now)\n"
-                       "local before = x .. ',' .. y .. ',' .. z\n"
-                       "assert(mono.call('UnityEngine.Physics:set_gravity', (x / 3) .. ',' .. (y / 3) .. ',' .. (z / 3)))\n"
-                       "function onDisable() mono.call('UnityEngine.Physics:set_gravity', before) end\n"));
+                       "local changed = {}\n"
+                       "for _, kind in ipairs({'Physics', 'Physics2D'}) do  -- 3D games, 2D games (some have both)\n"
+                       "  local was = numbers(mono.call('UnityEngine.' .. kind .. ':get_gravity'))\n"
+                       "  if #was >= 2 then\n"
+                       "    local now = {}\n"
+                       "    for i, n in ipairs(was) do now[i] = n * times end\n"
+                       "    if mono.call('UnityEngine.' .. kind .. ':set_gravity', table.concat(now, ',')) then\n"
+                       "      changed[#changed + 1] = {kind, table.concat(was, ',')}\n"
+                       "    end\n"
+                       "  end\n"
+                       "end\n"
+                       "assert(#changed > 0, \"This game's Unity doesn't let MMOD change its gravity\")\n"
+                       "print(('Gravity: %g times the game\\'s'):format(times))\n"
+                       "function onDisable()\n"
+                       "  for _, c in ipairs(changed) do mono.call('UnityEngine.' .. c[1] .. ':set_gravity', c[2]) end\n"
+                       "end\n"));
+    add(QStringLiteral("Pause key (Unity)"),
+        QStringLiteral("Unity: F8 stops the game where it is and starts it again (Time.timeScale), e.g. to look around "
+                       "with the free camera. Switching the cheat off lets the game go on."),
+        QStringLiteral("assert(mono.connect())\n"
+                       "local paused, before = false, 1\n"
+                       "createHotkey('F8', function()\n"
+                       "  if paused then\n"
+                       "    mono.call('UnityEngine.Time:set_timeScale', before)\n"
+                       "    paused = false\n"
+                       "    print('Going on')\n"
+                       "  else\n"
+                       "    before = tonumber(((mono.call('UnityEngine.Time:get_timeScale') or '1'):gsub(',', '.'))) or 1\n"
+                       "    assert(mono.call('UnityEngine.Time:set_timeScale', 0))\n"
+                       "    paused = true\n"
+                       "    print('Paused (F8 again to go on)')\n"
+                       "  end\n"
+                       "end)\n"
+                       "function onDisable() if paused then mono.call('UnityEngine.Time:set_timeScale', before) end end\n"));
+    add(QStringLiteral("Free mouse (Unity)"),
+        QStringLiteral("Unity: the mouse pointer shown and free to leave the game's window, for games that hide and "
+                       "hold it (kept free: games take it again). While it's on, looking around with the mouse may "
+                       "stop working. Switching it off gives the game the pointer back as it was."),
+        QStringLiteral("assert(mono.connect())\n"
+                       "local modes = {None = 0, Locked = 1, Confined = 2}  -- CursorLockMode\n"
+                       "local lock = mono.call('UnityEngine.Cursor:get_lockState')\n"
+                       "local shown = mono.call('UnityEngine.Cursor:get_visible')\n"
+                       "local function free()\n"
+                       "  mono.call('UnityEngine.Cursor:set_lockState', 0)\n"
+                       "  mono.call('UnityEngine.Cursor:set_visible', true)\n"
+                       "end\n"
+                       "assert(mono.call('UnityEngine.Cursor:set_lockState', 0), \"This game's Unity doesn't let MMOD free the mouse\")\n"
+                       "free()\n"
+                       "createTimer(250, free)\n"
+                       "function onDisable()\n"
+                       "  local mode = lock and (modes[lock] or tonumber(lock))\n"
+                       "  if mode then mono.call('UnityEngine.Cursor:set_lockState', mode) end\n"
+                       "  if shown then mono.call('UnityEngine.Cursor:set_visible', shown:lower() == 'true' or shown == '1') end\n"
+                       "end\n"));
+    add(QStringLiteral("Field of view (Unity)"),
+        QStringLiteral("Unity: the main camera's field of view, as a setting (degrees; most games use 60 to 90). Kept "
+                       "there: games that set it back are set again. Switching it off gives the game its own back."),
+        QStringLiteral("local fov = 90  -- setting: Field of view (degrees)\n"
+                       "assert(mono.connect())\n"
+                       "local _, camera = mono.call('UnityEngine.Camera:get_main')\n"
+                       "assert(camera, 'The game has no main camera right now')\n"
+                       "local before = mono.callOn(camera, 'UnityEngine.Camera:get_fieldOfView')\n"
+                       "fov = math.max(5, math.min(fov, 170))\n"
+                       "assert(mono.callOn(camera, 'UnityEngine.Camera:set_fieldOfView', fov))\n"
+                       "print(('Field of view: %g degrees (it was %s)'):format(fov, before or 'unknown'))\n"
+                       "createTimer(100, function() mono.callOn(camera, 'UnityEngine.Camera:set_fieldOfView', fov) end)\n"
+                       "function onDisable()\n"
+                       "  if before then mono.callOn(camera, 'UnityEngine.Camera:set_fieldOfView', (before:gsub(',', '.'))) end\n"
+                       "end\n"));
     add(QStringLiteral("Save spot and go back (Unity)"),
         QStringLiteral("Unity: F6 remembers where you are, F7 takes you back there (the player as the map finds it)."),
         QStringLiteral("assert(mono.connect())\n"
@@ -231,6 +324,39 @@ LibraryCheat cheatFromLua(const QString& text, const QString& fallbackName) {
         if (t.startsWith(QStringLiteral("-- description:"), Qt::CaseInsensitive)) c.description = t.mid(15).trimmed();
     }
     return c;
+}
+
+namespace {
+// "local <variable> = <number>  -- setting: <label>", a line of its own.
+const QRegularExpression& settingLine() {
+    static const QRegularExpression re(
+        QStringLiteral(R"(^([ \t]*local[ \t]+([A-Za-z_]\w*)[ \t]*=[ \t]*)(-?(?:\d+\.?\d*|\.\d+)(?:[eE][-+]?\d+)?)([ \t]*--[ \t]*setting:[ \t]*([^\r\n]*?)[ \t]*)$)"),
+        QRegularExpression::MultilineOption);
+    return re;
+}
+}  // namespace
+
+QList<CheatSetting> cheatSettings(const QString& script) {
+    QList<CheatSetting> out;
+    auto it = settingLine().globalMatch(script);
+    while (it.hasNext()) {
+        const auto m = it.next();
+        const QString label = m.captured(5).isEmpty() ? m.captured(2) : m.captured(5);
+        out.append({m.captured(2), label, m.captured(3).toDouble()});
+    }
+    return out;
+}
+
+QString withCheatSetting(const QString& script, const QString& variable, double value) {
+    QString out = script;
+    auto it = settingLine().globalMatch(script);
+    while (it.hasNext()) {
+        const auto m = it.next();
+        if (m.captured(2) != variable) continue;
+        out.replace(m.capturedStart(3), m.capturedLength(3), QString::number(value, 'g', 10));
+        break;
+    }
+    return out;
 }
 
 QList<LibraryCheat> cheatLibrary() {

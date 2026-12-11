@@ -3,6 +3,7 @@
 
 #include <QAction>
 #include <QApplication>
+#include <QDoubleSpinBox>
 #include <QFontDatabase>
 #include <QHBoxLayout>
 #include <QInputDialog>
@@ -16,6 +17,7 @@
 #include <QPlainTextEdit>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QSignalBlocker>
 #include <QSplitter>
 #include <QSyntaxHighlighter>
 #include <QTextBlock>
@@ -367,6 +369,12 @@ ScriptsPanel::ScriptsPanel(QWidget* parent) : QWidget(parent), lua_(std::make_sh
     editor_->setTabStopDistance(editor_->fontMetrics().horizontalAdvance(QLatin1Char(' ')) * 2);
     highlighter_ = new ScriptHighlighter(editor_->document());
     rightLayout->addWidget(editor_, 3);
+    settings_ = new QWidget(this);
+    settings_->setObjectName(QStringLiteral("scriptSettings"));
+    new QHBoxLayout(settings_);
+    settings_->layout()->setContentsMargins(0, 0, 0, 0);
+    settings_->hide();
+    rightLayout->addWidget(settings_);
     auto* buttons = new QHBoxLayout;
     checkButton_ = new QPushButton(tr("Check"));
     checkButton_->setObjectName(QStringLiteral("scriptCheckButton"));
@@ -450,6 +458,7 @@ ScriptsPanel::ScriptsPanel(QWidget* parent) : QWidget(parent), lua_(std::make_sh
         if (i >= 0 && scripts_[i].text != editor_->toPlainText()) {
             scripts_[i].text = editor_->toPlainText();
             emit scriptsChanged();
+            showSettings();
         }
     });
     updateControls();
@@ -829,7 +838,78 @@ void ScriptsPanel::showSelected() {
     editor_->setEnabled(i >= 0);
     filling_ = false;
     status_->clear();
+    showSettings();
     updateControls();
+}
+
+void ScriptsPanel::showSettings() {
+    const int i = indexOf(current_);
+    const QList<CheatSetting> settings = i >= 0 && scripts_[i].lua ? cheatSettings(scripts_[i].text) : QList<CheatSetting>();
+    QString shown = current_;
+    for (const auto& s : settings) shown += QLatin1Char('\n') + s.variable + QLatin1Char('\t') + s.label;
+    auto* layout = static_cast<QHBoxLayout*>(settings_->layout());
+    if (shown == settingsShown_) {
+        // The same settings: only numbers changed by hand in the editor are shown.
+        for (const auto& s : settings) {
+            auto* box = settings_->findChild<QDoubleSpinBox*>(QStringLiteral("scriptSetting_") + s.variable);
+            if (box && !box->hasFocus() && box->value() != s.value) {
+                const QSignalBlocker block(box);
+                box->setValue(s.value);
+            }
+        }
+        return;
+    }
+    settingsShown_ = shown;
+    while (QLayoutItem* item = layout->takeAt(0)) {
+        delete item->widget();
+        delete item;
+    }
+    for (const auto& s : settings) {
+        auto* label = new QLabel(s.label + QLatin1Char(':'), settings_);
+        auto* box = new QDoubleSpinBox(settings_);
+        box->setObjectName(QStringLiteral("scriptSetting_") + s.variable);
+        box->setRange(-1e6, 1e6);
+        box->setDecimals(3);
+        box->setStepType(QAbstractSpinBox::AdaptiveDecimalStepType);
+        box->setKeyboardTracking(false);  // a change when Enter is pressed or the box is left, not per key
+        box->setValue(s.value);
+        box->setToolTip(tr("Changes the number in the script (the line with \"setting:\"); a running script starts "
+                           "again with it."));
+        const QString variable = s.variable;
+        connect(box, &QDoubleSpinBox::valueChanged, this, [this, variable](double v) { settingChanged(variable, v); });
+        layout->addWidget(label);
+        layout->addWidget(box);
+    }
+    layout->addStretch(1);
+    settings_->setVisible(!settings.isEmpty());
+}
+
+void ScriptsPanel::settingChanged(const QString& variable, double value) {
+    const int i = indexOf(current_);
+    if (i < 0) return;
+    const QString text = withCheatSetting(scripts_[i].text, variable, value);
+    if (text == scripts_[i].text) return;
+    const QString name = scripts_[i].name;
+    const bool running = scripts_[i].enabled;
+    // The editor shows the new number (its cursor kept); the boxes stay as they are.
+    scripts_[i].text = text;
+    filling_ = true;
+    const int at = editor_->textCursor().position();
+    editor_->setPlainText(text);
+    QTextCursor cursor = editor_->textCursor();
+    cursor.setPosition(std::min(at, static_cast<int>(text.size())));
+    editor_->setTextCursor(cursor);
+    filling_ = false;
+    emit scriptsChanged();
+    if (running) {
+        QString error;
+        if (!setEnabled(name, false, &error) || !setEnabled(name, true, &error)) {
+            showProblem(tr("%1 didn't start again with the new setting: %2").arg(name, error), 0);
+        } else {
+            status_->setStyleSheet(QString());
+            status_->setText(tr("Running again with the new setting."));
+        }
+    }
 }
 
 void ScriptsPanel::saveEditor() {

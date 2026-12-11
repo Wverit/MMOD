@@ -2,6 +2,18 @@
 
 ## Next
 
+- **Cheat settings:** a library cheat's numbers are boxes under it in the Scripts tab: how strong
+  the gravity, how fast Slow motion, Double speed and Fast character are, how high Super jump, how
+  many jumps, how much wider the view. Changing one while the cheat runs starts it again with the
+  new number; trainers get the number it had. Your own cheats get a box from a line like
+  `local times = 0.33  -- setting: Gravity (times the game's)`.
+- **Gravity you choose** (cheat library): **Gravity (Unity)** (the whole world's, in 3D and 2D
+  games) and **Gravity** for Unreal characters, in place of Moon gravity (a third is still where
+  they start).
+- **More cheats:** for Unity games **Pause key** (F8 stops the game and starts it again), **Free
+  mouse** (the pointer shown and let out of the window, for games that hold it) and **Field of
+  view**; for Unreal games **No damage** (the engine's own "can be damaged" switch).
+
 - **Spawn… for Unity games** (Unity tab, Scene page): a copy of a loaded prefab, or (right-click)
   of an object in the scene, placed where the camera looks, on the floor, and taken out again.
   **Also prefabs the game hasn't loaded yet** lists every prefab in the game's Resources folders,

@@ -102,6 +102,10 @@ private:
     void luaScriptRan(const QString& owner, const QString& code);  // list scripts run from elsewhere
     int indexOfOwner(const QString& owner, bool lua) const;
     void newScript(bool lua, const QString& starter = {});
+    // The selected Lua script's settings ("-- setting:" lines, see cheatSettings) as number boxes;
+    // rebuilt only when which settings it has changes (not while one is being typed in).
+    void showSettings();
+    void settingChanged(const QString& variable, double value);
 
     mmod::Process* process_ = nullptr;
     mmod::ModuleMap modules_;
@@ -119,6 +123,8 @@ private:
     QPlainTextEdit* log_ = nullptr;
     QLineEdit* console_ = nullptr;
     QLabel* status_ = nullptr;
+    QWidget* settings_ = nullptr;
+    QString settingsShown_;  // which settings the boxes are for (script and variables)
     QPushButton* newButton_ = nullptr;
     QPushButton* deleteButton_ = nullptr;
     QPushButton* checkButton_ = nullptr;

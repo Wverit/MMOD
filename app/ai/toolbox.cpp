@@ -217,9 +217,11 @@ QJsonArray Toolbox::definitions() {
                       schema({{"path", stringProp("Where to save it, e.g. C:/Users/me/Desktop/Game.usmap")}}, {"path"})));
     tools.append(tool("cheat_library",
                       "The cheat library: ready-made Lua cheats (MMOD's own for Unreal games, such as Fly, Slow motion, "
-                      "Super jump, and for Unity games, such as Slow motion (Unity) and Moon gravity (Unity), and the user's own .lua files in their Cheats folder), each with its name, what it "
+                      "Super jump, and for Unity games, such as Slow motion (Unity) and Gravity (Unity), and the user's own .lua files in their Cheats folder), each with its name, what it "
                       "does and its script. Put them in a trainer with export_trainer library=[names], or run one with "
-                      "run_lua. Reads only.",
+                      "run_lua. A line like `local times = 0.33  -- setting: Gravity (times the game's)` is a setting "
+                      "the user changes in the Scripts tab; to run one with another value, change that number in the "
+                      "script first. Reads only.",
                       schema({{"name", stringProp("One cheat's name: its whole script")}})));
     tools.append(tool("diagnose",
                       "A report on what MMOD can do in the attached game and, for what it can't, why: the engine and "
