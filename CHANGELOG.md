@@ -1,6 +1,6 @@
 # Changes
 
-## Next
+## 1.7.0 (2026-12-10)
 
 - **Save file editor: Unreal saves by name.** Unreal's own save files (`.sav`, Unreal 4 and 5,
   including the new layout from Unreal 5.4) open on the Values tab as named values: whole numbers,
@@ -23,7 +23,7 @@
   the status line says so.
 - **Fix: Unity's free camera lost the game's effects in URP games** (bloom, colour grading): it
   now takes the game camera's URP settings.
-- **Spawn… (Unreal tab):** puts a new object in front of the player (the engine's own spawning),
+- **Spawn… (Unreal tab):** puts a new object where the player is looking (the engine's own spawning),
   and takes it out again: any loaded class, or any Blueprint class in the game's list of assets
   (the engine's asset registry), loaded first. Agents: `unreal_spawn_classes` (`all=true` for the
   ones not loaded), `unreal_spawn` (a name or a class path). It's placed on the floor where the
