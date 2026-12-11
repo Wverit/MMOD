@@ -268,6 +268,8 @@ public:
     std::optional<std::vector<SceneNode>> scene_prefabs(std::string_view text, int most, std::string* error = nullptr);
     std::optional<SceneNode> scene_spawn(std::int32_t id, double metres, std::string* error = nullptr);
     bool scene_destroy(std::int32_t id, std::string* error = nullptr);
+    // A prefab from the game's Resources folders (a path from unity::resource_prefabs), loaded.
+    std::optional<SceneNode> scene_load(std::string_view path, std::string* error = nullptr);
     // The active objects of every scene down to `levels` below the top, nearest the top first, in
     // one call on one of the game's frames (the map). Stops at `most` objects or after `ms` of the
     // game's time (*cut says so).

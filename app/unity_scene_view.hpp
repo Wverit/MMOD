@@ -77,6 +77,10 @@ public:
     // on the floor; what was placed can be taken out again.
     QDialog* openSpawn();
     std::optional<qint32> spawnCopy(qint32 id, const QString& name, double metres, QString* error = nullptr);
+    // The same for a prefab in the game's Resources folders, by its path (loaded first).
+    std::optional<qint32> spawnResource(const QString& path, double metres, QString* error = nullptr);
+    // Every prefab in the game's Resources folders (read from its files once per game), whose path has `text`.
+    QStringList resourcePrefabs(const QString& text, QString* error = nullptr);
     bool removeSpawned(qint32 id, QString* error = nullptr);
     const std::vector<std::pair<qint32, QString>>& spawned() const { return spawned_; }
 
@@ -100,6 +104,7 @@ private:
     QPointer<QDialog> spawnDialog_;                       // closed when the game changes
     std::vector<std::pair<qint32, QString>> spawned_;     // copies placed with Spawn…, and their names
     QString lastSpawnText_;                               // where the last copy went (the dialog's status)
+    std::optional<QStringList> resources_;                // the game's Resources prefabs, read once per game
     QCheckBox* freeCamBox_ = nullptr;
     QCheckBox* pauseBox_ = nullptr;
     // Photo tools: the free camera's view and the scene's sun.

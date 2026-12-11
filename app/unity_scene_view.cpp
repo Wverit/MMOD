@@ -16,6 +16,7 @@
 #include <QMessageBox>
 #include <QPushButton>
 #include <QRegularExpression>
+#include <QSet>
 #include <QSignalBlocker>
 #include <QSlider>
 #include <QTimer>
@@ -26,6 +27,8 @@
 #include <mmod/core/helper.hpp>
 #include <mmod/core/live_view.hpp>
 #include <mmod/core/mono.hpp>
+#include <mmod/core/process.hpp>
+#include <mmod/core/unity_resources.hpp>
 
 #include <QDateTime>
 #include <QImage>
@@ -266,6 +269,7 @@ void UnitySceneView::setClient(std::shared_ptr<mmod::mono::Client> client) {
     client_ = std::move(client);
     if (spawnDialog_) spawnDialog_->close();  // about the old connection
     spawned_.clear();
+    resources_.reset();
     tree_->clear();
     spawnButton_->setEnabled(client_ != nullptr);
     refresh_->setEnabled(client_ != nullptr);
@@ -361,6 +365,43 @@ std::optional<qint32> UnitySceneView::spawnCopy(qint32 id, const QString& name, 
     return copy->id;
 }
 
+std::optional<qint32> UnitySceneView::spawnResource(const QString& path, double metres, QString* error) {
+    if (!client_) {
+        if (error) *error = tr("Connect to the game's C# code first.");
+        return std::nullopt;
+    }
+    std::string e;
+    const auto prefab = client_->scene_load(path.toStdString(), &e);
+    if (!prefab) {
+        if (error) *error = QString::fromStdString(e);
+        return std::nullopt;
+    }
+    return spawnCopy(prefab->id, QString::fromStdString(prefab->name), metres, error);
+}
+
+QStringList UnitySceneView::resourcePrefabs(const QString& text, QString* error) {
+    if (!resources_) {
+        if (!process_) {
+            if (error) *error = tr("Attach to the game first.");
+            return {};
+        }
+        std::string e;
+        const auto paths = mmod::unity::resource_prefabs(mmod::unity::data_folder(process_->path()), &e);
+        if (paths.empty() && !e.empty()) {
+            if (error) *error = QString::fromStdString(e);
+            return {};
+        }
+        QStringList all;
+        for (const auto& p : paths) all << QString::fromStdString(p);
+        resources_ = all;
+    }
+    QStringList out;
+    for (const QString& p : *resources_) {
+        if (text.isEmpty() || p.contains(text, Qt::CaseInsensitive)) out << p;
+    }
+    return out;
+}
+
 bool UnitySceneView::removeSpawned(qint32 id, QString* error) {
     std::string e;
     const bool ok = client_ && client_->scene_destroy(id, &e);
@@ -399,6 +440,12 @@ QDialog* UnitySceneView::openSpawn() {
     row->addWidget(search, 1);
     row->addWidget(find);
     layout->addLayout(row);
+    auto* everything = new QCheckBox(tr("Also prefabs the game hasn't loaded yet (from its Resources folders; loaded when placed)"));
+    everything->setObjectName(QStringLiteral("unitySpawnAllPrefabs"));
+    everything->setToolTip(tr("Every prefab in the game's Resources folders, read from its files. Placing one loads it first, "
+                              "as the game would. Games that keep their things elsewhere (Addressables, asset bundles) "
+                              "only show what's loaded."));
+    layout->addWidget(everything);
     auto* prefabs = new QListWidget;
     prefabs->setObjectName(QStringLiteral("unitySpawnPrefabs"));
     layout->addWidget(prefabs, 1);
@@ -442,18 +489,36 @@ QDialog* UnitySceneView::openSpawn() {
         }
     };
     showPlaced();
-    auto runFind = [this, search, prefabs, status] {
+    auto runFind = [this, search, prefabs, status, everything] {
         prefabs->clear();
         if (!client_) return status->setText(tr("Connect to the game's C# code first."));
         std::string e;
-        const auto found = client_->scene_prefabs(search->text().trimmed().toStdString(), 2000, &e);
+        const QString text = search->text().trimmed();
+        const auto found = client_->scene_prefabs(text.toStdString(), 2000, &e);
         if (!found) return status->setText(QString::fromStdString(e));
+        QSet<QString> loaded;
         for (const auto& node : *found) {
-            auto* item = new QListWidgetItem(QString::fromStdString(node.name), prefabs);
+            const QString name = QString::fromStdString(node.name);
+            loaded.insert(name.toLower());
+            auto* item = new QListWidgetItem(name, prefabs);
             item->setData(Qt::UserRole, node.id);
         }
-        status->setText(found->empty() ? tr("Nothing loaded has that in its name (only what the game has loaded now is listed).")
-                                       : tr("%n prefab(s); pick one and press Place.", nullptr, static_cast<int>(found->size())));
+        int more = 0;
+        if (everything->isChecked()) {
+            QString why;
+            const QStringList all = resourcePrefabs(text, &why);
+            if (all.isEmpty() && !why.isEmpty()) return status->setText(why);
+            for (const QString& path : all) {
+                const QString name = path.section(QLatin1Char('/'), -1);
+                if (loaded.contains(name.toLower()) || more >= 3000) continue;
+                auto* item = new QListWidgetItem(tr("%1 (not loaded)").arg(name), prefabs);
+                item->setData(Qt::UserRole, path);  // a path: loaded when placed
+                item->setToolTip(path);
+                ++more;
+            }
+        }
+        const int total = static_cast<int>(found->size()) + more;
+        status->setText(total == 0 ? tr("Nothing has that in its name.") : tr("%n prefab(s); pick one and press Place.", nullptr, total));
     };
     connect(find, &QPushButton::clicked, dialog, runFind);
     connect(search, &QLineEdit::returnPressed, dialog, runFind);
@@ -461,12 +526,22 @@ QDialog* UnitySceneView::openSpawn() {
         auto* item = prefabs->currentItem();
         if (!item) return status->setText(tr("Pick a prefab first."));
         QString why;
-        if (spawnCopy(item->data(Qt::UserRole).toInt(), item->text(), distance->value(), &why)) {
-            status->setText(lastSpawnText_);
-            showPlaced();
-        } else {
-            status->setText(why);
-        }
+        const QVariant what = item->data(Qt::UserRole);
+        const auto copy = what.typeId() == QMetaType::QString ? spawnResource(what.toString(), distance->value(), &why)
+                                                              : spawnCopy(what.toInt(), item->text(), distance->value(), &why);
+        if (!copy) return status->setText(why);
+        status->setText(lastSpawnText_);
+        showPlaced();
+        // Some games switch off copies they didn't make themselves (networked objects): said so.
+        QTimer::singleShot(800, status, [this, status, id = *copy] {
+            if (!client_) return;
+            std::string e;
+            const auto now = client_->scene_object(id, &e);
+            if (now && !now->active) {
+                status->setText(tr("The game switched the copy off at once: it's an object only the game's own code can make "
+                                   "(often one that's shared online in multiplayer games). Try another."));
+            }
+        });
     };
     connect(place, &QPushButton::clicked, dialog, placeIt);
     connect(prefabs, &QListWidget::itemDoubleClicked, dialog, placeIt);

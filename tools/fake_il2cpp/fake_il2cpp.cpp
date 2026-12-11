@@ -301,6 +301,7 @@ void* findAllObjects(void*, void** params, void**);
 void* goScene(void* self, void**, void**);
 void* objectHideFlags(void*, void**, void**);
 void* objectInstantiate(void*, void** params, void**);
+void* resourcesLoad(void*, void** params, void**);
 
 struct World {
     Image corlib{"mscorlib.dll", "mscorlib.dll"};
@@ -337,6 +338,7 @@ struct World {
     Class renderSettings{"UnityEngine", "RenderSettings", &unity, 0x0200000F, &uobject, nullptr, kHeader, false, nullptr, {}, {}};
     Class single_box{"System", "Single", &corlib, 0x02000006, &object, nullptr, kHeader + 4, true, nullptr, {}, {}};
     Class resources{"UnityEngine", "Resources", &unity, 0x02000010, &object, nullptr, kHeader, false, nullptr, {}, {}};
+    Class systemType{"System", "Type", &corlib, 0x02000007, &object, nullptr, kHeader, false, nullptr, {}, {}};
     Class quaternion{"UnityEngine", "Quaternion", &unity, 0x02000011, nullptr, nullptr, kHeader + 16, true, nullptr, {}, {}};
     std::vector<GameObjectObject*> assets;  // loaded but in no scene: the prefab Crate and its Lid
     float time_scale = 1.0f;
@@ -361,7 +363,7 @@ struct World {
         for (Class* c : {&object, &string, &player, &inventory, &manager, &difficulty, &settings, &obf, &int32_box, &vec2,
                          &uobject, &gameObject, &component, &transform, &vector3, &sceneStruct, &sceneManager, &array,
                          &healthComponent, &behaviour, &camera, &renderTexture, &physics, &time, &single_box, &light,
-                         &renderSettings, &resources, &quaternion}) {
+                         &renderSettings, &resources, &quaternion, &systemType}) {
             c->type = {c->value_type ? 0x11 : 0x12, nullptr, c};
         }
         object.type.name = "System.Object";
@@ -380,6 +382,7 @@ struct World {
                          &behaviour, &camera, &renderTexture, &physics, &time, &light, &renderSettings, &resources, &quaternion};
         resources.type.name = "UnityEngine.Resources";
         quaternion.type.name = "UnityEngine.Quaternion";
+        systemType.type.name = "System.Type";
         quaternion.flags = 0x109;
         quaternion.fields = {{"x", &single, kHeader, 0x06}, {"y", &single, kHeader + 4, 0x06}, {"z", &single, kHeader + 8, 0x06},
                              {"w", &single, kHeader + 12, 0x06}};
@@ -457,6 +460,7 @@ struct World {
             m(physics, "set_gravity", &nothing, {&vector3.type}, 0x896, &setGravity);
             m(physics, "Raycast", &boolean, {&vector3.type, &vector3.type, &object.type, &single, &int32, &int32}, 0x96, &physicsRaycast);
             m(resources, "FindObjectsOfTypeAll", &array.type, {&object.type}, 0x96, &findAllObjects);
+            m(resources, "Load", &uobject.type, {&string.type, &systemType.type}, 0x96, &resourcesLoad);
             m(gameObject, "get_scene", &sceneStruct.type, {}, 0x886, &goScene);
             m(uobject, "get_hideFlags", &int32, {}, 0x886, &objectHideFlags);
             m(uobject, "Instantiate", &uobject.type, {&uobject.type, &vector3.type, &quaternion.type}, 0x96, &objectInstantiate);
@@ -808,6 +812,11 @@ void* findAllObjects(void*, void**, void**) {
         }
     }
     return a;
+}
+// Resources.Load(path, type): the prefab Crate is at "props/crate"; nothing else is.
+void* resourcesLoad(void*, void** params, void**) {
+    const auto* path = static_cast<StringObject*>(params[0]);
+    return path && std::wcscmp(path->chars, L"props/crate") == 0 ? byId(-2001) : nullptr;
 }
 void* goScene(void* self, void**, void**) {
     return new BoxObject{&world().sceneStruct, nullptr, static_cast<GameObjectObject*>(self)->scene};

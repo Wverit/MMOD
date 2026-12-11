@@ -1001,6 +1001,16 @@ std::string scene(Runtime& r, const SceneMethods& m, const std::vector<std::stri
         }
         return out;
     }
+    if (what == "load" && request.size() == 2) {
+        // A prefab from the game's Resources folders, loaded as the game would (its path as
+        // Resources.Load takes it, e.g. "items/crate").
+        if (!m.resourcesLoad) return "error this game's Unity can't load from its Resources folders";
+        void* params[2] = {r.newString(request[1]), r.typeObject(m.gameObject)};
+        void* prefab = nullptr;
+        if (!invokeOk(r, m.resourcesLoad, nullptr, params, &prefab)) return "error Unity couldn't load it (it threw)";
+        if (!prefab) return "error the game has nothing at " + request[1] + " in its Resources folders";
+        return "ok\n" + node(r, m, prefab);
+    }
     if (what == "roots") {
         std::int32_t count = 0;
         if (!intResult(r, m.sceneCount, nullptr, &count)) return "error Unity couldn't say which scenes are loaded";

@@ -781,6 +781,7 @@ void findSceneMethods(call::SceneMethods* m, MonoCalls* runtime) {
     m->findAllObjects = need("UnityEngine.Resources:FindObjectsOfTypeAll", 1, true);
     m->objectScene = need("UnityEngine.GameObject:get_scene", 0, true);
     m->hideFlags = need("UnityEngine.Object:get_hideFlags", 0, true);
+    m->resourcesLoad = need("UnityEngine.Resources:Load(System.String,System.Type)", 2, true);
     m->timeScale = need("UnityEngine.Time:get_timeScale", 0, true);
     m->setTimeScale = need("UnityEngine.Time:set_timeScale", 1, true);
     runtime->getName = need("UnityEngine.Object:get_name", 0);

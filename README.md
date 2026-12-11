@@ -143,7 +143,11 @@ the source and how to contribute.
 - **Spawn… (Unity tab, Scene page):** puts a copy of something the game has loaded where the
   camera looks, on the floor (Unity's own `Object.Instantiate`). **Find** lists the prefabs the game
   has loaded but aren't in the scene (the templates it makes items, enemies and props from); pick
-  one, set how far away it may go, and **Place**. To copy something that's in the scene,
+  one, set how far away it may go, and **Place**. Tick **Also prefabs the game hasn't loaded
+  yet** to list every prefab in the game's Resources folders (read from its files); placing one
+  loads it first (`Resources.Load`), as the game would. Games that keep their things in
+  Addressables or asset bundles only show what's loaded. A copy the game switches off at once
+  (online objects only the game's own code can make) is pointed out. To copy something that's in the scene,
   right-click it in the list > **Spawn a copy where you look**. **Remove** and **Remove all** take
   the copies out again. With the free camera on, copies go where it looks. Some copies need the
   game's own setup and do nothing. Agents: `unity_prefabs`, `unity_spawn` (approved first; undo

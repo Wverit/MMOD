@@ -167,6 +167,7 @@ struct SceneMethods {
     void* findAllObjects = nullptr;    // Resources:FindObjectsOfTypeAll(Type)
     void* objectScene = nullptr;       // GameObject:get_scene (a Scene: its handle, 0 for none)
     void* hideFlags = nullptr;         // Object:get_hideFlags
+    void* resourcesLoad = nullptr;     // Resources:Load(string, Type)
     std::string missing;          // a needed one the game doesn't have ("" if all are there)
 };
 
@@ -180,6 +181,7 @@ struct SceneMethods {
 //   prefabs <text> <most>  -> "ok\n" + the loaded objects in no scene (prefabs) whose name has <text>
 //   spawn <id> <metres>    -> "ok\n" + a copy of the object, put where the camera looks (on the floor)
 //   destroy <id>           -> "ok" (the object taken out)
+//   load <path>            -> "ok\n" + the prefab at that Resources path, loaded (Resources.Load)
 //   walk <levels> <most> <ms> -> "ok\n" + the shown objects, the top first ("+\t1" if cut short)
 //   camera <w> <h> <x,y,z> <vertical fov> <far> -> "ok <object id> <picture id> <camera id>": the map's camera,
 //                             looking straight down (north up), drawing into a w x h picture

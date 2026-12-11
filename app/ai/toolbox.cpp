@@ -20,6 +20,7 @@
 #include <vector>
 
 #include <mmod/core/unreal_call.hpp>
+#include <mmod/core/unity_resources.hpp>
 #include <mmod/core/debugger.hpp>
 #include <mmod/core/disasm.hpp>
 #include <mmod/core/helper.hpp>
@@ -668,17 +669,20 @@ QJsonArray Toolbox::definitions() {
     tools.append(tool("unity_prefabs",
                       "Unity games, after mono_connect: what the game has loaded but isn't in a scene (prefabs: the "
                       "templates it makes copies of, such as items, enemies or props), by part of their name, with IDs "
-                      "for unity_spawn. Only what's loaded now. Reads only.",
-                      schema({{"filter", stringProp("Part of the name, e.g. Crate, Enemy (empty: all)")}})));
+                      "for unity_spawn. With all, also every prefab in the game's Resources folders, loaded or not, "
+                      "as paths (read from the game's files; unity_spawn loads one first). Reads only.",
+                      schema({{"filter", stringProp("Part of the name, e.g. Crate, Enemy (empty: all)")},
+                              {"all", QJsonObject{{"type", "boolean"}, {"description", "Also prefabs not loaded yet, from the Resources folders (default false)"}}}})));
     tools.append(tool("unity_spawn",
                       "Unity games, after mono_connect: puts a copy of an object (a prefab from unity_prefabs, or an "
                       "object in the scene from unity_scene) where the camera looks, on the floor (Object.Instantiate, "
                       "on the game's main thread). Some copies need the game's own setup and do nothing. The user "
                       "approves it first; undo takes it out again.",
                       schema({{"object", intProp("The ID of what to copy (unity_prefabs or unity_scene)")},
+                              {"path", stringProp("Or a Resources path from unity_prefabs with all (loaded first)")},
                               {"distance", QJsonObject{{"type", "number"}, {"description", "Furthest metres along where the camera looks (default 3); nearer if something is in the way"}}},
                               {"reason", stringProp("One sentence for the user")}},
-                             {"object", "reason"})));
+                             {"reason"})));
     tools.append(tool("mono_find_objects",
                       "Unity games (Mono or IL2CPP), after mono_connect. Lists the objects of a C# class in the game's memory, "
                       "as mono:object:<hex> paths (use them with mono_describe, read_value, write_value, "
@@ -1053,8 +1057,22 @@ ToolResult Toolbox::run(const ToolCall& call) {
             if (!found) return {QString::fromStdString(error), true};
             QStringList lines;
             for (const auto& p : *found) lines << QStringLiteral("  %1  %2").arg(p.id).arg(QString::fromStdString(p.name));
-            return {found->empty() ? QStringLiteral("Nothing loaded (and not in a scene) has that in its name.")
-                                   : QStringLiteral("%1 prefab(s), ID and name (for unity_spawn):\n%2").arg(lines.size()).arg(lines.join('\n'))};
+            QString text = found->empty() ? QStringLiteral("Nothing loaded (and not in a scene) has that in its name.")
+                                          : QStringLiteral("%1 loaded prefab(s), ID and name (for unity_spawn):\n%2").arg(lines.size()).arg(lines.join('\n'));
+            if (call.input.value("all").toBool()) {
+                const QString filter = call.input.value("filter").toString().trimmed();
+                const auto paths = mmod::unity::resource_prefabs(mmod::unity::data_folder(process_->path()), &error);
+                QStringList matching;
+                for (const auto& p : paths) {
+                    const QString q = QString::fromStdString(p);
+                    if (filter.isEmpty() || q.contains(filter, Qt::CaseInsensitive)) matching << q;
+                }
+                if (paths.empty() && !error.empty()) text += "\nThe Resources folders can't be read: " + QString::fromStdString(error);
+                else text += QStringLiteral("\n%1 prefab(s) in the Resources folders, as paths (unity_spawn path=...):\n%2")
+                                 .arg(matching.size())
+                                 .arg(matching.mid(0, 500).join('\n'));
+            }
+            return {text};
         }
         if (n == "unreal_functions") return unrealFunctions(call.input);
         if (n == "mono_method") return monoMethod(call.input);
@@ -2434,11 +2452,24 @@ std::variant<ToolResult, Change> Toolbox::prepare(const ToolCall& call) {
         if (!(distance > 0 && distance <= 100)) return ToolResult{"distance is in metres, from 0 to 100.", true};
         Change change;
         change.kind = Change::Kind::UnitySpawn;
-        change.sceneId = call.input.value("object").toInt();
-        std::string why;
-        const auto node = client->scene_object(change.sceneId, &why);
-        if (!node) return ToolResult{QString::fromStdString(why), true};
-        change.target = QStringLiteral("%1 (ID %2)").arg(QString::fromStdString(node->name)).arg(node->id);
+        const QString path = call.input.value("path").toString().trimmed();
+        if (!path.isEmpty()) {
+            // Loaded when it's approved; checked against the game's list now.
+            std::string why;
+            const auto paths = mmod::unity::resource_prefabs(mmod::unity::data_folder(process_->path()), &why);
+            if (std::find(paths.begin(), paths.end(), path.toStdString()) == paths.end()) {
+                return ToolResult{"The game's Resources folders have no prefab at " + path + " (unity_prefabs with all=true lists them).", true};
+            }
+            change.on = path;
+            change.target = path;
+        } else {
+            if (!call.input.contains("object")) return ToolResult{"Give object (an ID) or path (a Resources path).", true};
+            change.sceneId = call.input.value("object").toInt();
+            std::string why;
+            const auto node = client->scene_object(change.sceneId, &why);
+            if (!node) return ToolResult{QString::fromStdString(why), true};
+            change.target = QStringLiteral("%1 (ID %2)").arg(QString::fromStdString(node->name)).arg(node->id);
+        }
         change.valueText = QString::number(distance);
         change.currentText = QStringLiteral("not there");
         change.reason = call.input.value("reason").toString().trimmed();
@@ -3006,7 +3037,13 @@ ToolResult Toolbox::apply(const Change& change) {
         const auto client = MonoLink::instance().client(process_->pid());
         if (!client) return {"Not connected to the game's C# code any more: call mono_connect again.", true};
         std::string error;
-        const auto copy = client->scene_spawn(change.sceneId, change.valueText.toDouble(), &error);
+        std::int32_t id = change.sceneId;
+        if (!change.on.isEmpty()) {  // a Resources path: loaded first
+            const auto prefab = client->scene_load(change.on.toStdString(), &error);
+            if (!prefab) return {"Nothing was placed: " + QString::fromStdString(error), true};
+            id = prefab->id;
+        }
+        const auto copy = client->scene_spawn(id, change.valueText.toDouble(), &error);
         if (!copy) return {"Nothing was placed: " + QString::fromStdString(error), true};
         UndoEntry entry;
         entry.label = QStringLiteral("spawn %1").arg(change.target);

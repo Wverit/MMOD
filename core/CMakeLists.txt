@@ -59,6 +59,7 @@ add_library(mmod_core STATIC
     src/unreal_call.cpp
     src/unreal_path.cpp
     src/unreal_usmap.cpp
+    src/unity_resources.cpp
     src/value.cpp
 )
 add_library(mmod::core ALIAS mmod_core)

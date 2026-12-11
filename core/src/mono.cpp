@@ -988,6 +988,21 @@ std::optional<SceneNode> Client::scene_spawn(std::int32_t id, double metres, std
     return nodes.front();
 }
 
+std::optional<SceneNode> Client::scene_load(std::string_view path, std::string* error) {
+    if (path.empty() || path.find_first_of("\t\r\n") != std::string_view::npos) {
+        if (error) *error = "That isn't a Resources path.";
+        return std::nullopt;
+    }
+    const auto reply = ask("scene load\t" + std::string(path), error);
+    if (!reply) return std::nullopt;
+    auto nodes = sceneNodes(*reply, nullptr);
+    if (nodes.empty()) {
+        if (error) *error = "The loaded prefab can't be read.";
+        return std::nullopt;
+    }
+    return nodes.front();
+}
+
 bool Client::scene_destroy(std::int32_t id, std::string* error) {
     return ask("scene destroy\t" + std::to_string(id), error).has_value();
 }

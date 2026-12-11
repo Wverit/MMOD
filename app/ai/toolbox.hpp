@@ -69,7 +69,7 @@ struct Change {
     QString scriptName;
     bool enable = true;
     QStringList arguments;  // Call
-    QString on;             // Call: the object to call it on ("" for static methods)
+    QString on;             // Call: the object to call it on ("" for static methods); UnitySpawn: a Resources path
     std::int32_t sceneId = 0;  // Scene: the object's instance ID
     QString sceneField;        // Scene: "active", "position" or "scale"
     std::uint8_t bitMask = 0;  // Write/Freeze of a true/false in some bits of its byte (an Unreal bool)

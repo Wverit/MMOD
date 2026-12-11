@@ -786,6 +786,10 @@ void MemoryPanelTest::unitySceneView() {
         dialog->findChild<QPushButton*>(QStringLiteral("unitySpawnRemoveAll"))->click();
         QCOMPARE(placed->count(), 0);
         QVERIFY(view->spawned().empty());
+        // Also the ones not loaded: the practice program has no Unity files, and says so.
+        dialog->findChild<QCheckBox*>(QStringLiteral("unitySpawnAllPrefabs"))->setChecked(true);
+        dialog->findChild<QPushButton*>(QStringLiteral("unitySpawnFind"))->click();
+        QVERIFY2(status->text().contains(QStringLiteral("globalgamemanagers")), qPrintable(status->text()));
         dialog->close();
     }
 

@@ -25,6 +25,7 @@ add_executable(mmod_core_tests
     test_stepper.cpp
     test_symbols.cpp
     test_unreal.cpp
+    test_unity_resources.cpp
     test_unreal_call.cpp
     test_trainer.cpp
     test_value.cpp

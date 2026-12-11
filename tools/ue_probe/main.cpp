@@ -25,6 +25,7 @@
 #include <mmod/core/unreal.hpp>
 #include <mmod/core/unreal_call.hpp>
 #include <mmod/core/trainer.hpp>
+#include <mmod/core/unity_resources.hpp>
 
 using mmod::Address;
 
@@ -33,6 +34,16 @@ int wmain(int argc, wchar_t** argv) {
     if (argc < 2) {
         std::printf("usage: MMOD-UEProbe <process name or PID> [search]\n");
         return 2;
+    }
+    if (argc >= 3 && std::wstring(argv[1]) == L"resources") {
+        // A Unity game's Resources prefabs, read from its data folder argv[2].
+        std::string why;
+        const auto t = std::chrono::steady_clock::now();
+        const auto paths = mmod::unity::resource_prefabs(argv[2], &why);
+        std::printf("%zu prefab path(s) in %.0f ms%s%s\n", paths.size(),
+                    std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count(), why.empty() ? "" : ": ", why.c_str());
+        for (std::size_t i = 0; i < paths.size() && (std::getenv("MMOD_PROBE_ALL") || i < 12); ++i) std::printf("  %s\n", paths[i].c_str());
+        return 0;
     }
     if (argc >= 5 && std::wstring(argv[1]) == L"maketrainer") {
         // A trainer for checking the trainer's window: MMOD-Trainer.exe argv[2] made into argv[3],
@@ -292,6 +303,22 @@ int wmain(int argc, wchar_t** argv) {
         std::printf("off: %s\n", client->free_camera_stop(*cam, &why) ? "ok" : why.c_str());
         return 0;
     }
+    if (argc >= 4 && std::wstring(argv[2]) == L"unitycall") {
+        // A call on a Unity object by name: argv[3] the object, argv[4] the method, then a second
+        // method on what that returned (argv[5], optional).
+        std::string why, obj;
+        auto client = mmod::mono::Client::attach(process, modules, mmod::default_helper_path(), &why);
+        if (!client) return std::printf("connect: %s\n", why.c_str()), 1;
+        auto narrow = [](const wchar_t* w) { return std::string(w, w + std::wcslen(w)); };
+        auto r = client->call_on(process, narrow(argv[3]), narrow(argv[4]), {}, &why, &obj);
+        std::printf("%s -> %s %s\n", narrow(argv[4]).c_str(), r ? r->c_str() : why.c_str(), obj.c_str());
+        if (r && argc >= 6 && !obj.empty()) {
+            std::string obj2;
+            auto r2 = client->call_on(process, obj, narrow(argv[5]), {}, &why, &obj2);
+            std::printf("%s -> %s\n", narrow(argv[5]).c_str(), r2 ? r2->c_str() : why.c_str());
+        }
+        return 0;
+    }
     if (argc >= 4 && std::wstring(argv[2]) == L"unityspawn") {
         // Unity spawning: the prefabs whose name has argv[3]; with argv[4] (an ID), a copy of it
         // 3 m where the camera looks, a screenshot by the game to MMOD_PROBE_SHOT, then out again.
@@ -306,11 +333,31 @@ int wmain(int argc, wchar_t** argv) {
                     std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t).count());
         for (const auto& p : *prefabs) std::printf("  %d %s (%d children)\n", p.id, p.name.c_str(), p.children);
         if (argc < 5) return 0;
-        const auto copy = client->scene_spawn(_wtoi(argv[4]), argc >= 6 ? _wtof(argv[5]) : 3, &why);
+        std::int32_t id = _wtoi(argv[4]);
+        if (std::wstring(argv[4]).rfind(L"res:", 0) == 0) {  // a Resources path: loaded first
+            const std::wstring w(argv[4] + 4);
+            std::string path;
+            for (const wchar_t ch : w) path += static_cast<char>(ch);
+            const auto t2 = std::chrono::steady_clock::now();
+            const auto loaded = client->scene_load(path, &why);
+            if (!loaded) return std::printf("load: %s\n", why.c_str()), 1;
+            std::printf("loaded %s (%d) in %.0f ms\n", loaded->name.c_str(), loaded->id,
+                        std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t2).count());
+            id = loaded->id;
+        }
+        const auto copy = client->scene_spawn(id, argc >= 6 ? _wtof(argv[5]) : 3, &why);
         if (!copy) return std::printf("spawn: %s\n", why.c_str()), 1;
         std::printf("placed %s (%d) at %s, active %d\n", copy->name.c_str(), copy->id, copy->position.c_str(), copy->active);
+        std::this_thread::sleep_for(std::chrono::milliseconds(700));
+        if (const auto later = client->scene_object(copy->id, &why)) {
+            std::printf("0.7 s later: active %d at %s, %d children\n", later->active, later->position.c_str(), later->children);
+            if (const auto kids = client->scene_children(copy->id, &why)) {
+                for (const auto& k : *kids) std::printf("  child %s active %d\n", k.name.c_str(), k.active);
+            }
+        } else {
+            std::printf("0.7 s later: gone (%s)\n", why.c_str());
+        }
         if (const char* shot = std::getenv("MMOD_PROBE_SHOT")) {
-            std::this_thread::sleep_for(std::chrono::milliseconds(700));
             client->call("UnityEngine.ScreenCapture:CaptureScreenshot(System.String,System.Int32)", {shot, "1"}, &why);
             std::this_thread::sleep_for(std::chrono::milliseconds(1500));
         }

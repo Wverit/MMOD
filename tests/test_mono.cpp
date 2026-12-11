@@ -731,6 +731,12 @@ TEST_CASE("Unity (IL2CPP): spawning copies of prefabs and scene objects where th
     REQUIRE(hat);
     CHECK(hat->name == "Hat(Clone)");
     CHECK(hat->position == "0,0,0");
+    // A prefab from the Resources folders, by its path (Resources.Load).
+    const auto loaded = game.client->scene_load("props/crate", &error);
+    REQUIRE(loaded);
+    CHECK(loaded->id == -2001);
+    CHECK_FALSE(game.client->scene_load("props/nothing", &error));
+    CHECK(error.find("nothing at props/nothing") != std::string::npos);
     // Taken out again.
     REQUIRE(game.client->scene_destroy(copy->id, &error));
     CHECK_FALSE(game.client->scene_object(copy->id, &error));

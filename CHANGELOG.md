@@ -4,7 +4,9 @@
 
 - **Spawn… for Unity games** (Unity tab, Scene page): a copy of a loaded prefab, or (right-click)
   of an object in the scene, placed where the camera looks, on the floor, and taken out again.
-  Agents: `unity_prefabs`, `unity_spawn`.
+  **Also prefabs the game hasn't loaded yet** lists every prefab in the game's Resources folders,
+  read from its files (Unity 5.5 to 6), and loads one when it's placed. Agents: `unity_prefabs`
+  (`all=true`), `unity_spawn` (an ID or a `path`).
 - **In-game menu for exported trainers.** Tick **In-game menu (Insert)** in a trainer and Insert
   opens a menu over the game: the arrow keys pick a cheat, Enter switches it, Esc closes it (the
   game doesn't get those keys meanwhile). It's a see-through window of the trainer's own on top
