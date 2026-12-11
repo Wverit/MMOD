@@ -238,7 +238,9 @@ QList<LibraryCheat> builtIns() {
                        "function onDisable()\n"
                        "  local mode = lock and (modes[lock] or tonumber(lock))\n"
                        "  if mode then mono.call('UnityEngine.Cursor:set_lockState', mode) end\n"
-                       "  if shown then mono.call('UnityEngine.Cursor:set_visible', shown:lower() == 'true' or shown == '1') end\n"
+                       "  -- some games' Unity can't say whether it was shown: hidden if it was held, else shown\n"
+                       "  if shown then mono.call('UnityEngine.Cursor:set_visible', shown:lower() == 'true' or shown == '1')\n"
+                       "  elseif mode then mono.call('UnityEngine.Cursor:set_visible', mode ~= 1) end\n"
                        "end\n"));
     add(QStringLiteral("Field of view (Unity)"),
         QStringLiteral("Unity: the main camera's field of view, as a setting (degrees; most games use 60 to 90). Kept "
@@ -251,7 +253,8 @@ QList<LibraryCheat> builtIns() {
                        "fov = math.max(5, math.min(fov, 170))\n"
                        "assert(mono.callOn(camera, 'UnityEngine.Camera:set_fieldOfView', fov))\n"
                        "print(('Field of view: %g degrees (it was %s)'):format(fov, before or 'unknown'))\n"
-                       "createTimer(100, function() mono.callOn(camera, 'UnityEngine.Camera:set_fieldOfView', fov) end)\n"
+                       "-- often: many games ease it back to their own a little every frame\n"
+                       "createTimer(20, function() mono.callOn(camera, 'UnityEngine.Camera:set_fieldOfView', fov) end)\n"
                        "function onDisable()\n"
                        "  if before then mono.callOn(camera, 'UnityEngine.Camera:set_fieldOfView', (before:gsub(',', '.'))) end\n"
                        "end\n"));
