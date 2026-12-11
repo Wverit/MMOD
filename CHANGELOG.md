@@ -10,12 +10,11 @@
 - **Gravity you choose** (cheat library): **Gravity (Unity)** (the whole world's, in 3D and 2D
   games) and **Gravity** for Unreal characters, in place of Moon gravity (a third is still where
   they start).
-- **More cheats:** for Unity games **Pause key** (F8 stops the game and starts it again), **Free
-  mouse** (the pointer shown and let out of the window, for games that hold it) and **Field of
-  view**; for Unreal games **No damage** (the engine's own "can be damaged" switch).
+- **More cheats:** for Unity games **Free mouse** (the pointer shown and let out of the window, for
+  games that hold it) and **Field of view**; for Unreal games **No damage** (the engine's own "can be damaged" switch).
 - **Trainer hotkeys no longer clash with a cheat's own keys.** Exporting gave cheats F1, F2, ... in
-  order, so one could get F8, the key Pause key listens for itself: one press switched that cheat and
-  paused at once. Those keys are now skipped, and typing one in says which cheat uses it.
+  order, so one could get F6 or F7, the keys Save spot and go back listens for itself: one press
+  switched that cheat and did Save spot's job too. Those keys are now skipped, and typing one in says which cheat uses it.
 
 - **Spawn… for Unity games** (Unity tab, Scene page): a copy of a loaded prefab, or (right-click)
   of an object in the scene, placed where the camera looks, on the floor, and taken out again.

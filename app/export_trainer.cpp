@@ -155,7 +155,7 @@ ExportTrainerDialog::ExportTrainerDialog(const AddressListModel& entries, const 
         auto* valueItem = new QTableWidgetItem(value);
         valueItem->setFlags(row.kind == Row::Kind::Value ? Qt::ItemIsEnabled | Qt::ItemIsSelectable | Qt::ItemIsEditable
                                                          : Qt::ItemIsEnabled | Qt::ItemIsSelectable);
-        // F1, F2, ... in order, but not a key a script listens for itself (Pause key's F8): one press
+        // F1, F2, ... in order, but not a key a script listens for itself (Save spot's F6 and F7): one press
         // would do both. A script added later takes its keys back from the cheats that had them.
         const auto ownKeys = row.kind == Row::Kind::Lua ? scriptHotkeys(row.script.text)
                                                         : std::vector<std::vector<int>>{};

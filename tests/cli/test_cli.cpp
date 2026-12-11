@@ -1406,7 +1406,7 @@ void CliTest::unityIl2cppGame() {
     // The cheat library's Unity cheats run in the game, and undoing them puts things back.
     for (const QString& name : {QStringLiteral("Slow motion (Unity)"), QStringLiteral("Double speed (Unity)"),
                                 QStringLiteral("Gravity (Unity)"), QStringLiteral("Save spot and go back (Unity)"),
-                                QStringLiteral("Pause key (Unity)"), QStringLiteral("Free mouse (Unity)"),
+                                QStringLiteral("Free mouse (Unity)"),
                                 QStringLiteral("Field of view (Unity)")}) {
         r = cli({"cheat_library", "name=" + name});
         QVERIFY2(r.exit == 0, qPrintable(name + ": " + r.out + r.err));

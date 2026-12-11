@@ -2841,7 +2841,7 @@ void MainWindowTest::exportTrainer() {
     QCOMPARE(back->cheats.size(), std::size_t{3});
     QVERIFY(QFileInfo(out).size() > QFileInfo(mmod::app::ExportTrainerDialog::runtimePath()).size());
 
-    // A key a script listens for itself (Pause key's F8) isn't given to a cheat: one press would do
+    // A key a script listens for itself (Save spot's F6 and F7) isn't given to a cheat: one press would do
     // both. A script listed later takes its key back; typing it in is refused.
     {
         auto lua = [](const QString& name, const QString& text) {

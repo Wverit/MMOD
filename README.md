@@ -199,8 +199,7 @@ the source and how to contribute.
   limit (the game's own cap and vertical sync off, not saved to its settings) and Big screenshot
   (F9: twice the screen's size). In any Unity game (Mono or IL2CPP), using Unity's own speed
   and gravity and the player as the map finds it: Slow motion, Double speed, Gravity (the whole
-  world's, 3D and 2D games), Pause key (F8), Free mouse (the pointer shown and let out of the
-  window), Field of view, Save spot and go back, Hide HUD (its on-screen canvases) and No frame-rate
+  world's, 3D and 2D games), Free mouse (the pointer shown and let out of the window), Field of view, Save spot and go back, Hide HUD (its on-screen canvases) and No frame-rate
   limit (vertical sync and the frame cap off). Each puts back what it changed when switched off.
   **Settings:** the numbers in them (how strong the gravity, how fast, how high, how wide) are
   boxes under the script in the Scripts tab; changing one while the cheat runs starts it again with

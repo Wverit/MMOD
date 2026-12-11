@@ -202,24 +202,6 @@ QList<LibraryCheat> builtIns() {
                        "function onDisable()\n"
                        "  for _, c in ipairs(changed) do mono.call('UnityEngine.' .. c[1] .. ':set_gravity', c[2]) end\n"
                        "end\n"));
-    add(QStringLiteral("Pause key (Unity)"),
-        QStringLiteral("Unity: F8 stops the game where it is and starts it again (Time.timeScale), e.g. to look around "
-                       "with the free camera. Switching the cheat off lets the game go on."),
-        QStringLiteral("assert(mono.connect())\n"
-                       "local paused, before = false, 1\n"
-                       "createHotkey('F8', function()\n"
-                       "  if paused then\n"
-                       "    mono.call('UnityEngine.Time:set_timeScale', before)\n"
-                       "    paused = false\n"
-                       "    print('Going on')\n"
-                       "  else\n"
-                       "    before = tonumber(((mono.call('UnityEngine.Time:get_timeScale') or '1'):gsub(',', '.'))) or 1\n"
-                       "    assert(mono.call('UnityEngine.Time:set_timeScale', 0))\n"
-                       "    paused = true\n"
-                       "    print('Paused (F8 again to go on)')\n"
-                       "  end\n"
-                       "end)\n"
-                       "function onDisable() if paused then mono.call('UnityEngine.Time:set_timeScale', before) end end\n"));
     add(QStringLiteral("Free mouse (Unity)"),
         QStringLiteral("Unity: the mouse pointer shown and free to leave the game's window, for games that hide and "
                        "hold it (kept free: games take it again). While it's on, looking around with the mouse may "
